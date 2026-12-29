@@ -67,7 +67,7 @@ pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
 // #endregion
 
 // #region test
-test "a completed search keeps the original query":
+test "a completed search keeps the original query"
   let pending = Model { query: "ferry", results: [], pending: true }
   let next = update(pending, Msg::Found { titles: search("ferry") })
   assert(next.query == "ferry" and not next.pending)

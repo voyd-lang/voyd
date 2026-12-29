@@ -2,8 +2,8 @@ use std::vx::all
 
 // #region style
 fn Badge({ active: bool }) -> Html
-  let state = if active then: "active" else: ""
-  let color = if active then: "#075985" else: "#475569"
+  let state = if active: "active" else: ""
+  let color = if active: "#075985" else: "#475569"
   let style = css::styles([css::Style { name: "color", value: color }])
   let badge: Html = <span class={css::classes(["badge", state])} style={style}>Notes</span>
   markup::attributes(badge) do(~attrs):
@@ -22,14 +22,14 @@ fn list_item(id: String) -> Html
   map_view<String, Action>(row(id), (key) => Action::Open { id: key })
 // #endregion
 
-test "map keeps keys and listeners":
+test "map keeps keys and listeners"
   match list_item("sky")
     Html::Element { key, events }:
       assert(key == Some { value: "sky" })
       assert(events.at(0).event == "click")
     else: assert(false)
 
-test "static content contains no listeners, including handlers that post nothing":
+test "static content contains no listeners, including handlers that post nothing"
   let badge = Badge(active: true)
   let plain = markup::static_html(badge) ?? panic("Expected a badge")
   let tree: Html = plain.embed()

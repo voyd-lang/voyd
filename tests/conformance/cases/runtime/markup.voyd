@@ -43,7 +43,7 @@ fn next(~n: i32) -> i32
 
 pub fn markup_children() -> bool
   var n = 0
-  let result = <row>{if n == 0 then: "Count " else: "Wrong"}{next(~n) + 1}{Piece { label: "!" }}</row>
+  let result = <row>{if n == 0: "Count " else: "Wrong"}{next(~n) + 1}{Piece { label: "!" }}</row>
   assert(n == 1)
   result.label == "[Count ]#2!"
 

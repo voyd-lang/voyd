@@ -23,7 +23,7 @@ fn view(count: i32) -> Html
 pub fn main(): (Ui, TaskRuntime) -> void
   run(init: init, update: update, view: view)
 
-test "reset returns to zero":
+test "reset returns to zero"
   let next = update(init(), Msg::Add {})
   assert(next == 1)
   assert(update(next, Msg::Reset {}) == 0)

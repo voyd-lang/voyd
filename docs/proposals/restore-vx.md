@@ -53,7 +53,7 @@ fn update(model: Model, msg: Msg) -> Model
       Model { query: model.query, results: titles, pending: false }
 
 fn view(model: Model) -> Html
-  let status = if model.pending then: "Searching…" else: model.results.join(separator: ", ")
+  let status = if model.pending: "Searching…" else: model.results.join(separator: ", ")
   <section>
     <label>Find a note
       <input value={model.query}

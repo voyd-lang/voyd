@@ -51,7 +51,7 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
 // The literal pool only needs a slot for each used string and empty
 // array type. Both have nonnegative tokens, in separate namespaces.
 pub fn literal_slot(~m: Metadata, token: i32, { array: bool = false }) -> i32
-  let key = if array then: -1 - token else: token
+  let key = if array: -1 - token else: token
   let next = m.literals.len()
   if m.literals.try_insert(key, next):
     return next
@@ -100,7 +100,7 @@ pub fn site(~m: Metadata, value: IR) -> i32
   let id = m.site_base + m.sites.len()
   m.sites.push(Site {
     op: value.name, span: value.span, ty: value.ty, inputs, name, names, types: value.types, targets,
-    request: if value.name == "perform" or value.name == "external" then: value.slot else: -1
+    request: if value.name == "perform" or value.name == "external": value.slot else: -1
   })
   id
 
@@ -143,7 +143,7 @@ fn indexed(~entries: Array<i32>, { key: i32, value: i32 }) -> void
     entries.push(0)
   entries[key] = value
 
-fn flag(value: bool) -> i32 = if value then: 1 else: 0
+fn flag(value: bool) -> i32 = if value: 1 else: 0
 
 fn projections(~m: Metadata, s: Site, { marker: String }) -> i32
   var pairs = Array<String>()
@@ -215,8 +215,8 @@ fn type_table(~m: Metadata, types: Array<TypeDescriptor>) -> i32
       let values = field_columns<i32>(name: intern(~m, field.name), ty: intern(~m, field.ty),
         optional: flag(field.optional), hidden: flag(not field.visible))
       fields.push(sparse(~m, values))
-    let equality = if info.equality < 0 then: 0 else: m.indices[m.functions.at(info.equality)] ?? 0
-    let hash = if info.hash < 0 then: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
+    let equality = if info.equality < 0: 0 else: m.indices[m.functions.at(info.equality)] ?? 0
+    let hash = if info.hash < 0: 0 else: m.indices[m.functions.at(info.hash)] ?? 0
     let values = type_columns<i32>(
       name: intern(~m, info.name), kind: intern(~m, type_category(info.kind)), args: tokens(~m, info.args),
       fields: row(~m, fields), variants: variants(~m, info), canonical: intern(~m, info.canonical),

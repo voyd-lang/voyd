@@ -64,7 +64,7 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
       best = option
   // If none fit, checking the most specific signature in the real body
   // supplies the diagnostic and exact argument span.
-  if best.chosen.index < 0 then: fallback else: best
+  if best.chosen.index < 0: fallback else: best
 
 fn request_arguments(args: Arguments, query: Query) -> Arguments
   var written = [node(ExprKind::Name {}, query.span, name: query.name)]

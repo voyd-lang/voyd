@@ -59,7 +59,8 @@ const code = [
   "      <hr />",
   "    </section>",
   "fn '..'() = 7",
-  'test "range":',
+  'test "range"',
+  "  items.each do(then): use_item(then)",
   "  let bits = (0b1010_1001, 0xCA_FEi64)",
   "  with Clock = Fixed {}",
   "    for café in 0..=1_234i64:",
@@ -87,11 +88,12 @@ hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
 hasScope(tokens, "read", "entity.name.function.call");
 const chain = tokenize("input.then(parse).else(recover)");
-const conditional = tokenize("if ready then: 1 else: 0");
-for (const name of ["then", "else"]) {
-  hasScope(chain, name, "entity.name.function.call");
-  hasScope(conditional, name, "keyword.control");
-}
+hasScope(chain, "then", "entity.name.function.call");
+hasScope(chain, "else", "entity.name.function.call");
+hasScope(tokenize("if ready: 1 else: 0"), "else", "keyword.control");
+hasScope(tokens, "each", "entity.name.function.call");
+hasScope(tokenize("each f in T.fields:"), "each", "keyword.control");
+hasScope(tokens, "then", "variable.other");
 hasScope(tokens, "'..'", "entity.name.function");
 hasScope(tokens, "café", "variable.other");
 hasScope(tokens, "1_234i64", "constant.numeric");
@@ -133,6 +135,7 @@ assert.equal(splitIndent("  1", ".5"), undefined);
 
 const indents = new RegExp(config.indentationRules.increaseIndentPattern);
 for (const header of [
+  'test "range"',
   "fn count() -> i32",
   "  priv fn value(self) -> i32",
   "fn get(n: i32 = 0)",

@@ -89,7 +89,7 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
       fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Recursive default method " + d.name + " needs a result type")
       return dead(span)
     result = check_target(~w, target)
-  let ty = if result == "~self" then: "void" else: result
+  let ty = if result == "~self": "void" else: result
   let id = w.dispatches.len()
   let table = DispatchTable { witnesses: [], targets: [] }
   // A call through a trait can forward any open callback, even when
@@ -99,10 +99,10 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
   while i < d.params.len():
     let param = d.params.at(i)
     let input = parameter_type(~w.types, param, decl: d, bindings: bindings)
-    params.push(if param.mutable then: "~" + input else: input)
+    params.push(if param.mutable: "~" + input else: input)
     i += 1
   w.dispatches.push(Dispatch { trait_id, requirement_index: requirement.index, bindings, span, params, table, checked: 0 })
-  let mode = if d.params.at(0).mutable then: "mutable" else: ""
+  let mode = if d.params.at(0).mutable: "mutable" else: ""
   operation("dispatch", span, ty: ty, args: args, labels: [mode], types: [trait_id], target: id)
 
 pub fn finish_tables(~w: World) -> void

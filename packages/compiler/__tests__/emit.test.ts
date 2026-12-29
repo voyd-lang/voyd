@@ -238,7 +238,7 @@ trait Hop
   fn next(self) -> i32
 impl Hop for i32
   fn next(self) -> i32
-    if self == 0 then: 42 else: go(self - 1)
+    if self == 0: 42 else: go(self - 1)
 fn go(value: Hop) -> i32 = value.next()
 pub fn tail(n: i32) -> i32 = go(n)`;
       const result = await compile({

@@ -105,7 +105,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
     for field in formals:
       let label = field_key(field)
       let optional = label.ends_with("?")
-      let key = if optional then: part(label, start: 0, end: label.byte_len() - 1) else: label
+      let key = if optional: part(label, start: 0, end: label.byte_len() - 1) else: label
       let i = field_index(info, decode_label(key))
       if i < 0 or optional != info.fields.at(i).optional:
         return false
@@ -118,7 +118,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
       if name != "#union":
         return false
       let info = describe(types, b)
-      values = if info.kind is TypeKind::Union then: info.variants else: [b]
+      values = if info.kind is TypeKind::Union: info.variants else: [b]
     var terms = Array<Choice>()
     for formal in formals:
       terms.push(Choice { formal, possible: [], priority: 0 })
@@ -139,7 +139,7 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
     let label = field_key(formal)
     if field_key(actual) != label:
       return false
-    let start = if label == "" then: 0 else: label.byte_len() + 1
+    let start = if label == "": 0 else: label.byte_len() + 1
     current.equations.push(Equation { formal: after(formal, start), actual: after(actual, start) })
     i += 1
   true

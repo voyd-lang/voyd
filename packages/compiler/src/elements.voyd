@@ -124,14 +124,14 @@ fn child_context(~w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, fami
   for i in parent.labels.len()..<parent.items.len():
     let child = parent.items.at(i)
     let element = child.kind is ExprKind::Element
-    let value = if child.kind is ExprKind::Child then: child.items.at(0) else: child
+    let value = if child.kind is ExprKind::Child: child.items.at(0) else: child
     var ty = ""
     if not (value.kind is ExprKind::StringLiteral) and (not element or not child.labels.is_empty() or component_name(child.name)):
       var trial = w
       var scope = b
       trial.hinting = true
       let item = check(~trial, ~scope, e: value)
-      let result_type = if base_name(item.ty) == "Array" then: type_args(item.ty)[0] ?? "" else: item.ty
+      let result_type = if base_name(item.ty) == "Array": type_args(item.ty)[0] ?? "" else: item.ty
       if trial.types.diagnostics.is_empty() and base_name(result_type) == family:
         if w.types.table.contains(result_type):
           ty = result_type
@@ -240,7 +240,7 @@ fn child_value(~w: World, ~b: Body, { e: Expr, want: String, choices: Array<i32>
   // return a node. Convert the result of the whole expression once.
   let contextual = (e.kind is ExprKind::Call | ExprKind::Record | ExprKind::ArrayLiteral | ExprKind::Lambda |
     ExprKind::Number | ExprKind::Unary) or returns_markup(e) or base_name(want) == "Array"
-  let direct = if contextual then: want else: ""
+  let direct = if contextual: want else: ""
   if want == "" or not (e.kind is ExprKind::ArrayLiteral | ExprKind::Call | ExprKind::If | ExprKind::Match |
     ExprKind::Block | ExprKind::Try | ExprKind::With | ExprKind::Finally):
     return check(~w, ~b, e: e, want: direct, hint_only: true)
@@ -284,7 +284,7 @@ fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> 
   if not valid:
     fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
   Candidate {
-    index: if valid then: index else: -1, score: 0, trait_id: "", ambiguous: false,
+    index: if valid: index else: -1, score: 0, trait_id: "", ambiguous: false,
     positions, bindings: Dict<String, String>()
   }
 
@@ -312,7 +312,7 @@ pub fn returns_markup(e: Expr) -> bool
   if kind == ExprKind::Try {} or kind == ExprKind::Finally {}:
     return returns_markup(e.items.at(0))
   if kind == ExprKind::Match {} or kind == ExprKind::If {}:
-    var i = if kind == ExprKind::Match {} then: 2 else: 1
+    var i = if kind == ExprKind::Match {}: 2 else: 1
     while i < n:
       if returns_markup(e.items.at(i)):
         return true
@@ -332,7 +332,7 @@ fn constructor(~types: Types, module: String, { provider: String, e: Expr, attrs
       for id in declarations(g, key):
         if g.declarations.at(id).kind is DeclKind::Function:
           let text = text_overload(g, provider)
-          let expected = if text < 0 then: "" else: " " + type_text(g.declarations.at(text).result)
+          let expected = if text < 0: "" else: " " + type_text(g.declarations.at(text).result)
           fail(~types, e.span, message: "Component <" + e.name + "> must return the provider's child result" + expected)
           return -1
     fail(~types, e.span, code: DiagnosticCode::Resolve {}, message: "No visible markup constructor for " + e.name)

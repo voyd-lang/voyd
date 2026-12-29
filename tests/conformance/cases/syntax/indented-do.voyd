@@ -1,0 +1,5 @@
+fn call(f: fn() -> i32) -> i32 = f()
+
+pub fn main() -> i32
+  call
+    do: 42

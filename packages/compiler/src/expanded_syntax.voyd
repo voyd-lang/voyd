@@ -81,15 +81,15 @@ pub fn signature(d: Decl) -> String = header(readable(d))
 fn header(d: Decl) -> String
   let implementation = d.kind is DeclKind::Implementation
   var names = Array<String>()
-  let skip = if implementation then: 0 else: type_args(d.owner).len()
+  let skip = if implementation: 0 else: type_args(d.owner).len()
   for i in skip..<d.generics.names.len():
     let bound = d.generics.bounds.at(i)
-    names.push(type_text(d.generics.names.at(i)) + (if bound == "" then: "" else: ": " + type_text(bound)))
-  let params = if names.is_empty() then: "" else: "<" + names.join(separator: ", ") + ">"
+    names.push(type_text(d.generics.names.at(i)) + (if bound == "": "" else: ": " + type_text(bound)))
+  let params = if names.is_empty(): "" else: "<" + names.join(separator: ", ") + ">"
   if implementation:
-    let trait = if d.trait_name == "" then: "" else: type_text(d.trait_name) + " for "
+    let trait = if d.trait_name == "": "" else: type_text(d.trait_name) + " for "
     return "impl" + params + " " + trait + type_text(d.owner)
-  let access = if d.visible then: "pub " else: if d.hidden then: "priv " else: ""
+  let access = if d.visible: "pub " else: if d.hidden: "priv " else: ""
   var args = Array<String>()
   var labeled = Array<String>()
   for p in d.params:
@@ -99,8 +99,8 @@ fn header(d: Decl) -> String
       flush(~args, ~labeled)
       args.push(parameter(p))
   flush(~args, ~labeled)
-  let result = if d.result == "" then: "" else: " -> " + type_text(d.result)
-  let effects = if d.explicit_row then: row(d.row) else: ""
+  let result = if d.result == "": "" else: " -> " + type_text(d.result)
+  let effects = if d.explicit_row: row(d.row) else: ""
   access + "fn " + d.name + params + "(" + args.join(separator: ", ") + ")" + effects + result
 
 fn row(names: Array<String>) -> String
@@ -117,7 +117,7 @@ fn flush(~args: Array<String>, ~labels: Array<String>) -> void
     labels.clear()
 
 fn identifier(name: String) -> String
-  if is_identifier(name) then: name else: "'" + name + "'"
+  if is_identifier(name): name else: "'" + name + "'"
 
 fn local(name: String) -> String
   if prefix(name, "::"):
@@ -149,7 +149,7 @@ fn body(e: Expr, indent: String) -> String
       lines.push(indent + "if true:\n" + body(item, indent + "  "))
     else:
       lines.push(body(item, indent))
-  if lines.is_empty() then: indent + "void" else: lines.join(separator: "\n")
+  if lines.is_empty(): indent + "void" else: lines.join(separator: "\n")
 
 fn has_binding(block: Expr) -> bool
   for item in block.items:
@@ -201,12 +201,12 @@ fn render(e: Expr, indent: String) -> String
     Propagate: render(items.at(0), indent) + "?"
     Call: render(items.at(0), indent) + "(" + arguments(e, indent, start: 1) + ")"
     Record:
-      let head = if name == "" then: "" else: type_text(name) + " "
-      if items.is_empty() then: head + "{}" else: head + "{ " + arguments(e, indent, start: 0, record: true) + " }"
+      let head = if name == "": "" else: type_text(name) + " "
+      if items.is_empty(): head + "{}" else: head + "{ " + arguments(e, indent, start: 0, record: true) + " }"
     ArrayLiteral: "[" + arguments(e, indent, start: 0) + "]"
     Tuple: "(" + arguments(e, indent, start: 0) + ")"
     Binary: "(" + render(items.at(0), indent) + " " + name + " " + render(items.at(1), indent) + ")"
-    Unary: name + (if name == "not" then: " " else: "") + render(items.at(0), indent)
+    Unary: name + (if name == "not": " " else: "") + render(items.at(0), indent)
     Assign: render(items.at(0), indent) + " " + name + " " + render(items.at(1), indent)
     Let: let_text(e, indent)
     Var: let_text(e, indent)
@@ -221,7 +221,7 @@ fn render(e: Expr, indent: String) -> String
       var i = 0
       while i < items.len():
         let last = i + 1 == items.len()
-        let test = if last then: "else" else: render(items.at(i), inner)
+        let test = if last: "else" else: render(items.at(i), inner)
         if not last:
           i += 1
         parts.push(inner + test + ":\n" + body(items.at(i), inner + "  "))
@@ -235,15 +235,15 @@ fn render(e: Expr, indent: String) -> String
         i += 2
       parts.join(separator: "\n")
     Variant:
-      let fields = if items.is_empty() then: "" else: " { " + arguments(e, indent, start: 0) + " }"
-      let alias = if e.annotation == "" then: "" else: " as " + e.annotation
-      (if name == "" then: "" else: type_text(name)) + fields + alias
+      let fields = if items.is_empty(): "" else: " { " + arguments(e, indent, start: 0) + " }"
+      let alias = if e.annotation == "": "" else: " as " + e.annotation
+      (if name == "": "" else: type_text(name)) + fields + alias
     Is: render(items.at(0), indent) + " is " + type_text(name)
     While: "while " + render(items.at(0), indent) + ":\n" + body(items.at(1), inner)
     For: "for " + render(items.at(0), indent) + " in " + render(items.at(1), indent) + ":\n" + body(items.at(2), inner)
     With: "with " + type_text(name) + " = " + render(items.at(0), indent) + "\n" + body(items.at(1), inner)
     Try:
-      var parts = ["try" + (if name == "" then: "" else: " open") + "\n" + body(items.at(0), inner)]
+      var parts = ["try" + (if name == "": "" else: " open") + "\n" + body(items.at(0), inner)]
       for i in 1..<items.len():
         parts.push(render(items.at(i), indent))
       parts.join(separator: line)
@@ -266,10 +266,10 @@ fn render(e: Expr, indent: String) -> String
 fn let_text(e: Expr, indent: String) -> String
   let items = e.items
   let name = e.name
-  let ty = if e.annotation == "" then: "" else: ": " + type_text(e.annotation)
-  let keyword = if e.kind is ExprKind::Let then: "let " else: "var "
+  let ty = if e.annotation == "": "" else: ": " + type_text(e.annotation)
+  let keyword = if e.kind is ExprKind::Let: "let " else: "var "
   if items.is_empty():
-    return (if e.kind is ExprKind::Var then: "~" else: "") + name + ty
+    return (if e.kind is ExprKind::Var: "~" else: "") + name + ty
   keyword + render(items.at(0), indent) + ty + " = " + render(items.at(1), indent)
 
 fn handler_text(e: Expr, indent: String) -> String
@@ -279,5 +279,5 @@ fn handler_text(e: Expr, indent: String) -> String
   var params = Array<String>()
   for i in 0..<(items.len() - 1):
     params.push(render(items.at(i), indent))
-  let suffix = if e.kind is ExprKind::Handler then: ":" else: " =>"
+  let suffix = if e.kind is ExprKind::Handler: ":" else: " =>"
   name + "(" + params.join(separator: ", ") + ")" + suffix + "\n" + body(items.at(items.len() - 1), inner)

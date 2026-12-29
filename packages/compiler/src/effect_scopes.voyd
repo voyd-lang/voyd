@@ -52,7 +52,7 @@ pub fn scoped(~frame: Frame, study: Study, {
   else:
     let prompt = study.world.prompts.at(value.slot)
     mask.extend(prompt.complete)
-  let key = if install then: -1 - value.slot else: value.slot
+  let key = if install: -1 - value.slot else: value.slot
   var events = body.events
   for event in body.events:
     let effect = event.effect
@@ -91,7 +91,7 @@ pub fn scoped(~frame: Frame, study: Study, {
         for key in mask:
           if not has_name(rest.effect.mask, key):
             rest.effect.mask.push(key)
-      let span = if install then: event.span else: value.span
+      let span = if install: event.span else: value.span
       forward(~frame, rest, span: span)
       continue
     let callback = value.args.at(chosen + 1)
@@ -162,7 +162,7 @@ fn operation_label(w: World, effect: Origin) -> String
   for spec in w.requests:
     if spec.operation.id == effect.operation:
       return spec.operation.label
-  if effect.trait_id == "" then: "callback" else: type_text(effect.trait_id)
+  if effect.trait_id == "": "callback" else: type_text(effect.trait_id)
 
 // The initiating operation is retained on each request raised by the
 // implementation of a tail operation. A finite key makes recursion stable.
@@ -190,7 +190,7 @@ pub fn unsafe_cleanup(w: World, effect: Origin) -> String
         if operation == "":
           return ""
   let start = "Cannot guarantee completion of finally through " + effect.cleanup
-  let why = if operation == "" then: "an unknown callback could abandon cleanup" else: "resumable operation " + operation + " could abandon cleanup"
+  let why = if operation == "": "an unknown callback could abandon cleanup" else: "resumable operation " + operation + " could abandon cleanup"
   start + " because " + why + ". Handle it inside finally"
 
 fn conflicts(~frame: Frame, event: Event, { access: Access }) -> void
@@ -201,5 +201,5 @@ fn conflicts(~frame: Frame, event: Event, { access: Access }) -> void
     if loan.field != "" and used.field == "" and access.write and loan.narrowed:
       issue(~frame, loan.span, code: DiagnosticCode::Access {}, message: "The borrowed variant of " + loan.name + " can change before the call")
     else:
-      let label = if loan.name == "" then: used.name else: loan.name
+      let label = if loan.name == "": used.name else: loan.name
       issue(~frame, used.span, code: DiagnosticCode::Access {}, message: "The suspended request holds exclusive access to " + label + loan.field)

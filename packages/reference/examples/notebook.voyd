@@ -13,7 +13,7 @@ impl Notes for Notebook
 fn lookup(query: String): Notes -> Array<String>
   Notes::search(query)
 
-test "use a small notebook":
+test "use a small notebook"
   with Notes = Notebook { titles: ["Harbor", "Hill"] }
     assert(lookup("Har") == ["Harbor"])
 // #endregion
@@ -27,7 +27,7 @@ fn update(model: Array<String>, titles: Array<String>) -> Array<String>
   titles
 
 fn view(titles: Array<String>) -> Html
-  let status = if titles.is_empty() then: "Loading" else: titles.join(separator: ", ")
+  let status = if titles.is_empty(): "Loading" else: titles.join(separator: ", ")
   <p>{status}</p>
 
 pub fn main(): (Ui, TaskRuntime) -> void

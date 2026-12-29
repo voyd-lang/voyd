@@ -29,10 +29,10 @@ export async function compileWorkload({ portable }) {
       : '<button key={"${i}"} on_click={() => messages::post<i32>(i)}>Row {i}</button>';
     return `
 ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
-  let size = if count < 0 then: -count else: count
+  let size = if count < 0: -count else: count
   var rows = Array<${tree}>()
   for index in 0..<size:
-    let i = if count < 0 then: size - 1 - index else: index
+    let i = if count < 0: size - 1 - index else: index
     rows.push(${button})
   ${dataOnly ? "portable::node<i32>(<div />, [portable::Html::Fragment<i32> { children: rows }])" : "<div>{rows}</div>"}
 `;

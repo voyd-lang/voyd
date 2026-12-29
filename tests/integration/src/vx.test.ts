@@ -38,7 +38,7 @@ pub fn update(model: Model, message: Msg) -> Model
 pub fn checkbox(model: Model) -> portable::Html<Msg>
   portable::node<Msg>(<label />, [
     portable::on<Msg>(<input aria-label="Ready" type="checkbox" checked={model.saving} />, event: "input", message: Msg::Save {}),
-    portable::plain<Msg>(if model.saving then: <strong>Ready</strong> else: <em>Off</em>)
+    portable::plain<Msg>(if model.saving: <strong>Ready</strong> else: <em>Off</em>)
   ])
 
 pub fn toggle(model: Model, message: Msg, input: portable::Input) -> Model

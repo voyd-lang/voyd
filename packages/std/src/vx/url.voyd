@@ -14,7 +14,7 @@ pub fn protocol(input: String) -> Optional<String>
         var name = ByteBuffer()
         for j in 0..=i:
           let b = bytes.at(j)
-          name.push(if b >= 65 and b <= 90 then: b + 32 else: b)
+          name.push(if b >= 65 and b <= 90: b + 32 else: b)
         match from_utf8(name.as_bytes())
           Ok { value }: scheme = value
           Err: return None {}
@@ -156,7 +156,7 @@ fn valid_address(parts: Array<StringSlice>) -> bool
 
 fn ends_in_number(bytes: Bytes) -> bool
   let hexadecimal = hex_prefix(bytes)
-  let start = if hexadecimal then: 2 else: 0
+  let start = if hexadecimal: 2 else: 0
   for i in start..bytes.len():
     let b = bytes.at(i)
     if not digit(b) and (not hexadecimal or hex(b) < 0):
@@ -178,7 +178,7 @@ fn ipv4(parts: Array<StringSlice>, count: i32) -> bool
       hex_prefix(item): 16
       item.at(0) == 48: 8
       else: 10
-    let start = if base == 16 then: 2 else: 0
+    let start = if base == 16: 2 else: 0
     var value = 0i64
     var limit = 256i64
     if i == count - 1:
@@ -223,7 +223,7 @@ fn ipv6(bytes: Bytes) -> bool
           return false
         compressed = true
         i += 1
-  if compressed then: groups < 8 else: groups == 8
+  if compressed: groups < 8 else: groups == 8
 
 fn dotted_quad(bytes: Bytes, start: i32) -> bool
   var i = start

@@ -1,0 +1,5 @@
+pub fn main() -> i32
+  try
+    42
+  finally
+    void

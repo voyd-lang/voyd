@@ -189,7 +189,7 @@ function highlight(text: string) {
       if (token.startsWith('"')) return paint("green", token);
       if (/^(?:\d|true$|false$)/.test(token)) return paint("yellow", token);
       if (
-        /^(?:fn|pub|priv|let|var|mod|use|as|obj|type|union|trait|impl|for|in|test|if|then|else|while|match|is|and|or|not|return|continue|break|try|with|finally|resume|tail|open|do)$/.test(
+        /^(?:fn|pub|priv|let|var|mod|use|as|obj|type|union|trait|impl|for|in|test|if|else|while|match|is|and|or|not|return|continue|break|try|with|finally|resume|tail|open|do)$/.test(
           token,
         )
       )

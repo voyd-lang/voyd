@@ -16,7 +16,7 @@ fn award(points: i32, bonus: i32) -> i32
 pub fn main() -> i32
   award(35, 7)
 
-test "adding points":
+test "adding points"
   assert(award(35, 7) == 42)
 ```
 
@@ -58,7 +58,7 @@ pub fn main() -> i32
   assert(saved.points == 35)
   score.points
 
-test "adding points":
+test "adding points"
   assert(main() == 42)
 ```
 

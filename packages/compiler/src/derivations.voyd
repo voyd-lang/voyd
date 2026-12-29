@@ -36,7 +36,7 @@ pub fn expand(~g: Graph) -> void
   }
   for index in g.applications:
     let target = g.declarations.at(index)
-    let kind = if target.kind is DeclKind::Union then: "union" else: "obj"
+    let kind = if target.kind is DeclKind::Union: "union" else: "obj"
     if not (target.kind is DeclKind::Object | DeclKind::Union):
       g.diagnostics.push(error(target.span, code: DiagnosticCode::Type {}, message: "@derive requires a named obj or union"))
       return
@@ -179,7 +179,7 @@ fn rewrite(~s: Expansion, raw: String, { types: Dict<String, String> }) -> Strin
   if raw == "" or not spend(~s, 1 + raw.byte_len()):
     return ""
   if prefix(raw, "~") or prefix(raw, "?"):
-    let marker = if prefix(raw, "~") then: "~" else: "?"
+    let marker = if prefix(raw, "~"): "~" else: "?"
     return marker + rewrite(~s, after(raw, 1), types: types)
   // Substitute a static call's owner separately from its method
   // specialization. A variant hole already names its complete owner.
@@ -222,7 +222,7 @@ fn target_type(raw: String, names: Array<String>) -> String
   if has_name(names, raw):
     return "^" + raw
   if prefix(raw, "~") or prefix(raw, "?"):
-    let marker = if prefix(raw, "~") then: "~" else: "?"
+    let marker = if prefix(raw, "~"): "~" else: "?"
     return marker + target_type(after(raw, 1), names)
   let name = base_name(raw)
   var args = Array<String>()
@@ -232,7 +232,7 @@ fn target_type(raw: String, names: Array<String>) -> String
       args.push(target_type(arg, names))
     else:
       args.push(label + ":" + target_type(after(arg, label.byte_len() + 1), names))
-  applied(if prefix(name, "#") then: name else: "::" + name, args)
+  applied(if prefix(name, "#"): name else: "::" + name, args)
 
 fn sequence(~s: Expansion, env: Environment, { loop: Expr }) -> Array<Item>
   if not spend(~s, loop.name.byte_len() + loop.annotation.byte_len()):
@@ -403,7 +403,7 @@ fn snake_case(name: String) -> String
     if c >= 65 and c <= 90:
       if i > 0:
         let previous = bytes.at(i - 1)
-        let next = if i + 1 < bytes.len() then: bytes.at(i + 1) else: 0
+        let next = if i + 1 < bytes.len(): bytes.at(i + 1) else: 0
         if previous != 95 and ((previous < 65 or previous > 90) or (next >= 97 and next <= 122)):
           out.push(95)
       out.push(c + 32)
@@ -431,9 +431,9 @@ fn expression(~s: Expansion, env: Environment, { e: Expr, depth: i32 = 0 }) -> E
           if value is Item::Field:
             let field = value.parameter
             if e.name == "optional":
-              return node(ExprKind::Boolean {}, env.site, name: if field.optional then: "true" else: "false")
+              return node(ExprKind::Boolean {}, env.site, name: if field.optional: "true" else: "false")
             if e.name == "visibility":
-              return node(ExprKind::StringLiteral {}, env.site, name: if field.visible then: "pub" else: "priv")
+              return node(ExprKind::StringLiteral {}, env.site, name: if field.visible: "pub" else: "priv")
         None: void
       reject(~s, "Invalid metadata property " + base.name + "." + e.name)
   var result = e
@@ -456,7 +456,7 @@ fn expression(~s: Expansion, env: Environment, { e: Expr, depth: i32 = 0 }) -> E
   if kind is ExprKind::Call | ExprKind::Record:
     result.labels = []
     result.label_spans = []
-    let offset = if kind is ExprKind::Call then: 1 else: 0
+    let offset = if kind is ExprKind::Call: 1 else: 0
     for i in 0..<e.items.len():
       let item = e.items.at(i)
       if not spend(~s, 1):

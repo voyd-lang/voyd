@@ -180,7 +180,7 @@ function element(tag) {
         );
         const family =
           tag === "a" && event === "click"
-            ? '(if internal then: "link" else: "pointer")'
+            ? '(if internal: "link" else: "pointer")'
             : `"${kind}"`;
         body.push(
           `  if on_${event} is Some or ${event}_options is Some:`,

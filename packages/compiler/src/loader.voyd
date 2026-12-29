@@ -115,13 +115,13 @@ fn candidates(~pending: Array<Lookup>, ~seen: Dict<String, bool>, {
     return
   let parts = key.split(on: "::")
   let package = prefix(key, "pkg::")
-  let name = if package then: parts.at(1).to_string() else: ""
-  var module = if package then: "pkg::" + name else: "src"
+  let name = if package: parts.at(1).to_string() else: ""
+  var module = if package: "pkg::" + name else: "src"
   if state.graph.trusted.contains(module):
     return
   if seen.try_insert(module, true):
     pending.push(Lookup { module, package_name: name, path: "pkg.voyd" })
-  var i = if package then: 2 else: 1
+  var i = if package: 2 else: 1
   var file = ""
   while i < parts.len():
     let part = parts.at(i).to_string()

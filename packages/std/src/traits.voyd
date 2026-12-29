@@ -36,6 +36,13 @@ pub trait Iterator<T>
         None: break
     result
 
+  /// Visit each remaining item in order, consuming the iterator.
+  fn each(~self, visit: fn(T) -> void): (open) -> void
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }: visit(value)
+        None: break
+
   /// Stop just after the first matching item, leaving later items unread.
   fn find(~self, where: fn(T) -> bool): (open) -> Optional<T>
     while true:
@@ -96,6 +103,11 @@ pub trait Sequence<T>
   fn collect(self) -> Array<T>
     var cursor = self.Sequence<T>::iter()
     cursor.collect()
+
+  /// Visit every item in order using a fresh iterator.
+  fn each(self, visit: fn(T) -> void): (open) -> void
+    var cursor = self.Sequence<T>::iter()
+    cursor.each(visit)
 
   /// Return the first match, or None. Later items are not visited.
   fn find(self, where: fn(T) -> bool): (open) -> Optional<T>

@@ -63,7 +63,7 @@ pub fn update_analysis(input: Graph, settings: Settings, { revision?: Revision }
         // Inferred component signatures can change when the syntax header
         // stayed fixed. Compare semantic headers before reusing target slots.
         let derived = revision is Some and (old.declarations.any(implicit_element) or graph.declarations.any(implicit_element))
-        let delta = if derived then: changes(old, graph, keys: value.keys) else: revision ?? changes(old, graph, keys: value.keys)
+        let delta = if derived: changes(old, graph, keys: value.keys) else: revision ?? changes(old, graph, keys: value.keys)
         if delta.compatible:
           refresh(~stats, value, graph: graph, revision: delta)
         else:

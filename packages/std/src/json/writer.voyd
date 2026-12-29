@@ -22,7 +22,7 @@ impl Writer
       return self.failure("JSON nesting limit exceeded")
     match data
       DataNull: self.text("null")
-      DataBool { value }: self.text(if value then: "true" else: "false")
+      DataBool { value }: self.text(if value: "true" else: "false")
       DataI32 { value }: self.text("${value}")
       DataI64 { value }: self.text("${value}")
       DataF32 { value }: self.write_float(value.to_f64())?

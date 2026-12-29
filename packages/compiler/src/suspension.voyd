@@ -117,7 +117,7 @@ pub fn analyze_suspension(~view: ProgramCodegenView, { probe: bool = true }) -> 
   result
 
 fn family(graph: Transfers, ty: String, { arity: i32 }) -> i32
-  if graph.erased.contains(arity) then: arity else: graph.family[ty] ?? arity
+  if graph.erased.contains(arity): arity else: graph.family[ty] ?? arity
 
 fn visit(~graph: Graph, value: IR, { caller: FunctionId, view: ProgramCodegenView }) -> void
   if value.kind is InstructionKind::Call:

@@ -150,7 +150,7 @@ fn send(~em: Emitter, ~out: ByteBuffer, { value: IR, p: Flow, token: i32, next?:
   else:
     let id = site(~em.meta, value)
     constant(~out, id)
-    name = if platform(value.name) then: rt_request() else: rt_control(value.name)
+    name = if platform(value.name): rt_request() else: rt_control(value.name)
   pack(~em, ~out, args: value.args, depth: 0)
   local(~out, 0)
   if next is Some:

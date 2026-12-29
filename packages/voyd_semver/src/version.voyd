@@ -11,7 +11,7 @@ pub obj Version {
 pub fn compare(left: Version, right: Version) -> i32
   if left == right:
     return 0
-  if left < right then: -1 else: 1
+  if left < right: -1 else: 1
 
 impl Version
   /// Compare numerically, so 1.9.0 comes before 1.10.0.

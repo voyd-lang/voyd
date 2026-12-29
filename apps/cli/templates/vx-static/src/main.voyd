@@ -31,7 +31,7 @@ fn check_assets() -> void
       for entry in value:
         var bytes = ByteBuffer()
         for b in entry.name.to_bytes():
-          bytes.push(if b >= 65 and b <= 90 then: b + 32 else: b)
+          bytes.push(if b >= 65 and b <= 90: b + 32 else: b)
         match from_utf8(bytes.as_bytes())
           Err: panic("Invalid asset name")
           Ok { value: name }:
@@ -152,10 +152,10 @@ fn generate(dir: String) -> Status
 // #endregion
 
 // #region tests
-test "all pages render as complete documents":
+test "all pages render as complete documents"
   assert(render(pages()) is Ok)
 
-test "invalid routes, duplicate pages and damaged manifests are rejected":
+test "invalid routes, duplicate pages and damaged manifests are rejected"
   for file in ["../index.html", "a/b.html", ".html", "Home.html", "site.css", "nul.html", "com1.html"]:
     assert(not valid_file(file))
   let home = pages().at(0)

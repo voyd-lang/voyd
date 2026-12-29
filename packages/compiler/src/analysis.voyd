@@ -38,5 +38,5 @@ pub fn analyze_project(request: Request, options: Options): Sources -> Index
   let delta = options.changes and update.local and same_locations(indexed.get(), graph.sources)
   let issues = update.analysis.diagnostics
   indexed.update() do(~sources):
-    sources = if issues.is_empty() or not is_error(issues.at(0)) then: graph.sources else: []
+    sources = if issues.is_empty() or not is_error(issues.at(0)): graph.sources else: []
   editor_index(loaded, update, delta: delta, changes: options.changes)

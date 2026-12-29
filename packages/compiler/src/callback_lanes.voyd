@@ -42,7 +42,7 @@ pub fn plan_callbacks(view: ProgramCodegenView, { targets: Array<HostCallback>, 
     // use anywhere in the body, must leave no partial specializations.
     var trial = variants
     var budget = Budget { nodes: 512, functions: 12 }
-    let primary = if forwards(f, view.functions) then: f.body.slot else: index
+    let primary = if forwards(f, view.functions): f.body.slot else: index
     match specialize(~trial, ~budget, functions: view.functions, index: primary, plan: plan, input: target.captures)
       Some { value }:
         trial.entries[index] = value
@@ -184,7 +184,7 @@ fn constructor(node: IR, functions: Array<FunctionView>, { shape: Shape }) -> bo
     if body.labels.at(i) != shape.names.at(i) or node.args.at(i).ty != shape.fields.at(i).ty:
       return false
     if kind == InstructionKind::Call {}:
-      let arg = if field.kind is InstructionKind::Runtime and field.name == "copy" then: field.args.at(0) else: field
+      let arg = if field.kind is InstructionKind::Runtime and field.name == "copy": field.args.at(0) else: field
       if not (arg.kind is InstructionKind::Load) or arg.slot != i or arg.ty != node.args.at(i).ty:
         return false
   true

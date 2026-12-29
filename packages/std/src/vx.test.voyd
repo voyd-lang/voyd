@@ -10,7 +10,7 @@ union Msg
   ReadPost { article: Post }
   Clear
 
-test "a derived sender posts each variant to the active destination":
+test "a derived sender posts each variant to the active destination"
   let titles = Ref(Array<String>())
   try
     Msg::read_post(article: post("Tides"))
@@ -25,7 +25,7 @@ test "a derived sender posts each variant to the active destination":
 fn page(metadata: Html) -> Html
   <html><head><title>Page</title>{metadata}</head><body /></html>
 
-test "documents escape head values and keep the fragment policy separate":
+test "documents escape head values and keep the fragment policy separate"
   let title = "</title><script>x</script> & \""
   let doc: Html = <html lang="fr" dir="ltr">
     <head>
@@ -48,7 +48,7 @@ test "documents escape head values and keep the fragment policy separate":
   assert(render_static(doc) is Err)
   assert(render_static(<meta charset="utf-8" />) is Err)
 
-test "invalid structures, metadata and executable links cannot enter a document":
+test "invalid structures, metadata and executable links cannot enter a document"
   let invalid: Array<Html> = [
     <div />,
     <html><body /><head><title>A</title></head></html>,
@@ -72,7 +72,7 @@ test "invalid structures, metadata and executable links cannot enter a document"
   for doc in invalid:
     assert(render_document(doc) is Err)
 
-test "international labels stay checked across different host URL parsers":
+test "international labels stay checked across different host URL parsers"
   // Host versions differ on cross-label direction checks, nested xn--
   // prefixes and a precomposed letter followed by a reordering mark.
   for url in ["https://0a.א/", "https://xn--xn---epa.é/", "https://xn--4ca46iq0iog.é/"]:
@@ -81,7 +81,7 @@ test "international labels stay checked across different host URL parsers":
   let valid: Html = <a href="https://a0.א/" />
   assert(render_static(valid) is Ok)
 
-test "static rendering bounds nesting and keeps the original listener check":
+test "static rendering bounds nesting and keeps the original listener check"
   let clicked = <button on_click={() => void} />
   assert(markup::static_html(clicked) is None)
   let bare = markup::without_events(clicked)

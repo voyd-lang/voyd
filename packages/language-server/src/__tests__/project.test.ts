@@ -377,7 +377,7 @@ pub fn main() -> String = Msg::saved()`;
     ].join("\n");
     const labels = (parameter: string, value: string) => {
       const code =
-        start + "\n  visit() do(" + parameter + "):\n    print(person." + value;
+        start + "\n  visit do(" + parameter + "):\n    print(person." + value;
       const position = code.length - value.length;
       return completionsAtPosition(project(code).at(position))
         .map((item) => item.label)
@@ -881,7 +881,7 @@ pub fn main() -> String = Msg::saved()`;
 
   it("groups variants, fields and tests by their source declarations", () => {
     const code =
-      'union Event\n  Changed { id: i32 }\n  Closed\ntest "event":\n  assert(true)';
+      'union Event\n  Changed { id: i32 }\n  Closed\ntest "event"\n  assert(true)';
     const symbols = documentSymbols(project(code).analysis, uri);
     expect(symbols).toMatchObject([
       {

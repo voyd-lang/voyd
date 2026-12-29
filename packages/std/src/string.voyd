@@ -154,7 +154,7 @@ impl StringSlice
     if needle.len() > bytes.len():
       return None {}
     let index = find_from(bytes, start: 0, needle: needle, prefix: prefix_lengths(needle))
-    if index < 0 then: None {} else: Some { value: index }
+    if index < 0: None {} else: Some { value: index }
 
   fn find(self, substring: String) -> Optional<i32>
     self.find(substring.as_slice())
@@ -294,12 +294,12 @@ fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseIntE
     return invalid("Expected a radix between 2 and 36", 0)
   let first = bytes.get(0) ?? 0
   let negative = first == 45
-  let start = if negative or first == 43 then: 1 else: 0
+  let start = if negative or first == 43: 1 else: 0
   if start == bytes.len():
     return invalid("Expected digits", start)
 
   // Accumulate negatively so the most negative integer is representable.
-  let limit = if negative then: -max - 1i64 else: -max
+  let limit = if negative: -max - 1i64 else: -max
   let base = radix.to_i64()
   var acc = 0i64
   for i in start..bytes.len():
@@ -313,5 +313,5 @@ fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseIntE
     if scaled < limit + n:
       return invalid("Integer overflow", i)
     acc = scaled - n
-  let value = if negative then: acc else: -acc
+  let value = if negative: acc else: -acc
   Ok { value }

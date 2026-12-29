@@ -25,7 +25,7 @@ pub fn constructor(~types: Types, expr: Expr, {
   let context = describe(types, want)
   let blank = descriptor("", kind: TypeKind::Record {}, name: "")
   if root == "":
-    return known(if context.kind is TypeKind::Record then: context else: blank)
+    return known(if context.kind is TypeKind::Record: context else: blank)
   let path = resolve(types.graph, ModuleId { path: module }, name: root)
   let variant = qualified_variant(~types, expr.name, path: path, module: module, span: expr.span, bindings: bindings)
   if variant != "":
@@ -50,7 +50,7 @@ pub fn constructor(~types: Types, expr: Expr, {
   let shape = describe(trial, ty)
   if not (shape.kind is TypeKind::Object):
     return known(shape)
-  let choices = if context.kind is TypeKind::Union then: context.variants else: [want]
+  let choices = if context.kind is TypeKind::Union: context.variants else: [want]
   var selected = ""
   for choice in choices:
     let candidate = describe(types, choice)
@@ -124,6 +124,6 @@ pub fn field_hint(~types: Types, plan: Constructor, {
         for input in plan.params:
           if includes_type(part, input):
             known = false
-        parts.push(if known then: part else: "#infer")
+        parts.push(if known: part else: "#infer")
       return applied("#fn", parts)
   type_for(~types, resolved, module: module, span: span)

@@ -36,8 +36,8 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
       if place.ty != "$place":
         fail(~w.types, dest.span, code: DiagnosticCode::Access {}, message: "Tuple assignment requires writable storage")
       let part = project(saved, field.name, ty: field.ty, span: e.span)
-      let index = if dest.kind is ExprKind::Name then: binding(b, dest.name) else: -1
-      let expected = if index >= 0 then: declared(b, b.vars.at(index)) else: current.ty
+      let index = if dest.kind is ExprKind::Name: binding(b, dest.name) else: -1
+      let expected = if index >= 0: declared(b, b.vars.at(index)) else: current.ty
       let assigned = convert_value(~w, ~b, value: part, expected: expected)
       forget(~b, w.types, index: index)
       steps.push(operation("write", dest.span, ty: "void", args: [place, snapshot(assigned)]))
@@ -57,7 +57,7 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   let path = borrowed(b, current)
   var steps = Array<IR>()
   var expected = current.ty
-  let index = if left.kind is ExprKind::Name and e.name == "=" then: binding(b, left.name) else: -1
+  let index = if left.kind is ExprKind::Name and e.name == "=": binding(b, left.name) else: -1
   if index >= 0:
     expected = declared(b, b.vars.at(index))
   var value = unit(e.span)
@@ -103,7 +103,7 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     if not writes.is_empty():
       b.flow.guards.push(Guard { span: e.span, replaced: writes })
       merge_paths(~b, writes)
-    let fixed = ir(InstructionKind::Literal {}, e.span, ty: "bool", name: if op == "or" then: "true" else: "false")
+    let fixed = ir(InstructionKind::Literal {}, e.span, ty: "bool", name: if op == "or": "true" else: "false")
     if op == "or":
       return select(first, e.span, yes: fixed, no: second, ty: "bool")
     return select(first, e.span, yes: second, no: fixed, ty: "bool")
@@ -121,7 +121,7 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     let present = project(stored, "value", ty: ty, span: a.span)
     items.push(select(missing, e.span, yes: fallback, no: present, ty: ty))
     return sequence(items, e.span)
-  var expected = if numeric(want) then: want else: ""
+  var expected = if numeric(want): want else: ""
   if op == ".." or op == "..<" or op == "..=":
     let context = describe(w.types, want)
     var bound = ""
@@ -129,17 +129,17 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       bound = context.args.at(0)
     if bound == "" and not (a.kind is ExprKind::Missing) and not (c.kind is ExprKind::Missing):
       bound = numeric_hint(w, b, items: e.items)
-    let left = if a.kind is ExprKind::Missing then: unit(a.span) else: check(~w, ~b, e: a, want: bound)
-    let hint_type = if a.kind is ExprKind::Missing then: bound else: left.ty
-    let right = if c.kind is ExprKind::Missing then: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
-    var element = if a.kind is ExprKind::Missing then: right.ty else: left.ty
+    let left = if a.kind is ExprKind::Missing: unit(a.span) else: check(~w, ~b, e: a, want: bound)
+    let hint_type = if a.kind is ExprKind::Missing: bound else: left.ty
+    let right = if c.kind is ExprKind::Missing: unit(c.span) else: check(~w, ~b, e: c, want: hint_type)
+    var element = if a.kind is ExprKind::Missing: right.ty else: left.ty
     if a.kind is ExprKind::Missing and c.kind is ExprKind::Missing:
-      element = if bound == "" then: "i32" else: bound
+      element = if bound == "": "i32" else: bound
     if not numeric(element):
       fail(~w.types, e.span, message: "Range requires numeric bounds")
       return dead(e.span)
     let ty = library_type(~w.types, "Range", args: [element], span: e.span)
-    let name = if op == "..=" then: "inclusive" else: "exclusive"
+    let name = if op == "..=": "inclusive" else: "exclusive"
     return operation("range", e.span, ty: ty, args: [left, right], labels: [name])
   if expected == "" and default_literal(a):
     expected = numeric_hint(w, b, items: e.items)
@@ -172,5 +172,5 @@ fn apply_operator(~w: World, ~b: Body, { e: Expr, op: String, left: IR, want: St
     fail(~w.types, span, message: "Remainder requires integer operands")
   if not numeric(left.ty) and not (comparison and left.ty == "bool"):
     fail(~w.types, span, message: "Operator " + op + " expects numeric arguments")
-  let ty = if comparison then: "bool" else: left.ty
+  let ty = if comparison: "bool" else: left.ty
   ir(InstructionKind::Binary {}, span, name: op, ty: ty, args: args)

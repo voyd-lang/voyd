@@ -52,7 +52,7 @@ pub obj KeyMethod { index: i32, bindings: Bindings }
 // provide an ordinary method without implementing Hash<T> for T.
 pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -> Optional<KeyMethod>
   let g = types.graph
-  let name = if trait == "Eq" then: "eq" else: "hash"
+  let name = if trait == "Eq": "eq" else: "hash"
   let required = applied(trait, [ty])
   for index in g.methods[name] ?? Array<i32>():
     let d = g.declarations.at(index)

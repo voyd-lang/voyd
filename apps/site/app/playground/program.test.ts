@@ -57,7 +57,7 @@ it("denies ambient clock access and identifies the attempted operation", async (
 it("links compile errors and native test failures to their editor lines", async () => {
   const send = worker();
   const source =
-    'pub fn main() -> i32\n  42\n\ntest "check":\n  assert(main() == 0)';
+    'pub fn main() -> i32\n  42\n\ntest "check"\n  assert(main() == 0)';
   expect(await send({ action: "test", source, optimize: true })).toMatchObject({
     kind: "tests",
     cases: [{ title: "check", failure: { line: 5 } }],
@@ -76,7 +76,7 @@ pub fn init() -> String = ""
 pub fn view(query: String) -> portable::Html<String>
   portable::on<String>(<input value={query} />, event: "input", message: "search")
 pub fn update(query: String, msg: String, input: portable::Input) -> String
-  if msg == "search" then: input.value else: query
+  if msg == "search": input.value else: query
 `;
   expect(await send(run(portable))).toEqual({
     kind: "view",

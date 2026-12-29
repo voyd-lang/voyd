@@ -20,7 +20,7 @@ fn read_port(path: String) -> Result<i32, ConfigError>
   Ok { value: port }
 // #endregion
 
-test "propagate the first failure":
+test "propagate the first failure"
   match read_port("")
     Err { error }: assert(error is FileError)
     Ok: assert(false)

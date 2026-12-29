@@ -61,7 +61,7 @@ fn update(model: Model, msg: Msg) -> Model
       if model.ids.len() == 2:
         next.ids = [model.ids.at(1), model.ids.at(0)]
     Toggle:
-      next.ids = if model.ids.len() == 2 then: ["B"] else: ["A", "B"]
+      next.ids = if model.ids.len() == 2: ["B"] else: ["A", "B"]
       next.drafts.retain(next.ids, empty)
   next
 
@@ -81,7 +81,7 @@ pub fn main(): (Ui, TaskRuntime, time::Time) -> void
   run(init: init, update: update, view: view)
 // #endregion
 
-test "a removed component starts fresh when it returns":
+test "a removed component starts fresh when it returns"
   var drafts = Component<Draft>()
   drafts.retain(["A", "B"], empty)
   drafts.replace("A", Draft { text: "draft", preview: "" })

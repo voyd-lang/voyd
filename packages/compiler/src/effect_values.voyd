@@ -137,7 +137,7 @@ fn dictionary(info: TypeDescriptor) -> bool
   info.kind is TypeKind::Builtin and info.name == "Dict"
 
 fn element_type(info: TypeDescriptor) -> String
-  info.args.at(if dictionary(info) then: 1 else: 0)
+  info.args.at(if dictionary(info): 1 else: 0)
 
 pub fn array_type(info: TypeDescriptor) -> bool
   info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
@@ -174,7 +174,7 @@ pub fn parameters(types: Types, ty: String, {
     for i in 0..<(signature.len() - 1):
       let raw = signature.at(i)
       let label = field_key(raw)
-      let arg = if label == "" then: raw else: after(raw, label.byte_len() + 1)
+      let arg = if label == "": raw else: after(raw, label.byte_len() + 1)
       if prefix(arg, "~"):
         var ancestors = seen
         ancestors.push(ty)
@@ -185,7 +185,7 @@ pub fn parameters(types: Types, ty: String, {
   var ancestors = seen
   ancestors.push(ty)
   for field in info.fields:
-    let suffix = if field.optional then: ".value" else: ""
+    let suffix = if field.optional: ".value" else: ""
     result.extend(parameters(types, field.ty, active: active, input: input, path: path + "." + field.name + suffix, seen: ancestors))
   for variant in info.variants:
     include(~result, parameters(types, variant, active: active, input: input, path: path, seen: ancestors))
@@ -224,7 +224,7 @@ fn cycles(~paths: Array<String>, types: Types, {
   for variant in info.variants:
     cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
   for field in info.fields:
-    let suffix = if field.optional then: ".value" else: ""
+    let suffix = if field.optional: ".value" else: ""
     cycles(~paths, types, active: active, root: root, ty: field.ty, path: path + "." + field.name + suffix, seen: next)
   if array_type(info) or dictionary(info):
     cycles(~paths, types, active: active, root: root, ty: element_type(info), path: path + ".value", seen: next)

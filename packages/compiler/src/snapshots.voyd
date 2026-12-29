@@ -74,12 +74,12 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
   if candidate(node):
     let id = graph.next
     graph.next += 1
-    connect(~graph, id, sink: if immediate or immutable(~scope, node.args.at(0)) then: sink else: 0)
+    connect(~graph, id, sink: if immediate or immutable(~scope, node.args.at(0)): sink else: 0)
     receiver = id
   else:
     if kind == InstructionKind::Runtime {}:
       if node.name == "field":
-        receiver = if primitive(node.ty) then: -1 else: sink
+        receiver = if primitive(node.ty): -1 else: sink
       else:
         if observer(node.name):
           receiver = -1
@@ -92,9 +92,9 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     if kind == InstructionKind::Store {}:
       dest = scope.base + node.slot
     if kind == InstructionKind::Block {}:
-      dest = if i == node.args.len() - 1 then: sink else: -1
+      dest = if i == node.args.len() - 1: sink else: -1
     if kind == InstructionKind::If {}:
-      dest = if i == 0 then: -1 else: sink
+      dest = if i == 0: -1 else: sink
     if kind == InstructionKind::Runtime {} and i == 0:
       dest = receiver
     let ready = i == 0 and dest < 0 and kind is InstructionKind::Runtime and immediate_read(node)

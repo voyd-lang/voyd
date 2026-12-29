@@ -49,9 +49,9 @@ pub fn origin(node: IR, bindings: Dict<i32, IR>) -> Place
 pub fn mutations(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) -> void
   if node.args.is_empty():
     return
-  let op = if node.kind is InstructionKind::Runtime then: node.name else: ""
+  let op = if node.kind is InstructionKind::Runtime: node.name else: ""
   if node.kind is InstructionKind::Call or op == "dispatch" or op == "invoke" or op == "external":
-    let callee = if node.kind is InstructionKind::Call then: node.slot else: -1
+    let callee = if node.kind is InstructionKind::Call: node.slot else: -1
     var param = 0
     for arg in node.args:
       if arg.ty == "$place":
@@ -59,7 +59,7 @@ pub fn mutations(~items: Array<Write>, node: IR, { bindings: Dict<i32, IR> }) ->
       param += 1
     return
   let local = op == "array_set_local" or op == "array_push_local"
-  let receiver = node.args.at(if local then: node.args.len() - 1 else: 0)
+  let receiver = node.args.at(if local: node.args.len() - 1 else: 0)
   if not local and receiver.ty != "$place":
     return
   if prefix(op, "array_") or prefix(op, "dict_") or prefix(op, "set_") or prefix(op, "deque_") or prefix(op, "byte_buffer_"):
@@ -77,7 +77,7 @@ fn follow(~seen: Set<String>, graph: Writes, { path: Place, edge: Write }) -> bo
   var input = path
   input.slot = edge.param
   let skip = edge.path.field.byte_len()
-  input.field = if skip < path.field.byte_len() then: after(path.field, skip) else: ""
+  input.field = if skip < path.field.byte_len(): after(path.field, skip) else: ""
   let key = decimal(edge.callee) + "/" + decimal(input.slot) + input.field
   if seen.contains(key):
     return false

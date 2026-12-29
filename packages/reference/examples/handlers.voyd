@@ -14,7 +14,7 @@ fn fixed_tick(): () -> i64
   Clock::now(tail):
     tail(42i64)
 
-test "the next tick":
+test "the next tick"
   assert(fixed_tick() == 43i64)
 // #endregion
 
@@ -51,7 +51,7 @@ fn at_time<T>(time: i64, work: fn(): (Clock, open) -> T): (open) -> T
   Clock::now(tail):
     tail(time)
 
-test "run at a fixed time":
+test "run at a fixed time"
   let instant = at_time(42i64) do:
     current_time()
   assert(instant == 42i64)
@@ -83,11 +83,11 @@ fn refresh_shared(account: Ref<Account>): Database -> void
     value.balance = amount
 // #endregion
 
-test "resume or stop":
+test "resume or stop"
   assert(ask(Some { value: "yes" }))
   assert(not ask(None {}))
 
-test "cleanup restores the level":
+test "cleanup restores the level"
   var level = 41
   assert(scoped(~level) == 42)
   assert(level == 41)

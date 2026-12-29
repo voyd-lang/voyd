@@ -33,7 +33,7 @@ fn init() -> Model
   Model { text: "demo", answer: "", narrow: false, width: 0, animated: false, received: false }
 
 fn subscriptions(model: Model) -> Sub<Msg>
-  let frame = if model.animated then: sub::none<Msg>() else:
+  let frame = if model.animated: sub::none<Msg>() else:
     sub::animation_frames<Msg>("frame", (time) => Msg::Frame { time })
   sub::batch([
     frame,

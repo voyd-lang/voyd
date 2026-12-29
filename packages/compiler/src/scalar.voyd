@@ -11,8 +11,8 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   let natural = unsigned_type(ty)
   let floating = ty == "f32" or ty == "f64"
   if floating and (op == "min" or op == "max"):
-    let first = if ty == "f32" then: 150 else: 164
-    out.push(if op == "min" then: first else: first + 1)
+    let first = if ty == "f32": 150 else: 164
+    out.push(if op == "min": first else: first + 1)
     return
   let comparison = compare_op(op, floating: floating)
   if comparison >= 0:
@@ -21,7 +21,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
       ty == "f32": 91
       wide: 81
       else: 70
-    out.push(first + comparison + (if natural and comparison >= 2 then: 1 else: 0))
+    out.push(first + comparison + (if natural and comparison >= 2: 1 else: 0))
     return
   let offset = if
     op == "+" or op == "wrapping_add": 0
@@ -43,14 +43,14 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
       // Wasm masks the shift distance to the low 5 or 6 bits.
       if wide and bit >= 3:
         out.push(173)
-      out.push((if wide then: 131 else: 113) + bit)
+      out.push((if wide: 131 else: 113) + bit)
       return
     failed(~em, value.span, message: "Unknown scalar operator " + op)
     return
   if floating:
-    out.push((if ty == "f32" then: 146 else: 160) + offset)
+    out.push((if ty == "f32": 146 else: 160) + offset)
     return
-  let instr = (if wide then: 124 else: 106) + offset + (if natural and offset >= 3 then: 1 else: 0)
+  let instr = (if wide: 124 else: 106) + offset + (if natural and offset >= 3: 1 else: 0)
   if has_name(["wrapping_add", "wrapping_sub", "wrapping_mul"], op):
     out.push(instr)
     return
@@ -64,7 +64,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   store(~out, right)
   if not wide and offset < 3:
     // Widen before the operation. Even a full i32 product fits in i64.
-    let extend = if natural then: 173 else: 172
+    let extend = if natural: 173 else: 172
     out.push(extend)
     local(~out, right)
     out.push(extend)
@@ -79,7 +79,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   store(~out, left)
   if offset >= 3:
     local(~out, right)
-    out.push(if wide then: 80 else: 69)
+    out.push(if wide: 80 else: 69)
     guard(~em, ~out, span: value.span, message: "Integer division by zero")
     if offset == 3 and not natural:
       check_min(~em, ~out, left: left, right: right, wide: wide, span: value.span)
@@ -104,7 +104,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
       check_min(~em, ~out, left: left, right: right, wide: true, span: value.span)
     local(~out, result)
     local(~out, right)
-    out.push(if natural then: 128 else: 127)
+    out.push(if natural: 128 else: 127)
     local(~out, left)
     out.push(82)
     guard(~em, ~out, span: value.span)
@@ -114,8 +114,8 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
   if natural:
     // An unsigned sum cannot be smaller than either operand. A
     // subtraction needs a borrow exactly when left < right.
-    local(~out, if offset == 0 then: result else: left)
-    local(~out, if offset == 0 then: left else: right)
+    local(~out, if offset == 0: result else: left)
+    local(~out, if offset == 0: left else: right)
     out.push(84)
     guard(~em, ~out, span: value.span)
   else:
@@ -126,7 +126,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     local(~out, result)
     out.push(133)
     local(~out, right)
-    local(~out, if offset == 0 then: result else: left)
+    local(~out, if offset == 0: result else: left)
     out.push(133)
     out.push(131)
     long(~out, 0i64)
@@ -144,8 +144,8 @@ pub fn bit_unary(~out: ByteBuffer, op: String, { ty: String }) -> void
       constant(~out, -1)
       out.push(115)
     return
-  let count = if op == "leading_zeros" then: 0 else: if op == "trailing_zeros" then: 1 else: 2
-  out.push((if wide then: 121 else: 103) + count)
+  let count = if op == "leading_zeros": 0 else: if op == "trailing_zeros": 1 else: 2
+  out.push((if wide: 121 else: 103) + count)
   if wide:
     out.push(167)
 
@@ -155,25 +155,25 @@ pub fn checked_offset(~em: Emitter, ~out: ByteBuffer, { value: IR, amount: i64 }
   if amount == 0i64:
     return
   let adding = value.name == "+"
-  let delta = if adding then: amount else: 0i64 - amount
-  let limit = if delta > 0i64 then: 2147483647i64 else: -2147483648i64
+  let delta = if adding: amount else: 0i64 - amount
+  let limit = if delta > 0i64: 2147483647i64 else: -2147483648i64
   let left = temporary(~em, "i32")
   opcode(~out, 34, operand: left)
   constant(~out, to_i32(limit - delta))
-  out.push(if delta > 0i64 then: 74 else: 72)
+  out.push(if delta > 0i64: 74 else: 72)
   guard(~em, ~out, span: value.span)
   local(~out, left)
   constant(~out, to_i32(amount))
-  out.push(if adding then: 106 else: 107)
+  out.push(if adding: 106 else: 107)
 
 fn compare_op(op: String, { floating: bool }) -> i32
   if
     op == "==": 0
     op == "!=": 1
     op == "<": 2
-    op == ">": if floating then: 3 else: 4
-    op == "<=": if floating then: 4 else: 6
-    op == ">=": if floating then: 5 else: 8
+    op == ">": if floating: 3 else: 4
+    op == "<=": if floating: 4 else: 6
+    op == ">=": if floating: 5 else: 8
     else: -1
 
 fn check_min(~em: Emitter, ~out: ByteBuffer, { left: i32, right: i32, wide: bool, span: Span }) -> void
@@ -223,11 +223,11 @@ pub fn convert(~em: Emitter, ~out: ByteBuffer, { from: String, to: String, span:
     let source_unsigned = unsigned_type(from)
     let wide = from == "i64" or from == "u64"
     if to == "f32" or to == "f64":
-      let base = if to == "f32" then: 178 else: 183
-      out.push(base + (if wide then: 2 else: 0) + (if source_unsigned then: 1 else: 0))
+      let base = if to == "f32": 178 else: 183
+      out.push(base + (if wide: 2 else: 0) + (if source_unsigned: 1 else: 0))
       return
     if not wide:
-      out.push(if source_unsigned then: 173 else: 172)
+      out.push(if source_unsigned: 173 else: 172)
     if from == "i64" and to == "i32":
       narrow(~em, ~out, span: span)
       return
@@ -241,32 +241,32 @@ pub fn convert(~em: Emitter, ~out: ByteBuffer, { from: String, to: String, span:
       out.push(167)
     return
   if to == "f32" or to == "f64":
-    out.push(if to == "f32" then: 182 else: 187)
+    out.push(if to == "f32": 182 else: 187)
     return
   // Truncate before checking the half-open interval. NaNs fail both
   // comparisons. Powers of two are representable at either precision.
   let single = from == "f32"
   let saved = temporary(~em, from)
-  out.push(if single then: 143 else: 157)
+  out.push(if single: 143 else: 157)
   opcode(~out, 34, operand: saved)
-  let minimum = if to == "i32" then: -2147483648i64 else: -9223372036854775808i64
-  long(~out, if natural then: 0i64 else: minimum)
-  out.push(if single then: 180 else: 185)
-  out.push(if single then: 96 else: 102)
+  let minimum = if to == "i32": -2147483648i64 else: -9223372036854775808i64
+  long(~out, if natural: 0i64 else: minimum)
+  out.push(if single: 180 else: 185)
+  out.push(if single: 96 else: 102)
   local(~out, saved)
   if natural:
     // Unsigned 2^64 - 1 rounds to the exclusive upper bound at
     // both floating-point precisions.
-    long(~out, if narrow_target then: 4294967296i64 else: -1i64)
-    out.push(if single then: 181 else: 186)
+    long(~out, if narrow_target: 4294967296i64 else: -1i64)
+    out.push(if single: 181 else: 186)
   else:
     long(~out, minimum)
-    out.push(if single then: 180 else: 185)
-    out.push(if single then: 140 else: 154)
-  out.push(if single then: 93 else: 99)
+    out.push(if single: 180 else: 185)
+    out.push(if single: 140 else: 154)
+  out.push(if single: 93 else: 99)
   out.push(113)
   out.push(69)
   guard(~em, ~out, span: span)
   local(~out, saved)
-  let op = (if narrow_target then: 168 else: 174) + (if natural then: 1 else: 0)
-  out.push(if single then: op else: op + 2)
+  let op = (if narrow_target: 168 else: 174) + (if natural: 1 else: 0)
+  out.push(if single: op else: op + 2)

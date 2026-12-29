@@ -56,7 +56,7 @@ pub obj Projection { state: IR, input: IR, path: IR, depth: IR, tag: IR, decode:
 pub fn edge(p: Projection, id: i32, {
   value: IR, path: IR, tag: String = "", deeper: bool = true
 }) -> IR
-  let depth = if deeper then: next(p.depth) else: p.depth
+  let depth = if deeper: next(p.depth) else: p.depth
   let args = [p.state, value, path, depth, token(value.span, tag)]
   ir(InstructionKind::Call {}, value.span, ty: "$value", slot: id, args: args)
 

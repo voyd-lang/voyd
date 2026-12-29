@@ -1472,7 +1472,7 @@ pub mod markup
     if internal and on_click is None:
       panic("Internal links require on_click")
     if on_click is Some or click_options is Some:
-      listen<PointerEvent>(~events, "click", kind: (if internal then: "link" else: "pointer"), handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
+      listen<PointerEvent>(~events, "click", kind: (if internal: "link" else: "pointer"), handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
       listen<KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
     if on_keyup is Some or keyup_options is Some:

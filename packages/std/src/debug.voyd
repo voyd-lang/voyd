@@ -64,7 +64,7 @@ impl<A: Debug> Debug for Array<A>
 fn describe<A: Debug>(value: A) -> String = value.debug()
 
 fn format(name: String, parts: Array<String>) -> String
-  if parts.is_empty() then: name else: name + " { " + parts.join(separator: ", ") + " }"
+  if parts.is_empty(): name else: name + " { " + parts.join(separator: ", ") + " }"
 
 /// Format an object in declaration order, skipping explicit priv fields.
 pub derive Debug for obj T

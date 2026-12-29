@@ -24,7 +24,7 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   if not member and reserved(d.name):
     root_error(~g, d.name, span: d.name_span)
     return
-  let scope = if member then: d.module + "::" + d.owner else: d.module
+  let scope = if member: d.module + "::" + d.owner else: d.module
   let key = scope + "::" + d.name
   if d.kind is DeclKind::Module:
     g.modules[key] = true
@@ -61,7 +61,7 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
 
 fn markup_binding(~g: Graph, module: String, { target: String }) -> void
   let previous = g.markup[module] ?? target
-  g.markup[module] = if previous == target then: target else: ""
+  g.markup[module] = if previous == target: target else: ""
 
 fn has_receiver(d: Decl) -> bool
   d.params.len() > 0 and d.params.at(0).name == "self"
@@ -117,7 +117,7 @@ pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
     let message = "Cannot resolve '" + d.result + "'. Check the module path and that the name is exported from its package"
     // Distinguish adjacent selections in a group. An alias's name span
     // points at the new local name, so retain its full import path.
-    let site = if d.name == leaf(d.result) then: d.name_span else: d.span
+    let site = if d.name == leaf(d.result): d.name_span else: d.span
     g.import_errors.push(error(site, code: DiagnosticCode::Resolve {}, message: message))
 
 // Negative means that a later pass may still discover the selection.
@@ -128,7 +128,7 @@ fn bind_use(~g: Graph, d: Decl) -> i32
     return -1
   let name = leaf(d.result)
   let grouped = name == "all" or name == "self"
-  let target = resolve(g, ModuleId { path: d.module }, name: if grouped then: scope else: d.result).key
+  let target = resolve(g, ModuleId { path: d.module }, name: if grouped: scope else: d.result).key
   if target == "":
     return -1
   if name == "all":
@@ -158,14 +158,14 @@ fn has_member(g: Graph, target: String) -> bool
 
 fn wildcard(~g: Graph, d: Decl, { scope: String }) -> i32
   let module = g.modules.contains(scope)
-  let owner = if module then: scope else: namespace(g, scope)
+  let owner = if module: scope else: namespace(g, scope)
   if owner == "" or not module and type_index(g, SymbolId { key: owner }) < 0:
     return -1
   if module:
     g.extensions.try_insert(d.module + " " + scope, true)
   var changes = 0
   for name in g.names[owner] ?? Array<String>():
-    let target = if module then: exported_member(g, scope, name: name) else: scope + "::" + name
+    let target = if module: exported_member(g, scope, name: name) else: scope + "::" + name
     // Module wildcards do not put individual trait operations in scope.
     if module and g.operations.contains(target) and declarations(g, SymbolId { key: target }).len() == 0:
       continue
@@ -199,7 +199,7 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
   let previous = g.aliases[key] ?? ""
   let free = existing.len() == 0
   let merge = group and (free or g.declarations.at(existing.at(0)).kind is DeclKind::Function)
-  var paths = if wildcard_module then: Array<String>() else: g.operations[target] ?? Array<String>()
+  var paths = if wildcard_module: Array<String>() else: g.operations[target] ?? Array<String>()
   if not wildcard_module and operation(g, target):
     paths = [target]
   let methods = paths.len() > 0 and (free or g.declarations.at(existing.at(0)).kind is DeclKind::Function)
@@ -222,7 +222,7 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
       if d.visible and insert(~g.symbols, "$" + key, id: id):
         changed = true
   if not group and paths.len() == 0:
-    let extension = if g.modules.contains(target) then: target else: parent(target)
+    let extension = if g.modules.contains(target): target else: parent(target)
     g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
       if g.modules.contains(target) and not ids.is_empty() and has_attribute(g.declarations.at(ids.at(0)), "markup"):
@@ -230,4 +230,4 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
       changed = true
   if d.visible and expose(~g, d.module, name: name):
     changed = true
-  if changed then: 1 else: 0
+  if changed: 1 else: 0

@@ -29,7 +29,7 @@ pub fn bind_pattern(~w: World, ~b: Body, {
     return dead(pattern.span)
   var i = 0
   for child in pattern.items:
-    let key = if pattern.kind is ExprKind::Tuple then: decimal(i) else: pattern.labels.at(i)
+    let key = if pattern.kind is ExprKind::Tuple: decimal(i) else: pattern.labels.at(i)
     if w.trace.active:
       field_use(~w, pattern, index: i, owner: describe(w.types, source.ty).origin)
     let field = checked_field(~w.types, source, name: key, span: child.span, module: b.module)
@@ -57,7 +57,7 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
       j += 2
     arms.push(e.items.at(e.items.len() - 1))
     hint_type = numeric_hint(w, b, items: arms)
-  var ty = if ignore then: "void" else: want
+  var ty = if ignore: "void" else: want
   let before = checkpoint(b)
   var writes = Array<Span>()
   var remaining = true
@@ -96,7 +96,7 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
   merge_paths(~b, writes)
   if ty == "":
     ty = join_values(~w, ~b, ~values, span: e.span)
-  var result = if otherwise then: values.at(values.len() - 1) else: unit(e.span)
+  var result = if otherwise: values.at(values.len() - 1) else: unit(e.span)
   var n = tests.len() - 1
   while n >= 0:
     result = select(tests.at(n), e.span, yes: values.at(n), no: result, ty: ty)
@@ -167,7 +167,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
 
 pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let method = e.kind is ExprKind::Call
-  let member = if method then: e.items.at(0) else: e
+  let member = if method: e.items.at(0) else: e
   let value = check(~w, ~b, e: member.items.at(0))
   let info = describe(w.types, value.ty)
   if base_name(info.id) != "Optional":
@@ -197,9 +197,9 @@ pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   else:
     field = checked_field(~w.types, payload, name: e.name, span: e.span, module: b.module)
   let flatten = base_name(field.ty) == "Optional"
-  let some = if flatten then: field else: wrap_some(~w.types, field, ty: field.ty)
+  let some = if flatten: field else: wrap_some(~w.types, field, ty: field.ty)
   let none = none_value(~w.types, e.span)
-  let ty = if flatten then: field.ty else: library_type(~w.types, "Optional", args: [field.ty], span: e.span)
+  let ty = if flatten: field.ty else: library_type(~w.types, "Optional", args: [field.ty], span: e.span)
   items.push(select(missing, e.span, yes: none, no: some, ty: ty))
   sequence(items, e.span)
 

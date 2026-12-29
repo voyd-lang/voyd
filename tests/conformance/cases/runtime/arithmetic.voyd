@@ -47,19 +47,19 @@ pub fn negation_overflow() -> i32
 
 pub fn wide_add_overflow() -> i32
   let n = add64(9223372036854775807i64, 1i64)
-  if n > 0i64 then: 1 else: 0
+  if n > 0i64: 1 else: 0
 
 pub fn wide_sub_overflow() -> i32
   let n = sub64(-9223372036854775807i64, 2i64)
-  if n > 0i64 then: 1 else: 0
+  if n > 0i64: 1 else: 0
 
 pub fn wide_product_overflow() -> i32
   let n = product64(4294967296i64, 4294967296i64)
-  if n > 0i64 then: 1 else: 0
+  if n > 0i64: 1 else: 0
 
 pub fn wide_division_overflow() -> i32
   let n = divide64(-9223372036854775807i64 - 1i64, -1i64)
-  if n > 0i64 then: 1 else: 0
+  if n > 0i64: 1 else: 0
 
 pub fn neighbors() -> i32
   assert(subtract_min(-1) == 2147483647)
@@ -95,12 +95,12 @@ fn preferred(n: i64) -> i32 = 2
 
 pub fn literal_context() -> i32
   let n = 2i64
-  let selected = if 0 < n then: 1 else: n
+  let selected = if 0 < n: 1 else: n
   let x = 0.5f32
   let points = [0.25, x, 1]
   assert((points[1] ?? -1) == x and 0.5 == x)
   let mixed = [1, -0.5]
-  let amount = if n == 2 then: -1 else: 0.5
+  let amount = if n == 2: -1 else: 0.5
   assert(amount + mixed.at(0) == 0.0f64 and -1 + 0.5 == mixed.at(1))
   assert(2147483648 == 2147483648i64)
   assert(0x10 + n == 18i64)
@@ -153,4 +153,4 @@ pub fn adjacent_angles() -> i32
   let c = 42
   let d = 41
   let result: MaybeNumber<i32>=Some { value: c }
-  if both_true(a<b,c>=d) then: result ?? 0 else: 0
+  if both_true(a<b,c>=d): result ?? 0 else: 0

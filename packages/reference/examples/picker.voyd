@@ -43,7 +43,7 @@ pub fn main(): (Ui, TaskRuntime) -> void
   run(init: init, update: update, view: view)
 // #endregion
 
-test "search keeps the selection":
+test "search keeps the selection"
   let picked = update(init(), Msg::Pick { title: "Harbor" })
   let filtered = update(picked, Msg::Search { text: "F" })
   assert(filtered.query == "F" and filtered.selected == "Harbor")

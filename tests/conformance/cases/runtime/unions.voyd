@@ -180,7 +180,7 @@ fn next_tag(~calls: i32) -> Tagged
 
 fn total_tag(item: Tagged) -> i32
   if item is Slot:
-    if item is Entry then: item.value else: 0
+    if item is Entry: item.value else: 0
   else:
     item.n
 

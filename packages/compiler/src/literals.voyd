@@ -18,7 +18,7 @@ pub fn numeric_hint(w: World, b: Body, { items: Array<Expr> }) -> String
   var known = ""
   var probes = Array<Expr>()
   for item in items:
-    let node = if item.kind is ExprKind::Block and item.items.len() == 1 then: item.items.at(0) else: item
+    let node = if item.kind is ExprKind::Block and item.items.len() == 1: item.items.at(0) else: item
     let value = signed(node)
     if value.kind is ExprKind::Number:
       let parts = number_parts(value.name)
@@ -49,7 +49,7 @@ pub fn numeric_hint(w: World, b: Body, { items: Array<Expr> }) -> String
     let value = check(~trial, ~scope, e: node)
     if trial.types.diagnostics.is_empty() and numeric(value.ty):
       return value.ty
-  if floating then: "f64" else: ""
+  if floating: "f64" else: ""
 
 fn signed(expr: Expr) -> Expr
   if expr.kind is ExprKind::Unary and (expr.name == "-" or expr.name == "+") and expr.items.at(0).kind is ExprKind::Number:

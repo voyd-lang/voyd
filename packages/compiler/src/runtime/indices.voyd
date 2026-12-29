@@ -92,7 +92,7 @@ pub fn types(m: Module, index: Index) -> Types
         result.data.push(1)
       else:
         if shape.open or shape.parent != "":
-          result.data.push(if shape.open then: 80 else: 79)
+          result.data.push(if shape.open: 80 else: 79)
           if shape.parent == "":
             result.data.push(0)
           else:
@@ -102,7 +102,7 @@ pub fn types(m: Module, index: Index) -> Types
         unsigned(~result.data, shape.fields.len())
         for field in shape.fields:
           value_type(~result.data, field.ty, index: index)
-          result.data.push(if field.mutable then: 1 else: 0)
+          result.data.push(if field.mutable: 1 else: 0)
     result.count += 1
   result
 

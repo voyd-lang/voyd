@@ -72,7 +72,7 @@ pub fn document(page: Page) -> Html
   </html>
 // #endregion
 
-test "the journal has a home page and one page per post":
+test "the journal has a home page and one page per post"
   let site = pages()
   assert(site.at(0).file == "index.html")
   assert(site.len() == posts().len() + 1)

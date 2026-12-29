@@ -23,7 +23,7 @@ impl<T> Optional<T>
   /// Keep a present value only when it satisfies the predicate.
   fn filter(self, keep: fn(T) -> bool): (open) -> Optional<T>
     let value = self?
-    if keep(value) then: self else: None {}
+    if keep(value): self else: None {}
 
   /// Compute an alternative optional only on None.
   fn else(self, recover: fn() -> Optional<T>): (open) -> Optional<T>

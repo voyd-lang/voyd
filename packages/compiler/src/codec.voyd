@@ -24,7 +24,7 @@ use src::program::{ IR, get_slot, ir, sequence, set_slot }
 pub fn codec(~w: World, op: String, { ty: String, result: String, span: Span, args: Array<IR> }) -> IR
   let decode = prefix(op, "decode")
   let message = op == "encode" or op == "decode"
-  let format = if message then: "msgpack" else: if op == "decode_data" or op == "encode_data" then: "data" else: "json"
+  let format = if message: "msgpack" else: if op == "decode_data" or op == "encode_data": "data" else: "json"
   let cache = "$codec." + op + ":" + ty
   if w.codec_indices.contains(cache):
     return ir(InstructionKind::Call {}, span, ty: result, slot: w.codec_indices[cache] ?? -1, args: args)
@@ -71,8 +71,8 @@ fn transport(~body: Body, ~steps: Array<IR>, { op: String, input: IR, err: Strin
   wire
 
 pub fn projection(~w: World, ty: String, { decode: bool, span: Span, wrap: bool = false }) -> i32
-  let dir = if decode then: "read" else: "write"
-  let key = "$codec." + dir + (if wrap then: ".wrapped:" else: ":") + ty
+  let dir = if decode: "read" else: "write"
+  let key = "$codec." + dir + (if wrap: ".wrapped:" else: ":") + ty
   if w.codec_indices.contains(key):
     return w.codec_indices[key] ?? -1
   let params = ["$state", "$value", "$path", "i32", "i32"]
@@ -130,9 +130,9 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeDescriptor }) -> IR
     let want = token(span, "DataArray")
     let mismatch = helper(rt_codec_mismatch(), [context(p.state), cursor(p.path), p.input, want, token(span, info.name)])
     steps.push(exit_if(compare(actual, want, op: "!="), mismatch))
-  let source = if p.decode then: field(p.input, "values") else: if raw then: helper(rt_values(), [p.input]) else: p.input
+  let source = if p.decode: field(p.input, "values") else: if raw: helper(rt_values(), [p.input]) else: p.input
   let input = save(~b, ~steps, value: source)
-  let length = helper(if raw then: rt_len() else: rt_size(), [input], ty: "i32")
+  let length = helper(if raw: rt_len() else: rt_size(), [input], ty: "i32")
   let count = save(~b, ~steps, value: length)
   if tuple and p.decode:
     let expected = "tuple of length " + decimal(info.args.len())
@@ -143,7 +143,7 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeDescriptor }) -> IR
   var contents = Array<IR>()
   for member in info.args:
     let id = projection(~w, member, decode: p.decode, span: span)
-    let item = helper(if raw then: rt_at() else: rt_item(), [input, index])
+    let item = helper(if raw: rt_at() else: rt_item(), [input, index])
     let path = helper(rt_codec_child(), [cursor(p.path), nil(span), index])
     let child = edge(p, id, value: item, path: path)
     let value = checked_value(~b, ~contents, value: child)
@@ -155,7 +155,7 @@ fn elements(~w: World, ~b: Body, { p: Projection, info: TypeDescriptor }) -> IR
     let test = compare(index, count, op: "<")
     steps.push(ir(InstructionKind::While {}, span, args: [test, sequence(contents, span)]))
   if p.decode:
-    steps.push(helper(if tuple then: rt_tuple() else: rt_array(), [token(span, info.id), out]))
+    steps.push(helper(if tuple: rt_tuple() else: rt_array(), [token(span, info.id), out]))
   else:
     let array_ty = helper(rt_field_type(), [token(span, "DataArray"), num(span, 0)], ty: "i32")
     steps.push(reply("DataArray", "values", value: helper(rt_array(), [array_ty, out])))

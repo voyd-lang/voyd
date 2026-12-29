@@ -96,7 +96,7 @@ pub fn optional_callback() -> i32
 pub fn forwarded_optional() -> i32
   let present: Optional<i32> = Some { value: 42 }
   let copy: Optional<i32> = accept(present)
-  let forwarded: Optional<i32> = accept(if copy is Some then: present else: None {})
+  let forwarded: Optional<i32> = accept(if copy is Some: present else: None {})
   assert(forwarded == present)
   let list: Optional<Array<i32>> = accept(empty())
   assert((list ?? [1]).is_empty())

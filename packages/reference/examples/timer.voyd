@@ -44,6 +44,6 @@ pub fn main(): (Ui, TaskRuntime, Document) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)
 // #endregion
 
-test "a queued tick is harmless after pause":
+test "a queued tick is harmless after pause"
   assert(update(init(), Msg::Tick {}).ticks == 0)
   assert(subscriptions(init()).items.is_empty())

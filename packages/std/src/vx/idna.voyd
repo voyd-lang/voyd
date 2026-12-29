@@ -16,7 +16,7 @@ pub fn labels(value: String) -> Optional<Array<StringSlice>>
       append(~out, ~norm, ascii(lead))
       continue
     // from_utf8 already checked the percent-decoded bytes.
-    var code = if lead >= 240 then: lead % 8 else: if lead >= 224 then: lead % 16 else: lead % 32
+    var code = if lead >= 240: lead % 8 else: if lead >= 224: lead % 16 else: lead % 32
     while i < bytes.len() and bytes.at(i) >= 128 and bytes.at(i) < 192:
       code = code * 64 + bytes.at(i) - 128
       i += 1
@@ -43,7 +43,7 @@ pub fn labels(value: String) -> Optional<Array<StringSlice>>
     Err: None {}
 
 fn ascii(byte: i32) -> i32
-  if byte >= 65 and byte <= 90 then: byte + 32 else: byte
+  if byte >= 65 and byte <= 90: byte + 32 else: byte
 
 fn digit(b: i32) -> bool
   b >= 48 and b <= 57
@@ -84,7 +84,7 @@ fn normalizer() -> Normalizer
 // label must be canonical. Track the last starter and uncombined marks.
 fn canonical(~norm: Normalizer, token: i32) -> bool
   let rank = token / 128 % 64
-  let id = if token >= 32 and token < 128 then: token else: token / 8192
+  let id = if token >= 32 and token < 128: token else: token / 8192
   // Only ≮ and ≯ may absorb literal angle brackets. The overlay has
   // the lowest nonzero combining rank, so it precedes higher marks.
   if norm.angle and rank <= 1:
@@ -189,7 +189,7 @@ fn decode(label: Bytes) -> Optional<Bytes>
       pos = i + 1
   if pos == end or pos == 5:
     return None {}
-  var count = if pos == 4 then: 0i64 else: (pos - 5).to_i64()
+  var count = if pos == 4: 0i64 else: (pos - 5).to_i64()
   var items = Array<Insertion>()
   for i in 0..count.to_i32():
     items.push(Insertion { token: ascii(label.at(4 + i)), at: i })
@@ -207,11 +207,11 @@ fn decode(label: Bytes) -> Optional<Bytes>
       pos += 1
       if not (digit(b) or letter(b)):
         return None {}
-      let d = (if digit(b) then: b - 22 else: b - 97).to_i64()
+      let d = (if digit(b): b - 22 else: b - 97).to_i64()
       index += d * weight
       if index > 4294967295i64:
         return None {}
-      let t = if k <= bias then: 1i64 else: if k >= bias + 26i64 then: 26i64 else: k - bias
+      let t = if k <= bias: 1i64 else: if k >= bias + 26i64: 26i64 else: k - bias
       if d < t:
         break
       weight *= 36i64 - t
@@ -219,7 +219,7 @@ fn decode(label: Bytes) -> Optional<Bytes>
         return None {}
       k += 36i64
     count += 1i64
-    var delta = (index - prior) / (if prior == 0i64 then: 700i64 else: 2i64)
+    var delta = (index - prior) / (if prior == 0i64: 700i64 else: 2i64)
     delta += delta / count
     bias = 0i64
     while delta > 455i64:
@@ -298,10 +298,10 @@ fn lookup(code: i32) -> i32
   var entry = 0
   while data.pos < data.bytes.len():
     let item = number(~data)
-    point += if item == 0 then: number(~data) else: 1
+    point += if item == 0: number(~data) else: 1
     if point > code:
       break
-    entry = (if item == 0 then: number(~data) else: item) - 1
+    entry = (if item == 0: number(~data) else: item) - 1
   entry
 
 // Return a composition identity, -1 for a finished composition, 0 for
@@ -323,5 +323,5 @@ fn composition(first: i32, last: i32) -> i32
     let mark = number(~data)
     let result = number(~data)
     if point == first and mark == last:
-      return if result > 0 then: result else: -1
+      return if result > 0: result else: -1
   0

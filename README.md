@@ -32,7 +32,7 @@ To select a writable npm prefix, use `npm run install:global -- --prefix "$HOME/
 
 ```voyd
 fn distance(a: i32, b: i32) -> i32
-  if a > b then: a - b else: b - a
+  if a > b: a - b else: b - a
 
 pub fn main() -> i32
   distance(8, 50)

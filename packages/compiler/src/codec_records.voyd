@@ -28,9 +28,9 @@ pub fn record_body(~w: World, ~b: Body, { p: Projection, info: TypeDescriptor, w
   let out = save(~b, ~steps, value: helper(rt_codec_begin(), [context(p.state), p.tag]))
   for member in members:
     let child = projection(~w, member.ty, decode: false, span: span)
-    let source = if wrap then: p.input else: field(p.input, member.name)
+    let source = if wrap: p.input else: field(p.input, member.name)
     let raw = save(~b, ~steps, value: source)
-    let value = if member.optional then: field(raw, "value") else: raw
+    let value = if member.optional: field(raw, "value") else: raw
     let path = helper(rt_codec_child(), [cursor(p.path), text(span, member.name), num(span, 0)])
     let projected = edge(p, child, value: value, path: path)
     var write = Array<IR>()
@@ -108,6 +108,6 @@ pub fn union_body(~w: World, ~b: Body, { p: Projection, info: TypeDescriptor }) 
       else: compare(tag, token(span, id))
     let child = edge(p, target, value: p.input, path: p.path, tag: label, deeper: false)
     steps.push(exit_if(test, child))
-  let actual = if p.decode then: tag else: helper(rt_literal(), [tag])
+  let actual = if p.decode: tag else: helper(rt_literal(), [tag])
   steps.push(problem(p, "InvalidVariant", path: p.path, expected: join_text(tags, " | "), actual: actual))
   sequence(steps, span)

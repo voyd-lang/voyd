@@ -15,7 +15,7 @@ pub fn html<M>(tree: Html<M>, { document: bool }): () -> Result<String, String>
         if tag != "html":
           return Err { error: "expected an html document" }
       else: return Err { error: "expected an html document" }
-  var root = siblings(if document then: "#document" else: "", in_form: false, selection: None {})
+  var root = siblings(if document: "#document" else: "", in_form: false, selection: None {})
   write_node(~out, ~root, tree: tree, depth: 0)?
   match from_utf8(out.as_bytes())
     Ok { value }: Ok { value }
@@ -138,7 +138,7 @@ fn check_child(~group: Siblings, tag: String, { attrs: Attrs }) -> Status
   if
     parent == "#document": void
     parent == "html":
-      let required = if group.first then: "head" else: "body"
+      let required = if group.first: "head" else: "body"
       if tag != required or group.count >= 2:
         return Err { error: "expected head followed by body" }
     parent == "head":
@@ -245,14 +245,14 @@ fn trim_name(part: StringSlice) -> StringSlice
     var space = b == 32 or (b >= 9 and b <= 13)
     var width = 1
     if b >= 128:
-      width = if b >= 240 then: 4 else: if b >= 224 then: 3 else: 2
+      width = if b >= 240: 4 else: if b >= 224: 3 else: 2
       space = "\u{a0}\u{1680}\u{2000}\u{2001}\u{2002}\u{2003}\u{2004}\u{2005}\u{2006}\u{2007}\u{2008}\u{2009}\u{200a}\u{2028}\u{2029}\u{202f}\u{205f}\u{3000}\u{feff}".contains(part.slice(bytes: i, len: width))
     if not space:
       if last == 0:
         first = i
       last = i + width
     i += width
-  if last == 0 then: part.slice(bytes: 0, len: 0) else: part.slice(bytes: first, len: last - first)
+  if last == 0: part.slice(bytes: 0, len: 0) else: part.slice(bytes: first, len: last - first)
 
 fn valid_style(input: String) -> bool
   for rule in input.split(on: ";"):
@@ -521,7 +521,7 @@ fn write_attrs(~out: ByteBuffer, tag: String, {
   match attrs.draggable
     None: void
     Some { value }:
-      out.extend((if value then: " draggable=\"true\"" else: " draggable=\"false\"").to_bytes())
+      out.extend((if value: " draggable=\"true\"" else: " draggable=\"false\"").to_bytes())
   match attrs.name
     None: void
     Some { value }:

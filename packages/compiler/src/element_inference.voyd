@@ -107,7 +107,7 @@ pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: S
   let scope = abstract_scope(~trial.types, text, index: index)
   let hint = type_for(~trial.types, text.result, module: text.module, span: span, bindings: scope)
   let result = trial.targets.at(id.index).result
-  trial.diagnostic_element = if base_name(result) == base_name(hint) then: result else: hint
+  trial.diagnostic_element = if base_name(result) == base_name(hint): result else: hint
   check_target(~trial, id)
   for issue in trial.types.diagnostics:
     let code = issue.code

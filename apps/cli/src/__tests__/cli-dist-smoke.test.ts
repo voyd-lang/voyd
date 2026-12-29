@@ -36,7 +36,7 @@ it("executes both installed bins with only package metadata, bin and dist", () =
   const file = join(dir, "main.voyd");
   writeFileSync(
     file,
-    'pub fn main() -> i32 = 9\ntest "packaged":\n  assert(main() == 9)\n',
+    'pub fn main() -> i32 = 9\ntest "packaged"\n  assert(main() == 9)\n',
   );
   const run = (bin: string, ...args: string[]) => {
     const result = spawnSync(

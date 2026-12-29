@@ -50,7 +50,7 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
   if expected.len() > 0 and n >= expected.len():
     fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Too many callback parameters")
     return dead(e.span)
-  var result = if expected.len() == 0 then: "" else: expected.at(expected.len() - 1)
+  var result = if expected.len() == 0: "" else: expected.at(expected.len() - 1)
   if result == "#infer":
     result = ""
   if e.annotation != "":
@@ -65,13 +65,13 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
       raw = after(raw, label.byte_len() + 1)
     let by_ref = prefix(raw, "~")
     let omitted = prefix(raw, "?")
-    let slot = if i < n then: e.items.at(i) else: node(ExprKind::Let {}, e.span, name: "_")
-    let mutable = if i < n then: slot.kind is ExprKind::Var else: by_ref
-    let optional = if i < n then: slot.labels.len() > 0 else: omitted
+    let slot = if i < n: e.items.at(i) else: node(ExprKind::Let {}, e.span, name: "_")
+    let mutable = if i < n: slot.kind is ExprKind::Var else: by_ref
+    let optional = if i < n: slot.labels.len() > 0 else: omitted
     if expected.len() > 0 and ((not selecting and mutable != by_ref) or optional != omitted):
       fail(~w.types, e.span, code: DiagnosticCode::Access {}, message: "Callback parameter permissions do not match")
       return dead(e.span)
-    var ty = if by_ref or omitted then: after(raw, 1) else: raw
+    var ty = if by_ref or omitted: after(raw, 1) else: raw
     if slot.annotation != "":
       ty = type_for(~w.types, slot.annotation, module: b.module, span: slot.span, bindings: b.bindings)
     if ty == "" or ty == "#infer":
@@ -79,8 +79,8 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
       return dead(e.span)
     // During selection the body must still fit the result, but a mutable
     // permission mismatch is diagnosed only for the winning signature.
-    let permission = if selecting and expected.len() > 0 then: by_ref else: mutable
-    let marker = if permission then: "~" else: if optional then: "?" else: ""
+    let permission = if selecting and expected.len() > 0: by_ref else: mutable
+    let marker = if permission: "~" else: if optional: "?" else: ""
     signature.push(marker + ty)
     if optional:
       ty = library_type(~w.types, "Optional", args: [ty], span: slot.span)
@@ -140,7 +140,7 @@ pub fn close(~w: World, ~b: Body, {
       fail(~w.types, expr.span, code: DiagnosticCode::Access {}, message: "A closure cannot capture mutable access to " + local.name)
     let mutable = local.mutable and borrow
     let value = local_value(local, expr.span)
-    var capture = if mutable then: as_place(value) else: snapshot(value)
+    var capture = if mutable: as_place(value) else: snapshot(value)
     if mutable and local.ty != declared(b, local):
       capture.types = [declared(b, local)]
     captures.push(capture)
@@ -151,7 +151,7 @@ pub fn close(~w: World, ~b: Body, {
       if source.kind is InstructionKind::Runtime and source.name == "closure":
         // The target survives lifting. Its capture slots belong to the outer frame.
         flow.sources[types.len()] = operation("closure", source.span, ty: source.ty, target: source.slot)
-    let ty = if mutable then: declared(b, local) else: local.ty
+    let ty = if mutable: declared(b, local) else: local.ty
     if ty != local.ty and (delimited or not changed_by(expr, local.name)):
       var refined = local
       refined.slot = types.len()

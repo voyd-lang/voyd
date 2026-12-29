@@ -79,7 +79,7 @@ fn flatten(~output: Presentation, tree: Html) -> void
         output.handlers.push(binding)
         if not binding.scope.is_empty():
           output.scopes.insert(binding.scope)
-        let flags: Optional<EventOptions> = if binding.options == options() then: None {} else: Some { value: binding.options }
+        let flags: Optional<EventOptions> = if binding.options == options(): None {} else: Some { value: binding.options }
         listeners.push(Listener { event: item.event, slot, kind: binding.kind, options: flags })
       output.frame.nodes.push(Node::Element { tag, attrs: encode_attrs(attrs), key, count: children.len(), listeners })
       for child in children:

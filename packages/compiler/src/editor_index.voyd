@@ -104,7 +104,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
       let scan = needs_tokens(declarations)
       if not send and not scan:
         continue
-      let tokens = if scan then: lex(input).tokens else: Array<Token>()
+      let tokens = if scan: lex(input).tokens else: Array<Token>()
       if not trusted and not delta and scan:
         sites.tokens[input.file] = tokens
       for d in declarations:
@@ -191,7 +191,7 @@ fn declaration(~sites: Sites, g: Graph, {
   d: Decl, tokens: Array<Token>, collect: bool
 }) -> Entry
   let method = d.kind is DeclKind::Requirement or (d.kind is DeclKind::Function and d.owner != "")
-  let visible = if method then: method_visible(g, d, module: "") else: d.visible
+  let visible = if method: method_visible(g, d, module: "") else: d.visible
   let span = if
     d.kind is DeclKind::Module: d.header
     d.kind is DeclKind::Variant: variant_span(tokens, d.name_span)
@@ -223,18 +223,18 @@ fn declaration(~sites: Sites, g: Graph, {
     sites.records.members[d.name_span] = d.params
   var target: Optional<Span> = None {}
   if d.kind is DeclKind::Alias | DeclKind::Implementation:
-    let ty = if d.kind is DeclKind::Alias then: d.result else: d.owner
+    let ty = if d.kind is DeclKind::Alias: d.result else: d.owner
     let declaration = declared_type(g, d, name: ty)
     if declaration.file != "":
       target = Some { value: declaration }
       if collect and d.kind is DeclKind::Alias:
         sites.records.origins[d.name_span] = declaration
-  let owner = if d.kind is DeclKind::Trait | DeclKind::Derivation then: "" else: base_name(d.owner)
-  let result = if d.result == "" or primitive(d.result) then: d.result else: type_text(d.result)
+  let owner = if d.kind is DeclKind::Trait | DeclKind::Derivation: "" else: base_name(d.owner)
+  let result = if d.result == "" or primitive(d.result): d.result else: type_text(d.result)
   Entry {
-    generated: if generated then: signature(d) else: "",
+    generated: if generated: signature(d) else: "",
     kind: declaration_name(d.kind), name: d.name, module: home(g, d.module), span, token: d.name_span,
-    header_end: d.header.end, visible, owner: if generated then: src::names::after(owner, 2) else: owner,
+    header_end: d.header.end, visible, owner: if generated: src::names::after(owner, 2) else: owner,
     doc: d.doc, element: element_name(g, d),
     result, params, target
   }
@@ -288,4 +288,4 @@ fn uses(~sites: Sites, ~refs: References, { trace: Trace }) -> void
       target = field_source(sites.records, trace, use_site: item, until: i)
     if target.file != "":
       sites.records.origins[item.span] = target
-      link(~refs, token, definition: if item.generated == "" then: sites.records.tokens[target] ?? target else: target, generated: item.generated)
+      link(~refs, token, definition: if item.generated == "": sites.records.tokens[target] ?? target else: target, generated: item.generated)

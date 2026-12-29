@@ -330,7 +330,7 @@ fn update(count: i32, msg: i32) -> i32
       print("cancelled")
       10
     cancel_latest("preview")
-  if msg < 0 then: count else: count + msg
+  if msg < 0: count else: count + msg
 
 fn multiple(): (messages::Post<String>, messages::Post<i32>) -> void
   messages::post<String>("a")

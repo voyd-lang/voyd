@@ -111,7 +111,7 @@ function attribute(name, type, source = "attrs") {
   }
   if (name === "draggable") {
     lines.push(
-      '      out.extend((if value then: " draggable=\\"true\\"" else: " draggable=\\"false\\"").to_bytes())',
+      '      out.extend((if value: " draggable=\\"true\\"" else: " draggable=\\"false\\"").to_bytes())',
     );
   } else if (type === "bool") {
     lines.push(

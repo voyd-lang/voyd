@@ -52,7 +52,7 @@ pub fn run(n: i32) -> void
 pub fn check(n: i32) -> bool = n == 0 or check(n - 1)
 
 fn stop() -> never = panic("stop")
-pub fn guard(ok: bool) -> i32 = if ok then: 42 else: stop()
+pub fn guard(ok: bool) -> i32 = if ok: 42 else: stop()
 
 pub fn add(a: i64, b: i64) -> i64 = a + b
 pub fn subtract(a: i64, b: i64) -> i64 = a - b

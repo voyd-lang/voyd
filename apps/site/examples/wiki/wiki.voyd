@@ -84,7 +84,7 @@ fn page_list(model: Model) -> Html
   for index in 0..model.pages.len():
     let title = model.pages[index]?.title ?? ""
     if title.starts_with(model.search):
-      let style = if index == model.selected then: "selected" else: ""
+      let style = if index == model.selected: "selected" else: ""
       let button: Html =
         <button class={style} key={"${index}"} on_click={() => Msg::select(index: index)}>
           {title}
@@ -120,7 +120,7 @@ fn view(model: Model) -> Html
 pub fn main(): (Ui, TaskRuntime) -> void
   run(init: init, update: update, view: view)
 
-test "save applies changes and preserves the previous model":
+test "save applies changes and preserves the previous model"
   let initial = init()
   let edited = update(initial, Msg::EditTitle { text: "Welcome" })
   let saved = update(edited, Msg::Save {})

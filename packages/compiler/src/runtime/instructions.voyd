@@ -9,11 +9,11 @@ fn node(op: i32, { name: String = "", member: String = "", target: String = "", 
 
 pub fn num(n: i32) -> Inst = node(65, value: to_i64(n))
 pub fn wide(n: i64) -> Inst = node(66, value: n)
-pub fn real(s: String, { single: bool = false }) -> Inst = node(if single then: 67 else: 68, name: s)
+pub fn real(s: String, { single: bool = false }) -> Inst = node(if single: 67 else: 68, name: s)
 pub fn token(text: String) -> Inst = node(-1, name: text)
 // Measurement instructions and their operands disappear as a unit.
 pub fn measured(enabled: bool, instruction: Inst) -> Inst
-  if enabled then: instruction else: node(-2)
+  if enabled: instruction else: node(-2)
 pub fn trap() -> Inst = node(0)
 pub fn block(label: String, body: Array<Inst>, { result: String = "" }) -> Inst
   node(2, name: label, member: result, args: body)
