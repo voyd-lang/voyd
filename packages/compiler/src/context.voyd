@@ -65,7 +65,7 @@ pub obj Local { name: String, ty: String, slot: i32, mutable: bool, span: Span }
 pub obj Body {
   module: String, bindings: Dict<String, String>, vars: Array<Local>, boundary: Boundary,
   locals: Array<String>, params: i32, scope: i32, loops: i32,
-  result: String, returned: Array<String>, effects: Array<String>, flow: Flow
+  result: String, returned: Array<IR>, effects: Array<String>, flow: Flow
 }
 
 pub fn body_for(target: Target) -> Body

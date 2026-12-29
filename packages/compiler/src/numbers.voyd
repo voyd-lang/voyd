@@ -87,8 +87,7 @@ pub fn integer(raw: String, { unsigned_width: i32 = 0 }) -> Integer
     pos += 1
   Integer { value: if negative: value else: -value, ok: true }
 
-pub fn number_value(~types: Types, raw: String, { span: Span, want: String }) -> IR
-  let parts = number_parts(raw)
+pub fn number_value(~types: Types, parts: NumberParts, { span: Span, want: String }) -> IR
   var ty = parts.ty
   if ty == "" and numeric(want) and (parts.whole or want == "f32" or want == "f64"):
     ty = want

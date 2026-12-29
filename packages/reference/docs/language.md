@@ -138,7 +138,7 @@ Returning to the original indentation ends the chain. Inside a nested block, suc
 
 ### Numeric literals
 
-Integer literals default to `i32` and floating-point literals to `f64`. A suffix selects a type explicitly. An expected type can also select a type for a literal that fits, as in `let n: i64 = 42`. A variable that already has a type needs an explicit conversion, as in `to_i64(count)` above. Use underscores to group digits, `0x` for hexadecimal and `0b` for binary.
+Integer literals default to `i32` and floating-point literals to `f64`. A suffix selects a type explicitly. An expected type can also select a type for a literal that fits, as in `let n: i64 = 42`. Before applying defaults, Voyd looks for a type from another operand, range bound, array entry, branch or return value. For example, `[[], [2147483648], [1i64]]` has type `Array<Array<i64>>`. A variable that already has a type needs an explicit conversion, as in `to_i64(count)` above. Use underscores to group digits, `0x` for hexadecimal and `0b` for binary.
 
 Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, `wrapping_add`, `wrapping_sub` and `wrapping_mul` keep the low 32 or 64 bits.
 
@@ -2335,7 +2335,7 @@ The first lookup for each word returns `None`, so the count starts at zero. A wr
 
 Use `Array<i32>(capacity: 100)` or `Dict<String, i32>(capacity: 100)` to reserve room for an estimated count. Both start empty and can grow. A `Set<T>` holds distinct elements. A `Deque<T>` supports adding and removing elements at either end. `FixedArray<T>` provides fixed-length storage for low-level code and supports indexed reads, copying ranges and iteration.
 
-An array literal takes its element type from its entries or its context. An empty literal needs a type, as in `let names: Array<String> = []`. Structural entries with different fields need a common compatible shape. Supply it explicitly when inference cannot determine one.
+An array literal takes its element type from its entries or its context. An empty literal can use the array type of another `match` arm, `if` branch, return value or sibling array entry, in either order. For example, `[[], [1]]` has type `Array<Array<i32>>`. If every alternative is empty, supply a type such as `let names: Array<String> = []`. Structural entries with different fields need a common compatible shape. Supply it explicitly when inference cannot determine one.
 
 Use brackets to read or write an element. Arrays start at index zero. An integer array read or dictionary lookup produces an optional. An out-of-bounds index or missing key gives `None`. An out-of-bounds array write panics before storing anything. A range selects an array, and an omitted bound extends to that end of the array.
 
