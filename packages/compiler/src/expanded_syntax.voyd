@@ -78,30 +78,41 @@ fn rename(e: Expr, aliases: Dict<String, String>) -> Expr
 
 pub fn signature(d: Decl) -> String = header(readable(d))
 
-fn header(d: Decl) -> String
-  let implementation = d.kind is DeclKind::Implementation
+fn generics(d: Decl) -> String
   var names = Array<String>()
-  let skip = if implementation: 0 else: type_args(d.owner).len()
+  let skip = if d.kind is DeclKind::Implementation: 0 else: type_args(d.owner).len()
   for i in skip..<d.generics.names.len():
     let bound = d.generics.bounds.at(i)
     names.push(type_text(d.generics.names.at(i)) + (if bound == "": "" else: ": " + type_text(bound)))
-  let params = if names.is_empty(): "" else: "<" + names.join(separator: ", ") + ">"
-  if implementation:
+  if names.is_empty(): "" else: "<" + names.join(separator: ", ") + ">"
+
+fn header(d: Decl) -> String
+  let params = generics(d)
+  if d.kind is DeclKind::Implementation:
     let trait = if d.trait_name == "": "" else: type_text(d.trait_name) + " for "
     return "impl" + params + " " + trait + type_text(d.owner)
   let access = if d.visible: "pub " else: if d.hidden: "priv " else: ""
-  var args = Array<String>()
-  var labeled = Array<String>()
-  for p in d.params:
-    if p.label != "":
-      labeled.push(parameter(p))
-    else:
-      flush(~args, ~labeled)
-      args.push(parameter(p))
-  flush(~args, ~labeled)
   let result = if d.result == "": "" else: " -> " + type_text(d.result)
   let effects = if d.explicit_row: row(d.row) else: ""
-  access + "fn " + d.name + params + "(" + args.join(separator: ", ") + ")" + effects + result
+  access + "fn " + d.name + params + parameters(d) + effects + result
+
+// Show only inputs supplied by the caller. Local aliases and the expression
+// computing a default are implementation details.
+pub fn call_signature(d: Decl, { name: String, receiver: bool }) -> String
+  name + generics(d) + parameters(d, call: true, start: if receiver: 1 else: 0)
+
+fn parameters(d: Decl, { call: bool = false, start: i32 = 0 }) -> String
+  var args = Array<String>()
+  var labeled = Array<String>()
+  for i in start..<d.params.len():
+    let p = d.params.at(i)
+    if p.label != "":
+      labeled.push(parameter(p, call: call))
+    else:
+      flush(~args, ~labeled)
+      args.push(parameter(p, call: call))
+  flush(~args, ~labeled)
+  "(" + args.join(separator: ", ") + ")"
 
 fn row(names: Array<String>) -> String
   if names.len() == 1 and names.at(0) != "#open":
@@ -124,10 +135,10 @@ fn local(name: String) -> String
     return after(name, 2)
   name
 
-fn parameter(p: Parameter) -> String
+fn parameter(p: Parameter, { call: bool }) -> String
   var name = local(p.name)
   if p.label != "" and identifier(p.label) != name:
-    name = identifier(p.label) + " " + name
+    name = if call: identifier(p.label) else: identifier(p.label) + " " + name
   if p.mutable:
     name = "~" + name
   if p.optional:
@@ -135,7 +146,7 @@ fn parameter(p: Parameter) -> String
   if p.ty != "":
     name += ": " + type_text(p.ty)
   if not (p.initial.kind is ExprKind::Missing):
-    name += " = " + render(p.initial, "")
+    name += if call: " = ..." else: " = " + render(p.initial, "")
   name
 
 fn body(e: Expr, indent: String) -> String

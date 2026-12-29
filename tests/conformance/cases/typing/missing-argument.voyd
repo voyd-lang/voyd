@@ -1,0 +1,4 @@
+use std::fs
+
+pub fn main() -> void
+  fs::read_dir()

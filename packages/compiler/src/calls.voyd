@@ -3,20 +3,22 @@ use src::application::apply
 use src::arguments::{ Arguments, as_record }
 use src::construction::construct
 use src::context::{ Body, World, binding, truncate_bindings }
-use src::contracts::ambiguous_impl
+use src::contracts::{ ambiguous_impl, method_visible }
 use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
+use src::expanded_syntax::call_signature
 use src::function_values::{ indirect, type_arguments }
 use src::ids::{ ModuleId, SymbolId, declaration_id }
+use src::imports::namespace
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
-use src::modules::{ resolve, type_index }
-use src::names::{ base_name, leaf, parent, type_args }
+use src::modules::{ declarations, resolve, type_index }
+use src::names::{ base_name, leaf, parent, substitute, type_args }
 use src::observations::{ argument_uses, inspect_receiver, resolved_call }
 use src::relations::receivers
 use src::resolution::{ Query, resolve_call }
-use src::selection::{ argument_hint, named }
+use src::selection::{ argument_hint, named, potential }
 use src::semantics::check
-use src::source::{ has_name, join_text, prefix }
+use src::source::{ decimal, has_name, join_text, prefix }
 use src::tree::Expr
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, field_index, nominal_key, qualified_variant, type_for }
@@ -114,7 +116,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   if dot and parent(callee.name) != "":
     qualifier = type_for(~w.types, parent(callee.name), module: b.module, span: span, bindings: b.bindings)
   let input = Arguments { first, written, labels, hints, setup: [], pack: None {} }
-  let query = Query { name, path: path.key, receiver, static, qualifier, explicit, dot: dot or request, request, span }
+  var query = Query { name, path: path.key, receiver, static, qualifier, explicit, dot: dot or request, request, span }
   var decision = resolve_call(~w, b, query: query, args: input)
   // An explicit trait qualifier chooses the implementation directly
   // when the witness is concrete. Erasing self would lose mutable access.
@@ -124,9 +126,8 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     var erased = input
     erased.first = first
     erased.hints[0] = receiver
-    var retry = query
-    retry.receiver = receiver
-    decision = resolve_call(~w, b, query: retry, args: erased)
+    query.receiver = receiver
+    decision = resolve_call(~w, b, query: query, args: erased)
   if not w.types.diagnostics.is_empty():
     return dead(span)
   request = decision.request
@@ -140,44 +141,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       return dead(span)
     if name == "init" and static and nominal_object(w.types, receiver):
       return field_call(~w, ~b, e: e, want: want)
-    let prefix_text = if receiver == "": "" else: type_text(receiver) + "."
-    let symbol = resolve(w.types.graph, ModuleId { path: b.module }, name: name)
-    let choices = named(w.types, b, name: name, receiver: receiver, static: static)
-    let alias = w.types.graph.operations.contains(symbol.key)
-    if choices.is_empty() and not alias:
-      fail(~w.types, span, code: DiagnosticCode::Resolve {}, message: "Unknown function or method " + prefix_text + name)
-      return dead(span)
-    var expected = Array<String>()
-    for id in choices:
-      let declaration = declaration_id(id)
-      let decl = w.types.graph.declarations.at(id)
-      if receiver != "" and decl.trait_name != "" and decl.generics.names.len() > 0 and
-        not receivers(w.types, declaration, actual: receiver, constrain: false, limit: 1).is_empty():
-        fail(~w.types, span, code: DiagnosticCode::Trait {},
-          message: type_text(receiver) + " does not implement " + type_text(decl.trait_name) + " for these arguments")
-        return dead(span)
-      for param in decl.params:
-        if param.label != "" and not has_name(expected, param.label):
-          expected.push(param.label)
-    var n = 0
-    while n < e.label_spans.len():
-      let label = e.labels.at(n)
-      if label != "" and not alias and not has_name(expected, label):
-        let help = if expected.is_empty(): "This call takes positional arguments" else: "Available labels are " + join_text(expected, ", ")
-        let message = "Unknown argument label " + label + " for " + name + ". " + help
-        fail(~w.types, e.label_spans.at(n), code: DiagnosticCode::Overload {}, message: message)
-        return dead(span)
-      n += 1
-    var arguments = Array<String>()
-    var j = if dot or request: 1 else: 0
-    while j < hints.len():
-      let label = labels.at(j)
-      let prefix = if label == "": "" else: label + ": "
-      arguments.push(prefix + type_text(hints.at(j)))
-      j += 1
-    let target = prefix_text + name + "(" + join_text(arguments, ", ") + ")"
-    fail(~w.types, span, code: DiagnosticCode::Overload {},
-      message: "No matching call to " + target + ". Check the argument labels, count and type arguments")
+    report_mismatch(~w.types, b, e: e, query: query, args: args)
     return dead(span)
   if candidate.ambiguous:
     ambiguous_impl(~w.types, candidate.index, receiver: receiver)
@@ -197,6 +161,87 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     truncate_bindings(~b, start)
   args.setup.push(invocation)
   sequence(args.setup, span)
+
+fn report_mismatch(~types: Types, b: Body, { e: Expr, query: Query, args: Arguments }) -> void
+  let receiver = query.receiver
+  let name = query.name
+  var choices = named(types, b, name: name, receiver: receiver, static: query.static)
+  // An imported operation competes under its local alias, with an implicit self.
+  if receiver == "":
+    for path in types.graph.operations[query.path] ?? Array<String>():
+      let key = namespace(types.graph, parent(path)) + "::" + leaf(path)
+      choices.extend(declarations(types.graph, SymbolId { key }))
+  if choices.is_empty():
+    let owner = if receiver == "": "" else: type_text(receiver) + "."
+    fail(~types, e.span, code: DiagnosticCode::Resolve {}, message: "Unknown function or method " + owner + name)
+    return
+  let callee = e.items.at(0).name
+  let owner = if query.dot and not query.request: type_text(receiver) + "." else: ""
+  let display = if query.static and name != "init": parent(callee) + "::" + name else: base_name(callee)
+  var expected = Set<String>()
+  var signatures = Array<String>()
+  var required = 0
+  for id in choices:
+    let declaration = declaration_id(id)
+    var decl = types.graph.declarations.at(id)
+    if receiver != "" and decl.trait_name != "" and decl.generics.names.len() > 0 and
+      not receivers(types, declaration, actual: receiver, constrain: false, limit: 1).is_empty():
+      fail(~types, e.span, code: DiagnosticCode::Trait {},
+        message: type_text(receiver) + " does not implement " + type_text(decl.trait_name) + " for these arguments")
+      return
+    if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):
+      continue
+    if not method_visible(types.graph, decl, module: b.module):
+      continue
+    // The method index includes unrelated types with the same member name.
+    if receiver != "":
+      let options = potential(types, declaration, receiver: receiver, static: query.static,
+        module: b.module, qualifier: query.qualifier)
+      if options.is_empty():
+        continue
+      if options.len() == 1:
+        let bindings = options.at(0).bindings
+        for i in 0..<decl.params.len():
+          var param = decl.params.at(i)
+          param.ty = substitute(param.ty, bindings)
+          decl.params[i] = param
+    let implicit = query.dot or (receiver == "" and decl.kind is DeclKind::Requirement)
+    if implicit and decl.params.is_empty():
+      continue
+    let signature = call_signature(decl, name: display, receiver: implicit)
+    if has_name(signatures, signature):
+      continue
+    signatures.push(signature)
+    let start = if implicit: 1 else: 0
+    for i in start..<decl.params.len():
+      let param = decl.params.at(i)
+      if param.label != "":
+        expected.insert(param.label)
+      if not param.optional and param.initial.kind is ExprKind::Missing:
+        required += 1
+  let help = if
+    signatures.len() == 1: "Expected " + signatures.at(0)
+    signatures.len() > 1: decimal(signatures.len()) + " available overloads\n  " + join_text(signatures, "\n  ")
+    else: "Check the receiver type and method visibility"
+  for i in 0..<e.label_spans.len():
+    let label = e.labels.at(i)
+    if label != "" and not signatures.is_empty() and not expected.contains(label):
+      let hint = if expected.is_empty(): "This call takes positional arguments. " else: ""
+      let message = "Unknown argument label " + label + " for " + display + ". " + hint + help
+      fail(~types, e.label_spans.at(i), code: DiagnosticCode::Overload {}, message: message)
+      return
+  var arguments = Array<String>()
+  let start = if query.dot: 1 else: 0
+  for i in start..<args.hints.len():
+    let label = args.labels.at(i)
+    let prefix = if label == "": "" else: label + ": "
+    let loan = if args.written.at(i).kind is ExprKind::Loan: "~" else: ""
+    arguments.push(prefix + loan + type_text(args.hints.at(i)))
+  let target = owner + type_text(callee) + "(" + join_text(arguments, ", ") + ")"
+  var problem = "Invalid arguments in " + target
+  if signatures.len() == 1 and arguments.is_empty() and required > 0:
+    problem = if required == 1: "Missing required argument for " + target else: "Missing required arguments for " + target
+  fail(~types, e.span, code: DiagnosticCode::Overload {}, message: problem + ". " + help)
 
 fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   // Empty labels denote spreads only in brace syntax.

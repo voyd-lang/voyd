@@ -1,0 +1,11 @@
+obj Canvas {}
+impl Canvas
+  fn draw(self, text: String) -> void = void
+  fn draw(self, x: i32, { y: i32, size: i32 = 1 }) -> void = void
+
+obj Deck {}
+impl Deck
+  fn draw(self, card: bool) -> void = void
+
+pub fn main() -> void
+  Canvas {}.draw(true)
