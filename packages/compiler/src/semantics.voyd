@@ -75,11 +75,16 @@ pub fn analyze(graph: Graph, {
 pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interfaces
   let graph = w.types.graph
   validate(~w)
-  if w.types.diagnostics.len() == 0:
-    validate_types(~w.types)
   if not w.types.diagnostics.is_empty():
     return public_api(~w)
   let initial = w
+  validate_types(~w.types)
+  if not w.types.diagnostics.is_empty():
+    // Type validation runs in a trial. Resolve independent bodies on demand
+    // for navigation without adding cascading errors to the original issue.
+    if w.trace.enabled and w.types.diagnostics.at(0).code is DiagnosticCode::Resolve | DiagnosticCode::Type:
+      remaining_bodies(~w, initial, report: false)
+    return public_api(~w)
   let unbound = Dict<String, String>()
   var i = -1
   for d in graph.declarations:
@@ -154,9 +159,9 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
 
 // An error can leave partial specializations, locals and inferred types.
 // Probe each unvisited declaration from the last clean snapshot. Register
-// on demand if the signature pass itself failed. Only diagnostics escape,
-// so inspection and replay still see the original checked prefix.
-fn remaining_bodies(~w: World, initial: World) -> void
+// on demand if the signature pass itself failed. Keep editor facts from
+// successful probes without changing the checked queue or replay state.
+fn remaining_bodies(~w: World, initial: World, { report: bool = true }) -> void
   let graph = initial.types.graph
   let unbound = Dict<String, String>()
   var i = -1
@@ -171,6 +176,12 @@ fn remaining_bodies(~w: World, initial: World) -> void
     let target = register(~trial, declaration_id(i), bindings: unbound)
     if trial.types.diagnostics.is_empty():
       check_target(~trial, target)
+    if w.trace.enabled and trial.types.diagnostics.is_empty():
+      w.trace.locals.extend(trial.trace.locals)
+      w.trace.references.extend(trial.trace.references)
+      w.trace.inferred.extend(trial.trace.inferred)
+    if not report:
+      continue
     for issue in trial.types.diagnostics:
       if not w.types.diagnostics.contains(issue):
         w.types.diagnostics.push(issue)

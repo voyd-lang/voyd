@@ -1114,6 +1114,44 @@ pub fn main() -> String = Msg::saved()`;
     expect(project(source).analysis.diagnostics).toEqual([]);
   });
 
+  it("keeps hover and definitions in independent bodies when a dependency breaks", () => {
+    const workspace = new Workspace();
+    const dependency = toFileUri(model);
+    const source = [
+      "use src::model::twice",
+      "fn read() -> i32",
+      "  let count = twice(21)",
+      "  count",
+    ].join("\n");
+    workspace.update(uri, source);
+    for (const broken of [
+      "fn bad() -> Missing = 1",
+      "obj Bad { value: Missing }",
+      "fn bad() -> bool = 1",
+    ]) {
+      workspace.update(
+        dependency,
+        `${broken}\npub fn twice(n: i32) -> i32 = n * 2`,
+      );
+      const analysis = workspace.project(uri);
+      expect(analysis.diagnosticsByUri.get(dependency)).toMatchObject([
+        { range: { start: { line: 0 } } },
+      ]);
+      const doc = analysis.documents.get(entryPath)!;
+      const at = (name: string) => ({
+        analysis,
+        uri,
+        position: doc.positionAt(source.lastIndexOf(name)),
+      });
+      expect(hoverAtPosition(at("count"))?.contents).toMatchObject({
+        value: expect.stringContaining("count: i32"),
+      });
+      expect(definitionsAtPosition(at("twice"))).toMatchObject([
+        { uri: dependency, range: { start: { line: 1, character: 7 } } },
+      ]);
+    }
+  });
+
   it("replaces errors across files when an unsaved export changes", () => {
     const workspace = new Workspace();
     const dependency = toFileUri(model);
