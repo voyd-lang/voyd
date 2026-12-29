@@ -5,41 +5,63 @@ use src::context::{ Body, World }
 use src::dispatch::convert_value
 use src::ids::local_slot
 use src::kinds::{ InstructionKind, TypeKind }
+use src::literals::{ literal_default, pending_literal, resolve_literal }
 use src::names::base_name
 use src::source::{ Span, has_name }
 use src::type_text::type_list
 use src::types::{ compound, describe, fail, library_type }
 use src::program::{ IR, get_slot }
 
+obj Alternatives { types: Array<String>, pending: bool }
+
 pub fn join_values(~w: World, ~b: Body, ~values: Array<IR>, { span: Span }) -> String
-  var choices = Array<String>()
+  var choices = Alternatives { types: [], pending: false }
   for value in values:
     add(~choices, value.ty)
-  let ty = common_type(~w, b, choices: choices, span: span)
-  if w.types.diagnostics.is_empty() and choices.len() > 1:
+  // An enclosing expression can still provide context for a group of
+  // literals. Keep every branch and its effects in source order.
+  if choices.pending and choices.types.is_empty():
+    return pending_literal
+  let ty = common_type(~w, b, choices: choices.types, span: span)
+  if w.types.diagnostics.is_empty() and (choices.pending or choices.types.len() > 1):
     var i = 0
     while i < values.len():
-      values[i] = convert_value(~w, ~b, value: values.at(i), expected: ty)
+      values[i] = convert_input(~w, ~b, value: values.at(i), expected: ty)
       i += 1
   ty
 
 pub fn join_returns(~w: World, ~b: Body, ~value: IR, { span: Span }) -> String
   if b.returned.is_empty():
+    if value.ty == pending_literal:
+      let target = literal_default(~w.types, [value])
+      value = resolve_literal(~w, ~b, value: value, expected: target)
     return value.ty
-  var choices = Array<String>()
-  for ty in b.returned:
-    add(~choices, ty)
+  var inputs = b.returned
   if not b.boundary.active:
-    add(~choices, value.ty)
-  let result = common_type(~w, b, choices: choices, span: span)
-  if w.types.diagnostics.is_empty() and choices.len() > 1:
+    inputs.push(value)
+  var choices = Alternatives { types: [], pending: false }
+  for input in inputs:
+    add(~choices, input.ty)
+  let result = if choices.pending and choices.types.is_empty():
+    literal_default(~w.types, inputs)
+  else:
+    common_type(~w, b, choices: choices.types, span: span)
+  if w.types.diagnostics.is_empty() and (choices.pending or choices.types.len() > 1):
     let body = convert_returns(~w, ~b, value: value, expected: result)
-    value = if b.boundary.active: body else: convert_value(~w, ~b, value: body, expected: result)
+    value = if b.boundary.active: body else: convert_input(~w, ~b, value: body, expected: result)
   result
 
-fn add(~choices: Array<String>, ty: String) -> void
-  if ty != "never" and not has_name(choices, ty):
-    choices.push(ty)
+fn add(~choices: Alternatives, ty: String) -> void
+  if ty == pending_literal:
+    choices.pending = true
+    return
+  if ty != "never" and not has_name(choices.types, ty):
+    choices.types.push(ty)
+
+fn convert_input(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
+  if value.ty == pending_literal:
+    return resolve_literal(~w, ~b, value: value, expected: expected)
+  convert_value(~w, ~b, value: value, expected: expected)
 
 fn common_type(~w: World, b: Body, { choices: Array<String>, span: Span }) -> String
   if choices.is_empty():
@@ -86,7 +108,7 @@ fn convert_returns(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   while i < item.args.len():
     let child = convert_returns(~w, ~b, value: item.args.at(i), expected: expected)
     if (item.kind is InstructionKind::Return or escaping) and child.ty != expected:
-      item.args[i] = convert_value(~w, ~b, value: child, expected: expected)
+      item.args[i] = convert_input(~w, ~b, value: child, expected: expected)
     else:
       item.args[i] = child
     i += 1

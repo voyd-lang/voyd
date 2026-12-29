@@ -32,10 +32,10 @@ use src::inference::has_unknown
 use src::interfaces::{ Interfaces, public_api }
 use src::joins::join_returns
 use src::keys::key_warnings
+use src::literals::{ literal_default, number_literal, pending_literal, resolve_literal }
 use src::loops::{ loop_body, loop_exit }
 use src::modules::{ home, Graph, declarations, type_index }
 use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
-use src::numbers::number_value
 use src::operations::declared_row
 use src::operators::{ assign, binary }
 use src::patterns::match_cases
@@ -343,7 +343,8 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
         fail(~w.types, d.span, message: "Missing body for " + d.name)
   else:
     let chain = d.result == "~self"
-    value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void", hint_only: chain)
+    value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void",
+      hint_only: chain, defer_literals: target.result == "" and not target.boundary.active)
     if chain and value.ty != "void" and value.ty != "never":
       if not (d.body.kind is ExprKind::Name) or d.body.name != "self":
         fail(~w.types, value.span, code: DiagnosticCode::Access {},
@@ -388,12 +389,18 @@ fn method_result(~w: World, target: Target, { requirement: i32 }) -> String
   expected
 
 pub fn check(~w: World, ~b: Body, {
-  e: Expr, want: String = "", discard: bool = false, hint_only: bool = false
+  e: Expr, want: String = "", discard: bool = false, hint_only: bool = false, defer_literals: bool = false
 }) -> IR
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
   let expected = if discard: "" else: want
-  let value = lower(~w, ~b, e: e, want: expected, discard: discard)
+  let defer = defer_literals and expected == "" and not discard
+  var value = lower(~w, ~b, e: e, want: expected, discard: discard, defer: defer)
+  if value.ty == pending_literal:
+    if defer:
+      return value
+    let target = if expected == "": literal_default(~w.types, [value]) else: expected
+    value = resolve_literal(~w, ~b, value: value, expected: target)
   // A chain used as a statement commits the call without reading back
   // the final receiver. Other results keep their type until checked.
   if discard and e.kind is ExprKind::Call and value.kind is InstructionKind::Runtime and value.name == "read":
@@ -414,12 +421,12 @@ pub fn check(~w: World, ~b: Body, {
     return convert_value(~w, ~b, value: binding, expected: want)
   convert_value(~w, ~b, value: value, expected: want)
 
-fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
+fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: bool }) -> IR
   let span = e.span
   match e.kind
     Element: markup_call(~w, ~b, e: e, want: want)
     Child: markup_call(~w, ~b, e: e, want: want)
-    Number: number_value(~w.types, e.name, span: span, want: want)
+    Number: number_literal(~w.types, e.name, span: span, want: want, defer: defer)
     Void: unit(span)
     Boolean: ir(InstructionKind::Literal {}, span, ty: "bool", name: e.name)
     StringLiteral: ir(InstructionKind::Literal {}, span, ty: "String", name: e.name)
@@ -476,7 +483,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
       let item = e.items.at(0)
       if item.kind is ExprKind::Number and e.name != "not":
         let text = if e.name == "-": "-" + item.name else: item.name
-        return number_value(~w.types, text, span: span, want: want)
+        return number_literal(~w.types, text, span: span, want: want, defer: defer)
       let hint_type = if e.name == "not": "bool" else: want
       let arg = check(~w, ~b, e: item, want: hint_type, hint_only: true)
       if arg.ty == "never":
@@ -503,9 +510,9 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
     Break: loop_transfer(~w, ~b, e: e)
     Return:
       let result = return_type(b)
-      let value = check(~w, ~b, e: e.items.at(0), want: result)
+      let value = check(~w, ~b, e: e.items.at(0), want: result, defer_literals: result == "")
       if result == "":
-        b.returned.push(value.ty)
+        b.returned.push(value)
       returning(b, value, span: span)
     Bind: misplaced(~w.types, e)
     Else: misplaced(~w.types, e)
@@ -571,7 +578,8 @@ fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) ->
     for expr in e.items:
       i += 1
       let ignore = discard or i < e.items.len()
-      let value = check(~w, ~b, e: expr, want: want, discard: ignore, hint_only: discard and i == e.items.len())
+      let value = check(~w, ~b, e: expr, want: want, discard: ignore,
+        hint_only: discard and i == e.items.len(), defer_literals: not ignore)
       items.push(value)
       if not w.types.diagnostics.is_empty():
         // Probe later statements on a copy. Their bindings are useful to
