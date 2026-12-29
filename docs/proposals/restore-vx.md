@@ -2,7 +2,7 @@
 
 **Decision** — Adopt a single managed Voyd run per mounted application and use scoped effects to schedule work. Keep static rendering, server-driven interaction and the JavaScript-owned adapter available independently. See the [VX guide](../../packages/reference/docs/language.md#html-and-vx) for usage.
 
-The [earlier framework](https://github.com/voyd-lang/voyd/blob/4d3996b095fb14c45f5d8d9c439ddca9c665721a/packages/reference/docs/vx.md) is the feature baseline. We want to recover the applications people could build with it. Existing version 1 hydration, renderer grants and HTML values must continue to work. Older compiler hooks and command payloads are outside that compatibility promise.
+The [earlier framework](https://github.com/voyd-lang/voyd/blob/4d3996b095fb14c45f5d8d9c439ddca9c665721a/packages/reference/docs/vx.md) is the feature baseline. We want to recover the applications people could build with it. The version 1 data protocol and renderer grants remain available to hosts. Older compiler hooks and command payloads are outside that compatibility promise.
 
 ## The application boundary
 
@@ -11,30 +11,31 @@ A model holds state. A message represents something that happened. The applicati
 A counter can keep its existing [functions](../../packages/reference/examples/counter.voyd) and add an entry point.
 
 ```voyd
-use std::task::TaskRuntime
-use std::vx::app::{ Ui, run }
+use std::vx::all
 
 pub fn main(): (Ui, TaskRuntime) -> void
   run(init: init, update: update, view: view)
 ```
 
-Call `run(init: init, update: update, view: view)`. Add `subscriptions: subscriptions` for ongoing sources. Every managed view returns `View<Msg>`, and every handler produces a message for `update(model, msg)`. Direct callbacks preserve effect requirements through specialization. The application defines its effects and providers. The host starts the entry and supplies the UI adapter and runtime.
+Call `run(init: init, update: update, view: view)`. Add `subscriptions: subscriptions` for ongoing sources. All views return `Html`. Each event handler can post zero or more messages. `run` calls `update(model, msg)` for each in order, then renders once if any were posted. Direct callbacks preserve effect requirements through specialization. The application defines its effects and providers. The host starts the entry and supplies the UI adapter and runtime.
 
 ### Debounced search
 
 A notes app captures the current query and a snapshot of the notes. Updating the model immediately keeps the field responsive. After 300 ms without another edit, the task sends the matches to the same update function.
 
 ```voyd
-use std::task::TaskRuntime
 use std::time
 use std::vx::all
-use std::vx::app::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
 union Msg
   Edited { text: String }
   Found { titles: Array<String> }
+
+impl Msg
+  fn edited({ text: String }): Post<Msg> -> void
+    post<Msg>(Msg::Edited { text })
 
 fn init() -> Model
   Model { query: "", results: [], pending: false }
@@ -54,12 +55,12 @@ fn update(model: Model, msg: Msg) -> Model
     Found { titles }:
       Model { query: model.query, results: titles, pending: false }
 
-fn view(model: Model) -> View<Msg>
+fn view(model: Model) -> Html
   let status = if model.pending then: "Searching…" else: model.results.join(separator: ", ")
   <section>
     <label>Find a note
       <input value={model.query}
-        on_input={(event) => Msg::Edited { text: event.value }} />
+        on_input={(event) => Msg::edited(text: event.value)} />
     </label>
     <p>{status}</p>
   </section>
@@ -89,12 +90,13 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 ## Views and composition
 
-- Keep `Html<Msg>` as a portable tree. The static starter uses `PageHtml = Html<void>`. Existing `Html<String>` remains valid. Generic helpers work in unrelated parents. Map concrete messages with `map_html`, preserving structure and keys. Check that a tree has no listeners before reusing a stored static value with another message type. A click can carry a `void` message.
-- Use contextual types, then argument evidence, for markup. An unannotated message-independent component should work in unrelated parents when its body can be checked independently of the message type. Keep inference in semantics, including component discovery. Never infer a message type from the spelling of a text node. Require explicit types where evidence is ambiguous. Cover independent element libraries and editor behavior.
-- A live `View<Msg>` is `Html<Binding<Msg>>`. Each event takes a pure handler. Write `on_click={() => Msg::Clear {}}` to ignore the event or `on_input={(e) => Msg::Edited { text: e.value }}` to read it. Infer lambda parameters from the optional callback's signature. Keep options separate, for example `submit_options={options(prevent_default: true)}`. The host applies those decisions during the native event.
+- Use one `Html` type for static and interactive markup. The public alias fixes the payload to a Voyd callback binding. The host-facing `portable::Html<M>` representation still supports serializable data messages. Use `portable::snapshot` for a static export to JavaScript.
+- Let the attribute signature determine the type of an event argument. Register `on_click={() => Msg::clear()}` or `on_input={(e) => Msg::edited(text: e.value)}`. Keep options separate, for example `submit_options={options(prevent_default: true)}`.
+- A message constructor produces data. A method such as `Msg::edited` calls `post<Msg>` with that data. The notes example defines this method directly until derivation templates are available.
+- Preserve deferred callback effects as they travel through factory results, recursive child lists, mutable arrays and frame dictionaries. The checker rejects unhandled destinations at `run`. `map_view<A, B>` handles `Post<A>` locally and forwards each mapped message under `Post<B>`, in order with any direct parent posts.
 - Use familiar controls and labels at the rendering boundary. Components expose application actions such as `on_choose`. Another toolkit can bind these actions to its own controls. [The host protocol](../../packages/reference/docs/language.md#implement-a-ui-host) carries typed values, frame identities and slots. The browser implements HTML semantics, navigation and optional services. Keep DOM references out of application state and event snapshots.
 - Map a child's view, subscription and scheduled answers to parent messages. Key task and subscription identities by mount and child path. Removing a child retires its input routes and cancels its work. Reopening it creates a fresh lifetime. Keep shared state explicit. Local component state initializes once per keyed identity and survives reorder. Its lifetime ends when the identity disappears.
-- Keep views, handlers and subscription descriptions free of host effects. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
+- Keep views and subscription descriptions pure. Install `Post<M>` while delivering a handler. Its other effects propagate to the caller. Use ordinary value snapshots. Never hold mutable access or a `Ref.update` guard across a suspension or a call into user code.
 
 ## Runtime contract
 
@@ -102,7 +104,7 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 1. Call `init` once. A single owner waits for input. Use one bounded FIFO for controls, subscriptions, scheduled messages and task completions. Coalesce only explicitly lossy signals. Surface overflow.
 2. Decode input using its original frame and slot. Retain old handler tables until earlier events have drained. Two rapid clicks must both count across a redraw. Preserve a newer queued edit and keep focus when moving a keyed editor. Drop obsolete child and task tokens.
-3. Compute the candidate model, bindings and subscriptions. Validate before DOM mutation. Commit the frame, reconcile listeners, then release scheduled actions. Rejected frames start no application work. Abort and report a partial DOM failure. The host cannot roll back arbitrary browser effects.
+3. Collect the posts from one handler before running any update. An empty batch skips the frame. Apply each update to the preceding model in the same scheduling scope. Compute bindings and subscriptions once from the final model. Validate before DOM mutation. Commit the frame, reconcile listeners, then release scheduled actions. Rejected frames start no application work. Abort and report a partial DOM failure. The host cannot roll back arbitrary browser effects.
 4. Preserve declaration order for starting work and arrival order for independent results. Observe success, cancellation and panic. Report unexpected errors through the mount and release resources. Never replay partially executed work.
 5. Close intake on disposal, remove listeners, cancel tasks, release pending waits and discard tables. Provide idempotent disposal and an awaitable outcome. Cooperative cancellation needs a suspension point. Hosts can also enforce worker limits.
 
@@ -133,7 +135,7 @@ Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../archi
 
 The [Voyd renderer](../../packages/std/src/vx/render.voyd) writes a tree into one growing UTF-8 buffer. Text and quoted attributes copy spans between ASCII escapes in one pass. A fragment shares its parent's key set, selection and leading-newline state. This preserves the behavior of flattened siblings without building a second normalized tree. Only controls that compare adjacent text need a temporary buffer. An invalid tree returns an error and never publishes partial output. Nesting is bounded at 256 levels below the root, counting fragments.
 
-Use `render_static(tree)` for any `Html<M>`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `without_events` for projection and `static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `PageHtml` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html<void>` and don't add tags to the interactive DOM policy.
+Use `render_static(tree)` for any `Html`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `without_events` for projection and `static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `PageHtml` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html<void>` and don't add tags to the interactive DOM policy.
 
 The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common allowlists. Run `npm run generate:vx` and `node scripts/native/abi.mjs` after changing it. The [shared cases](../../tests/integration/fixtures/vx/static.voyd) compare exact output or rejection in Voyd and both legacy hosts. Error wording depends on the renderer. A few implementation boundaries matter.
 
@@ -181,6 +183,19 @@ The [opt-in benchmark](../../tests/performance/README.md#vx-browser-adapter) use
 | Portable | 1,000 | 17.60 / 18.75 | 18.69 / 20.05 | 185,777 |
 
 The first managed implementation sent every attribute and event option. Omitting absent values brought the JSON estimate down from 314,821 bytes. The click listener now identifies its snapshot as `pointer`, which adds two bytes per listener to the JSON estimate compared with the former `fixed` binding. All 100 disposal cycles finished with zero live tasks, pending continuations, listeners, subscriptions, retained frames and queued inputs.
+
+#### Posting versus returning a message
+
+The same 1,000-button reversal ran on the [baseline with V-539](https://github.com/voyd-lang/voyd/commit/98f86dd02eb4) and the [posting runtime](https://github.com/voyd-lang/voyd/commit/33dce2605ffb). Each cell shows median / p95 milliseconds. [Chrome](../../tests/performance/scripts/vx-browser.mjs) measured 240 updates per version after warmup, with only `main` exported. The layout timer excludes paint and compositing.
+
+| Measurement | Return one message | Post one message |
+| --- | ---: | ---: |
+| Chrome 159, click to idle | 6.4 / 8.1 | 6.4 / 8.5 |
+| Chrome 159, forced layout alone | 2.9 / 4.6 | 2.9 / 4.3 |
+| Chrome 159, click through layout | 9.5 / 11.9 | 9.4 / 11.9 |
+| Node 26.15.1 with Happy DOM, click to idle | 13.14 / 13.92 | 13.28 / 13.98 |
+
+The managed frame remained 199,821 bytes when serialized to JSON. These samples show similar single-message latency. They do not measure the savings from combining multiple posts into one render. The [delivery tests](../../tests/integration/src/vx-managed.test.ts) check the number of frames for empty and multi-message events.
 
 #### Cost of a 1,000-button reversal
 
