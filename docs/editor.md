@@ -131,8 +131,9 @@ Complete imported or local templates in `@derive(...)`. Follow a name in the att
   reuses compatible signatures and independent bodies. An edit that moves a
   token requires new locations. Inferred signatures use the declaration's own
   generic parameters. Closing the last document releases the analysis session.
-  Semantic checking is synchronous and stops at the first blocking error per
-  graph. A large edit can delay the next query.
+  When a type, signature or body fails to check, hover and definition can
+  still work in independent functions that check successfully. Semantic
+  checking is synchronous, so a large edit can delay the next query.
 
 ## Verify
 
