@@ -7,12 +7,12 @@ use src::method_symbols::method
 use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
-  row_spec, substitute, type_args
+  intersection_members, row_members, row_spec, substitute, type_args
 }
 use src::source::{ has_name, prefix }
 use src::tree::Decl
 use src::types::{
-  Field, Types, arguments_of, describe, field_index, last_fields, nominal_key, record_field, record_key, spread_sources
+  Field, Types, arguments_of, describe, field_index, last_fields, nominal_key, record_field, record_key
 }
 use src::unification::{ Equation, Search, settled, solutions }
 
@@ -41,6 +41,8 @@ pub fn pattern(g: Graph, d: Decl, {
       args.push(label + ":" + pattern(g, d, raw: after(arg, label.byte_len() + 1), depth: depth + 1, spreading: spreading))
   if name == "#record" and raw.contains("...:"):
     return record_pattern(g, d, members: args, depth: depth, spreading: spreading)
+  if name == "#row":
+    return applied(name, row_members(args))
   if prefix(name, "#"):
     return applied(name, args)
   let index = type_index(g, resolve(g, ModuleId { path: d.module }, name: name))
@@ -69,7 +71,7 @@ fn record_pattern(g: Graph, d: Decl, {
     if label != "...":
       fields.push(record_field(label, ty))
       continue
-    for source in spread_sources(ty):
+    for source in intersection_members(ty):
       let name = base_name(source)
       if name == "#record":
         for item in type_args(source):

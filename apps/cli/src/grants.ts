@@ -9,7 +9,8 @@ import {
   Stderr,
   Exit,
   Log,
-  Time,
+  type CapabilityGrant,
+  type OperationGrant,
   VxRenderer,
   vxRenderer,
   systemClock,
@@ -30,7 +31,12 @@ import {
   externalFunctionKey,
   type VoydExternalFunctionContract,
 } from "@voyd-lang/package-adapter";
-import type { Policy, Scope, Selection } from "./policy.js";
+import {
+  standardGrant,
+  type Policy,
+  type Scope,
+  type Selection,
+} from "./policy.js";
 import type {
   Policy as PolicyFile,
   Request as ScopeFile,
@@ -340,8 +346,9 @@ function authorize(
 }
 
 function standard(names: string[], io: IO) {
-  const clock = grant.time(systemClock);
-  return names.map((name) => {
+  const time = grant.time(systemClock);
+  const operations = time.flatMap((group) => group.operations);
+  return names.flatMap<OperationGrant | CapabilityGrant>((name) => {
     const [id, root] = name.split(":");
     if (root) return filesystem(id, root);
     if (name === Output.write.contract.id) return grant.output(io.write);
@@ -363,8 +370,14 @@ function standard(names: string[], io: IO) {
     }
     if (name === Input.readLine.contract.id) return grant.input(io.read);
     if (name === VxRenderer.render.contract.id) return vxRenderer();
-    if (name === Time.id) return clock;
-    const operation = clock.operations.find((member) => member.id === name);
+    const capabilities = standardGrant(name)?.capabilities;
+    if (capabilities?.length)
+      return capabilities.map((id) => {
+        const provider = time.find((group) => group.id === id);
+        if (!provider) throw new Error("Unknown host capability " + id);
+        return provider;
+      });
+    const operation = operations.find((member) => member.id === name);
     if (!operation) throw new Error("Unknown host grant " + name);
     return operation;
   });

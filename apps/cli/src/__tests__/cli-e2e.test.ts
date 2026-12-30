@@ -386,7 +386,7 @@ pub fn carry(packet: Packet) -> Packet = packet
       `use std::input
 use std::time
 
-pub fn main(): (input::Input, output::Output, time::Time) -> void
+pub fn main(): (input::Input, output::Output, time::Sleep) -> void
   let first = input::read_line() ?? "missing"
   let second = input::read_line() ?? "missing"
   let third = input::read_line() ?? "missing"

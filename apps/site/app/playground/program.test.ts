@@ -46,7 +46,7 @@ it("displays values and captured output from the bundled examples", async () => 
 it("denies ambient clock access and identifies the attempted operation", async () => {
   const send = worker();
   const source =
-    "use std::time::Time\npub fn main(): Time -> i64\n  Time::system_now()";
+    "use std::time::Clock\npub fn main(): Clock -> i64\n  Clock::system_now()";
   expect(await send(run(source))).toMatchObject({
     kind: "failure",
     problems: [

@@ -506,11 +506,12 @@ test "Lexical paths distinguish absolute and relative parent segments"
 
 obj VirtualClock { priv ticks: Ref<i64> }
 
-impl time::Time for VirtualClock
+impl time::Sleep for VirtualClock
   fn sleep(self, milliseconds: i64) -> void
     self.ticks.update() do(~ticks):
       ticks += milliseconds
 
+impl time::Clock for VirtualClock
   fn monotonic_now(self) -> i64
     self.ticks.get()
 
@@ -518,19 +519,28 @@ impl time::Time for VirtualClock
     1000000i64 + self.ticks.get()
 
 test "An installed clock controls both local sleep and elapsed time"
-  with time::Time = VirtualClock { ticks: Ref(0i64) }
-    let start = time::Instant::now()
-    time::sleep(time::Duration::from_secs(2i64))
-    assert(start.elapsed().as_millis() == 2000i64)
-    assert(time::SystemTime::now().unix_millis() == 1002000i64)
+  let clock = VirtualClock { ticks: Ref(0i64) }
+  with time::Clock = clock
+    with time::Sleep = clock
+      let start = time::Instant::now()
+      time::sleep(time::Duration::from_secs(2i64))
+      assert(start.elapsed().as_millis() == 2000i64)
+      assert(time::SystemTime::now().unix_millis() == 1002000i64)
 
 obj MemoryFile { priv contents: Ref<Bytes> }
 
-impl fs::Fs for MemoryFile
+impl fs::Read for MemoryFile
   fn read(self, path: String) -> Result<Bytes, fs::IoError>
     if path != "notes":
       return Err { error: fs::IoError { code: "missing", message: path } }
     Ok { value: self.contents.get() }
+
+  fn read_dir(self, path: String) -> Result<Array<fs::DirEntry>, fs::IoError>
+    Ok { value: [fs::DirEntry { name: "notes", is_file: true, is_dir: false }] }
+
+impl fs::Write for MemoryFile
+  fn create_dir(self, path: String) -> Result<Unit, fs::IoError>
+    Err { error: fs::IoError { code: "unsupported", message: path } }
 
   fn write(self, path: String, bytes: Bytes) -> Result<Unit, fs::IoError>
     self.contents.update() do(~contents):
@@ -538,14 +548,16 @@ impl fs::Fs for MemoryFile
     Ok { value: Unit {} }
 
 test "A local file capability preserves errors and decodes strict UTF-8"
-  with fs::Fs = MemoryFile { contents: Ref("".to_bytes()) }
-    fs::write("notes", "é✨")
-    match fs::read_string("notes")
-      Ok { value }: assert(value == "é✨")
-      Err: assert(false)
-    match fs::read_string("absent")
-      Err { error }: assert(error.code == "missing")
-      Ok: assert(false)
+  let file = MemoryFile { contents: Ref("".to_bytes()) }
+  with fs::Read = file
+    with fs::Write = file
+      fs::write("notes", "é✨")
+      match fs::read_string("notes")
+        Ok { value }: assert(value == "é✨")
+        Err: assert(false)
+      match fs::read_string("absent")
+        Err { error }: assert(error.code == "missing")
+        Ok: assert(false)
 
 pub union WireAction
   Save { title: String }

@@ -97,3 +97,17 @@ pub fn lexical_continuations() -> i32
           tail(Echo<i32>::send(x))
       Measure::length(tail, text: String):
         Item { n: 0 }.end()
+
+type Echoes<T> = Echo<T> & Echo<String>
+type Exchange = Echoes<i32> & Echo<i32>
+
+fn relay(work: fn(): Exchange -> i32, extra: fn() -> i32): (Exchange, Echo<String>, open) -> i32
+  work() + extra()
+
+pub fn grouped_effects(): () -> i32
+  with Echo<i32> = Numbers {}
+    with Echo<String> = Text {}
+      try
+        relay(exchange, () => Read::value(7))
+      Read::value(resume, n):
+        resume(n)

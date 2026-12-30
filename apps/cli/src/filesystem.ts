@@ -1,14 +1,14 @@
 import { constants, type Stats } from "node:fs";
 import { lstat, mkdir, open, readdir } from "node:fs/promises";
 import { isUtf8 } from "node:buffer";
-import { Directories, Fs } from "@voyd-lang/sdk/grants";
+import { Read, Write } from "@voyd-lang/sdk/grants";
 
 /** Bind exactly one operation, without touching the directory during inspection. */
 export function filesystem(id: string, root: string) {
   if (!validDirectory(root)) throw new Error("Invalid grant directory");
   switch (id) {
-    case Directories.readDir.contract.id:
-      return Directories.readDir((path) =>
+    case Read.readDir.contract.id:
+      return Read.readDir((path) =>
         attempt(path, async () => {
           await directory(root, path);
           const entries = await readdir(root, {
@@ -27,15 +27,15 @@ export function filesystem(id: string, root: string) {
             });
         }),
       );
-    case Directories.createDir.contract.id:
-      return Directories.createDir((path) =>
+    case Write.createDir.contract.id:
+      return Write.createDir((path) =>
         attempt(path, async () => {
           await directory(root, path, true);
           return {};
         }),
       );
-    case Fs.read.contract.id:
-      return Fs.read((path) =>
+    case Read.read.contract.id:
+      return Read.read((path) =>
         attempt(path, async () => {
           const file = await child(root, path, false);
           try {
@@ -45,8 +45,8 @@ export function filesystem(id: string, root: string) {
           }
         }),
       );
-    case Fs.write.contract.id:
-      return Fs.write((path, bytes) =>
+    case Write.write.contract.id:
+      return Write.write((path, bytes) =>
         attempt(path, async () => {
           const file = await child(root, path, true);
           try {

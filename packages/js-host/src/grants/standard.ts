@@ -1,8 +1,15 @@
-import type { Clock } from "../runtime/clock.js";
+import type { Clock as RuntimeClock } from "../runtime/clock.js";
 import { handler } from "./operations.js";
 import type { CapabilityGrant, OperationGrant } from "./types.js";
 
-import { Exit, Input, Output, Stderr, Time } from "./standard.generated.js";
+import {
+  Clock,
+  Exit,
+  Input,
+  Output,
+  Sleep,
+  Stderr,
+} from "./standard.generated.js";
 
 export function output(write: (text: string) => void): OperationGrant {
   return Output.write(write);
@@ -29,25 +36,30 @@ export function input(
   });
 }
 
-export function time(clock: Clock): CapabilityGrant {
+/** The scheduler travels with Sleep. A timer alone grants no clock readings. */
+export function time(clock: RuntimeClock): CapabilityGrant[] {
   const sleep = clock.sleepMillis.bind(clock);
-  const operations = [
-    handler(Time.sleep, async (control, value) => {
-      const ms = Number(value);
-      if (!Number.isSafeInteger(ms) || ms < 0)
-        throw new RangeError("Invalid sleep duration");
-      await sleep(ms, control.signal);
-      return control.resume();
-    }),
+  const timer = handler(Sleep.sleep, async (control, value) => {
+    const ms = Number(value);
+    if (!Number.isSafeInteger(ms) || ms < 0)
+      throw new RangeError("Invalid sleep duration");
+    await sleep(ms, control.signal);
+    return control.resume();
+  });
+  const grants: CapabilityGrant[] = [
+    {
+      kind: "capability",
+      id: Sleep.id,
+      operations: [timer],
+      scheduleTask: clock.scheduleTask?.bind(clock),
+    },
   ];
+  const readings: OperationGrant[] = [];
   if (clock.monotonicNowMillis)
-    operations.push(Time.monotonicNow(clock.monotonicNowMillis.bind(clock)));
+    readings.push(Clock.monotonicNow(clock.monotonicNowMillis.bind(clock)));
   if (clock.systemNowMillis)
-    operations.push(Time.systemNow(clock.systemNowMillis.bind(clock)));
-  return {
-    kind: "capability",
-    id: Time.id,
-    operations,
-    scheduleTask: clock.scheduleTask?.bind(clock),
-  };
+    readings.push(Clock.systemNow(clock.systemNowMillis.bind(clock)));
+  if (readings.length)
+    grants.push({ kind: "capability", id: Clock.id, operations: readings });
+  return grants;
 }

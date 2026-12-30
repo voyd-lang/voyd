@@ -838,7 +838,7 @@ pub fn main(): task::TaskRuntime -> i32
 
   accepts("time is a required capability", `
 use std::time
-pub fn main(): time::Time -> i32
+pub fn main(): time::Sleep -> i32
   time::sleep(1i64)
   0`)
 

@@ -274,11 +274,11 @@ pub fn pending(): (task::TaskRuntime, Database) -> i32
     Err: -1
     Cancelled: -2
 
-fn sleeper(): (time::Time, Database) -> i32
+fn sleeper(): (time::Sleep, Database) -> i32
   time::sleep(250i64)
   Database::lookup(1)
 
-pub fn timers(): (task::TaskRuntime, time::Time, Database) -> i32
+pub fn timers(): (task::TaskRuntime, time::Sleep, Database) -> i32
   let child = task::spawn(() => sleeper())
   time::sleep(20i64)
   let first = Database::lookup(2)
@@ -287,7 +287,7 @@ pub fn timers(): (task::TaskRuntime, time::Time, Database) -> i32
     Err: -1
     Cancelled: -2
 
-pub fn cancel_child(): (task::TaskRuntime, time::Time, Database) -> i32
+pub fn cancel_child(): (task::TaskRuntime, time::Sleep, Database) -> i32
   let child = task::spawn(() => sleeper())
   task::yield_now()
   task::cancel(child)

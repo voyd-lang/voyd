@@ -104,6 +104,7 @@ pub fn main(): () -> i64
 
 - `clock.now()` uses a receiver. `Clock::now()` requests an operation. `with` installs a scoped implementation.
 - Without an effect row, ordinary bodies infer effects and trait requirements promise `: ()`. A callback parameter like `fn() -> T` forwards the supplied callback’s requirements when called. Package exports must name concrete capabilities they add.
+- [Group effects](../packages/reference/docs/language.md#naming-a-group-of-effects) with `type BuildEffects = fs::Fs & output::Stderr`. Prefer `fs::Read` or `fs::Write` when only one is needed. Use `time::Clock` for readings, `time::Sleep` for delays and `time::Time` for both. Install individual traits with `with`.
 - Align handler clauses with `try`. Each normal path in `Clock::now(tail):` ends in one `tail(...)`. A `resume fn` operation allows zero or one resumption. `try open` forwards unhandled operations.
 - Align [`finally:`](../packages/reference/docs/language.md#cleanup-with-finally) with `try`, after any handlers. Cleanup may wait. Handle resumable operations and ordinary errors inside cleanup. An outward `return`, `break`, `continue` or `?` there is an error.
 

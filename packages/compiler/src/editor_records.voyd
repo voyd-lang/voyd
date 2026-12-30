@@ -6,14 +6,14 @@ use src::editor_tokens::{ contains_span, position }
 use src::ids::ModuleId
 use src::kinds::DeclKind
 use src::modules::{ Graph, home, resolve, type_index }
-use src::names::{ after, base_name, field_key, type_args }
+use src::names::{ after, base_name, field_key, intersection_members, type_args }
 use src::lexer::{ Token, TokenKind }
 use src::observations::{ Trace, Use }
 use src::source::{ Span, has_name, origin }
 use src::tree::{ Decl, Parameter }
 use src::type_syntax::parse_fields
 use src::type_text::type_text
-use src::types::{ last_fields, spread_sources }
+use src::types::last_fields
 
 pub obj StructuralField { scope: Span, name: String, span: Span, token: Span, ty: String, doc: String }
 
@@ -74,7 +74,7 @@ pub fn record_members(g: Graph, d: Decl, {
         members.push(fields.at(named))
       named += 1
       continue
-    for source in spread_sources(after(item, key.byte_len() + 1)):
+    for source in intersection_members(after(item, key.byte_len() + 1)):
       let name = base_name(source)
       if has_name(d.generics.names, name):
         continue
