@@ -1,3 +1,4 @@
+use src::attribute_syntax::{ attribute_path, compiler_name }
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
@@ -220,7 +221,11 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
   info.doc = head.doc
   while take_head(~p, "@"):
     let start = look(p, -1).span
-    let name = identifier(~p)
+    let path = attribute_path(~p)
+    let name = compiler_name(~p, path)
+    if name == "":
+      report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + path.name)
+      return info
     var args = Array<AttributeArgument>()
     if follows(p, "("):
       let opening = advance(~p)

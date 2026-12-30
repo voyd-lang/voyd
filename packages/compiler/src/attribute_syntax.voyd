@@ -1,0 +1,40 @@
+//! Only exact, unquoted compiler spellings enter Decl.attributes. Keep
+//! this decision independent of the import graph, even during recovery.
+use src::cursor::{ Cursor, advance, current, follows, identifier, report }
+use src::diagnostics::DiagnosticCode
+use src::lexer::TokenKind
+use src::names::after
+use src::source::{ Span, has_name, prefix }
+
+pub obj AttributePath { name: String, token: Span }
+
+pub fn attribute_path(~p: Cursor) -> AttributePath
+  var token = current(p)
+  var name = ""
+  while true:
+    token = current(p)
+    if not (token.kind is TokenKind::Word):
+      report(~p, token.span, message: "Expected an attribute identifier")
+      break
+    name += identifier(~p)
+    if not follows(p, "::"):
+      break
+    advance(~p)
+    name += "::"
+    if name.byte_len() > 1024:
+      report(~p, token.span, message: "Attribute path is too long")
+      break
+  AttributePath { name, token: token.span }
+
+pub fn reserved(name: String) -> bool
+  has_name(["derive", "effect", "capability", "operation", "external", "intrinsic", "text"], name)
+
+pub fn compiler_name(~p: Cursor, path: AttributePath) -> String
+  if reserved(path.name):
+    return path.name
+  if prefix(path.name, "voyd::"):
+    let name = after(path.name, 6)
+    if reserved(name):
+      return name
+    report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown compiler attribute @" + path.name)
+  ""

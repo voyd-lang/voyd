@@ -223,7 +223,7 @@ fn clean(text: String) -> String
   var lines = Array<String>()
   for raw in text.split(on: "\n"):
     let line = raw.trimmed().to_string()
-    if line != "" and not prefix(line, "///") and not prefix(line, "@intrinsic"):
+    if line != "" and not prefix(line, "///") and not prefix(line, "@intrinsic(") and not prefix(line, "@voyd::intrinsic("):
       lines.push(line)
   join_text(lines, " ")
 

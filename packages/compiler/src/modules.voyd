@@ -8,7 +8,7 @@ use src::kinds::DeclKind
 use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
 use src::names::{ after, base_name, nominal_name, parent, separator }
 use src::source::{ Span, SourceFile, origin, part, prefix }
-use src::tree::Decl
+use src::tree::{ Decl, has_attribute }
 
 pub obj Package { name: String, root: String }
 pub obj Request {
@@ -133,10 +133,8 @@ pub fn advance(~state: Resolver) -> Array<Reference>
           state.graph.no_prelude[child] = true
       let index = state.graph.declarations.len()
       state.graph.declarations.push(d)
-      if not d.attributes.is_empty():
-        for attr in d.attributes:
-          if attr.name == "derive":
-            state.graph.applications.push(index)
+      if has_attribute(d, "derive"):
+        state.graph.applications.push(index)
       state.graph.nominals.push(nominal_spelling(d))
       if not (d.kind is DeclKind::Import):
         publish(~state.graph, d, index: index)
