@@ -1,9 +1,11 @@
 import * as vscode from "vscode";
 import { LanguageClient, TransportKind } from "vscode-languageclient/node";
+import { registerPaste } from "./paste";
 
 let client: LanguageClient | undefined;
 
 export async function activate(context: vscode.ExtensionContext) {
+  registerPaste(context);
   if (vscode.workspace.isTrusted) return startServer(context);
   const listener = vscode.workspace.onDidGrantWorkspaceTrust(async () => {
     listener.dispose();

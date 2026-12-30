@@ -35,6 +35,19 @@ fn tick(): (Clock) -> i64
 Syntax highlighting also works in Markdown fences marked `voyd`. The editor
 uses two spaces per indentation level.
 
+## Pasting code
+
+Place the cursor on a blank line at the desired indentation and paste a block.
+You can start copying at the first visible character. Within one VS Code window,
+Voyd remembers the omitted spaces and shifts the rest of the block with it.
+For text copied elsewhere, include the leading spaces on the first line.
+Voyd leaves ambiguous indentation, tabs, inline pastes and multiple cursors
+to the editor.
+
+Use **Paste As** to choose plain text for one paste. To turn this off, set
+`voyd.paste.adjustIndentation` to `false`. This feature uses VS Code's paste
+provider API and requires `editor.pasteAs.enabled`.
+
 ## When the CLI and editor disagree
 
 The extension ships its own analyzer. Updating the global CLI leaves the
