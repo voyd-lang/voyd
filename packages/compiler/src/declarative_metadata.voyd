@@ -14,11 +14,11 @@ use src::tree::{ Decl, Expr }
 pub obj Attachment { site: Span, attribute: i32 }
 pub obj Bound { syntax: Expr, positions: Array<i32> }
 pub obj Metadata {
-  references: Dict<Span, i32>, applications: Dict<Attachment, Bound>
+  references: Dict<Span, i32>, arguments: Dict<Span, i32>, applications: Dict<Attachment, Bound>
 }
 
 pub fn empty_metadata() -> Metadata
-  Metadata { references: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
+  Metadata { references: Dict<Span, i32>(), arguments: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
 
 obj Check { data: Metadata, issues: Array<Issue> }
 
@@ -31,6 +31,18 @@ pub fn validate_metadata(~graph: Graph) -> void
         break
   if check.issues.is_empty():
     for d in graph.declarations:
+      match d.template
+        Some { value }:
+          var bindings = Dict<String, String>()
+          bindings[value.variable] = declaration_name(value.target)
+          for loop in value.constraints:
+            if not check.issues.is_empty():
+              break
+            let target = query(~check, loop, bindings: bindings)
+            if target != "":
+              reference(~check, graph, module: d.module, name: loop.labels.at(1), token: loop.label_spans.at(0), target: target)
+          members(~check, graph, module: d.module, items: d.members, bindings: bindings)
+        None: void
       if not d.metadata.is_empty():
         applications(~check, graph, module: d.module, target: declaration_name(d.kind), site: d.name_span, items: d.metadata)
       if d.kind is DeclKind::Object | DeclKind::Variant:
@@ -128,3 +140,70 @@ fn applications(~check: Check, g: Graph, {
         validate_literal(~check, e.items.at(index), ty: d.params.at(i).ty)
         if not check.issues.is_empty():
           return
+
+// Resolve once in the library, including empty repetitions and templates
+// which currently have no users. No target declaration is needed here.
+fn members(~check: Check, g: Graph, {
+  module: String, items: Array<Decl>, bindings: Dict<String, String>
+}) -> void
+  for member in items:
+    if not check.issues.is_empty():
+      return
+    var inner = bindings
+    if member.kind is DeclKind::Repetition:
+      inner = loop_scope(~check, g, module: module, loop: member.body, bindings: bindings)
+    else:
+      for param in member.params:
+        inspect(~check, g, module: module, e: param.initial, bindings: bindings)
+      inspect(~check, g, module: module, e: member.body, bindings: bindings)
+    members(~check, g, module: module, items: member.members, bindings: inner)
+
+fn query(~check: Check, loop: Expr, { bindings: Dict<String, String> }) -> String
+  let owner = bindings[loop.annotation] ?? ""
+  let list = loop.labels.at(0)
+  if list == "variants" and owner == "union":
+    return "variant"
+  if (list == "fields" or list == "exposed_fields") and (owner == "obj" or owner == "variant"):
+    return "field"
+  reject(~check, loop.span, message: "Invalid metadata query " + loop.annotation + "." + list)
+  ""
+
+fn loop_scope(~check: Check, g: Graph, {
+  module: String, loop: Expr, bindings: Dict<String, String>
+}) -> Dict<String, String>
+  var inner = bindings
+  let list = loop.labels.at(0)
+  if loop.labels.len() > 1:
+    let target = query(~check, loop, bindings: bindings)
+    if target != "":
+      reference(~check, g, module: module, name: loop.labels.at(1), token: loop.label_spans.at(0), target: target)
+  inner[loop.name] = if list == "variants": "variant" else: if list == "parameters": "parameter" else: "field"
+  inner
+
+fn inspect(~check: Check, g: Graph, {
+  module: String, e: Expr, bindings: Dict<String, String>, depth: i32 = 0
+}) -> void
+  if not check.issues.is_empty():
+    return
+  if depth > 256:
+    reject(~check, e.span, message: "Template syntax nesting exceeds 256 levels")
+    return
+  if e.kind is ExprKind::Metadata:
+    let target = bindings[e.annotation] ?? ""
+    let token = e.label_spans.at(0)
+    let id = reference(~check, g, module: module, name: e.name, token: token, target: target)
+    if id < 0 or e.labels.at(0) == "has":
+      return
+    let params = g.declarations.at(id).params
+    let key = e.labels.at(1)
+    for i in 0..<params.len():
+      if params.at(i).name == key:
+        check.data.arguments[token] = i
+        return
+    reject(~check, e.label_spans.at(1), message: "Unknown argument " + key + " on @" + e.name)
+    return
+  var inner = bindings
+  if e.kind is ExprKind::Each:
+    inner = loop_scope(~check, g, module: module, loop: e, bindings: bindings)
+  for child in e.items:
+    inspect(~check, g, module: module, e: child, bindings: inner, depth: depth + 1)

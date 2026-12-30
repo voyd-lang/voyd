@@ -141,7 +141,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false, recover: false }
+  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false, filtered: false, field_queries: false, recover: false }
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -325,11 +325,19 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let variable = identifier(~p)
     if not src::identifiers::is_identifier(decl.name) or not src::identifiers::is_identifier(variable):
       report(~p, first.span, message: "Expected an identifier for the derivation and its type binder")
-    var template = TemplateHead { target, variable, parameter: "", requirement: "", exposed: false }
+    var template = TemplateHead { target, variable, parameter: "", requirement: "", exposed: false, constraints: [], filtered: false, field_queries: false }
     decl.header = extent(p, first.span)
     indented(~p, first.indent)
     p.template = true
-    if take_head(~p, "requires"):
+    while at(p, "requires") and current(p).indent == first.indent + 2:
+      if look(p, 2).text == "in":
+        template.constraints.push(each_header(~p, constraint: true))
+        line_end(~p)
+        continue
+      if template.requirement != "":
+        unexpected(~p, "Expected one generic requirement")
+        break
+      advance(~p)
       if look(p, 1).text == ":":
         template.parameter = identifier(~p)
         if template.parameter == variable or not src::identifiers::is_identifier(template.parameter):
@@ -338,6 +346,8 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       template.requirement = parse_type(~p)
       line_end(~p)
     p.all_fields = false
+    p.filtered = false
+    p.field_queries = false
     while not done(p) and newline(p) and current(p).indent == first.indent + 2:
       let head = current(p)
       expect(~p, "impl")
@@ -359,6 +369,8 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
       decl.members.push(member)
       line_end(~p)
     template.exposed = not p.all_fields
+    template.filtered = p.filtered
+    template.field_queries = p.field_queries
     decl.template = Some { value: template }
     p.template = false
     if decl.members.is_empty():

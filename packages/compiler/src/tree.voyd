@@ -36,7 +36,8 @@ pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
     None: ""
 
 pub obj TemplateHead {
-  target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool
+  target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool,
+  constraints: Array<Expr>, filtered: bool, field_queries: bool
 }
 
 // A bare type needs parentheses when extended. In a list, keep the

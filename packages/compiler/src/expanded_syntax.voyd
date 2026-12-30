@@ -193,6 +193,11 @@ fn render(e: Expr, indent: String) -> String
   match e.kind
     Name: type_text(local(name))
     Bind: identifier(name)
+    TypedLiteral:
+      if items.is_empty():
+        return "None {}"
+      let value = render(items.at(0), indent)
+      if name == "optional": "Some { value: " + value + " }" else: value
     Number: name
     Boolean: name
     StringLiteral: literal(name)
