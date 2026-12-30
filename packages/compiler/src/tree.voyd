@@ -18,7 +18,7 @@ pub fn node(kind: ExprKind, span: Span, {
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
-  mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String
+  metadata: Array<Expr>, mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String
 }
 
 pub fn find_attribute(decl: Decl, name: String) -> Optional<Attribute>
@@ -48,7 +48,7 @@ pub obj Decl {
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   params_end: i32, row: Array<String>, row_site?: RowSite, explicit_row: bool, mode: ContinuationMode,
-  body: Expr, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
+  body: Expr, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }

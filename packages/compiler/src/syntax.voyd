@@ -12,7 +12,7 @@ pub obj Expr {
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
-  mutable: bool, optional: bool, visible: bool, initial: Expr, doc: String
+  metadata: Array<Expr>, mutable: bool, optional: bool, visible: bool, initial: Expr, doc: String
 }
 
 pub obj Generics { names: Array<String>, bounds: Array<String>, spans: Array<Span> }
@@ -31,7 +31,7 @@ pub obj Decl {
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String,
   row: Array<String>, explicit_row: bool, resume: bool,
-  body: Expr, attributes: Array<Attribute>
+  body: Expr, metadata: Array<Expr>, attributes: Array<Attribute>
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Diagnostic>, no_prelude: bool }
@@ -51,19 +51,23 @@ fn declaration(d: TreeDecl) -> Decl
     header: d.header, module: d.module, doc: d.doc, visible: d.visible, hidden: d.hidden,
     owner: d.owner, trait_name: d.trait_name, generics: d.generics, params, result: d.result,
     row: d.row, explicit_row: d.explicit_row, resume: d.mode is ContinuationMode::Resume,
-    body: expression(d.body), attributes: d.attributes
+    body: expression(d.body), metadata: expressions(d.metadata), attributes: d.attributes
   }
 
 fn parameter(p: TreeParameter) -> Parameter
   Parameter {
-    name: p.name, label: p.label, ty: p.ty, span: p.span, mutable: p.mutable,
+    metadata: expressions(p.metadata), name: p.name, label: p.label, ty: p.ty, span: p.span, mutable: p.mutable,
     optional: p.optional, visible: p.visible, initial: expression(p.initial), doc: p.doc
   }
 
-fn expression(e: TreeExpr) -> Expr
-  var items = Array<Expr>(capacity: e.items.len())
-  for child in e.items:
+fn expressions(values: Array<TreeExpr>) -> Array<Expr>
+  var items = Array<Expr>(capacity: values.len())
+  for child in values:
     items.push(expression(child))
+  items
+
+fn expression(e: TreeExpr) -> Expr
+  let items = expressions(e.items)
   Expr {
     kind: expression_name(e.kind), span: e.span, name: e.name, annotation: e.annotation,
     items, labels: e.labels, label_spans: e.label_spans

@@ -537,6 +537,8 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Handler: misplaced(~w.types, e)
     Loan: misplaced(~w.types, e)
     Each: misplaced(~w.types, e)
+    Metadata: misplaced(~w.types, e)
+    TypedLiteral: misplaced(~w.types, e)
     Missing:
       // A discarded editor hole must not terminate the block. A missing
       // result has no value against which to check the expected type.

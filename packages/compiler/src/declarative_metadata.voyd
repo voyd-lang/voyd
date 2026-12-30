@@ -1,0 +1,130 @@
+//! Link data once, before any expansion. Source tokens identify references.
+//! The canonical declaration index identifies an attribute across aliases.
+//! Bindings store only written values. A default stays on its parameter.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::ids::ModuleId
+use src::kinds::{ DeclKind, ExprKind, declaration_name }
+use src::modules::{ Graph, declarations, resolve }
+use src::names::raw_args
+use src::numbers::{ integer, number_parts }
+use src::selection::bind_arguments
+use src::source::{ Span, has_name }
+use src::tree::{ Decl, Expr }
+
+pub obj Attachment { site: Span, attribute: i32 }
+pub obj Bound { syntax: Expr, positions: Array<i32> }
+pub obj Metadata {
+  references: Dict<Span, i32>, applications: Dict<Attachment, Bound>
+}
+
+pub fn empty_metadata() -> Metadata
+  Metadata { references: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
+
+obj Check { data: Metadata, issues: Array<Issue> }
+
+pub fn validate_metadata(~graph: Graph) -> void
+  var check = Check { data: empty_metadata(), issues: [] }
+  for d in graph.declarations:
+    if d.kind is DeclKind::Attribute:
+      schema(~check, d)
+      if not check.issues.is_empty():
+        break
+  if check.issues.is_empty():
+    for d in graph.declarations:
+      if not d.metadata.is_empty():
+        applications(~check, graph, module: d.module, target: declaration_name(d.kind), site: d.name_span, items: d.metadata)
+      if d.kind is DeclKind::Object | DeclKind::Variant:
+        for field in d.params:
+          if not field.metadata.is_empty():
+            applications(~check, graph, module: d.module, target: "field", site: field.span, items: field.metadata)
+          if not check.issues.is_empty():
+            break
+      if not check.issues.is_empty():
+        break
+  graph.metadata = check.data
+  graph.diagnostics.extend(check.issues)
+
+fn reject(~check: Check, span: Span, { message: String }) -> void
+  if check.issues.is_empty():
+    check.issues.push(error(span, code: DiagnosticCode::Type {}, message: message))
+
+fn schema(~check: Check, d: Decl) -> void
+  if not has_name(["obj", "union", "variant", "field"], d.result):
+    reject(~check, d.span, message: "Expected an attribute target of obj, union, variant or field")
+    return
+  var names = Set<String>()
+  var labels = Set<String>()
+  for param in d.params:
+    if param.mutable or param.optional:
+      reject(~check, param.span, message: "Attribute parameters require immutable values. Use a literal default for omission")
+      return
+    if names.contains(param.name) or (param.label != "" and labels.contains(param.label)):
+      reject(~check, param.span, message: "Duplicate attribute parameter or label " + param.name)
+      return
+    names.insert(param.name)
+    labels.insert(param.label)
+    if not has_name(["String", "bool", "i32", "Array<String>", "Array<bool>", "Array<i32>"], param.ty):
+      reject(~check, param.span, message: "Unsupported metadata type " + param.ty)
+      return
+    if not (param.initial.kind is ExprKind::Missing):
+      validate_literal(~check, param.initial, ty: param.ty)
+      if not check.issues.is_empty():
+        return
+
+fn validate_literal(~check: Check, e: Expr, { ty: String }) -> void
+  if e.kind is ExprKind::ArrayLiteral:
+    let element = raw_args(ty)[0] ?? ""
+    if element != "":
+      for item in e.items:
+        validate_literal(~check, item, ty: element)
+        if not check.issues.is_empty():
+          break
+      return
+  if (ty == "String" and e.kind is ExprKind::StringLiteral) or (ty == "bool" and e.kind is ExprKind::Boolean):
+    return
+  if ty == "i32" and e.kind is ExprKind::Number:
+    let parts = number_parts(e.name)
+    if parts.whole and (parts.ty == "" or parts.ty == "i32"):
+      let parsed = integer(parts.text)
+      if not parsed.ok or parsed.value < -2147483648i64 or parsed.value > 2147483647i64:
+        reject(~check, e.span, message: "Integer literal outside i32 range")
+      return
+  reject(~check, e.span, message: "Expected a literal of type " + ty)
+
+fn reference(~check: Check, g: Graph, {
+  module: String, name: String, token: Span, target: String
+}) -> i32
+  let key = resolve(g, ModuleId { path: module }, name: name)
+  let id = declarations(g, key)[0] ?? -1
+  if id < 0 or not (g.declarations.at(id).kind is DeclKind::Attribute):
+    check.issues.push(error(token, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + name))
+    return -1
+  let d = g.declarations.at(id)
+  check.data.references[token] = id
+  if d.result != target:
+    reject(~check, token, message: "@" + name + " requires a " + d.result + " target, found " + target)
+    return -1
+  id
+
+fn applications(~check: Check, g: Graph, {
+  module: String, target: String, site: Span, items: Array<Expr>
+}) -> void
+  for e in items:
+    let id = reference(~check, g, module: module, name: e.name, token: e.label_spans.at(0), target: target)
+    if id < 0:
+      return
+    let d = g.declarations.at(id)
+    let positions = bind_arguments(d, e.labels)
+    if (positions[0] ?? -1) == -2:
+      reject(~check, e.span, message: "Missing, extra or unknown arguments for @" + e.name)
+      return
+    let key = Attachment { site, attribute: id }
+    if not check.data.applications.try_insert(key, Bound { syntax: e, positions }):
+      reject(~check, e.span, message: "Duplicate attribute @" + e.name)
+      return
+    for i in 0..<positions.len():
+      let index = positions.at(i)
+      if index >= 0:
+        validate_literal(~check, e.items.at(index), ty: d.params.at(i).ty)
+        if not check.issues.is_empty():
+          return

@@ -1,6 +1,7 @@
 //! Bind local and exported names to their original declarations. A pass
 //! through the imports can add members to a cyclic group of re-exports.
 //! Repeat until both the public and private overload sets stop growing.
+use src::attribute_syntax::reserved as compiler_reserved
 use src::diagnostics::{ DiagnosticCode, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::kinds::DeclKind
@@ -21,6 +22,9 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
     if not (d.kind is DeclKind::Requirement):
       return
   let member = d.kind is DeclKind::Variant or d.kind is DeclKind::Requirement
+  if d.kind is DeclKind::Attribute and compiler_reserved(d.name):
+    g.diagnostics.push(error(d.name_span, code: DiagnosticCode::Resolve {}, message: "Reserved compiler attribute @" + d.name))
+    return
   if not member and reserved(d.name):
     root_error(~g, d.name, span: d.name_span)
     return
@@ -188,6 +192,9 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     return 0
   let key = d.module + "::" + name
   let ids = declarations(g, SymbolId { key: target })
+  if ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Attribute and compiler_reserved(name):
+    g.diagnostics.push(error(d.name_span, code: DiagnosticCode::Resolve {}, message: "Reserved compiler attribute @" + name))
+    return 0
   let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Function
   let existing = declarations(g, SymbolId { key })
   let previous = g.aliases[key] ?? ""
@@ -217,7 +224,8 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
         changed = true
   if not group and paths.len() == 0:
     let extension = if g.modules.contains(target): target else: parent(target)
-    g.extensions.try_insert(d.module + " " + extension, true)
+    if ids.is_empty() or not (g.declarations.at(ids.at(0)).kind is DeclKind::Attribute):
+      g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
       changed = true
   if d.visible and expose(~g, d.module, name: name):

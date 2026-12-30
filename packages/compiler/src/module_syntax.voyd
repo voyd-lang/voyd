@@ -130,6 +130,10 @@ fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: Stri
     load_expr(~paths, module, value: child, root: root)
 
 fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: String }) -> void
+  if d.kind is DeclKind::Attribute:
+    return
+  for attr in d.metadata:
+    load_type(~paths, module, ty: attr.name, root: root)
   for effect in d.row:
     load_type(~paths, module, ty: effect, root: root)
   load_type(~paths, module, ty: d.result, root: root)
@@ -138,6 +142,8 @@ fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: S
   for bound in d.generics.bounds:
     load_type(~paths, module, ty: bound, root: root)
   for param in d.params:
+    for attr in param.metadata:
+      load_type(~paths, module, ty: attr.name, root: root)
     load_type(~paths, module, ty: param.ty, root: root)
     load_expr(~paths, module, value: param.initial, root: root)
   load_expr(~paths, module, value: d.body, root: root)

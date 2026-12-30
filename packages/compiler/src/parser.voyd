@@ -1,4 +1,4 @@
-use src::attribute_syntax::{ attribute_path, compiler_name }
+use src::attribute_syntax::{ annotations, application, attribute_path, compiler_name, literal }
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
@@ -203,7 +203,7 @@ pub fn empty_decl(module: String, span: Span) -> Decl
   Decl {
     kind: DeclKind::Empty {}, name: "", span, name_span: span, header: span, module, doc: "", visible: false, hidden: false, owner: "", trait_name: "",
     generics: Generics { names: [], bounds: [], spans: [] }, params: [], result: "", result_names: unnamed, params_end: 0, row: [], explicit_row: false,
-    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), attributes: [], members: []
+    mode: ContinuationMode::Tail {}, body: node(ExprKind::Missing {}, span), metadata: [], attributes: [], members: []
   }
 
 fn constant_string(~p: Cursor) -> String
@@ -224,8 +224,10 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
     let path = attribute_path(~p)
     let name = compiler_name(~p, path)
     if name == "":
-      report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + path.name)
-      return info
+      info.metadata.push(application(~p, path, start: start))
+      if newline(p) and current(p).indent != head.indent:
+        unexpected(~p, "Align the attribute with its declaration")
+      continue
     var args = Array<AttributeArgument>()
     if follows(p, "("):
       let opening = advance(~p)
@@ -273,7 +275,26 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let fn_decl = function_decl(~p, info, requirement: false)
     out.push(fn_decl)
     return
+  if take_head(~p, "attribute"):
+    if not info.attributes.is_empty() or not info.metadata.is_empty():
+      report(~p, first.span, message: "Attributes cannot annotate attribute declarations")
+      return
+    decl.kind = DeclKind::Attribute {}
+    decl.name_span = current(p).span
+    decl.name = identifier(~p)
+    if not src::identifiers::is_identifier(decl.name):
+      report(~p, decl.name_span, message: "Expected an attribute identifier")
+    decl.params = parameters(~p, metadata: true)
+    expect_inline(~p, "on")
+    decl.result = identifier(~p)
+    decl.span = extent(p, first.span)
+    decl.header = decl.span
+    out.push(decl)
+    return
   if take_head(~p, "use"):
+    if not info.attributes.is_empty() or not info.metadata.is_empty():
+      report(~p, first.span, message: "Attributes cannot annotate imports")
+      return
     imports(~p, ~out, info: info, prefix: "")
     return
   if take_head(~p, "test"):
@@ -289,7 +310,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     out.push(decl)
     return
   if take_head(~p, "derive"):
-    if not decl.attributes.is_empty():
+    if not decl.attributes.is_empty() or not decl.metadata.is_empty():
       report(~p, first.span, message: "Attributes cannot be applied to a derivation template")
       return
     decl.kind = DeclKind::Derivation {}
@@ -432,6 +453,11 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
         var variant = empty_decl(info.module, current(p).span)
         variant.kind = DeclKind::Variant {}
         variant.doc = current(p).doc
+        if at(p, "@"):
+          variant.metadata = annotations(~p)
+          variant.name_span = current(p).span
+          variant.span = variant.name_span
+          variant.header = variant.name_span
         variant.owner = decl.name
         variant.name = identifier(~p)
         variant.visible = info.visible
@@ -451,7 +477,7 @@ fn template_members(~p: Cursor, head: Token) -> Array<Decl>
   while not done(p) and newline(p) and current(p).indent == head.indent + 2:
     let first = current(p)
     var member = modifiers(~p, "", method: true)
-    if not member.attributes.is_empty():
+    if not member.attributes.is_empty() or not member.metadata.is_empty():
       report(~p, first.span, message: "Template members cannot generate attributes")
       break
     if at(p, "each"):
@@ -541,7 +567,7 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   decl.span = extent(p, info.span)
   decl
 
-fn parameters(~p: Cursor) -> Array<Parameter>
+fn parameters(~p: Cursor, { metadata: bool = false }) -> Array<Parameter>
   var params = Array<Parameter>()
   let opening = current(p)
   expect(~p, "(")
@@ -551,17 +577,20 @@ fn parameters(~p: Cursor) -> Array<Parameter>
       expect(~p, "params")
       let source = field_list(~p)
       params.push(Parameter {
-        name: "$params", label: source, ty: "", span, mutable: false, optional: false,
+        metadata: [], name: "$params", label: source, ty: "", span, mutable: false, optional: false,
         visible: true, hidden: false, initial: node(ExprKind::Missing {}, span), doc: ""
       })
     else:
-      push_group(~params, ~p)
+      push_group(~params, ~p, metadata: metadata)
     if not eat(~p, ","):
       break
   end_list(~p, opening, close: ")")
   params
 
-fn push_group(~params: Array<Parameter>, ~p: Cursor) -> void
+fn push_group(~params: Array<Parameter>, ~p: Cursor, { metadata: bool }) -> void
+  if metadata and params.len() >= 64:
+    unexpected(~p, "An attribute accepts at most 64 parameters")
+    return
   if eat(~p, "{"):
     let group = look(p, -1)
     let doc = group.doc
@@ -569,7 +598,10 @@ fn push_group(~params: Array<Parameter>, ~p: Cursor) -> void
     if at(p, "}"):
       report(~p, group.span, message: "Expected a labeled parameter")
     while not done(p) and not at(p, "}"):
-      params.push(parameter(~p, labeled: true))
+      if metadata and params.len() >= 64:
+        unexpected(~p, "An attribute accepts at most 64 parameters")
+        break
+      params.push(parameter(~p, labeled: true, metadata: metadata))
       if not eat(~p, ","):
         break
     end_list(~p, group, close: "}")
@@ -578,9 +610,9 @@ fn push_group(~params: Array<Parameter>, ~p: Cursor) -> void
       param.doc = doc
       params[start] = param
   else:
-    params.push(parameter(~p, labeled: false))
+    params.push(parameter(~p, labeled: false, metadata: metadata))
 
-fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
+fn parameter(~p: Cursor, { labeled: bool, metadata: bool }) -> Parameter
   let start = current(p).span
   let doc = current(p).doc
   let mutable = eat(~p, "~")
@@ -591,17 +623,36 @@ fn parameter(~p: Cursor, { labeled: bool }) -> Parameter
   let optional = eat(~p, "?")
   if mutable and optional:
     report(~p, start, message: "A mutable parameter cannot be optional")
-  let ty = if eat(~p, ":"): parse_type(~p) else: ""
+  let ty = if eat(~p, ":"):
+    if metadata: metadata_type(~p) else: parse_type(~p)
+  else:
+    ""
   if ty == "" and name != "self":
     report(~p, start, message: "Expected a type for parameter '" + name + "'")
   var initial = node(ExprKind::Missing {}, start)
   if eat(~p, "="):
-    initial = expression(~p)
+    initial = if metadata: literal(~p) else: expression(~p)
     if optional:
       report(~p, start, message: "An optional parameter cannot also have a default")
     if mutable:
       report(~p, start, message: "A mutable parameter needs caller storage and cannot have a default")
-  Parameter { name, label, ty, span: extent(p, start), mutable, optional, visible: true, hidden: false, initial, doc }
+  Parameter { metadata: [], name, label, ty, span: extent(p, start), mutable, optional, visible: true, hidden: false, initial, doc }
+
+fn metadata_type(~p: Cursor) -> String
+  if not (current(p).kind is TokenKind::Word):
+    unexpected(~p, "Expected a metadata type")
+  let name = identifier(~p)
+  if name != "Array":
+    return name
+  expect(~p, "<")
+  if not (current(p).kind is TokenKind::Word):
+    unexpected(~p, "Expected a scalar metadata type")
+  let element = identifier(~p)
+  if at(p, ">="):
+    p.split = p.pos
+  else:
+    expect(~p, ">")
+  "Array<" + element + ">"
 
 fn imports(~p: Cursor, ~out: Array<Decl>, { info: Decl, prefix: String }) -> void
   if not enter(~p):

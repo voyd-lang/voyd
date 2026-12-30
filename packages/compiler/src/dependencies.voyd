@@ -64,7 +64,7 @@ pub fn invalidated(deps: Dependencies, declarations: Set<i32>) -> Array<bool>
 fn simple(target: Target) -> bool
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or d.owner != "" or
-    not d.generics.names.is_empty() or not d.attributes.is_empty() or not d.row.is_empty() or
+    not d.generics.names.is_empty() or not d.attributes.is_empty() or not d.metadata.is_empty() or not d.row.is_empty() or
     not primitive(d.result) or d.result != target.result:
     return false
   for param in d.params:

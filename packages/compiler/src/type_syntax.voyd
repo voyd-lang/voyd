@@ -1,3 +1,4 @@
+use src::attribute_syntax::annotations
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, look, newline, report, same_line, unexpected
@@ -9,7 +10,7 @@ use src::lexer::{ Token, TokenKind }
 use src::names::encode_label
 use src::source::{ Span, has_name, join_text }
 use src::syntax::Generics
-use src::tree::{ Parameter, RowSite, node }
+use src::tree::{ Expr, Parameter, RowSite, node }
 
 pub fn parse_type(~p: Cursor) -> String
   if not enter(~p):
@@ -255,11 +256,13 @@ pub obj FieldList { fields: Array<Parameter>, record: String }
 pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
   var members = Array<String>()
   var fields = Array<Parameter>()
+  var names = Set<String>()
   let opening = current(p)
   expect(~p, "{")
   while not done(p) and not at(p, "}"):
-    let start = current(p).span
     let doc = current(p).doc
+    let metadata = if not structural and at(p, "@"): annotations(~p) else: Array<Expr>()
+    let start = current(p).span
     if structural and eat(~p, "..."):
       // A quoted field named '...' is escaped by encode_label.
       members.push("...:" + parse_type(~p))
@@ -281,16 +284,16 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
       unexpected(~p, "Use only one visibility modifier on an object field")
       break
     let name = identifier(~p)
-    for field in fields:
-      if field.name == name:
-        report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
+    if names.contains(name):
+      report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
+    names.insert(name)
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)
     if structural:
       let marker = if optional: "?:" else: ":"
       members.push(encode_label(name) + marker + ty)
-    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
+    fields.push(Parameter { metadata, name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
       initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break

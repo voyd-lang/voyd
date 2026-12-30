@@ -1,8 +1,11 @@
 //! Only exact, unquoted compiler spellings enter Decl.attributes. Keep
 //! this decision independent of the import graph, even during recovery.
-use src::cursor::{ Cursor, advance, current, follows, identifier, report }
+use src::cursor::{ Cursor, advance, at, current, done, eat, end_list, expect, expect_inline, extent,
+  follows, identifier, look, report, unexpected }
 use src::diagnostics::DiagnosticCode
+use src::kinds::ExprKind
 use src::lexer::TokenKind
+use src::tree::{ Expr, node }
 use src::names::after
 use src::source::{ Span, has_name, prefix }
 
@@ -38,3 +41,77 @@ pub fn compiler_name(~p: Cursor, path: AttributePath) -> String
       return name
     report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown compiler attribute @" + path.name)
   ""
+
+// The only syntax admitted for defaults and values is a scalar or a
+// single flat list. Never descend into an expression or interpolate.
+pub fn literal(~p: Cursor) -> Expr
+  if not at(p, "["):
+    return scalar(~p)
+  let opening = advance(~p)
+  var items = Array<Expr>()
+  while not done(p) and not at(p, "]"):
+    if items.len() >= 4096:
+      unexpected(~p, "Metadata arrays are limited to 4096 elements")
+      break
+    items.push(scalar(~p))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: "]")
+  node(ExprKind::ArrayLiteral {}, extent(p, opening.span), items: items)
+
+fn scalar(~p: Cursor) -> Expr
+  let start = current(p).span
+  if eat(~p, "\""):
+    let part = advance(~p)
+    if not (part.kind is TokenKind::Piece) or not at(p, "\""):
+      unexpected(~p, "Metadata requires a literal string without interpolation")
+    expect(~p, "\"")
+    return node(ExprKind::StringLiteral {}, extent(p, start), name: part.text)
+  if at(p, "true") or at(p, "false"):
+    return node(ExprKind::Boolean {}, start, name: advance(~p).text)
+  let sign = if eat(~p, "-"): "-" else: ""
+  if not (current(p).kind is TokenKind::Number):
+    unexpected(~p, "Expected a String, bool or i32 literal")
+    return node(ExprKind::Missing {}, start)
+  let text = advance(~p).text
+  node(ExprKind::Number {}, extent(p, start), name: sign + text)
+
+// Applications keep the final identifier token apart from the argument
+// labels so an editor can navigate qualified paths and imported aliases.
+pub fn application(~p: Cursor, path: AttributePath, { start: Span }) -> Expr
+  let opening = current(p)
+  expect_inline(~p, "(")
+  var args = Array<Expr>()
+  var labels = Array<String>()
+  var sites = [path.token]
+  var seen = Set<String>()
+  while not done(p) and not at(p, ")"):
+    let site = current(p).span
+    if args.len() >= 64:
+      unexpected(~p, "An attribute accepts at most 64 arguments")
+      break
+    var label = ""
+    if look(p, 1).text == ":":
+      label = identifier(~p)
+      expect(~p, ":")
+      if seen.contains(label):
+        report(~p, site, message: "Duplicate attribute argument " + label)
+      seen.insert(label)
+    sites.push(site)
+    labels.push(label)
+    args.push(literal(~p))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: ")")
+  node(ExprKind::Metadata {}, extent(p, start), name: path.name, items: args, labels: labels, label_spans: sites)
+
+pub fn annotations(~p: Cursor) -> Array<Expr>
+  var items = Array<Expr>()
+  while eat(~p, "@"):
+    let start = look(p, -1).span
+    let path = attribute_path(~p)
+    if compiler_name(~p, path) != "":
+      report(~p, path.token, code: DiagnosticCode::Type {}, message: "Compiler attributes cannot annotate a variant or field")
+      break
+    items.push(application(~p, path, start: start))
+  items
