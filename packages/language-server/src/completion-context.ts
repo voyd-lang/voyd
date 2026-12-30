@@ -19,7 +19,7 @@ export type CompletionContext = {
   supplied?: Set<string>;
   deriving?: boolean;
   attribute?: boolean;
-  projection?: string;
+  projection?: { path: string; token: number };
   autoImport: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
@@ -73,8 +73,12 @@ export function completionContext({
     /\$[\p{ID_Continue}_]+\s*\.attr\(\s*([\p{ID_Continue}_:]+)\s*\)\??\.$/u.exec(
       head,
     );
-  if (projection)
-    return { ...context, projection: projection[1], autoImport: false };
+  if (projection) {
+    const path = projection[1]!;
+    const token =
+      lineStart + head.lastIndexOf(path) + path.lastIndexOf(":") + 1;
+    return { ...context, projection: { path, token }, autoImport: false };
+  }
   if (/(?:@|\.(?:has|attr)\(\s*)(?:[\p{ID_Continue}_]+::)*$/u.test(head))
     return { ...context, attribute: true, autoImport: false };
   if (/^\s*@(?:voyd::)?derive\([^)]*$/.test(head)) {

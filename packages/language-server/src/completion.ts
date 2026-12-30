@@ -43,12 +43,15 @@ export function completionsAtPosition(
       : visibleBindings(context, scope);
   if (context.markup) return markupCompletions(analysis, names, context.markup);
   if (context.projection) {
-    const target = names.find(
-      ({ name, definition }) =>
-        definition.kind === "attribute" && name === context.projection,
-    );
-    if (!target) return [];
-    const decl = declarationAt(analysis, target.definition.span);
+    const { path, token } = context.projection;
+    const target =
+      referencedDefinition(analysis, file, token) ??
+      names.find(
+        ({ name, definition }) =>
+          definition.kind === "attribute" && name === path,
+      )?.definition;
+    if (target?.kind !== "attribute") return [];
+    const decl = declarationAt(analysis, target.span);
     return (
       decl?.params
         .filter((param) => param.name.startsWith(prefix))

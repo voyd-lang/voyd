@@ -146,8 +146,8 @@ function renameTarget(cursor: Cursor): Occurrence | undefined {
     definition.kind === "module"
   )
     return;
-  if (!cursor.analysis.isEditable(definition.span.file)) return;
-  if (symbol.alias && !cursor.analysis.isEditable(symbol.alias.file)) return;
+  if (!cursor.analysis.isEditable((symbol.alias ?? definition.span).file))
+    return;
   if (
     spelling(cursor.analysis, span) !==
     spelling(cursor.analysis, symbol.alias ?? definition.span)

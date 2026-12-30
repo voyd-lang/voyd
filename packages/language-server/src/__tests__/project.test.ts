@@ -76,7 +76,7 @@ derive Names for obj T
   requires f in T.fields: @tag
   impl T
     each f in T.fields where f.has(tag):
-      fn $f() -> String = $f.attr(tag)?.value ?? $f.name
+      fn $f() -> String = $f.attr(tag)?.value ?? $f.attr(src::model::label).value
 @derive(Names)
 obj Item { @tag("id") code: i32 }`;
     const analysis = analyzeProject({
@@ -104,7 +104,7 @@ obj Item { @tag("id") code: i32 }`;
     const site = at(text.lastIndexOf("@tag") + 2);
     expect(
       referencesAtPosition({ ...site, includeDeclaration: false }),
-    ).toHaveLength(6);
+    ).toHaveLength(7);
     expect(completionsAtPosition(site).map((item) => item.label)).toEqual([
       "tag",
     ]);
@@ -118,14 +118,23 @@ obj Item { @tag("id") code: i32 }`;
         (item) => item.label,
       ),
     ).toEqual(["value"]);
-    const alias = renameAtPosition({ ...site, newName: "column" });
+    expect(
+      completionsAtPosition(at(text.lastIndexOf("value") + 1)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["value"]);
+    const alias = renameAtPosition({
+      ...site,
+      analysis: { ...analysis, isEditable: (file) => file === entryPath },
+      newName: "column",
+    });
     expect(alias?.changes?.[uri]).toHaveLength(5);
     expect(alias?.changes?.[toFileUri(model)]).toBeUndefined();
     const original = renameAtPosition({
       ...at(text.indexOf("label")),
       newName: "column",
     });
-    expect(original?.changes?.[uri]).toHaveLength(1);
+    expect(original?.changes?.[uri]).toHaveLength(2);
     expect(original?.changes?.[toFileUri(model)]).toHaveLength(1);
   });
 
