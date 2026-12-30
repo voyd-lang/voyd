@@ -537,6 +537,36 @@ test "Lexical paths distinguish absolute and relative parent segments"
   assert(path::basename("/a/é/") == "é")
   assert(path::dirname("/") == "/" and path::basename("/") == "")
 
+test "Paths split only the final suffix of a normalized filename"
+  let parts = path::parse("/v1.2/./café.tar.gz/")
+  assert(parts.root == "/" and parts.parent == "/v1.2")
+  assert(parts.name == "café.tar.gz" and parts.stem == "café.tar" and parts.extension == ".gz")
+  let local = path::parse("notes")
+  assert(local.root == "" and local.parent == ".")
+  assert(local.stem == "notes" and local.extension == "")
+  assert(path::stem(".env") == ".env" and path::extension(".env") == "")
+  assert(path::stem(".env.local") == ".env" and path::extension(".env.local") == ".local")
+  assert(path::stem("file.") == "file" and path::extension("file.") == ".")
+  assert(path::extension("v1.2/README") == "")
+  assert(path::extension("..") == "" and path::stem("/") == "")
+  assert(path::without_extension("a/./b.tar.gz") == "a/b.tar")
+  assert(path::with_extension("/a/é.md", ".html") == "/a/é.html")
+  assert(path::with_extension(".env", "local") == ".env.local")
+  assert(path::with_extension("a/file.", "") == "a/file")
+  assert(path::with_extension("/", "md") == "/")
+  assert(path::with_extension("..", "md") == "..")
+
+test "Relative paths compare whole components from a directory"
+  assert(path::relative("articles", "dist/post.html") == "../dist/post.html")
+  assert(path::relative("/a/é", "/a/éclair") == "../éclair")
+  assert(path::relative("./assets", "assets/img/../") == ".")
+  assert(path::relative("/", "/a/b") == "a/b")
+  assert(path::relative("a/b", ".") == "../..")
+  assert(path::relative("../a", "../b") == "../b")
+  assert(path::relative("a", "../../b") == "../../../b")
+  assert(path::relative("../a", "b") == "b")
+  assert(path::relative("a", "/b") == "/b")
+
 obj VirtualClock { priv ticks: Ref<i64> }
 
 impl time::Sleep for VirtualClock
@@ -564,12 +594,14 @@ obj MemoryFile { priv contents: Ref<Bytes> }
 
 impl fs::Read for MemoryFile
   fn read(self, path: String) -> Result<Bytes, fs::IoError>
-    if path != "notes":
+    if path != "content/notes.md":
       return Err { error: fs::IoError { code: "missing", message: path } }
     Ok { value: self.contents.get() }
 
-  fn read_dir(self, path: String) -> Result<Array<fs::DirEntry>, fs::IoError>
-    Ok { value: [fs::DirEntry { name: "notes", is_file: true, is_dir: false }] }
+  fn read_dir(self, path: String) -> Result<Array<fs::EntryInfo>, fs::IoError>
+    if path != "content/":
+      return Err { error: fs::IoError { code: "missing", message: path } }
+    Ok { value: [fs::EntryInfo { name: "notes.md", is_file: true, is_dir: false }] }
 
 fn unsupported(path: String) -> Result<Unit, fs::IoError>
   Err { error: fs::IoError { code: "unsupported", message: path } }
@@ -589,8 +621,15 @@ test "A local file capability preserves errors and decodes strict UTF-8"
   let file = MemoryFile { contents: Ref("".to_bytes()) }
   with fs::Read = file
     with fs::Write = file
-      fs::write("notes", "é✨")
-      match fs::read_string("notes")
+      fs::write("content/notes.md", "é✨")
+      let entries = fs::read_dir("content/") ?? []
+      let entry = entries.at(0)
+      assert(entry.parent == "content" and entry.name == "notes.md")
+      assert(entry.path() == "content/notes.md" and entry.is_file and not entry.is_dir)
+      assert(entry.stem() == "notes" and entry.extension() == ".md")
+      assert((entry.read_bytes() ?? "".to_bytes()).len() == 5)
+      assert(fs::read_dir("absent") is Err)
+      match entry.read_string()
         Ok { value }: assert(value == "é✨")
         Err: assert(false)
       match fs::read_string("absent")

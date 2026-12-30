@@ -344,10 +344,18 @@ If a failed read should count as an empty directory, write
 element type from the result. Use `fs::read_dir("content")?` to pass the
 error to the caller instead.
 
-Each entry carries a base `name`, `is_file` and `is_dir`. The CLI hosts list
+Each entry carries a normalized `parent`, a base `name`, `is_file` and `is_dir`. The CLI hosts list
 immediate children in ascending UTF-8 byte order, including hidden names
 and excluding `.` and `..`. Links and special files have both flags false.
-Join the directory and name to call `fs::read_string("content/" + entry.name)`.
+Use `entry.path()` for the joined path and `entry.read_string()` or
+`entry.read_bytes()` to read it with `fs::Read`. The host checks the read grant
+separately. A custom `fs::Read::read_dir` implementation supplies `fs::EntryInfo`
+with just `name`, `is_file` and `is_dir`. The library adds the parent.
+
+`entry.stem()` and `entry.extension()` follow [`std::path`](../reference/docs/language.md#working-with-file-paths).
+For `content/notes.en.md` they return `"notes.en"` and `".md"`. To change
+only the suffix, use `path::with_extension(entry.path(), ".html")`.
+
 `fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
 `fs::Read` for listing and reading, `fs::Write` for creating, writing, renaming and removing,
 or the [alias](../reference/docs/language.md#naming-a-group-of-effects)

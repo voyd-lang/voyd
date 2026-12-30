@@ -8,6 +8,18 @@ pub fn is_absolute(path: String) -> bool
 /// Collapse repeated separators and dot segments. Leading parent segments
 /// are retained on a relative path and stopped at the root on an absolute one.
 pub fn normalize(path: String) -> String
+  if path.is_empty():
+    return "."
+  if not path.contains("/"):
+    return path
+  let parts = components(path)
+  let absolute = is_absolute(path)
+  if parts.is_empty():
+    return if absolute: "/" else: "."
+  let joined = parts.join(separator: "/")
+  if absolute: "/" + joined else: joined
+
+fn components(path: String) -> Array<String>
   let absolute = is_absolute(path)
   var parts = Array<String>()
   for slice in path.split(on: "/"):
@@ -24,10 +36,7 @@ pub fn normalize(path: String) -> String
       if absolute:
         continue
     parts.push(part)
-  if parts.is_empty():
-    return if absolute: "/" else: "."
-  let joined = parts.join(separator: "/")
-  if absolute: "/" + joined else: joined
+  parts
 
 /// Resolve the child against a base directory. An absolute child replaces
 /// the base. The result has the same normalization as normalize().
@@ -36,20 +45,108 @@ pub fn join(base: String, child: String) -> String
     return normalize(child)
   normalize("${base}/${child}")
 
+/// The parts of a normalized path. The final name includes its extension.
+pub obj PathParts { root: String, parent: String, name: String, stem: String, extension: String }
+
+/// Split a path once when several parts are needed. Root is "/" or "".
+pub fn parse(path: String) -> PathParts
+  let clean = normalize(path)
+  let stop = last_separator(clean)
+  let name = file_name(clean, stop)
+  let dot = extension_start(name)
+  PathParts {
+    root: if is_absolute(clean): "/" else: "",
+    parent: directory(clean, stop),
+    name,
+    stem: prefix(name, dot),
+    extension: suffix(name, dot)
+  }
+
 /// Read the last normalized component. The root has no name.
 pub fn basename(path: String) -> String
   let clean = normalize(path)
-  let start = last_separator(clean) + 1
-  clean.slice(bytes: start, len: clean.byte_len() - start).to_string()
+  file_name(clean, last_separator(clean))
 
 /// Return the normalized containing directory. A bare name belongs to ".".
 pub fn dirname(path: String) -> String
   let clean = normalize(path)
+  directory(clean, last_separator(clean))
+
+/// Remove the last extension from the final name. Keep an initial dot.
+pub fn stem(path: String) -> String
+  let name = basename(path)
+  prefix(name, extension_start(name))
+
+/// Return the final extension including its dot, or "" when absent.
+pub fn extension(path: String) -> String
+  let name = basename(path)
+  suffix(name, extension_start(name))
+
+/// Keep the directory and remove only the last extension.
+pub fn without_extension(path: String) -> String
+  with_extension(path, "")
+
+/// Replace or add an extension, with or without its leading dot. An empty
+/// extension removes the suffix. Root and dot components stay unchanged.
+pub fn with_extension(path: String, extension: String) -> String
+  let clean = normalize(path)
   let stop = last_separator(clean)
+  let name = file_name(clean, stop)
+  if name.is_empty() or name == "." or name == "..":
+    return clean
+  let base = prefix(clean, stop + 1 + extension_start(name))
+  if extension.is_empty():
+    return base
+  if extension.starts_with("."):
+    return base + extension
+  base + "." + extension
+
+/// Walk from a directory to a target without consulting the working directory.
+/// Return the normalized target if roots differ or the source has more
+/// unresolved leading parents than the target. Equal paths yield ".".
+pub fn relative(base: String, target: String) -> String
+  if is_absolute(base) != is_absolute(target):
+    return normalize(target)
+  let source = components(base)
+  let dest = components(target)
+  var common = 0
+  while common < source.len() and common < dest.len() and source.at(common) == dest.at(common):
+    common += 1
+  if common < source.len() and source.at(common) == "..":
+    return normalize(target)
+  var steps = Array<String>()
+  for i in common..source.len():
+    steps.push("..")
+  for i in common..dest.len():
+    steps.push(dest.at(i))
+  if steps.is_empty(): "." else: steps.join(separator: "/")
+
+fn file_name(clean: String, stop: i32) -> String
+  if stop < 0: clean else: suffix(clean, stop + 1)
+
+fn directory(clean: String, stop: i32) -> String
   if
     stop < 0: "."
     stop == 0: "/"
-    else: clean.slice(bytes: 0, len: stop).to_string()
+    else: prefix(clean, stop)
+
+fn prefix(text: String, end: i32) -> String
+  if end == text.byte_len(): text else: text.slice(bytes: 0, len: end).to_string()
+
+fn suffix(text: String, start: i32) -> String
+  text.slice(bytes: start, len: text.byte_len() - start).to_string()
+
+// Both delimiters are ASCII, so their byte positions are rune boundaries.
+fn extension_start(name: String) -> i32
+  if name == "..":
+    return name.byte_len()
+  let bytes = name.to_bytes()
+  var index = bytes.len()
+  while index > 1:
+    index -= 1
+    if bytes.at(index) == 46:
+      return index
+  bytes.len()
 
 fn last_separator(path: String) -> i32
   let bytes = path.to_bytes()

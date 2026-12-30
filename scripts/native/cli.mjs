@@ -310,11 +310,11 @@ for (const runtime of ["native", "node"]) {
   assert.deepEqual(invoke("list", "content/"), {
     $variant: "Ok",
     value: [
-      { name: "A.md", is_file: true, is_dir: false },
-      { name: "bad.txt", is_file: true, is_dir: false },
-      { name: "folder", is_file: false, is_dir: true },
-      { name: "link.md", is_file: false, is_dir: false },
-      { name: "z.md", is_file: true, is_dir: false },
+      { parent: "content", name: "A.md", is_file: true, is_dir: false },
+      { parent: "content", name: "bad.txt", is_file: true, is_dir: false },
+      { parent: "content", name: "folder", is_file: false, is_dir: true },
+      { parent: "content", name: "link.md", is_file: false, is_dir: false },
+      { parent: "content", name: "z.md", is_file: true, is_dir: false },
     ],
   });
   assert.deepEqual(invoke("main"), { $variant: "Ok", value: 2 });

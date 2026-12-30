@@ -1,12 +1,33 @@
 //! Read file contents and directory entries, or modify files and directories.
 //! The host chooses which operations and paths to grant.
 
+use std::path as paths
+
 /// A failed file operation. The host supplies a stable code and explanation.
 pub obj IoError { code: String, message: String }
 
 /// One child name, without its parent path. Links and special files
 /// have both flags clear. Listing a link never follows its target.
-pub obj DirEntry { name: String, is_file: bool, is_dir: bool }
+pub obj EntryInfo { name: String, is_file: bool, is_dir: bool }
+
+/// A child of a listed directory. Name includes any extension.
+pub obj DirEntry { parent: String, name: String, is_file: bool, is_dir: bool }
+
+impl DirEntry
+  /// Join the listed directory and child name without accessing the filesystem.
+  fn path(self) -> String = paths::join(self.parent, self.name)
+
+  /// The child name without its final extension.
+  fn stem(self) -> String = paths::stem(self.name)
+
+  /// The last extension with its dot, or an empty string.
+  fn extension(self) -> String = paths::extension(self.name)
+
+  /// Reading a listed entry requires the same grant as reading its path.
+  fn read_bytes(self): Read -> Result<Bytes, IoError> = read_bytes(self.path())
+
+  /// Read this entry as strict UTF-8, propagating file and decoding errors.
+  fn read_string(self): Read -> Result<String, IoError> = read_string(self.path())
 
 /// Inspect files and list directories without changing them.
 @capability(id: "voyd.std.fs.reader")
@@ -15,7 +36,7 @@ pub trait Read
   fn read(self, path: String) -> Result<Bytes, IoError>
 
   @operation(id: "voyd.std.fs.read_dir")
-  fn read_dir(self, path: String) -> Result<Array<DirEntry>, IoError>
+  fn read_dir(self, path: String) -> Result<Array<EntryInfo>, IoError>
 
 /// Create, replace, rename and remove filesystem entries.
 @capability(id: "voyd.std.fs.writer")
@@ -62,8 +83,11 @@ pub fn write(path: String, text: String): Write -> Result<Unit, IoError>
   write(path, text.as_slice())
 
 /// List immediate children in ascending UTF-8 byte order, excluding . and ..
+/// Each entry carries the normalized directory. Reading its contents is a separate operation.
 pub fn read_dir(path: String): Read -> Result<Array<DirEntry>, IoError>
-  Read::read_dir(path)
+  let entries = Read::read_dir(path)?
+  let parent = paths::normalize(path)
+  Ok { value: entries.map((entry) => DirEntry { parent, ...entry }) }
 
 /// Ensure one directory exists. Its parent must already exist.
 pub fn create_dir(path: String): Write -> Result<Unit, IoError>

@@ -19,6 +19,11 @@ export function exampleSources() {
   );
   for (const file of ["main.voyd", "journal.voyd"])
     paths.set("vx-static/" + file, resolve(starter, file));
+  // The CLI and native suites run this program with scoped file grants.
+  paths.set(
+    "static-files/main.voyd",
+    resolve(import.meta.dirname, "../../../examples/static-files/main.voyd"),
+  );
   return paths;
 }
 

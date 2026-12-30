@@ -2729,6 +2729,75 @@ Repeat `--grant fs.read` or `--grant fs.read_dir` with distinct directories. For
 
 Use `--grant fs.rename:dist` to publish a staged file. Both names must be immediate children of `dist`. The destination can be absent or an existing regular file, which is replaced. To remove an obsolete file, grant `fs.remove_file:dist` and call `fs::remove_file("dist/old.html")`. Grant `fs.remove_dir:dist` separately for `fs::remove_dir("dist/empty")`. Directory removal never recurses. These calls return `Result<Unit, fs::IoError>`. Check `error.code` for a particular condition such as `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain). A missing grant stops execution before the file operation.
 
+### Directory entries
+
+Use `fs::read_dir` to list a directory. Each `fs::DirEntry` remembers its parent, so you can read a file directly from the entry. This program writes an HTML page for each Markdown file in `content`. Its renderer just reports the size of the source.
+
+<!-- example: static-files/main.voyd -->
+```voyd
+use std::fs
+
+pub fn main(): fs::Fs -> Result<i32, fs::IoError>
+  let entries = fs::read_dir("content")?
+  fs::create_dir("dist")?
+  var pages = 0
+  for entry in entries:
+    if entry.is_file and entry.extension() == ".md":
+      let source = entry.read_string()?
+      fs::write("dist/" + entry.stem() + ".html", render(source))?
+      pages += 1
+  Ok { value: pages }
+
+fn render(source: String) -> String
+  "<!doctype html><p>Read ${source.byte_len()} bytes of Markdown.</p>\n"
+```
+
+Save the program as `main.voyd`, create `content/notes.md` with a line of Markdown and run
+
+```sh
+voyd run main.voyd --grant fs.read_dir:content --grant fs.read:content \
+  --grant fs.create_dir:dist --grant fs.write:dist
+```
+
+Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `fs::IoError` to the caller.
+
+| For `content/notes.md` | Value or result type |
+| --- | --- |
+| `entry.parent` | `"content"`, the normalized directory passed to `read_dir` |
+| `entry.name` | `"notes.md"` |
+| `entry.path()` | `"content/notes.md"`, relative when the listed directory was relative |
+| `entry.stem()` | `"notes"` |
+| `entry.extension()` | `".md"` |
+| `entry.is_file`, `entry.is_dir` | `true`, `false` |
+| `entry.read_string()` | `Result<String, fs::IoError>`, with an error for invalid UTF-8 |
+| `entry.read_bytes()` | `Result<Bytes, fs::IoError>` |
+
+The CLI lists immediate children in UTF-8 byte order. It includes hidden files and excludes `.` and `..`. Both flags are false for symlinks and special files. The host checks access again on each read.
+
+### Working with file paths
+
+Import `std::path` to work with slash-separated strings. These functions require no grants and never look up a file. Normalization collapses repeated separators and `.` components and resolves `..` where possible. Leading `..` components survive on relative paths. The root of an absolute path is `/`.
+
+| Expression | Result |
+| --- | --- |
+| `path::is_absolute("/notes")` | `true` |
+| `path::normalize("a//b/../post.md")` | `"a/post.md"` |
+| `path::join("a", "post.md")` | `"a/post.md"` |
+| `path::join("a", "/post.md")` | `"/post.md"` |
+| `path::dirname("a/post.md")` | `"a"` |
+| `path::basename("a/post.md")` | `"post.md"` |
+| `path::stem("a/post.en.md")` | `"post.en"` |
+| `path::extension("a/post.en.md")` | `".md"` |
+| `path::without_extension("a/post.en.md")` | `"a/post.en"` |
+| `path::with_extension("a/post.md", ".html")` | `"a/post.html"` |
+| `path::relative("content", "dist/post.html")` | `"../dist/post.html"` |
+
+Use `path::parse("a/post.md")` when you need several parts at once. Its `path::PathParts` has five `String` fields. Here `root` is `""`, `parent` is `"a"`, `name` is `"post.md"`, `stem` is `"post"` and `extension` is `".md"`. An absolute path has root `"/"`. A bare filename has parent `"."`.
+
+Only the last dot in the filename starts an extension, and a leading dot alone does not count. `.env` has no extension (`""`), `.env.local` has `".local"` and `file.` has `"."`. `with_extension` accepts `"html"` or `".html"`. Pass `""` to remove the last extension. Root, `.` and `..` stay unchanged.
+
+`relative(base, target)` treats `base` as a directory and returns `"."` for equal paths. If one path is absolute and the other relative, or if the base has more unresolved leading `..` components than the target, the relationship depends on the current directory. In those cases it returns the normalized target.
+
 ## Data and host interop
 
 When values cross a boundary, the recipient needs to know which fields to expect and how to interpret them. Start with [typed JSON](#typed-json) for a string, [MessagePack](#encoding-and-decoding) for bytes or the [SDK](sdk.md) for a direct JavaScript call. Each uses a description of the Voyd type called its **shape**.
@@ -3316,7 +3385,7 @@ voyd run src --opt-level voyd \
 | `fs.rename:dist` | Publish the temporary file, replacing its previous version. Both names must be inside `dist`. |
 | `fs.remove_file:dist` | Retire pages and clean up a failed write. |
 
-To load posts from disk, add `--grant fs.read_dir:articles --grant fs.read:articles` to the `pages` and `build` scripts alongside the existing grants. Include the same two grants in `test` if your tests load posts. `fs::read_dir("articles")` returns entry names. Pass `path::join("articles", entry.name)` to `fs::read_string` after importing `std::path`. Declare `fs::Read` on an exported generator that performs these operations.
+To load posts from disk, add `--grant fs.read_dir:articles --grant fs.read:articles` to the `pages` and `build` scripts alongside the existing grants. Include the same two grants in `test` if your tests load posts. Loop over the [directory entries](#directory-entries) from `fs::read_dir("articles")`. For files with `entry.extension() == ".md"`, read the text with `entry.read_string()` and use `entry.stem()` as the starting point for a slug. Check the slug against the site’s filename rules. Declare `fs::Read` on an exported generator that performs these operations.
 
 No directory removal or `vx` grant is necessary. Development grants the five output operations on `.voyd-dev` and skips the public asset check. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
 

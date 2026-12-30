@@ -175,6 +175,8 @@ node ../../apps/cli/bin/vt.js run main.voyd \
 
 Expect `{"$variant":"Ok","value":2}` and open `dist/index.html` and `dist/about.html`. The placeholder renderer counts the UTF-8 bytes of each Markdown file, including frontmatter. Rerunning overwrites matching pages and leaves other files alone. Add `--runtime native` on Unix to run with Wasmtime.
 
+The example uses `entry.read_string()` to read `entry.path()` and `entry.stem()` to name each page. See [directory entries](../../packages/reference/docs/language.md#directory-entries) for the complete API.
+
 Repeat `fs.read` and `fs.read_dir` for each directory the program needs. A site generator can list articles and public assets while reading article text and its previous output.
 
 ```sh
