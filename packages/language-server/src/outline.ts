@@ -49,6 +49,8 @@ export function documentSymbols(
         ];
       case "let":
         return [symbol(decl, SymbolKind.Constant)];
+      case "attribute":
+        return [symbol(decl, SymbolKind.Property, decl.params.map(field))];
       case "derive":
         return [symbol(decl, SymbolKind.Function)];
       case "trait":

@@ -1,0 +1,6 @@
+use src::library::{ Pages, route }
+@derive(Pages)
+union Item
+  @route("/")
+  First
+  Second

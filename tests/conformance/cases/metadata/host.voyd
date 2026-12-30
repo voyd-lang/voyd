@@ -1,0 +1,4 @@
+@voyd::capability(id: "voyd.std.hidden")
+pub trait Hidden
+  @voyd::operation(id: ".read")
+  fn read(self) -> i32

@@ -63,6 +63,7 @@ export type Declaration = Readonly<{
     | "type"
     | "mod"
     | "derive"
+    | "attribute"
     | "trait"
     | "impl"
     | "requirement"
@@ -100,6 +101,7 @@ export type Definition = Readonly<{
     | "function"
     | "type"
     | "derive"
+    | "attribute"
     | "trait"
     | "field"
     | "parameter"
@@ -118,7 +120,12 @@ export type Definition = Readonly<{
   exported?: boolean;
 }>;
 
-export type Reference = Readonly<{ span: Span; definition: DefinitionSpan }>;
+export type Reference = Readonly<{
+  span: Span;
+  definition: DefinitionSpan;
+  /** The import alias that owns this spelling, when distinct from its definition. */
+  alias?: Span;
+}>;
 export type Binding = Readonly<{
   name: string;
   definition: Span;

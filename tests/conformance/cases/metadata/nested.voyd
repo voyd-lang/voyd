@@ -1,0 +1,3 @@
+attribute ids(values: Array<i32>) on obj
+@ids([[1]])
+obj Item {}

@@ -1,8 +1,8 @@
 //! Immutable syntax. Only source names occur here. The semantic pass owns
 //! specialized types, local slots, and the choice of call targets.
 use src::diagnostics::Issue
-use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
-use src::syntax::{ Attribute, Generics, arg_value }
+use src::kinds::{ ContinuationMode, DeclKind, Directive, ExprKind }
+use src::syntax::{ AttributeArgument, Generics }
 use src::source::Span
 
 pub obj Expr {
@@ -18,25 +18,34 @@ pub fn node(kind: ExprKind, span: Span, {
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
-  mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String
+  metadata: Array<Expr>, mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String
 }
 
-pub fn find_attribute(decl: Decl, name: String) -> Optional<Attribute>
+pub obj Attribute { kind: Directive, span: Span, args: Array<AttributeArgument> }
+
+pub fn arg_value(attr: Attribute, key: String) -> String
+  for arg in attr.args:
+    if arg.key == key:
+      return arg.value
+  ""
+
+pub fn find_attribute(decl: Decl, kind: Directive) -> Optional<Attribute>
   for attr in decl.attributes:
-    if attr.name == name:
+    if attr.kind == kind:
       return Some { value: attr }
   None {}
 
-pub fn has_attribute(decl: Decl, name: String) -> bool
-  find_attribute(decl, name) is Some<Attribute>
+pub fn has_attribute(decl: Decl, kind: Directive) -> bool
+  find_attribute(decl, kind) is Some<Attribute>
 
-pub fn attribute(decl: Decl, name: String, { key: String = "id" }) -> String
-  match find_attribute(decl, name)
+pub fn attribute(decl: Decl, kind: Directive, { key: String = "id" }) -> String
+  match find_attribute(decl, kind)
     Some { value }: arg_value(value, key)
     None: ""
 
 pub obj TemplateHead {
-  target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool
+  target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool,
+  constraints: Array<Expr>, filtered: bool, field_queries: bool
 }
 
 // A bare type needs parentheses when extended. In a list, keep the
@@ -48,7 +57,7 @@ pub obj Decl {
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   params_end: i32, row: Array<String>, row_site?: RowSite, explicit_row: bool, mode: ContinuationMode,
-  body: Expr, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
+  body: Expr, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }

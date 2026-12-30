@@ -94,3 +94,56 @@ test "deliver a message"
   assert(log.get().at(1) == "Edited(text) = Edited { text: \"Hello\" }")
   assert(log.get().at(2) == "ViewNote(note) = ViewNote { note: Note { id: 1, title: \"A\" } }")
 // #endregion
+
+// #region attributes
+pub attribute rename(name: String) on field
+pub attribute skip() on field
+
+pub derive Describe for obj T
+  requires Debug
+  impl T
+    fn describe(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields where not field.has(skip):
+        let name = $field.attr(rename)?.name ?? $field.name
+        parts.push(name + ": " + self.$field.Debug::debug())
+      parts.join(separator: ", ")
+
+@derive(Describe)
+pub obj Account<A, B> {
+  @rename("user_id")
+  id: A,
+  name: String,
+  @skip()
+  internal: B
+}
+
+obj Secret {}
+
+test "skip a field without Debug"
+  let user = Account<i32, Secret> { id: 42, name: "Ada", internal: Secret {} }
+  assert(user.describe() == "user_id: 42, name: \"Ada\"")
+// #endregion
+
+// #region requirements
+pub attribute caption(text: String, { tags: Array<String> = [] }) on variant
+
+pub derive Captions for union T
+  requires V in T.variants: @caption
+  impl T
+    fn captions() -> Array<String>
+      var labels = Array<String>()
+      each V in T.variants:
+        labels.push($V.attr(caption).text)
+      labels
+
+@derive(Captions)
+union Action
+  @caption("Save", tags: ["edit"])
+  Save
+  @caption("Close")
+  Close
+
+test "every action has a caption"
+  assert(Action::captions() == ["Save", "Close"])
+// #endregion

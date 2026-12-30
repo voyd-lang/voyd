@@ -16,7 +16,7 @@ use src::flow::{ declared, forget }
 use src::function_values::{ function_value, result_type }
 use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
-use src::kinds::{ DeclKind, ExprKind, InstructionKind }
+use src::kinds::{ Directive, DeclKind, ExprKind, InstructionKind }
 use src::literals::{ pending_literal, resolve_literal }
 use src::modules::declarations
 use src::names::{ base_name, has_base, includes_type, numeric, row_spec, type_args }
@@ -286,7 +286,7 @@ pub fn apply(~w: World, ~b: Body, {
       truncate_bindings(~b, start)
       b.module = module
       b.bindings = scope
-  let intrinsic = attribute(d, "intrinsic")
+  let intrinsic = attribute(d, Directive::Intrinsic {})
   let data = bindings["T"] ?? ""
   if (is_codec(intrinsic) or intrinsic == "shape_of") and not check_data(~w, data, op: intrinsic, span: span):
     return dead(span)

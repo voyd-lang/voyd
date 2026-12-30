@@ -67,6 +67,7 @@ export type SelfHostedSyntax = {
       mutable: boolean;
       optional: boolean;
       visible: boolean;
+      metadata: SelfHostedExpression[];
       initial: SelfHostedExpression;
       doc: string;
     }[];
@@ -75,6 +76,7 @@ export type SelfHostedSyntax = {
     explicit_row: boolean;
     resume: boolean;
     body: SelfHostedExpression;
+    metadata: SelfHostedExpression[];
     attributes: {
       name: string;
       args: { key: string; value: string; span?: Span }[];

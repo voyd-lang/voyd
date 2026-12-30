@@ -514,6 +514,136 @@ test "selected child"
   ]);
 });
 
+it("relinks attribute definitions, filters, requirements and bound edits in cached projects", async () => {
+  const sdk = await loadSelfHostedCompiler();
+  const clean = await loadSelfHostedCompiler(undefined, {
+    compilerCache: "none",
+  });
+  const session = createAnalysisSession();
+  const schema = "pub attribute mark(n: i32 = 1) on field";
+  const facade = "pub use src::schema::mark as keep";
+  const library = `use src::api::keep
+use std::debug::Debug
+pub derive Names for obj T
+  requires Debug
+  impl T
+    each f in T.fields where f.has(keep):
+      fn $f() -> i32 = $f.attr(keep).n`;
+  const source = `use src::library::Names
+use src::api::keep as tag
+@derive(Names)
+obj Item<A, B> { @tag() x: A, y: B }`;
+  for (const [lib, application, attribute, api, expected] of [
+    [library, source, schema, facade, "impl<A: Debug, B>"],
+    [library, source, schema.replace("1)", "2)"), facade, "2"],
+    [library, source.replace("@tag()", "@tag(-7)"), schema, facade, "-7"],
+    [library, source, schema.replace("field", "variant"), facade, null],
+    [library, source, schema.replace("i32", "bool"), facade, null],
+    [library, source, schema, facade.replace("keep", "other"), null],
+    [library.replace("attr(keep)", "attr(gone)"), source, schema, facade, null],
+    [
+      library.replace("  impl", "  requires f in T.fields: @keep\n  impl"),
+      source,
+      schema,
+      facade,
+      null,
+    ],
+    [
+      library.replace("where f", "where not f").replace(".n", "?.n ?? 0"),
+      source,
+      schema,
+      facade,
+      "impl<A, B: Debug>",
+    ],
+    [library, source.replace("@tag()", "      "), schema, facade, "impl<A, B>"],
+    [library, source, schema, facade, "fn x()"],
+  ] as const) {
+    const options = {
+      entryPath: "/src/main.voyd",
+      files: {
+        "/src/main.voyd": application,
+        "/src/library.voyd": lib,
+        "/src/schema.voyd": attribute,
+        "/src/api.voyd": api,
+      },
+    };
+    const warm = await sdk.analyze(options);
+    const cold = await clean.analyze(options);
+    expect(warm.expansions).toEqual(cold.expansions);
+    expect(warm.diagnostics).toEqual(cold.diagnostics);
+    expect(warm.modules).toEqual(cold.modules);
+    expect(session.analyze(options)).toEqual(analyze(options));
+    if (expected === null) expect(warm.diagnostics.length).toBeGreaterThan(0);
+    else {
+      expect(warm.diagnostics).toEqual([]);
+      expect(warm.expansions).toContain(expected);
+    }
+  }
+});
+
+it("bounds adversarial metadata in a session and never returns a staged prefix", async () => {
+  const sdk = await loadSelfHostedCompiler();
+  const first = `derive First for obj T
+  impl T
+    fn generated() -> i32 = 1
+@derive(First)
+obj FirstItem {}`;
+  const repeat = (n: number) => Array.from({ length: n }, (_, i) => "x" + i);
+  const large = "x".repeat(16_384);
+  const shared = `attribute value(data: String = "${large}") on field
+obj Many { ${repeat(512)
+    .map((n) => "@value() " + n + ": i32")
+    .join(", ")} }`;
+  expect((await sdk.check({ source: shared })).diagnostics).toEqual([]);
+  const budget = `${first}
+attribute note(data: String) on obj
+derive Repeat for obj T
+  impl T
+    fn all() -> void
+      each f in T.fields:
+        let data = $T.attr(note).data
+@derive(Repeat)
+@note("${large}")
+obj Second { ${repeat(8)
+    .map((n) => n + ": i32")
+    .join(", ")} }`;
+  for (const [source, reason] of [
+    [budget, "budget"],
+    [
+      "attribute a(x: i32) on obj\n@a(" +
+        repeat(65)
+          .map(() => "1")
+          .join(",") +
+        ")\nobj X {}",
+      "64 arguments",
+    ],
+    [
+      "attribute a(x: Array<i32>) on obj\n@a([" +
+        "0,".repeat(4097) +
+        "])\nobj X {}",
+      "4096",
+    ],
+    ["attribute a(x: Array<i32>) on obj\n@a(" + "[".repeat(5000), "literal"],
+    [
+      "attribute a(x: String) on obj\nderive D for obj T\n  impl T\n    fn m() -> i32 = $T.attr(a).x" +
+        ".x".repeat(30_000),
+      "nesting exceeds",
+    ],
+  ]) {
+    const rejected = await sdk.analyze({ source });
+    expect(rejected.diagnostics[0]?.message).toContain(reason);
+    expect(rejected.expansions).toBe("");
+    expect(
+      Object.values(rejected.modules)
+        .flatMap((m) => m.declarations)
+        .some((d) => d.name === "generated"),
+    ).toBe(false);
+  }
+  expect((await sdk.analyze({ source: first })).expansions).toContain(
+    "fn generated()",
+  );
+});
+
 it("drops generated declarations when the last derivation is removed", async () => {
   const sdk = createSdk();
   const source = `derive Answer for obj T
@@ -652,9 +782,9 @@ describe("the SDK capability boundary", () => {
 use std::task
 use std::input
 
-@capability(id: "demo.database")
+@voyd::capability(id: "demo.database")
 pub trait Database
-  @operation(id: ".by_key")
+  @voyd::operation(id: ".by_key")
   fn lookup(self, key: String) -> String
   @operation(id: ".by_id")
   fn lookup(self, id: i64) -> String

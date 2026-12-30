@@ -126,6 +126,11 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   for entry in graph.scopes:
     let scope = entry.value
     link(~refs, scope.site, definition: graph.declarations.at(scope.template).name_span)
+  for item in graph.metadata.references:
+    let definition = graph.declarations.at(item.value).name_span
+    link(~refs, item.key, definition: definition, alias: graph.metadata.local[item.key])
+  for item in graph.metadata.parameters:
+    link(~refs, item.key, definition: sites.records.tokens[item.value] ?? item.value)
   result.locals = locals(~sites, trace, graph: graph)
   uses(~sites, ~refs, trace: trace)
   for d in graph.declarations:

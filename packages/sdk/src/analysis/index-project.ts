@@ -182,10 +182,13 @@ function observations(
     locals,
     bindings: index.bindings,
     markup: index.markup,
-    references: index.references.map(({ span, definition, generated }) => ({
-      span,
-      definition: generated ? { ...definition, generated } : definition,
-    })),
+    references: index.references.map(
+      ({ span, definition, generated, alias }) => ({
+        ...(alias && { alias }),
+        span,
+        definition: generated ? { ...definition, generated } : definition,
+      }),
+    ),
     members,
   };
 }

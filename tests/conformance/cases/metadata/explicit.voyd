@@ -1,0 +1,3 @@
+attribute mark() on obj
+@mark
+obj Item {}

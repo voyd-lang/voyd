@@ -44,6 +44,10 @@ const code = [
   "//! A tiny view.",
   "use std::vx::all",
   "/// Button state.",
+  "pub attribute caption(name: String) on field",
+  "@voyd::derive(Labels)",
+  "each f in T.fields where f.has(src::labels::caption):",
+  "  let note = $f.attr(caption)?.name",
   "pub obj Button { priv busy: bool }",
   "union Msg",
   "  Save",
@@ -74,7 +78,9 @@ const tokens = tokenize(code);
 hasScope(tokens, "#!no_prelude", "meta.preprocessor");
 hasScope(tokens, "/// Button state.", "comment.line.documentation");
 hasScope(tokens, "@effect", "entity.other.attribute-name");
-for (const keyword of ["obj", "trait", "union", "test"])
+for (const name of ["@voyd::derive", "src::labels::caption", "caption"])
+  hasScope(tokens, name, "entity.other.attribute-name");
+for (const keyword of ["attribute", "obj", "trait", "union", "test"])
   hasScope(tokens, keyword, "storage.type");
 hasScope(tokens, "priv", "storage.modifier");
 for (const keyword of ["match", "with", "resume"])

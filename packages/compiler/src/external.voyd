@@ -2,7 +2,7 @@
 //! synchronous import. Capability-bearing calls return one-shot requests.
 use src::context::{ RequestSpec, Target, World }
 use src::data::{ adapter_data, check_data }
-use src::kinds::{ ContinuationMode, DeclKind }
+use src::kinds::{ Directive, ContinuationMode, DeclKind }
 use src::names::{ bind_names, type_args }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ before, has_name }
@@ -12,7 +12,7 @@ use src::program::{ IR, Operation, dead, operation }
 
 pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
   let d = target.decl
-  let id = attribute(d, "external")
+  let id = attribute(d, Directive::External {})
   for ty in target.params:
     if not check_data(~w, ty, op: "external", span: d.span):
       return dead(d.span)
@@ -57,7 +57,7 @@ fn ports(~w: World, trait_id: String) -> Array<Operation>
       continue
     if d.generics.names.len() != owner.generics.names.len():
       continue
-    if not has_attribute(owner, "capability") and not has_attribute(d, "operation"):
+    if not has_attribute(owner, Directive::Capability {}) and not has_attribute(d, Directive::Operation {}):
       continue
     var valid = true
     for p in d.params:

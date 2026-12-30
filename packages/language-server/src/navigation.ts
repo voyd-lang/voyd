@@ -17,8 +17,8 @@ import {
   type ProjectAnalysis,
 } from "./project.js";
 
-type Occurrence = { span: Span; definition: Definition };
-type Site = { span: Span; definition: Span };
+type Occurrence = { span: Span; definition: Definition; alias?: Span };
+type Site = { span: Span; definition: Span; alias?: Span };
 
 export function definitionsAtPosition(request: Cursor): Location[] {
   const cursor = readableCursor(request);
@@ -82,8 +82,15 @@ export function renameAtPosition(
 ): WorkspaceEdit | null {
   const symbol = renameTarget(cursor);
   const { analysis, newName } = cursor;
-  if (!symbol || !isName(newName) || newName === symbol.definition.name)
-    return null;
+  if (!symbol || !isName(newName)) return null;
+  const oldName = spelling(analysis, symbol.alias ?? symbol.definition.span)!;
+  if (newName === oldName) return null;
+  const aliases = new Map(
+    analysis.references
+      .filter((r) => r.alias)
+      .map((r) => [spanKey(r.span), spanKey(r.alias!)]),
+  );
+  const group = symbol.alias && spanKey(symbol.alias);
   const declaration = symbol.definition.span;
   const spans = occurrences(analysis, symbol.definition);
   const changes: Record<string, TextEdit[]> = {};
@@ -93,7 +100,9 @@ export function renameAtPosition(
   for (const span of spans.sort((a, b) => a.start - b.start)) {
     const delta = deltas.get(span.file) ?? 0;
     const start = span.start + delta;
-    const rename = spelling(analysis, span) === symbol.definition.name;
+    const rename =
+      spelling(analysis, span) === oldName &&
+      aliases.get(spanKey(span)) === group;
     const length = rename ? newName.length : span.end - span.start;
     shifted.set(
       spanKey(span),
@@ -103,10 +112,7 @@ export function renameAtPosition(
     if (!analysis.isEditable(span.file)) return null;
     const { uri, range } = location(analysis, span);
     (changes[uri] ??= []).push({ range, newText: newName });
-    deltas.set(
-      span.file,
-      delta + newName.length - symbol.definition.name.length,
-    );
+    deltas.set(span.file, delta + newName.length - oldName.length);
   }
   for (const [uri, edits] of Object.entries(changes)) {
     const file = toFilePath(uri);
@@ -140,8 +146,13 @@ function renameTarget(cursor: Cursor): Occurrence | undefined {
     definition.kind === "module"
   )
     return;
-  if (!cursor.analysis.isEditable(definition.span.file)) return;
-  if (spelling(cursor.analysis, span) !== definition.name) return;
+  if (!cursor.analysis.isEditable((symbol.alias ?? definition.span).file))
+    return;
+  if (
+    spelling(cursor.analysis, span) !==
+    spelling(cursor.analysis, symbol.alias ?? definition.span)
+  )
+    return;
   if (spelling(cursor.analysis, definition.span) !== definition.name) return;
   return symbol;
 }
@@ -168,7 +179,7 @@ function symbolAt({ analysis, position, uri }: Cursor): Occurrence | undefined {
   );
   if (!site) return;
   const definition = definitionFor(analysis, site.definition);
-  return definition && { span: site.span, definition };
+  return definition && { span: site.span, definition, alias: site.alias };
 }
 
 // While a member name is missing the parser cannot return this file's tree.

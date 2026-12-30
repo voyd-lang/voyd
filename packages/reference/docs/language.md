@@ -32,7 +32,7 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Calling code | [Functions](#functions) · [Labels](#argument-labels) · [Defaults](#default-arguments) · [Closures](#closures) · [Methods](#methods) · [Dot calls](#uniform-function-call-syntax) · [Overloading](#overloading) |
 | Managing state | [Mutation and sharing](#mutation-and-sharing) · [Mutable parameters](#mutable-parameters) · [Chaining](#chaining) · [Shared storage](#shared-storage) |
 | Organizing code | [Modules and visibility](#modules-and-visibility) · [Traits](#traits) · [Generic implementations](#generic-implementations) · [Trait objects](#trait-objects) · [Equality and hashing](#equality-and-hashing) |
-| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Generic bounds](#generic-bounds) |
+| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Library attributes](#library-attributes) · [Generic bounds](#generic-bounds) |
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
 | Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [JavaScript SDK](sdk.md) |
@@ -1887,6 +1887,83 @@ The names `T`, `V`, `field` and `P` below are local to the template. Choose diff
 
 Use an ordinary `if` on a substituted literal for a runtime condition. Both branches must type-check. Names generated for methods must be valid identifiers. Two different names in the same repetition cannot map to the same method name through `$snake_case`, even if their payload types differ. Arbitrary string operations cannot produce identifiers, types or code.
 
+### Library attributes
+
+A library can describe data for a derivation with `attribute`. Choose one target from `obj`, `union`, `variant` or `field`. Fields can belong to objects or union variants. Use `pub` to export the declaration. Put an application before the annotated name or declaration, including any visibility modifier. Always write parentheses, even for a marker like `@skip()`.
+
+<!-- example: derivations.voyd#attributes -->
+```voyd
+pub attribute rename(name: String) on field
+pub attribute skip() on field
+
+pub derive Describe for obj T
+  requires Debug
+  impl T
+    fn describe(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields where not field.has(skip):
+        let name = $field.attr(rename)?.name ?? $field.name
+        parts.push(name + ": " + self.$field.Debug::debug())
+      parts.join(separator: ", ")
+
+@derive(Describe)
+pub obj Account<A, B> {
+  @rename("user_id")
+  id: A,
+  name: String,
+  @skip()
+  internal: B
+}
+
+obj Secret {}
+
+test "skip a field without Debug"
+  let user = Account<i32, Secret> { id: 42, name: "Ada", internal: Secret {} }
+  assert(user.describe() == "user_id: 42, name: \"Ada\"")
+```
+
+An attribute accepts positional and labeled parameters with literal defaults. Use `String`, `bool`, signed `i32` or one-dimensional `Array` of any one of these scalar types. An empty array gets its element type from the parameter. Omit a defaulted argument or supply a literal of the declared type. Expressions, interpolation, nested arrays and identifiers as values are errors. The compiler checks applications and defaults even when no template reads them. Unused attributes have no runtime effect. An attribute path can contain up to 1,024 UTF-8 bytes. The compiler accepts at most 64 parameters or arguments and 4,096 elements per array.
+
+Import attributes with ordinary `use`, including qualification, aliases, wildcard imports and re-exports. For example, `use src::labels::{ Captions, caption as label }` lets you write `@label("Save")`. A template resolves names in its own module. Two aliases of one attribute count as the same declaration and cannot both annotate one item. Distinct declarations may have the same spelling. The compiler reserves `@voyd::` and its existing short names `derive`, `intrinsic`, `external`, `effect`, `capability`, `operation` and `markup`. For example, `@voyd::derive(Describe)` and `@derive(Describe)` are equivalent.
+
+| Template form | Result |
+| --- | --- |
+| `$field.has(skip)` | A boolean literal indicating presence |
+| `$field.attr(rename).name` | The supplied argument or its default. Missing `@rename` is an error |
+| `$field.attr(rename)?.name` | An `Optional<String>` containing the argument or default, or `None` when absent |
+| `each field in T.fields where field.has(skip):` | Expand only for fields carrying `@skip()` |
+| `each V in T.variants where not V.has(caption):` | Expand only for variants without `@caption` |
+
+The same projections work on `$T`, `$V` and field bindings for attributes of the corresponding kind. Optional access still requires an existing declaration and parameter. Ordinary Voyd evaluates the fallback in `??`. Only `where` filters out syntax before checking. Use a single presence test on the current binding with an optional `not`. Filters preserve declaration order, never restore private fields to `exposed_fields`, and apply equally to repeated methods, statements and match arms. A filtered match must still cover every case.
+
+A template can require an attribute on every member of a direct structural query. Missing metadata is reported at the offending declaration. You can combine these requirements with one generic requirement.
+
+<!-- example: derivations.voyd#requirements -->
+```voyd
+pub attribute caption(text: String, { tags: Array<String> = [] }) on variant
+
+pub derive Captions for union T
+  requires V in T.variants: @caption
+  impl T
+    fn captions() -> Array<String>
+      var labels = Array<String>()
+      each V in T.variants:
+        labels.push($V.attr(caption).text)
+      labels
+
+@derive(Captions)
+union Action
+  @caption("Save", tags: ["edit"])
+  Save
+  @caption("Close")
+  Close
+
+test "every action has a caption"
+  assert(Action::captions() == ["Save", "Close"])
+```
+
+The compiler treats strings as opaque data. The library owns any meaning of a caption, a path, or a relationship between values. Check such conventions in ordinary code or tests.
+
 ### Deriving a trait implementation
 
 Write `impl Trait for T`. This teaching example implements the standard equality trait explicitly. Qualifying `std::traits::Eq` distinguishes it from a standalone template named `Eq` in the current module.
@@ -1907,9 +1984,11 @@ Most applications should keep Voyd's [automatic equality and hashing](#equality-
 
 #### Generic bounds
 
-The implementation inherits the target's type parameters and bounds. Put a single `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
+The implementation inherits the target's type parameters and bounds. Put one generic `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
 
 The check looks inside nested type arguments, including recursive uses, and across union payloads. If the template never requests `.fields`, parameters used only in explicit `priv` fields are skipped. Parameters absent from field types receive no extra bound. This rule is conservative. It can constrain a parameter used inside a wrapper even if the wrapper ignores that argument. It does not infer arbitrary constraints from method bodies. The actual operations on concrete fields, optional values and specialized generic types must still type-check.
+
+With metadata filters the compiler takes the union of fields selected by all field queries, including forwarded parameter lists. A nested query sees only the selected variants. A template that filters variants without querying fields uses their exposed payloads. In the example above, `Describe` adds `Debug` to `A` alone. If another selected field used `Array<B>`, then `B` would need `Debug` too.
 
 ### Generating methods and forwarding payloads
 
@@ -1981,7 +2060,7 @@ test "deliver a message"
 
 Run `voyd expand src/main.voyd` to check a project and print expanded implementations with their originating modules and templates. The display makes substituted identifiers, labels and effect annotations visible. It is an inspection view. It does not reconstruct imports, comments or every possible source spelling. An empty result means no implementations were generated.
 
-In the editor, complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
+The editor follows attribute applications, requirements, filters and projections to their declarations. Rename an imported alias to update its local uses. Rename the declaration to keep independently chosen aliases. You can also complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
 
 Template syntax errors point into the definition. Substitution errors point to the application, and field operations can report errors on the corresponding field. For a missing implementation, check the field's concrete type and its trait implementations. A conflicting implementation or duplicate signature is an error. Remove one application or supply the implementation by hand. Type aliases, structural record aliases and union aliases cannot host applications.
 
@@ -1989,7 +2068,7 @@ Template syntax errors point into the definition. Substitution errors point to t
 
 Only original applications expand. A template cannot declare another template, add an attribute or apply itself recursively. It cannot read files, invoke host services, call Voyd code or run handlers during expansion. Generated code is ordinary runtime code with normal visibility, type, access, effect and grant checks. Review libraries before using their generated methods. Like handwritten code in the annotated type's module, a method can access that type's private fields, including through `.fields`.
 
-The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
+The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. Metadata lookups, required checks, rejected items, array elements and literal bytes count every time they are used. Attribute paths are limited to 1,024 UTF-8 bytes, signatures and applications to 64 parameters or arguments, and metadata arrays to 4,096 elements. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
 
 ## Effects
 

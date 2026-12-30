@@ -17,7 +17,7 @@ use src::types::{ compound, fail, library_type, resolve_row, type_for, value_row
 use src::program::{ IR, dead, operation }
 
 pub fn parameter(name: String, span: Span, { ty: String, mutable: bool = false }) -> Parameter
-  Parameter { name, label: "", span, ty, mutable, optional: false, visible: true, hidden: false, initial: node(ExprKind::Missing {}, span), doc: "" }
+  Parameter { metadata: [], name, label: "", span, ty, mutable, optional: false, visible: true, hidden: false, initial: node(ExprKind::Missing {}, span), doc: "" }
 
 pub fn references(expr: Expr, key: String) -> bool
   if expr.kind is ExprKind::Name:

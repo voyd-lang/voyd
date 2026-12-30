@@ -185,7 +185,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       return None {}
     let target = initial.targets.at(slot)
     let d = target.decl
-    if not (d.kind is DeclKind::Function) or target.result == "" or d.owner != "" or not d.attributes.is_empty():
+    if not (d.kind is DeclKind::Function) or target.result == "" or d.owner != "" or not d.attributes.is_empty() or not d.metadata.is_empty():
       return None {}
     let prior = saved.initial.targets.at(slot).decl
     if prior.span != d.span:

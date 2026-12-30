@@ -1,0 +1,225 @@
+//! Link data once, before any expansion. Source tokens identify references.
+//! The canonical declaration index identifies an attribute across aliases.
+//! Bindings store only written values. A default stays on its parameter.
+use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::ids::ModuleId
+use src::kinds::{ DeclKind, ExprKind, declaration_name }
+use src::modules::{ Graph, declarations, resolve }
+use src::names::{ leaf, parent, raw_args }
+use src::numbers::{ integer, number_parts }
+use src::selection::bind_arguments
+use src::source::{ Span, has_name }
+use src::tree::{ Decl, Expr }
+
+pub obj Attachment { site: Span, attribute: i32 }
+pub obj Bound { syntax: Expr, positions: Array<i32> }
+pub obj Metadata {
+  // The alias token is a local rename boundary, independent of the
+  // canonical definition used by checking, navigation and expansion.
+  aliases: Dict<String, Span>, local: Dict<Span, Span>, parameters: Dict<Span, Span>,
+  references: Dict<Span, i32>, arguments: Dict<Span, i32>, applications: Dict<Attachment, Bound>
+}
+
+pub fn empty_metadata() -> Metadata
+  Metadata {
+    aliases: Dict<String, Span>(), local: Dict<Span, Span>(), parameters: Dict<Span, Span>(),
+    references: Dict<Span, i32>(), arguments: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
+
+obj Check { data: Metadata, issues: Array<Issue> }
+
+pub fn validate_metadata(~graph: Graph) -> void
+  var check = Check { data: graph.metadata, issues: [] }
+  for d in graph.declarations:
+    if d.kind is DeclKind::Attribute:
+      schema(~check, d)
+      if not check.issues.is_empty():
+        break
+  if check.issues.is_empty():
+    for d in graph.declarations:
+      match d.template
+        Some { value }:
+          var bindings = Dict<String, String>()
+          bindings[value.variable] = declaration_name(value.target)
+          for loop in value.constraints:
+            if not check.issues.is_empty():
+              break
+            let target = query(~check, loop, bindings: bindings)
+            if target != "":
+              reference(~check, graph, module: d.module, name: loop.labels.at(1), token: loop.label_spans.at(0), target: target)
+          members(~check, graph, module: d.module, items: d.members, bindings: bindings)
+        None: void
+      if not d.metadata.is_empty():
+        applications(~check, graph, module: d.module, target: declaration_name(d.kind), site: d.name_span, items: d.metadata)
+      if d.kind is DeclKind::Object | DeclKind::Variant:
+        for field in d.params:
+          if not field.metadata.is_empty():
+            applications(~check, graph, module: d.module, target: "field", site: field.span, items: field.metadata)
+          if not check.issues.is_empty():
+            break
+      if not check.issues.is_empty():
+        break
+  graph.metadata = check.data
+  graph.diagnostics.extend(check.issues)
+
+fn reject(~check: Check, span: Span, { message: String }) -> void
+  if check.issues.is_empty():
+    check.issues.push(error(span, code: DiagnosticCode::Type {}, message: message))
+
+fn schema(~check: Check, d: Decl) -> void
+  if not has_name(["obj", "union", "variant", "field"], d.result):
+    reject(~check, d.span, message: "Expected an attribute target of obj, union, variant or field")
+    return
+  var names = Set<String>()
+  var labels = Set<String>()
+  for param in d.params:
+    if param.mutable or param.optional:
+      reject(~check, param.span, message: "Attribute parameters require immutable values. Use a literal default for omission")
+      return
+    if names.contains(param.name) or (param.label != "" and labels.contains(param.label)):
+      reject(~check, param.span, message: "Duplicate attribute parameter or label " + param.name)
+      return
+    names.insert(param.name)
+    labels.insert(param.label)
+    if not has_name(["String", "bool", "i32", "Array<String>", "Array<bool>", "Array<i32>"], param.ty):
+      reject(~check, param.span, message: "Unsupported metadata type " + param.ty)
+      return
+    if not (param.initial.kind is ExprKind::Missing):
+      validate_literal(~check, param.initial, ty: param.ty)
+      if not check.issues.is_empty():
+        return
+
+fn validate_literal(~check: Check, e: Expr, { ty: String }) -> void
+  if e.kind is ExprKind::ArrayLiteral:
+    let element = raw_args(ty)[0] ?? ""
+    if element != "":
+      for item in e.items:
+        validate_literal(~check, item, ty: element)
+        if not check.issues.is_empty():
+          break
+      return
+  if (ty == "String" and e.kind is ExprKind::StringLiteral) or (ty == "bool" and e.kind is ExprKind::Boolean):
+    return
+  if ty == "i32" and e.kind is ExprKind::Number:
+    let parts = number_parts(e.name)
+    if parts.whole and (parts.ty == "" or parts.ty == "i32"):
+      let parsed = integer(parts.text)
+      if not parsed.ok or parsed.value < -2147483648i64 or parsed.value > 2147483647i64:
+        reject(~check, e.span, message: "Integer literal outside i32 range")
+      return
+  reject(~check, e.span, message: "Expected a literal of type " + ty)
+
+pub fn alias_origin(g: Graph, module: String, { name: String }) -> Optional<Span>
+  if g.metadata.aliases.is_empty():
+    return None {}
+  let path = parent(name)
+  let scope = if path == "": module else: resolve(g, ModuleId { path: module }, name: path).key
+  g.metadata.aliases[scope + "::" + leaf(name)]
+
+fn reference(~check: Check, g: Graph, {
+  module: String, name: String, token: Span, target: String
+}) -> i32
+  let key = resolve(g, ModuleId { path: module }, name: name)
+  let id = declarations(g, key)[0] ?? -1
+  if id < 0 or not (g.declarations.at(id).kind is DeclKind::Attribute):
+    check.issues.push(error(token, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + name))
+    return -1
+  let d = g.declarations.at(id)
+  check.data.references[token] = id
+  match alias_origin(g, module, name: name)
+    Some { value }: check.data.local[token] = value
+    None: void
+  if d.result != target:
+    reject(~check, token, message: "@" + name + ": expected " + d.result + " target, found " + target)
+    return -1
+  id
+
+fn applications(~check: Check, g: Graph, {
+  module: String, target: String, site: Span, items: Array<Expr>
+}) -> void
+  for e in items:
+    let id = reference(~check, g, module: module, name: e.name, token: e.label_spans.at(0), target: target)
+    if id < 0:
+      return
+    let d = g.declarations.at(id)
+    let positions = bind_arguments(d, e.labels)
+    if (positions[0] ?? -1) == -2:
+      reject(~check, e.span, message: "Missing, extra or unknown arguments for @" + e.name)
+      return
+    let key = Attachment { site, attribute: id }
+    if not check.data.applications.try_insert(key, Bound { syntax: e, positions }):
+      reject(~check, e.span, message: "Duplicate attribute @" + e.name)
+      return
+    for i in 0..<positions.len():
+      let index = positions.at(i)
+      if index >= 0:
+        let param = d.params.at(i)
+        if param.label != "" and param.label == param.name:
+          check.data.parameters[e.label_spans.at(index + 1)] = param.span
+        validate_literal(~check, e.items.at(index), ty: param.ty)
+        if not check.issues.is_empty():
+          return
+
+// Resolve once in the library, including empty repetitions and templates
+// which currently have no users. No target declaration is needed here.
+fn members(~check: Check, g: Graph, {
+  module: String, items: Array<Decl>, bindings: Dict<String, String>
+}) -> void
+  for member in items:
+    if not check.issues.is_empty():
+      return
+    var inner = bindings
+    if member.kind is DeclKind::Repetition:
+      inner = loop_scope(~check, g, module: module, loop: member.body, bindings: bindings)
+    else:
+      for param in member.params:
+        inspect(~check, g, module: module, e: param.initial, bindings: bindings)
+      inspect(~check, g, module: module, e: member.body, bindings: bindings)
+    members(~check, g, module: module, items: member.members, bindings: inner)
+
+fn query(~check: Check, loop: Expr, { bindings: Dict<String, String> }) -> String
+  let owner = bindings[loop.annotation] ?? ""
+  let list = loop.labels.at(0)
+  if list == "variants" and owner == "union":
+    return "variant"
+  if (list == "fields" or list == "exposed_fields") and (owner == "obj" or owner == "variant"):
+    return "field"
+  reject(~check, loop.span, message: "Invalid metadata query " + loop.annotation + "." + list)
+  ""
+
+fn loop_scope(~check: Check, g: Graph, {
+  module: String, loop: Expr, bindings: Dict<String, String>
+}) -> Dict<String, String>
+  var inner = bindings
+  let list = loop.labels.at(0)
+  if loop.labels.len() > 1:
+    let target = query(~check, loop, bindings: bindings)
+    if target != "":
+      reference(~check, g, module: module, name: loop.labels.at(1), token: loop.label_spans.at(0), target: target)
+  inner[loop.name] = if list == "variants": "variant" else: if list == "parameters": "parameter" else: "field"
+  inner
+
+fn inspect(~check: Check, g: Graph, {
+  module: String, e: Expr, bindings: Dict<String, String>
+}) -> void
+  if not check.issues.is_empty():
+    return
+  if e.kind is ExprKind::Metadata:
+    let target = bindings[e.annotation] ?? ""
+    let token = e.label_spans.at(0)
+    let id = reference(~check, g, module: module, name: e.name, token: token, target: target)
+    if id < 0 or e.labels.at(0) == "has":
+      return
+    let params = g.declarations.at(id).params
+    let key = e.labels.at(1)
+    for i in 0..<params.len():
+      if params.at(i).name == key:
+        check.data.arguments[token] = i
+        check.data.parameters[e.label_spans.at(1)] = params.at(i).span
+        return
+    reject(~check, e.label_spans.at(1), message: "Unknown argument " + key + " on @" + e.name)
+    return
+  var inner = bindings
+  if e.kind is ExprKind::Each:
+    inner = loop_scope(~check, g, module: module, loop: e, bindings: bindings)
+  for child in e.items:
+    inspect(~check, g, module: module, e: child, bindings: inner)

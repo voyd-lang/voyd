@@ -122,6 +122,11 @@ fn qualified(ty: String) -> bool
 
 fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> void
   let kind = value.kind
+  if kind is ExprKind::Metadata:
+    load_type(~paths, module, ty: value.name, root: root)
+    return
+  if kind is ExprKind::Each and value.labels.len() > 1:
+    load_type(~paths, module, ty: value.labels.at(1), root: root)
   if kind == ExprKind::Name {} or kind == ExprKind::Record {} or kind == ExprKind::Is {} or kind == ExprKind::Variant {}:
     load_type(~paths, module, ty: value.name, root: root)
   if value.annotation != "":
@@ -130,6 +135,10 @@ fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: Stri
     load_expr(~paths, module, value: child, root: root)
 
 fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: String }) -> void
+  if d.kind is DeclKind::Attribute:
+    return
+  for attr in d.metadata:
+    load_type(~paths, module, ty: attr.name, root: root)
   for effect in d.row:
     load_type(~paths, module, ty: effect, root: root)
   load_type(~paths, module, ty: d.result, root: root)
@@ -138,11 +147,16 @@ fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: S
   for bound in d.generics.bounds:
     load_type(~paths, module, ty: bound, root: root)
   for param in d.params:
+    for attr in param.metadata:
+      load_type(~paths, module, ty: attr.name, root: root)
     load_type(~paths, module, ty: param.ty, root: root)
     load_expr(~paths, module, value: param.initial, root: root)
   load_expr(~paths, module, value: d.body, root: root)
   match d.template
-    Some { value }: load_type(~paths, module, ty: value.requirement, root: root)
+    Some { value }:
+      load_type(~paths, module, ty: value.requirement, root: root)
+      for constraint in value.constraints:
+        load_expr(~paths, module, value: constraint, root: root)
     None: void
   for member in d.members:
     load_declaration(~paths, member, module: module, root: root)

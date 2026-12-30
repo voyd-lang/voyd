@@ -1,0 +1,35 @@
+use std::debug::Debug
+
+pub attribute route(path: String, { query: Array<String> = [] }) on variant
+pub attribute child() on field
+pub attribute rename(name: String) on field
+pub attribute skip() on field
+
+pub obj Page { name: String, path: String, query: Array<String>, children: Array<String> }
+
+pub derive Pages for union T
+  requires V in T.variants: @route
+  impl T
+    fn pages() -> Array<Page>
+      var pages = Array<Page>()
+      each V in T.variants:
+        var children = Array<String>()
+        each field in V.fields where field.has(child):
+          children.push($field.name)
+        pages.push(Page {
+          name: $V.name,
+          path: $V.attr(route).path,
+          query: $V.attr(route).query,
+          children
+        })
+      pages
+
+pub derive Describe for obj T
+  requires Debug
+  impl T
+    fn describe(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields where not field.has(skip):
+        let name = $field.attr(rename)?.name ?? $field.name
+        parts.push(name + ": " + self.$field.Debug::debug())
+      parts.join(separator: ", ")
