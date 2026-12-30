@@ -96,7 +96,7 @@ for (const optimize of [false, true]) {
           program,
           isolation,
           clock,
-          services: ["sleep"],
+          services: ["time.sleep"],
         });
         await app.ready;
         const input = container.querySelector("input")!;
@@ -214,7 +214,7 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
   const app = hydrateVxProgram({
     ...options,
     version: 1,
-    services: ["sleep"],
+    services: ["time.sleep"],
     clock,
     onHydrationMismatch: mismatch,
   });
@@ -234,7 +234,12 @@ it("keeps keyed children through reorder and gives a reopened editor a fresh lif
   const program = await example("editors");
   const { container, edit } = host();
   const clock = controlledClock();
-  const app = mountVxProgram({ container, program, services: ["sleep"], clock });
+  const app = mountVxProgram({
+    container,
+    program,
+    services: ["time.sleep"],
+    clock,
+  });
   await app.ready;
   const [reverse, toggle] = Array.from(container.querySelectorAll("button"));
   const [a, b] = Array.from(container.querySelectorAll("input"));

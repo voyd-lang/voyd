@@ -2704,7 +2704,7 @@ Save the program as `hello.voyd`. Run `node apps/cli/bin/vt.js run --grant input
 
 Import `use std::log` for structured logging. With `--grant log`, the CLI writes records to stderr. Set `--log-level` to `debug`, `info` (default), `warn` or `error` to choose the lowest severity to include. Direct stderr writes need their own `--grant stderr`.
 
-With `--grant exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+With `--grant process.exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
 
 ### Choosing a host service
 
@@ -2723,11 +2723,45 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
-The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or a custom `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+Run `voyd inspect src --entry main` to see which host operations the program might call. Use `--grant input` or `--grant output` for standard streams. Choose `time.sleep` for delays, `time.clock` for both readings or `time` for all three operations. A local implementation installed with `with` can supply reproducible answers during tests. For custom operations, bind a handler in the [SDK](sdk.md#answering-an-operation).
 
-Repeat `--grant fs.read` or `--grant fs.read_dir` with distinct directories. For example, `--grant fs.read:articles --grant fs.read:dist --grant fs.read_dir:articles` lets a generator read files directly in either directory and list only `articles`. Subdirectories need their own grants. Each operation that changes files or directories accepts one directory.
+#### Filesystem permissions
 
-Use `--grant fs.rename:dist` to publish a staged file. Both names must be immediate children of `dist`. The destination can be absent or an existing regular file, which is replaced. To remove an obsolete file, grant `fs.remove_file:dist` and call `fs::remove_file("dist/old.html")`. Grant `fs.remove_dir:dist` separately for `fs::remove_dir("dist/empty")`. Directory removal never recurses. These calls return `Result<Unit, fs::IoError>`. Check `error.code` for a particular condition such as `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain). A missing grant stops execution before the file operation.
+A signature such as `fs::Read` says what the code may ask for. The host decides which calls to allow. Suppose a generator needs to discover Markdown files but should leave other files alone.
+
+```sh
+voyd run src --grant fs.read_dir:articles --grant 'fs.read_file:articles/*.md'
+```
+
+The first grant lists all immediate entries. The second permits reading matching files. If every file in the directory is fair game, `--grant fs.read:articles` covers listing and reading together. To read a known file without listing anything, use `--grant fs.read_file:config.json`.
+
+| Grant | Scope |
+| --- | --- |
+| `fs.read:articles/**` | List directories and read files throughout the tree |
+| `fs.create_dir:dist` | Create the output directory in an existing parent |
+| `fs.write_file:dist/*.html` | Create or overwrite direct HTML files |
+| `fs.rename:dist/*` | Rename regular files within this directory, including replacement |
+| `fs.remove_file:dist/*.html` | Delete matching regular files |
+| `fs.remove_dir:dist/cache` | Remove the named directory if empty |
+| `fs.write:dist` | Create `dist` and change its direct children, including removal and rename |
+| `fs:dist/**` | Read and write throughout the output tree |
+
+Paths start at the working directory. Quote shell globs. `*` stays within a path component, `?` matches one Unicode scalar and a whole `**` component spans zero or more directory levels. Patterns include hidden names. Repeat selectors for additional paths. Both sides of a rename must match and share a parent. A missing operation stops execution. With an operation granted, an out-of-scope path returns `Err` with code `"EACCES"`. Check `error.code` for `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain).
+
+#### Named grant profiles
+
+Give each command its own policy in `grants.json`. For example, tests might only need a fixture, while the generator needs to publish pages.
+
+```json
+{
+  "profiles": {
+    "test": { "grants": ["fs.read_file:fixtures/sample.md"] },
+    "build": { "grants": ["fs.read:articles", "fs:dist"] }
+  }
+}
+```
+
+Run `voyd test src --grants grants.json#test` or `voyd run src --grants grants.json#build`. The selected profile supplies all grants and limits. Profiles never inherit from one another. Use `voyd inspect src --entry main --grants grants.json#build` to compare the policy with possible calls. The host checks actual paths at runtime.
 
 ### Directory entries
 
@@ -2755,8 +2789,8 @@ fn render(source: String) -> String
 Save the program as `main.voyd`, create `content/notes.md` with a line of Markdown and run
 
 ```sh
-voyd run main.voyd --grant fs.read_dir:content --grant fs.read:content \
-  --grant fs.create_dir:dist --grant fs.write:dist
+voyd run main.voyd --grant fs.read_dir:content --grant 'fs.read_file:content/*.md' \
+  --grant fs.create_dir:dist --grant 'fs.write_file:dist/*.html'
 ```
 
 Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `fs::IoError` to the caller.
@@ -3367,27 +3401,24 @@ Run one build at a time per output directory. Each rename is atomic. A disk or p
 
 ### Grant access and deploy
 
-The npm scripts give the program [scoped file access](#choosing-a-host-service). Each operation is independent. Granting write access alone does not allow a rename or removal. The production generator can also be run from the project directory without starting Vite.
+The static starter keeps [named grant profiles](#named-grant-profiles) in `grants.json`. The `dev` profile publishes into `.voyd-dev`. Only `build` checks `public/` and publishes into `dist`. The `test` profile starts empty. Run the production generator without Vite from the project directory.
 
 ```sh
-voyd run src --opt-level voyd \
-  --grant fs.read_dir:public --grant fs.create_dir:dist \
-  --grant fs.read:dist --grant fs.write:dist \
-  --grant fs.rename:dist --grant fs.remove_file:dist
+voyd run src --opt-level voyd --grants grants.json#build
 ```
 
-| Grant | Why the generator uses it |
+| Operation | Allowed paths in `build` |
 | --- | --- |
-| `fs.read_dir:public` | Check top-level asset names before Vite copies them. |
-| `fs.create_dir:dist` | Create the output directory if absent. |
-| `fs.read:dist` | Read the manifest, reject collisions and skip unchanged pages. |
-| `fs.write:dist` | Write a complete page or manifest to a temporary file. |
-| `fs.rename:dist` | Publish the temporary file, replacing its previous version. Both names must be inside `dist`. |
-| `fs.remove_file:dist` | Retire pages and clean up a failed write. |
+| `fs.read_dir` | `public` to check for asset collisions |
+| `fs.create_dir` | `dist` |
+| `fs.read_file` | `dist/.voyd-next`, `dist/.voyd-pages` and `dist/*.html` to detect interrupted writes, check ownership and skip unchanged pages |
+| `fs.write_file` | `dist/.voyd-next` to stage a page or manifest |
+| `fs.rename` | The staging file, manifest and HTML pages to publish a complete file |
+| `fs.remove_file` | The staging file and obsolete HTML pages |
 
-To load posts from disk, add `--grant fs.read_dir:articles --grant fs.read:articles` to the `pages` and `build` scripts alongside the existing grants. Include the same two grants in `test` if your tests load posts. Loop over the [directory entries](#directory-entries) from `fs::read_dir("articles")`. For files with `entry.extension() == ".md"`, read the text with `entry.read_string()` and use `entry.stem()` as the starting point for a slug. Check the slug against the site’s filename rules. Declare `fs::Read` on an exported generator that performs these operations.
+To load posts from disk, add `"fs.read_dir:articles"` and `"fs.read_file:articles/*.md"` to the `grants` arrays in `dev` and `build`. Add them to `test` if tests load posts. Loop over the [directory entries](#directory-entries) from `fs::read_dir("articles")`. For files with `entry.extension() == ".md"`, read the text with `entry.read_string()` and use `entry.stem()` as the starting point for a slug. Check the slug against the site’s filename rules. Declare `fs::Read` on an exported generator that performs these operations.
 
-No directory removal or `vx` grant is necessary. Development grants the five output operations on `.voyd-dev` and skips the public asset check. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
+Rendering itself requires no grant. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
 
 For the finished site, stop the dev server and run the full build. The build uses Voyd optimizations for a one-time generator run and then compiles `style.css` with Tailwind. Put images and other static assets under `public/`.
 
@@ -3502,7 +3533,7 @@ pub fn main(): (AppRuntime, time::Sleep) -> void
 
 `<Msg>` on `perform_latest` selects the complete message union. A single constructor such as `Msg::Found` can otherwise give a generic call the narrower type of just that variant.
 
-For local use, paste the example into the [browser starter](#start-a-browser-project) and add `services: ["sleep"]` in `client.js`. The `sleep` service lets `time::sleep` suspend without granting access to clock readings. The value `300i64` is a duration in milliseconds.
+For local use, paste the example into the [browser starter](#start-a-browser-project) and add `services: ["time.sleep"]` in `client.js`. The `time.sleep` service lets `time::sleep` suspend without granting access to clock readings. The value `300i64` is a duration in milliseconds.
 
 ### Choose how work runs
 
@@ -3765,36 +3796,36 @@ Start with the [browser starter](#start-a-browser-project) and put the [notes ex
 const app = mountVxProgram({
   container,
   program,
-  services: ["sleep"],
+  services: ["time.sleep"],
 });
 ```
 
 Keep the returned handle. Await `app.ready` for the first render. The starter awaits `app.outcome` to report an unexpected failure and calls `app.dispose()` during hot reload. If your page removes the app itself, await disposal before reusing its container.
 
-Choose services separately for reading, changing and observing data. For example, an app that copies a link can call `ClipboardWrite::write(url)` with just `services: ["clipboard-write"]`. Reading the clipboard needs its own grant.
+Choose services separately for reading, changing and observing data. For example, an app that copies a link can call `ClipboardWrite::write(url)` with just `services: ["clipboard.write"]`. Reading the clipboard needs its own grant.
 
 | Mount service | Voyd effect or subscription |
 | --- | --- |
-| `sleep`, `clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
+| `time.sleep`, `time.clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
 | `timers` | `sub::every` and `sub::animation_frames` |
-| `time` | All three time services |
-| `location` | `LocationRead` and `sub::location_changes` |
-| `navigation` | `Navigation` for same-origin routes and history |
-| `external-navigation` | `ExternalNavigation` for loading another page |
-| `storage-read`, `storage-write` | `storage-read` enables `StorageRead` and `sub::storage_changes`. `storage-write` enables `StorageWrite` to write, remove or clear keys. |
-| `clipboard-read`, `clipboard-write` | `ClipboardRead` and `ClipboardWrite` respectively |
-| `canvas-measure`, `canvas-draw` | `CanvasMeasure` for text metrics, `CanvasDraw` for painting |
+| `time` | `time.sleep` and `time.clock`. Request `timers` separately for subscriptions. |
+| `navigation.location` | `LocationRead` and `sub::location_changes` |
+| `navigation.history` | `Navigation` for same-origin routes and history |
+| `navigation.external` | `ExternalNavigation` for loading another page |
+| `storage.read`, `storage.write` | `storage.read` enables `StorageRead` and `sub::storage_changes`. `storage.write` enables `StorageWrite` to write, remove or clear keys. |
+| `clipboard.read`, `clipboard.write` | `ClipboardRead` and `ClipboardWrite` respectively |
+| `canvas.measure`, `canvas.draw` | `CanvasMeasure` for text metrics, `CanvasDraw` for painting |
 | `document` | `Document` for title, selection, focus and scrolling |
 | `channels` | `Channels` and `sub::broadcasts` |
 | `keyboard`, `window` | [Keyboard and window subscriptions](#subscription-sources) |
 
-Use `Routing` for `LocationRead & Navigation`, `Storage` for `StorageRead & StorageWrite`, `Clipboard` for `ClipboardRead & ClipboardWrite` and `Canvas` for `CanvasDraw & CanvasMeasure`. These [aliases](#naming-a-group-of-effects) shorten signatures. Call operations on the individual traits and grant each service the app uses.
+Use `Routing` for `LocationRead & Navigation`, `Storage` for `StorageRead & StorageWrite`, `Clipboard` for `ClipboardRead & ClipboardWrite` and `Canvas` for `CanvasDraw & CanvasMeasure`. The corresponding mount groups are `routing`, `storage`, `clipboard` and `canvas`. Each includes the two services for that [alias](#naming-a-group-of-effects). Leaving the current origin always requires `navigation.external`.
 
 A missing grant prevents a required operation from running. Even with a grant, a browser can still deny a request. For example, writing to storage can fail when the user's quota is full. The next app shows how to present that failure in the view.
 
 ### Navigation and forms
 
-Build a small notes filter that follows the URL, remembers a preference and resets on Escape. Use the next four blocks together as `src/main.voyd`. Mount it with `services: ["location", "navigation", "storage-read", "storage-write", "document", "keyboard"]`. When serving the app, make both `/notes` and `/archive` load the same HTML shell so a refresh works on either page.
+Build a small notes filter that follows the URL, remembers a preference and resets on Escape. Use the next four blocks together as `src/main.voyd`. Mount it with `services: ["routing", "storage", "document", "keyboard"]`. When serving the app, make both `/notes` and `/archive` load the same HTML shell so a refresh works on either page.
 
 <!-- example: browser.voyd#model -->
 ```voyd
@@ -3929,7 +3960,7 @@ Use `Area::Local {}` for local storage and `Area::Session {}` for session storag
 
 ### Draw on a canvas
 
-Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas-draw"]`.
+Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas.draw"]`.
 
 A canvas frame is a complete list of drawing operations. Schedule it after the view commits so the target exists. The first frame places the dot in the center. A rejected frame leaves the previous drawing visible.
 
@@ -4061,7 +4092,7 @@ export function restore(document: Document, program: WebAssembly.Module) {
   return hydrateVxProgram({
     container: document.querySelector("#notes")!,
     program,
-    services: ["sleep"],
+    services: ["time.sleep"],
     version: 1,
     seed: document.querySelector("#initial")!.textContent!,
     onHydrationMismatch: (change) => console.warn(change),
@@ -4342,8 +4373,8 @@ Each source returns `Sub<M>`. The first positional argument is a stable string k
 | `sub::window_focus(key, decode)` | `true` on focus and `false` on blur | `window` |
 | `sub::resize(key, decode)` | `event::WindowSize { width: i32, height: i32 }` | `window` |
 | `sub::media_query(key, query, decode)` | Whether the media query now matches | `window` |
-| `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `location` |
-| `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage-read` |
+| `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `navigation.location` |
+| `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage.read` |
 | `sub::broadcasts(key, channel, decode)` | A string received on the named channel | `channels` |
 
 Return `sub::none<M>()` for an empty set or `sub::batch(groups)` to combine an array of subscriptions. Each key must be nonempty and unique per scope. The source kind, configuration and interval determine whether a resource can be retained. A new handler alone does not restart it. Change notifications describe future events. Read initial values separately.
@@ -4378,7 +4409,7 @@ fn list_item(id: String) -> Html
 
 ### Drawing commands
 
-Import `std::vx::canvas`. Grant `canvas-draw` to draw and `canvas-measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
+Import `std::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
 
 Each entry below names a `Draw` variant followed by its fields. Use `Draw::Save {}` for a variant with no fields. Numbers are finite `f64` values. Angles are in radians. Text, color, cap, join, mode, font, align and baseline are strings.
 

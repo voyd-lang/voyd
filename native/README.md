@@ -93,7 +93,8 @@ JIT images embed component bytes. AOT images precompile each portable component 
 - Use `--grant output`, `--grant input` or `--grant time.sleep` for startup. Request handlers have separate `--request-grant` flags. A request cannot read process stdin. The [CLI guide](../apps/cli/README.md) describes the same JSON grants files and limits used by standalone programs.
 - The listener defaults to `127.0.0.1` and uses the port requested by the app. `--host` and `--port` override them. Use `--port 0` to choose a free port. `--max-body-bytes` defaults to 1 MiB. `--openapi` publishes the otherwise private OpenAPI document. `--client path/to/client.js` serves an explicit browser module for [VX hydration](../packages/vx-dom/README.md).
 - Request bodies, parameters, headers, return types, status and OpenAPI follow the [web package](../packages/web/README.md). A client disconnect cancels the pending guest request and drops its host future. A signal stops the listener, cancels outstanding requests and lets code after `serve` run. A second signal can interrupt cleanup. Cancellation is cooperative. Code in a long synchronous Wasm turn must yield before other requests can progress.
-- On Unix, [scoped file access](../apps/cli/README.md#scoped-file-access) works with the same `--grant fs.read_dir:content` and related flags on the CLI, runner and standalone executable. File changes use independent `fs.remove_file`, `fs.remove_dir` and `fs.rename` grants. Both rename operands must be regular file names under the same granted directory.
+- Select a complete JSON policy with `--grants grants.json#build`. The standalone runner uses the same [profile rules](../apps/cli/README.md#named-profiles) as the CLI. Rust embedders can install `Grants::clock` for readings, `Grants::sleep` for delays or `Grants::time` for both.
+- On Unix, [scoped file access](../apps/cli/README.md#scoped-file-access) works with the same `--grant fs.read_dir:content` and `--grant 'fs.read_file:content/*.md'` flags on the CLI, runner and standalone executable. Use `fs.read:content` for listing and reading immediate children, or `'fs.read:content/**'` for the tree. File changes use independent `fs.remove_file`, `fs.remove_dir` and `fs.rename` grants. Both rename operands must be regular file names under the same granted directory.
 - Use `--grant external:<interface>::<method>` for one pure method. Use `--grants` to approve the capabilities of an effectful method. A failure inside a request returns a generic 500 and logs the cause locally.
 
 ### Embedding package providers
@@ -117,7 +118,7 @@ fn text_grants(program: &Program) -> anyhow::Result<Grants> {
 
 For an import-free Wasm provider replace the first two lines of the function with `let adapter = voyd_runner::Portable::compile(bytes)?.adapter()?;` using a compiler-enabled runner. A separate `registry.grant` call can populate the request grants in `WebOptions`. Use `Registry::link` for a factory that should wait for a grant before initialization. Call `registry.check` after resolving those grants to verify the loaded providers.
 
-Standard error, structured logs and exit each need their own grant. The file runner and standalone images accept `--grant stderr`, `--grant log --log-level warn` and `--grant exit`. Log filtering defaults to `info`. Request handlers cannot receive an exit grant.
+Standard error, structured logs and exit each need their own grant. The file runner and standalone images accept `--grant stderr`, `--grant log --log-level warn` and `--grant process.exit`. Log filtering defaults to `info`. Request handlers cannot receive an exit grant.
 
 ## Embedding application services
 

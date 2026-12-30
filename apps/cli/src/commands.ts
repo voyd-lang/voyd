@@ -285,18 +285,18 @@ function authority(command: Command) {
     )
     .option(
       "--grant <selector>",
-      "grant a standard operation or a package method (repeatable)",
+      "grant an operation, group or package method (repeatable)",
       append,
       [],
     )
     .addHelpText(
       "after",
-      "\n  Grants start empty. Use --grant output, --grant stderr, --grant log,\n  --grant exit, --grant input, --grant vx or --grant time.sleep.\n  Repeat fs.read or fs.read_dir for each directory, e.g.\n  --grant fs.read:content --grant fs.read:dist.\n  Scope fs.create_dir, fs.write, fs.remove_file, fs.remove_dir and fs.rename\n  to one directory per operation.\n  The time grant includes sleep, monotonic_now and system_now.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+      "\n  Grants start empty. Use --grant output, stderr, log, process.exit, input or vx.render.\n  time includes time.clock (monotonic_now and system_now) and time.sleep.\n  fs.read:articles lists articles and reads its immediate files.\n  fs.write:dist creates dist and allows changes to immediate entries.\n  fs:dist/** includes both groups recursively. Quote globs in the shell.\n  For individual operations use fs.read_file, fs.read_dir, fs.create_dir,\n  fs.write_file, fs.remove_file, fs.remove_dir or fs.rename with a path,\n  e.g. --grant 'fs.read_file:articles/*.md'. Repeat for distinct scopes.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
     )
     .addOption(
       new Option(
         "--grants <file>",
-        "read grants and limits from an explicit JSON file",
+        "read a JSON policy or named profile (file#profile)",
       )
         .argParser((path: string, previous?: string) => {
           if (previous !== undefined)

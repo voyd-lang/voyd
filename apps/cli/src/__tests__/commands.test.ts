@@ -230,14 +230,18 @@ describe("CLI filesystem contracts", () => {
       name: string;
       serve?: boolean;
       source?: string;
+      profile?: string;
       policy?: unknown;
       expected: unknown;
     }[] = JSON.parse(await readFile(file, "utf8"));
     expect(cases.length).toBeGreaterThan(0);
     const grants = join(root, "grants.json");
-    for (const { name, serve, source, policy, expected } of cases) {
+    for (const { name, serve, source, profile, policy, expected } of cases) {
       await writeFile(grants, source ?? JSON.stringify(policy));
-      const actual = readPolicy({ grant: [], grants }, serve ? "serve" : "run");
+      const actual = readPolicy(
+        { grant: [], grants: profile ? grants + "#" + profile : grants },
+        serve ? "serve" : "run",
+      );
       if (expected === null) await expect(actual, name).rejects.toThrow();
       else expect(await actual, name).toEqual(expected);
     }

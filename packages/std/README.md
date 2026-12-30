@@ -336,6 +336,11 @@ filesystem or environment access. See [the host representation](../../docs/archi
 for typed arguments and outcomes and [runtime values](../../docs/architecture/runtime-values.md) for
 primitive storage and counters.
 
+The [CLI file grants](../../apps/cli/README.md#scoped-file-access) let the host
+scope the operations independently. `fs.read_dir:content` lists entries.
+`fs.read_file:content/*.md` reads matching files. Use `fs.read:content` for
+listing and reading all immediate files, or `fs.read:content/**` for the tree.
+
 ### Reading a directory
 
 `fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, fs::IoError>`.

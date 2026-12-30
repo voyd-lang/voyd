@@ -56,6 +56,7 @@ function selectDirectory(input: Request) {
   pinned = undefined;
   process.chdir(origin);
   if (!sameDirectory(base, lstatSync(".", { bigint: true }))) fail("EACCES");
+  if (!input.root) return; // An exact filename in the original working directory.
   const parts = input.root.split("/");
   for (const [i, part] of parts.entries()) {
     if (input.op === "create" && i === parts.length - 1) {

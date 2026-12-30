@@ -36,11 +36,13 @@ const program = await WebAssembly.compileStreaming(fetch("/app.wasm"))
 const app = mountVxProgram({
   container: document.querySelector("#app")!,
   program,
-  services: ["sleep"],
+  services: ["time.sleep"],
   onError: console.error,
 })
 await app.ready
 ```
+
+A mount accepts individual services such as `storage.read`, `clipboard.write` and `canvas.draw`. Use `storage`, `clipboard`, `canvas` or `routing` when the app needs both halves. Routing covers the current location and same-origin history. Loading another page requires `navigation.external`. Use `time.clock` for readings, `time.sleep` for delays and `time` for both. Interval and animation subscriptions have a separate `timers` grant.
 
 Call `await app.dispose()` when the container leaves the page. `await app.outcome` observes termination. A mount supplies the UI bridge and task runtime. Enable only the additional [services](../reference/docs/language.md#browser-runtime) used by the application. For worker isolation pass a compiled SDK result or `programFromModule(module)` from `@voyd-lang/sdk/selfhost/browser` and set `isolation: "worker"`.
 

@@ -289,22 +289,18 @@ pub fn carry(packet: Packet) -> Packet = packet
     const wasm = join(cwd, "static-files.wasm");
     cli(["build", example, "--out", wasm]);
     const run = ["run", wasm];
-    expect(cli(run, 1).stderr).toContain(
-      "--grant fs.read_dir:<relative-directory>",
-    );
+    expect(cli(run, 1).stderr).toContain("--grant fs.read_dir:<relative-path>");
     const grants = [
       "--grant",
       "fs.read_dir:public",
       "--grant",
-      "fs.read:dist",
-      "--grant",
-      "fs.read_dir:content",
+      "fs.read_file:dist/*",
       "--grant",
       "fs.read:content",
       "--grant",
       "fs.create_dir:dist",
       "--grant",
-      "fs.write:dist",
+      "fs.write_file:dist/*.html",
     ];
     const inspection = cli([
       "inspect",
@@ -317,6 +313,16 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(JSON.parse(inspection.stdout).missing).toEqual([
       { kind: "operation", id: "voyd.std.fs.write", reason: "missing" },
     ]);
+    const hints = cli([
+      "inspect",
+      wasm,
+      "--entry",
+      "main",
+      ...grants.slice(0, -2),
+    ]).stdout;
+    expect(hints).toContain("--grant fs.write_file:<relative-path>");
+    expect(hints).toContain("Also included in fs.write, fs");
+    expect(hints).toContain("Paths  dist/*");
     const build = () => JSON.parse(cli([...run, ...grants]).stdout);
     expect(build()).toMatchObject({
       $variant: "Err",
@@ -360,9 +366,9 @@ pub fn main(): fs::Write -> Result<Unit, fs::IoError>
     cli(["build", input, "-o", "--out", wasm]);
     const flags = [
       "--grant",
-      "fs.write:site",
+      "fs.write_file:site/*",
       "--grant",
-      "fs.remove_file:site",
+      "fs.remove_file:site/*",
     ];
     const inspected = cli([
       "inspect",
@@ -378,9 +384,7 @@ pub fn main(): fs::Write -> Result<Unit, fs::IoError>
         .sort(),
     ).toEqual(["voyd.std.fs.remove_dir", "voyd.std.fs.rename"]);
     const run = ["run", wasm, ...flags];
-    expect(cli(run, 1).stderr).toContain(
-      "--grant fs.rename:<relative-directory>",
-    );
+    expect(cli(run, 1).stderr).toContain("--grant fs.rename:<relative-path>");
     expect(readdirSync(cwd)).not.toContain("site");
     const folder = join(cwd, "site");
     mkdirSync(join(folder, "empty"), { recursive: true });
@@ -389,9 +393,9 @@ pub fn main(): fs::Write -> Result<Unit, fs::IoError>
     const allowed = [
       ...run,
       "--grant",
-      "fs.rename:site",
+      "fs.rename:site/*",
       "--grant",
-      "fs.remove_dir:site",
+      "fs.remove_dir:site/*",
     ];
     expect(JSON.parse(cli(allowed).stdout)).toEqual({
       $variant: "Ok",
@@ -414,7 +418,7 @@ pub fn main(): fs::Write -> Result<Unit, fs::IoError>
     const invalid = [...logs, "--entry", "invalid"];
     expect(cli(invalid, 1).stderr).toContain("--grant stderr");
     const streams = [...invalid, "--grant", "stderr"];
-    expect(cli(streams, 1).stderr).toContain("--grant exit");
+    expect(cli(streams, 1).stderr).toContain("--grant process.exit");
     const allowed = [...streams, "--grant", "exit"];
     const limited = cli(
       [...allowed, "--log-level", "error", "--max-output-bytes", "20"],
@@ -509,9 +513,9 @@ pub fn main(): (input::Input, output::Output, time::Sleep) -> void
       expect(devDependencies).not.toHaveProperty(name);
     }
     expect(scripts.compile).toMatch(dist ? /^voyd / : /^vt /);
-    expect(scripts.pages).toContain("--grant fs.rename:.voyd-dev");
-    expect(scripts.build).toContain("--grant fs.remove_file:dist");
-    expect(scripts.build).not.toContain("--grant vx");
+    expect(scripts.pages).toContain("--grants grants.json#dev");
+    expect(scripts.build).toContain("--grants grants.json#build");
+    expect(scripts.test).toContain("--grants grants.json#test");
     expect(readdirSync(app)).not.toContain("render.mjs");
     expect(readdirSync(app)).not.toContain("index.html");
 

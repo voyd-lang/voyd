@@ -14,7 +14,7 @@ import type { HydrationMismatchHandler } from "../types.js";
 import { decodePresentation, type Route } from "./frame.js";
 import { nativeEvents } from "./input.js";
 import { createBarrier, createQueue } from "./queue.js";
-import { browserGrants, type Service } from "./services.js";
+import { expandServices, browserGrants, type Service } from "./services.js";
 import { createSubscriptions } from "./subscriptions.js";
 
 export type VxProgram = { runManaged(options: RunOptions): ManagedRun };
@@ -80,8 +80,7 @@ function start(
 ): MountedVxProgram {
   const { container, program, capacity = 1024, entryName = "main" } = options;
   if (owners.has(container)) throw new Error("VX container is already mounted");
-  const services = new Set(options.services);
-  if (services.has("time")) services.add("timers");
+  const services = expandServices(options.services);
   const queue = createQueue(capacity);
   const barrier = createBarrier();
   const subscriptions = createSubscriptions({

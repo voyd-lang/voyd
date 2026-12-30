@@ -272,10 +272,10 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
               "timers",
               "window",
               "channels",
-              "storage-read",
-              "storage-write",
+              "storage.read",
+              "storage.write",
               "document",
-              "clipboard-write",
+              "clipboard.write",
             ],
           }),
         Buffer.from(services.wasm).toString("base64"),
@@ -322,7 +322,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       expect(await page.locator("#root p").textContent()).toBe("Submitted new");
       expect(await dispose()).toMatchObject({ listeners: 0, subscriptions: 0 });
       await page.evaluate(
-        (code) => VoydProbe.mount({ code, services: ["sleep"] }),
+        (code) => VoydProbe.mount({ code, services: ["time.sleep"] }),
         await code("editors"),
       );
       for (const name of ["B", "A"]) {
@@ -351,10 +351,10 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
           VoydProbe.mount({
             code,
             services: [
-              "location",
-              "navigation",
-              "storage-read",
-              "storage-write",
+              "navigation.location",
+              "navigation.history",
+              "storage.read",
+              "storage.write",
               "document",
               "keyboard",
             ],
@@ -395,7 +395,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
 
       const sketch = await code("canvas");
       await page.evaluate(
-        (code) => VoydProbe.mount({ code, services: ["canvas-draw"] }),
+        (code) => VoydProbe.mount({ code, services: ["canvas.draw"] }),
         sketch,
       );
       const pad = page.locator("canvas");
@@ -463,7 +463,7 @@ pub fn main(): (AppRuntime, Canvas) -> void
         (code) =>
           VoydProbe.mount({
             code,
-            services: ["canvas-draw", "canvas-measure"],
+            services: ["canvas.draw", "canvas.measure"],
           }),
         Buffer.from(invalid.wasm).toString("base64"),
       );

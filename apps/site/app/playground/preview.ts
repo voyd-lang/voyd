@@ -24,7 +24,7 @@ export async function renderPreview({
       container,
       program: programFromModule(preview.module),
       isolation: "worker",
-      services: ["time", "canvas-draw", "canvas-measure"],
+      services: ["time", "timers", "canvas"],
       allowImages: false,
       limits: { maxOutputBytes: outputLimit, maxTasks: 10_000 },
       grants: [grant.output(write)],

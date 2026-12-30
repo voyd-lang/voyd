@@ -5,7 +5,7 @@ export function start(container: Element, program: WebAssembly.Module) {
   const app = mountVxProgram({
     container,
     program,
-    services: ["sleep"],
+    services: ["time.sleep"],
   });
   // #endregion
   return app;
@@ -34,7 +34,7 @@ export function restore(document: Document, program: WebAssembly.Module) {
   return hydrateVxProgram({
     container: document.querySelector("#notes")!,
     program,
-    services: ["sleep"],
+    services: ["time.sleep"],
     version: 1,
     seed: document.querySelector("#initial")!.textContent!,
     onHydrationMismatch: (change) => console.warn(change),

@@ -159,8 +159,9 @@ an unrelated file. Use a single build per directory. If a build is interrupted,
 check for a leftover \`.voyd-next\` file before retrying.
 
 Run \`npm run dev\` to serve \`.voyd-dev/\`. Use \`npm run build\` for \`dist/\` and
-\`npm run preview\` to check the result. Each script grants access to its
-own output directory. Production also lists the names in \`public/\` to check
+\`npm run preview\` to check the result. The scripts select independent profiles
+from \`grants.json\`. Add any content permissions to the profiles that need
+them. Tests start with no grants. Only the production build lists \`public/\` to check
 for conflicts. Vite compiles \`style.css\` and copies assets from
 \`public/\`. Reserve top-level HTML, \`style.css\` and \`.voyd-*\` for the build.
 Deploy the HTML, CSS and assets in \`dist/\`. Readers need no JavaScript or Wasm.

@@ -134,7 +134,9 @@ assert.equal(
 // The same typed trees exercise the legacy Rust grant and the pure path.
 const cases = resolve("tests/integration/fixtures/vx/static.voyd");
 assert(
-  Number(cli("run", cases, "--runtime", "native", "-o", "--grant", "vx")) > 0,
+  Number(
+    cli("run", cases, "--runtime", "native", "-o", "--grant", "vx.render"),
+  ) > 0,
 );
 
 function checkExit(bin, args, code) {
@@ -169,7 +171,7 @@ for (const runtime of ["native", "node"]) {
   checkExit(process.execPath, [bin, "run", emitted, "--runtime", runtime], 17);
   const early = spawnSync(
     process.execPath,
-    [bin, "test", demo, "--runtime", runtime, "--grant", "exit"],
+    [bin, "test", demo, "--runtime", runtime, "--grant", "process.exit"],
     { cwd: dir, encoding: "utf8", timeout: 30000 },
   );
   assert.equal(early.status, 1);
@@ -217,6 +219,17 @@ pub fn read_scopes(): fs::Read -> bool
   assert((list("public/") ?? []).len() == 1)
   assert((read("site/archive/old.md") ?? "") == "archive")
   assert(list("content") is Ok)
+  assert((read("config.json") ?? "") == "settings")
+  assert((read("notes/é.md") ?? "") == "one")
+  assert((read("notes/archive/a.md") ?? "") == "deep")
+  assert(list("tree") is Ok)
+  assert(list("tree/nested") is Ok)
+  assert((read("tree/nested/post") ?? "") == "nested")
+  for path in ["notes/private.md", "notes/archive/b.txt", "notes/link/a.md", "notes/../notes/é.md", "config.json.bak", "outside.txt"]:
+    assert(match read(path)
+      Ok: false
+      Err { error }: error.code == "EACCES"
+    )
   assert((read("content/A.md") ?? "") == "home")
   true
 pub fn write(path: String): fs::Write -> Result<Unit, fs::IoError>
@@ -228,6 +241,9 @@ fn code(result: Result<Unit, fs::IoError>) -> String
     Ok: "ok"
     Err { error }: error.code
 pub fn changes(hard: String): fs::Write -> bool
+  assert(code(fs::rename("drafts/a.md", to: "drafts/a.txt")) == "EACCES")
+  assert(code(fs::rename("drafts/a.txt", to: "drafts/a.md")) == "EACCES")
+  assert(code(fs::rename("drafts/a.md", to: "dist/a.md")) == "EACCES")
   let tmp = "dist/publish.tmp"
   let page = "dist/published.html"
   for path in [hard, "dist/link", "dist/pipe", "dist/../outside.txt", "dist/occupied/old",
@@ -271,20 +287,31 @@ writeFileSync(join(dir, "dist/occupied/old"), "keep");
 symlinkSync("../outside.txt", join(dir, "dist/link"));
 execFileSync("mkfifo", [join(dir, "dist/pipe")]);
 const policy = join(dir, "files.json");
+writeFileSync(join(dir, "config.json"), "settings");
+mkdirSync(join(dir, "notes/archive"), { recursive: true });
+writeFileSync(join(dir, "notes/é.md"), "one");
+writeFileSync(join(dir, "notes/archive/a.md"), "deep");
+symlinkSync("archive", join(dir, "notes/link"));
+mkdirSync(join(dir, "tree/nested"), { recursive: true });
+writeFileSync(join(dir, "tree/nested/post"), "nested");
 writeFileSync(
   policy,
   JSON.stringify({
-    grants: [
-      "fs.read_dir:content",
-      "fs.read:content",
-      "fs.read_dir:public",
-      "fs.read:site/archive",
-      "fs.create_dir:dist",
-      "fs.write:dist",
-      "fs.remove_file:dist",
-      "fs.remove_dir:dist",
-      "fs.rename:dist",
-    ],
+    profiles: {
+      files: {
+        grants: [
+          "fs.read:content",
+          "fs.read_dir:public",
+          "fs.read_file:site/archive/*.md",
+          "fs.read_file:config.json",
+          "fs.read_file:notes/**/?.md",
+          "fs.read:tree/**",
+          "fs.rename:drafts/*.md",
+          "fs.write:dist",
+        ],
+      },
+      other: { grants: ["fs.read_file:outside.txt"] },
+    },
   }),
 );
 for (const runtime of ["native", "node"]) {
@@ -300,7 +327,7 @@ for (const runtime of ["native", "node"]) {
         "--args",
         JSON.stringify(args),
         "--grants",
-        policy,
+        policy + "#files",
       ),
     );
   assert.equal(invoke("read_scopes"), true);
@@ -343,7 +370,7 @@ for (const runtime of ["native", "node"]) {
     "--args",
     '["alias/A.md"]',
     "--grant",
-    "fs.remove_file:alias",
+    "fs.remove_file:alias/*",
   );
   assert.equal(JSON.parse(blocked).error.code, "EACCES");
   assert.equal(readFileSync(join(dir, "outside.txt"), "utf8"), "private");
@@ -515,6 +542,13 @@ for (const runtime of ["native", "node"]) {
 const standalone = join(dir, "demo" + exe);
 cli("build", demo, "--target", "native", "--out", standalone);
 checkExit(standalone, [], 0);
+const consolePolicy = join(dir, "console.json");
+writeFileSync(
+  consolePolicy,
+  JSON.stringify({
+    profiles: { interactive: { grants: ["input", "output", "time"] } },
+  }),
+);
 assert.equal(
   execFileSync(standalone, [], { env, encoding: "utf8" }).trim(),
   "42",
@@ -537,16 +571,7 @@ assert.throws(
 assert.equal(
   execFileSync(
     standalone,
-    [
-      "--entry",
-      "console",
-      "--grant",
-      "input",
-      "--grant",
-      "output",
-      "--grant",
-      "time",
-    ],
+    ["--entry", "console", "--grants", consolePolicy + "#interactive"],
     { env, input: "café\r\n\n", encoding: "utf8" },
   ),
   "café\n\neof\n",

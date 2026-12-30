@@ -1,11 +1,68 @@
-//! A directory grant names one directory. A file grant covers only its
-//! immediate regular files. Never pass an unchecked guest path to the OS.
+//! Match relative paths before doing I/O. Resolve each component without following links.
 use anyhow::Result;
 use std::collections::HashSet;
 use voyd_runtime::Grants;
 
-pub(super) fn valid_directory(path: &str) -> bool {
-    path.split('/').all(component)
+pub(super) fn pattern(id: &str, scope: &str, group: bool) -> Result<String> {
+    let base = scope.strip_suffix("/**").unwrap_or(scope);
+    anyhow::ensure!(
+        scope
+            .split('/')
+            .all(|part| component(part) && (part == "**" || !part.contains("**")))
+            && !(group && base.contains(['*', '?'])),
+        "Invalid filesystem scope {scope}"
+    );
+    let directory = matches!(id, "voyd.std.fs.read_dir" | "voyd.std.fs.create_dir");
+    Ok(if !directory && (group || scope.ends_with("/**")) {
+        format!("{scope}/*")
+    } else {
+        scope.to_owned()
+    })
+}
+
+#[cfg(unix)]
+fn allowed(patterns: &HashSet<String>, path: &str) -> bool {
+    let parts: Vec<_> = path.split('/').collect();
+    parts.iter().all(|part| component(part))
+        && patterns.iter().any(|pattern| {
+            let rule: Vec<_> = pattern.split('/').collect();
+            glob(&rule, &parts, "**", |part, name| {
+                glob(
+                    &part.chars().collect::<Vec<_>>(),
+                    &name.chars().collect::<Vec<_>>(),
+                    '*',
+                    |ch, value| *ch == '?' || ch == value,
+                )
+            })
+        })
+}
+
+// Match components or Unicode scalars with a single wildcard retry position.
+#[cfg(unix)]
+fn glob<T: PartialEq>(
+    pattern: &[T],
+    value: &[T],
+    star: T,
+    equals: impl Fn(&T, &T) -> bool,
+) -> bool {
+    let (mut p, mut v) = (0, 0);
+    let mut retry = None;
+    while v < value.len() {
+        if pattern.get(p) == Some(&star) {
+            p += 1;
+            retry = Some((p, v));
+        } else if pattern.get(p).is_some_and(|part| equals(part, &value[v])) {
+            p += 1;
+            v += 1;
+        } else if let Some((after, next)) = retry {
+            p = after;
+            v = next + 1;
+            retry = Some((p, v));
+        } else {
+            return false;
+        }
+    }
+    pattern[p..].iter().all(|part| *part == star)
 }
 
 fn component(name: &str) -> bool {
@@ -38,7 +95,7 @@ mod unix {
     };
     use voyd_abi::data;
 
-    pub(crate) fn install(target: &mut Grants, id: &str, roots: HashSet<String>) -> Result<()> {
+    pub(crate) fn install(target: &mut Grants, id: &str, patterns: HashSet<String>) -> Result<()> {
         let decode: fn(Option<&Value>) -> Result<Op> = match id {
             "voyd.std.fs.read" => |_| Ok(Op::Read),
             "voyd.std.fs.write" => |arg| {
@@ -60,9 +117,9 @@ mod unix {
             },
             _ => anyhow::bail!("Unknown filesystem grant {id}"),
         };
-        let roots = Arc::new(roots);
+        let patterns = Arc::new(patterns);
         target.grant(id, move |args| {
-            let roots = Arc::clone(&roots);
+            let patterns = Arc::clone(&patterns);
             async move {
                 let path = args
                     .first()
@@ -71,7 +128,7 @@ mod unix {
                     .to_owned();
                 let op = decode(args.get(1))?;
                 Ok(
-                    tokio::task::spawn_blocking(move || match perform(op, &roots, &path) {
+                    tokio::task::spawn_blocking(move || match perform(op, &patterns, &path) {
                         Ok(value) => json!({"$variant": "Ok", "value": value}),
                         Err(error) => failure(&path, error.kind()),
                     })
@@ -110,25 +167,25 @@ mod unix {
     }
 
     fn name<'a>(root: &str, path: &'a str) -> io::Result<&'a str> {
-        path.strip_prefix(root)
-            .and_then(|tail| tail.strip_prefix('/'))
-            .filter(|name| component(name))
-            .ok_or_else(|| ErrorKind::PermissionDenied.into())
+        let (parent, name) = path.rsplit_once('/').unwrap_or(("", path));
+        if parent != root {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        Ok(name)
     }
 
-    fn perform(op: Op, roots: &HashSet<String>, path: &str) -> io::Result<Value> {
+    fn perform(op: Op, patterns: &HashSet<String>, path: &str) -> io::Result<Value> {
         let path = match op {
             Op::List | Op::Create | Op::RemoveDir => path.strip_suffix('/').unwrap_or(path),
             _ => path,
         };
-        // Match the directory itself or the exact parent of a single entry.
-        let root = match op {
-            Op::List | Op::Create => path,
-            _ => path.rsplit_once('/').ok_or(ErrorKind::PermissionDenied)?.0,
-        };
-        if !roots.contains(root) {
+        if !allowed(patterns, path) || matches!(&op, Op::Rename(to) if !allowed(patterns, to)) {
             return Err(ErrorKind::PermissionDenied.into());
         }
+        let root = match op {
+            Op::List | Op::Create => path,
+            _ => path.rsplit_once('/').map_or("", |pair| pair.0),
+        };
         match op {
             Op::Create | Op::List => {
                 let dir = directory(root, matches!(op, Op::Create))?;
@@ -183,6 +240,9 @@ mod unix {
         // Hold each parent open while resolving the next single component.
         let dirs = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
         let mut dir = openat(CWD, ".", dirs, Mode::empty())?;
+        if root.is_empty() {
+            return Ok(dir);
+        }
         let mut parts = root.split('/').peekable();
         while let Some(part) = parts.next() {
             if create && parts.peek().is_none() {

@@ -1,6 +1,4 @@
 import {
-  Clock,
-  Sleep,
   grant,
   systemClock,
   type RuntimeClock,
@@ -28,27 +26,47 @@ import {
 } from "./platform.js";
 import { canvasDrawGrant, canvasMeasureGrant } from "./canvas.js";
 
-export type Service =
-  | "clock"
-  | "sleep"
+type IndividualService =
+  | "time.clock"
+  | "time.sleep"
   | "timers"
-  | "time"
   | "window"
   | "keyboard"
-  | "location"
-  | "navigation"
-  | "external-navigation"
+  | "navigation.location"
+  | "navigation.history"
+  | "navigation.external"
   | "document"
-  | "storage-read"
-  | "storage-write"
-  | "clipboard-read"
-  | "clipboard-write"
+  | "storage.read"
+  | "storage.write"
+  | "clipboard.read"
+  | "clipboard.write"
   | "channels"
-  | "canvas-draw"
-  | "canvas-measure";
+  | "canvas.draw"
+  | "canvas.measure";
+const groups = {
+  time: ["time.clock", "time.sleep"],
+  routing: ["navigation.location", "navigation.history"],
+  storage: ["storage.read", "storage.write"],
+  clipboard: ["clipboard.read", "clipboard.write"],
+  canvas: ["canvas.measure", "canvas.draw"],
+} as const satisfies Record<string, readonly IndividualService[]>;
+
+export type Service = IndividualService | keyof typeof groups;
+
+export function expandServices(services: readonly Service[] = []) {
+  const result = new Set<IndividualService>();
+  for (const service of services) {
+    if (Object.hasOwn(groups, service)) {
+      for (const member of groups[service as keyof typeof groups])
+        result.add(member);
+    } else result.add(service as IndividualService);
+  }
+  return result;
+}
+
 type Context = {
   container: Element;
-  services: ReadonlySet<Service>;
+  services: ReadonlySet<IndividualService>;
   changed: () => void;
   clock?: RuntimeClock;
 };
@@ -66,17 +84,10 @@ export function browserGrants({
   const grants: CapabilityGrant[] = [];
   const element = (target: { id: string }) =>
     resolveElement(container, target.id);
-  if (services.has("time") || services.has("sleep") || services.has("clock")) {
-    const providers = grant.time(clock ?? systemClock);
-    grants.push(
-      ...providers.filter(
-        ({ id }) =>
-          services.has("time") ||
-          (id === Clock.id && services.has("clock")) ||
-          (id === Sleep.id && services.has("sleep")),
-      ),
-    );
-  }
+  if (services.has("time.clock"))
+    grants.push(grant.clock(clock ?? systemClock));
+  if (services.has("time.sleep"))
+    grants.push(grant.sleep(clock ?? systemClock));
   if (services.has("document"))
     grants.push(
       grant.capability(Document, {
@@ -128,11 +139,11 @@ export function browserGrants({
           }),
       }),
     );
-  if (services.has("location"))
+  if (services.has("navigation.location"))
     grants.push(
       grant.capability(LocationRead, { location: () => locationOf(win) }),
     );
-  if (services.has("navigation")) {
+  if (services.has("navigation.history")) {
     const navigate = (url: string, replace: boolean) =>
       status(() => {
         const next = address(win, url);
@@ -156,7 +167,7 @@ export function browserGrants({
       }),
     );
   }
-  if (services.has("external-navigation"))
+  if (services.has("navigation.external"))
     grants.push(
       grant.capability(ExternalNavigation, {
         external: (url) =>
@@ -165,7 +176,7 @@ export function browserGrants({
     );
   const store = (area: { $variant: "Local" | "Session" }) =>
     area.$variant === "Local" ? win.localStorage : win.sessionStorage;
-  if (services.has("storage-read"))
+  if (services.has("storage.read"))
     grants.push(
       grant.capability(StorageRead, {
         read: (area, key) =>
@@ -177,7 +188,7 @@ export function browserGrants({
           }),
       }),
     );
-  if (services.has("storage-write"))
+  if (services.has("storage.write"))
     grants.push(
       grant.capability(StorageWrite, {
         write: (area, key, value) =>
@@ -186,7 +197,7 @@ export function browserGrants({
         clear: (area) => status(() => store(area).clear()),
       }),
     );
-  if (services.has("clipboard-read"))
+  if (services.has("clipboard.read"))
     grants.push(
       grant.capability(ClipboardRead, {
         async read() {
@@ -201,7 +212,7 @@ export function browserGrants({
         },
       }),
     );
-  if (services.has("clipboard-write"))
+  if (services.has("clipboard.write"))
     grants.push(
       grant.capability(ClipboardWrite, {
         async write(value) {
@@ -228,8 +239,8 @@ export function browserGrants({
           }),
       }),
     );
-  if (services.has("canvas-draw")) grants.push(canvasDrawGrant(container));
-  if (services.has("canvas-measure")) grants.push(canvasMeasureGrant(doc));
+  if (services.has("canvas.draw")) grants.push(canvasDrawGrant(container));
+  if (services.has("canvas.measure")) grants.push(canvasMeasureGrant(doc));
   return grants;
 }
 

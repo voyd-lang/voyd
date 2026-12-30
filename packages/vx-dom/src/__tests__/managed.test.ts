@@ -5,7 +5,11 @@ import type { Frame, Source } from "../host.js";
 import { decodePresentation, type Route } from "../managed/frame.js";
 import { nativeEvents } from "../managed/input.js";
 import { createQueue } from "../managed/queue.js";
-import { browserGrants, type Service } from "../managed/services.js";
+import {
+  browserGrants,
+  expandServices,
+  type Service,
+} from "../managed/services.js";
 import { createSubscriptions } from "../managed/subscriptions.js";
 import { element } from "./fixtures.js";
 
@@ -49,20 +53,20 @@ it("grants exactly the requested browser operations", () => {
   function operations(...services: Service[]) {
     return browserGrants({
       container: document.body,
-      services: new Set(services),
+      services: expandServices(services),
       changed: vi.fn(),
     })
       .flatMap((group) => group.operations.map((op) => op.id))
       .sort();
   }
   const cases: [Service, string[]][] = [
-    ["storage-read", ["storage.read"]],
-    ["storage-write", ["storage.write", "storage.remove", "storage.clear"]],
-    ["clipboard-read", ["clipboard.read"]],
-    ["clipboard-write", ["clipboard.write"]],
-    ["location", ["navigation.location"]],
+    ["storage.read", ["storage.read"]],
+    ["storage.write", ["storage.write", "storage.remove", "storage.clear"]],
+    ["clipboard.read", ["clipboard.read"]],
+    ["clipboard.write", ["clipboard.write"]],
+    ["navigation.location", ["navigation.location"]],
     [
-      "navigation",
+      "navigation.history",
       [
         "navigation.push",
         "navigation.replace",
@@ -70,28 +74,43 @@ it("grants exactly the requested browser operations", () => {
         "navigation.go",
       ],
     ],
-    ["external-navigation", ["navigation.external"]],
-    ["canvas-draw", ["canvas.paint"]],
-    ["canvas-measure", ["canvas.measure"]],
+    ["navigation.external", ["navigation.external"]],
+    ["canvas.draw", ["canvas.paint"]],
+    ["canvas.measure", ["canvas.measure"]],
   ];
   expect(operations()).toEqual([]);
   for (const [service, ids] of cases)
     expect(operations(service), service).toEqual(
       ids.map((id) => "voyd.std.vx." + id).sort(),
     );
+  expect(operations("routing")).toEqual(
+    operations("navigation.location", "navigation.history"),
+  );
+  expect(operations("storage", "storage.read")).toEqual(
+    operations("storage.read", "storage.write"),
+  );
+  expect(operations("canvas")).toEqual(
+    operations("canvas.draw", "canvas.measure"),
+  );
+  expect(operations("clipboard")).toEqual(
+    operations("clipboard.read", "clipboard.write"),
+  );
+  expect(expandServices(["time"])).not.toContain("timers");
   expect(operations("timers")).toEqual([]);
-  expect(operations("sleep")).toEqual(["voyd.std.time.sleep"]);
-  expect(operations("clock")).toEqual([
+  expect(operations("time.sleep")).toEqual(["voyd.std.time.sleep"]);
+  expect(operations("time.clock")).toEqual([
     "voyd.std.time.monotonic_now",
     "voyd.std.time.system_now",
   ]);
-  expect(operations("time", "sleep")).toEqual(operations("clock", "sleep"));
+  expect(operations("time", "time.sleep")).toEqual(
+    operations("time.clock", "time.sleep"),
+  );
 });
 
 it("requires read access to observe location and storage changes", () => {
   for (const [kind, read, write] of [
-    ["location", "location", "navigation"],
-    ["storage", "storage-read", "storage-write"],
+    ["location", "navigation.location", "navigation.history"],
+    ["storage", "storage.read", "storage.write"],
   ] as const) {
     const validate = (service: Service) =>
       createSubscriptions({

@@ -117,7 +117,7 @@ async fn signals(p: &Program) -> Result<()> {
     assert_eq!(run(p, "abandon", &[], grants.clone()).await?, 14);
     assert_eq!(run(p, "cancel_after_sibling", &[], grants).await?, true);
     let mut clock = Grants::default();
-    clock.clock()?;
+    clock.sleep()?;
     assert_eq!(run(p, "cancel_child", &[], clock).await?, 1);
     let mut invalid = Grants::default();
     invalid.grant("database.query", |_| async { Ok(json!("bad")) })?;

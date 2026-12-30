@@ -1,5 +1,5 @@
 // Run with --grant output --grant log --log-level debug.
-// For the failure path use --entry invalid --grant stderr --grant log --grant exit.
+// For the failure path use --entry invalid --grant stderr --grant log --grant process.exit.
 use std::log
 
 pub fn main(): (output::Output, log::Log) -> void

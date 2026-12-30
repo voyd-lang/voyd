@@ -349,7 +349,8 @@ names before renaming, including when replacing an existing file. See
 [CLI grants](../../apps/cli/README.md#scoped-file-access) for the standard policy.
 
 Descriptors have no access to the host until bound. `grant.input(readLine)` treats
-`null` or `undefined` as end of input. `grants: grant.time(systemClock)` supplies
+`null` or `undefined` as end of input. Use `grants: [grant.sleep(systemClock)]` for delays or `grants: [grant.clock(systemClock)]` for readings.
+`grants: grant.time(systemClock)` supplies
 real time. Spread `...grant.time(systemClock)` inside a longer grant list. Use `grant.time(createDeterministicRuntime())` for a host-driven
 clock. To supply only the wall clock, use `Clock.systemNow(() => 123n)`.
 

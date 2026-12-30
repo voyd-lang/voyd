@@ -12,25 +12,12 @@ const sdk = createSdk();
 const views = new Map([
   ["picker.voyd", ["Selected: None", []]],
   ["counter.voyd", ["Count: 0", []]],
-  ["notes.voyd", ["Try ferry or Garden", ["sleep"]]],
+  ["notes.voyd", ["Try ferry or Garden", ["time.sleep"]]],
   ["notebook.voyd", ["Harbor", []]],
   ["timer.voyd", ["Ticks: 0", ["timers", "document"]]],
-  ["editors.voyd", ["Toggle A", ["sleep"]]],
-  [
-    "browser.voyd",
-    [
-      "/notes",
-      [
-        "location",
-        "navigation",
-        "storage-read",
-        "storage-write",
-        "document",
-        "keyboard",
-      ],
-    ],
-  ],
-  ["canvas.voyd", ["Press and drag", ["canvas-draw"]]],
+  ["editors.voyd", ["Toggle A", ["time.sleep"]]],
+  ["browser.voyd", ["/notes", ["routing", "storage", "document", "keyboard"]]],
+  ["canvas.voyd", ["Press and drag", ["canvas.draw"]]],
 ]);
 const results = new Map([
   ["square.voyd", 25],

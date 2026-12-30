@@ -634,10 +634,10 @@
     {
       "id": "voyd.std.process.exit",
       "names": [
-        "exit",
         "process.exit",
-        "voyd.std.exit",
-        "voyd.std.process.exit"
+        "voyd.std.process.exit",
+        "exit",
+        "voyd.std.exit"
       ],
       "operations": [
         "voyd.std.process.exit"
@@ -649,10 +649,10 @@
     {
       "id": "voyd.std.vx.render",
       "names": [
-        "vx",
         "vx.render",
-        "voyd.std.vx",
-        "voyd.std.vx.render"
+        "voyd.std.vx.render",
+        "vx",
+        "voyd.std.vx"
       ],
       "operations": [
         "voyd.std.vx.render"
@@ -664,7 +664,7 @@
     {
       "id": "voyd.std.fs.read",
       "names": [
-        "fs.read",
+        "fs.read_file",
         "voyd.std.fs.read"
       ],
       "operations": [
@@ -677,7 +677,7 @@
     {
       "id": "voyd.std.fs.write",
       "names": [
-        "fs.write",
+        "fs.write_file",
         "voyd.std.fs.write"
       ],
       "operations": [
@@ -753,6 +753,63 @@
       "directory": true
     },
     {
+      "id": "voyd.std.fs.reader",
+      "names": [
+        "fs.read",
+        "voyd.std.fs.reader"
+      ],
+      "operations": [
+        "voyd.std.fs.read",
+        "voyd.std.fs.read_dir"
+      ],
+      "capabilities": [
+        "voyd.std.fs.reader"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.writer",
+      "names": [
+        "fs.write",
+        "voyd.std.fs.writer"
+      ],
+      "operations": [
+        "voyd.std.fs.write",
+        "voyd.std.fs.create_dir",
+        "voyd.std.fs.remove_file",
+        "voyd.std.fs.remove_dir",
+        "voyd.std.fs.rename"
+      ],
+      "capabilities": [
+        "voyd.std.fs.writer"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs",
+      "names": [
+        "fs",
+        "voyd.std.fs"
+      ],
+      "operations": [
+        "voyd.std.fs.read",
+        "voyd.std.fs.read_dir",
+        "voyd.std.fs.write",
+        "voyd.std.fs.create_dir",
+        "voyd.std.fs.remove_file",
+        "voyd.std.fs.remove_dir",
+        "voyd.std.fs.rename"
+      ],
+      "capabilities": [
+        "voyd.std.fs.reader",
+        "voyd.std.fs.writer"
+      ],
+      "request": false,
+      "directory": true
+    },
+    {
       "id": "voyd.std.time.sleep",
       "names": [
         "time.sleep",
@@ -788,6 +845,22 @@
         "voyd.std.time.system_now"
       ],
       "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.time.clock",
+      "names": [
+        "time.clock",
+        "voyd.std.time.clock"
+      ],
+      "operations": [
+        "voyd.std.time.monotonic_now",
+        "voyd.std.time.system_now"
+      ],
+      "capabilities": [
+        "voyd.std.time.clock"
+      ],
       "request": true,
       "directory": false
     },

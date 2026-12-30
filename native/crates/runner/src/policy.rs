@@ -18,10 +18,8 @@ use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
 pub struct Permissions {
-    /// Grant output, stderr, log, exit, input, vx, time, time.sleep, fs.read_dir:<dir>, fs.read:<dir>,
-    /// fs.create_dir:<dir>, fs.write:<dir>, fs.remove_file:<dir>, fs.remove_dir:<dir>,
-    /// fs.rename:<dir>, adapter:<id> or external:<id>::<method>.
-    /// Repeat fs.read or fs.read_dir for distinct directories.
+    /// Grant a standard operation or group (e.g. time.clock, time.sleep, fs.read:articles,
+    /// fs.read_file:articles/*.md, fs:dist/**), adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
     /// Minimum severity for granted logs.
@@ -30,7 +28,7 @@ pub struct Permissions {
     /// Grant access only to HTTP callbacks.
     #[arg(long, requires = "serve")]
     request_grant: Vec<String>,
-    /// Explicit JSON grants and limits file.
+    /// Explicit JSON grants and limits file or file#profile.
     #[arg(long, conflicts_with_all=["grant","request_grant","max_tasks","max_output_bytes","timeout_ms","request_max_tasks","request_max_output_bytes"])]
     grants: Option<PathBuf>,
     /// Cumulative child and detached tasks per run.
@@ -72,9 +70,55 @@ fn optional_object<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
     object(d).map(Some)
 }
 
-fn parse(bytes: &[u8]) -> Result<Policy> {
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Profiles {
+    #[serde(deserialize_with = "named_policies")]
+    profiles: HashMap<String, Policy>,
+}
+
+fn named_policies<'de, D: Deserializer<'de>>(d: D) -> Result<HashMap<String, Policy>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(transparent)]
+    struct NamedPolicy(#[serde(deserialize_with = "object")] Policy);
+
+    struct Names;
+    impl<'de> Visitor<'de> for Names {
+        type Value = HashMap<String, Policy>;
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("named grant profiles")
+        }
+        fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+            let mut policies = HashMap::new();
+            while let Some(name) = map.next_key::<String>()? {
+                if name.is_empty()
+                    || !name
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                    || policies.contains_key(&name)
+                {
+                    return Err(serde::de::Error::custom(format!(
+                        "Invalid or duplicate profile name {name}"
+                    )));
+                }
+                policies.insert(name, map.next_value::<NamedPolicy>()?.0);
+            }
+            Ok(policies)
+        }
+    }
+    d.deserialize_map(Names)
+}
+
+fn parse(bytes: &[u8], profile: Option<&str>) -> Result<Policy> {
     let mut reader = serde_json::Deserializer::from_slice(bytes);
-    let policy = object(&mut reader)?;
+    let policy = if let Some(name) = profile {
+        let mut file: Profiles = object(&mut reader)?;
+        file.profiles
+            .remove(name)
+            .with_context(|| format!("Unknown grants profile {name}"))?
+    } else {
+        object(&mut reader)?
+    };
     reader.end()?;
     Ok(policy)
 }
@@ -120,8 +164,15 @@ pub struct Execution {
 impl Permissions {
     pub fn resolve(self, registry: &Registry, serve: bool, measure: bool) -> Result<Execution> {
         let policy = if let Some(file) = self.grants {
-            parse(&std::fs::read(&file).with_context(|| format!("Cannot read {}", file.display()))?)
-                .context("Invalid grants file")?
+            let selector = file.to_str().context("Expected file[#profile]")?;
+            let (path, profile) = selector
+                .split_once('#')
+                .map_or((selector, None), |(path, name)| (path, Some(name)));
+            parse(
+                &std::fs::read(path).with_context(|| format!("Cannot read {path}"))?,
+                profile,
+            )
+            .context("Invalid grants file")?
         } else {
             Policy {
                 grants: Some(self.grant.into_iter().map(Grant::Name).collect()),
@@ -288,47 +339,48 @@ fn unique(ids: &[String]) -> bool {
 
 fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Operations> {
     let mut seen = HashSet::new();
-    names
-        .into_iter()
-        .map(|name| {
-            let (alias, directory) = match name.split_once(':') {
-                Some((alias, root)) => (alias, Some(root)),
-                None => (name.as_str(), None),
-            };
-            let grant =
-                standard_grant(alias).with_context(|| format!("Unknown host grant {name}"))?;
-            if grant.directory {
+    let mut permissions = Vec::new();
+    for name in names {
+        let (alias, scope) = name
+            .split_once(':')
+            .map_or((name.as_str(), None), |(alias, path)| (alias, Some(path)));
+        let grant = standard_grant(alias).with_context(|| format!("Unknown host grant {name}"))?;
+        if grant.directory {
+            ensure!(
+                !request && !delegated,
+                "Filesystem grants are only available directly to the program"
+            );
+            let scope = scope.with_context(|| format!("Expected {alias}:<relative-path>"))?;
+            for id in &grant.operations {
+                let pattern = filesystem::pattern(id, scope, !grant.capabilities.is_empty())?;
                 ensure!(
-                    !request && !delegated,
-                    "Filesystem grants are only available directly to the program"
+                    seen.insert((id, Some(pattern.clone()))),
+                    "Duplicate operation grant for {id}:{pattern}"
                 );
-                ensure!(
-                    directory.is_some_and(filesystem::valid_directory),
-                    "Expected {alias}:<relative-directory>"
-                );
-            } else {
-                ensure!(directory.is_none(), "Unknown host grant {name}");
+                permissions.push(Permission {
+                    grant: standard_grant(id).context("Unknown filesystem operation")?,
+                    directory: Some(pattern),
+                });
             }
+        } else {
+            ensure!(scope.is_none(), "Unknown host grant {name}");
             ensure!(
                 !request || grant.request,
                 "HTTP requests cannot read process stdin or exit the program"
             );
             for id in &grant.operations {
-                let scope = match id.as_str() {
-                    "voyd.std.fs.read" | "voyd.std.fs.read_dir" => directory.map(str::to_owned),
-                    _ => None,
-                };
                 ensure!(
-                    seen.insert((id, scope)),
+                    seen.insert((id, None)),
                     "Duplicate operation grant for {id}"
                 );
             }
-            Ok(Permission {
+            permissions.push(Permission {
                 grant,
-                directory: directory.map(str::to_owned),
-            })
-        })
-        .collect()
+                directory: None,
+            });
+        }
+    }
+    Ok(permissions)
 }
 
 #[derive(Clone, Copy, ValueEnum, PartialEq, Eq, PartialOrd, Ord)]
@@ -417,7 +469,11 @@ impl Host<'_> {
                         "voyd.std.log.write" => logger(&mut self.standard, self.log_level)?,
                         "voyd.std.process.exit" => self.standard.exit()?,
                         "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
-                        _ => self.standard.clock()?,
+                        "voyd.std.time.sleep" => self.standard.sleep()?,
+                        "voyd.std.time.monotonic_now" | "voyd.std.time.system_now" => {
+                            self.standard.clock()?
+                        }
+                        _ => anyhow::bail!("Unknown standard operation {id}"),
                     }
                 }
                 target.grant_from(&self.standard, id)?;
@@ -484,7 +540,8 @@ mod tests {
                 .map(str::to_owned)
                 .unwrap_or_else(|| case["policy"].to_string());
             let serve = case["serve"] == true;
-            let actual = parse(source.as_bytes()).and_then(|policy| policy.validate(serve));
+            let actual = parse(source.as_bytes(), case["profile"].as_str())
+                .and_then(|policy| policy.validate(serve));
             let expected = case.get("expected").unwrap();
             if expected.is_null() {
                 assert!(actual.is_err(), "Expected rejection for {name}");

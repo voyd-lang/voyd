@@ -110,8 +110,8 @@ const required = new Map<string, Service>([
   ["online", "window"],
   ["visibility", "window"],
   ["media", "window"],
-  ["location", "location"],
-  ["storage", "storage-read"],
+  ["location", "navigation.location"],
+  ["storage", "storage.read"],
   ["broadcast", "channels"],
 ]);
 

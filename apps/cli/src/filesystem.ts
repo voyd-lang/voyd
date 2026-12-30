@@ -11,18 +11,15 @@ export function filesystemGrants() {
 
   return { grant, close: () => worker?.close() };
 
-  function grant(id: string, directories: string[]) {
-    if (!directories.length || !directories.every(validDirectory))
-      throw new Error("Invalid grant directory");
-    const roots = new Set(directories);
-
+  function grant(id: string, patterns: string[]) {
+    const authorize = fileScope(patterns);
     function child(path: string) {
+      authorize(path);
       const slash = path.lastIndexOf("/");
-      if (slash < 1) fail("EACCES");
-      const root = path.slice(0, slash);
-      const name = path.slice(slash + 1);
-      if (!roots.has(root) || !component(name)) fail("EACCES");
-      return { root, name };
+      return {
+        root: slash < 0 ? "" : path.slice(0, slash),
+        name: path.slice(slash + 1),
+      };
     }
 
     async function run<T = Unit>(path: string, request: () => Request) {
@@ -50,7 +47,7 @@ export function filesystemGrants() {
 
     function directory(path: string, op: "list" | "create"): Request {
       const root = path.replace(/\/$/, "");
-      if (!roots.has(root)) fail("EACCES");
+      authorize(root);
       return { op, root };
     }
 
@@ -97,8 +94,70 @@ export function filesystemGrants() {
   }
 }
 
-export function validDirectory(path: string) {
-  return path.split("/").every(component);
+// Groups authorize a directory, optionally its subtree. Operations match
+// the actual argument. Convert directory groups to leaf patterns once.
+export function filePattern(id: string, scope: string, group: boolean) {
+  const base = scope.endsWith("/**") ? scope.slice(0, -3) : scope;
+  if (
+    !scope
+      .split("/")
+      .every(
+        (part) => component(part) && (part === "**" || !part.includes("**")),
+      ) ||
+    (group && /[*?]/.test(base))
+  )
+    throw new Error("Invalid filesystem scope " + scope);
+  if (id === Read.readDir.contract.id || id === Write.createDir.contract.id)
+    return scope;
+  return group || scope.endsWith("/**") ? scope + "/*" : scope;
+}
+
+function fileScope(patterns: string[]) {
+  const rules = patterns.map((pattern) => pattern.split("/"));
+  return (path: string) => {
+    const parts = path.split("/");
+    if (
+      !parts.every(component) ||
+      !rules.some((rule) =>
+        matches(rule, parts, {
+          star: "**",
+          equals: (pattern, name) =>
+            matches([...pattern], [...name], {
+              star: "*",
+              equals: (ch, value) => ch === "?" || ch === value,
+            }),
+        }),
+      )
+    )
+      fail("EACCES");
+  };
+}
+
+// Match a sequence of path components or Unicode scalars. Only the most
+// recent wildcard needs a retry position. No regex or filesystem expansion.
+function matches(
+  pattern: string[],
+  value: string[],
+  { star, equals }: { star: string; equals: (a: string, b: string) => boolean },
+) {
+  let p = 0,
+    v = 0,
+    retry = -1,
+    next = 0;
+  while (v < value.length) {
+    if (pattern[p] === star) {
+      retry = ++p;
+      next = v;
+    } else if (p < pattern.length && equals(pattern[p], value[v])) {
+      p++;
+      v++;
+    } else if (retry >= 0) {
+      p = retry;
+      v = ++next;
+    } else return false;
+  }
+  while (pattern[p] === star) p++;
+  return p === pattern.length;
 }
 
 function component(name: string) {
