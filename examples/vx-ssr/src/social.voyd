@@ -1,0 +1,58 @@
+use std::vx::all
+use src::pages::{ feed, profile, media }
+use src::page::{ Active, Event, Transition, link }
+use src::routes::Route
+
+pub union Seed
+  Feed { posts: feed::Data }
+  Profile { person: profile::Data, tab?: media::Data }
+
+pub obj Model { seed: Seed, children: Array<Active<Seed>> }
+
+pub fn location(seed: Seed) -> Route
+  match seed
+    Feed: Route::Feed {}
+    Profile { person, tab }:
+      if tab is Some: Route::Media { user: person.name }
+      else: Route::Profile { user: person.name }
+
+fn feed_data(seed: Seed) -> feed::Data
+  match seed
+    Feed { posts }: posts
+    else: panic("Inactive feed")
+
+fn profile_data(seed: Seed) -> profile::Data
+  match seed
+    Profile { person }: person
+    else: panic("Inactive profile")
+
+fn media_data(seed: Seed) -> media::Data
+  match seed
+    Profile { tab }: tab ?? panic("Inactive tab")
+    else: panic("Inactive profile")
+
+pub fn reconcile(seed: Seed, previous: Array<Active<Seed>>) -> Model
+  let next = Transition { seed, previous }
+  var children = Array<Active<Seed>>()
+  match seed
+    Feed: children.push(next.activate(feed::page(), Route::Feed {}, feed_data))
+    Profile { person, tab }:
+      let user = person.name
+      children.push(next.activate(profile::page(), Route::Profile { user }, profile_data))
+      if tab is Some:
+        children.push(next.activate(media::page(), Route::Media { user }, media_data))
+  Model { seed, children }
+
+pub fn view(model: Model): () -> Html
+  let featured = match model.seed
+    Feed: link("Ada", Route::Profile { user: "ada" })
+    Profile: fragment([])
+  let children = model.children.map<Html>((child) => child.view(model.seed))
+  <main>
+    <nav>
+      {link("Feed", Route::Feed {})}
+      {featured}
+      <button id="refresh" on_click={() => Event::refresh()}>Refresh</button>
+    </nav>
+    {children}
+  </main>

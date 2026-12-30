@@ -1,0 +1,31 @@
+use std::vx::all
+use src::routes::Route
+use src::page::{ Page, link }
+
+pub obj Data { name: String, bio: String }
+
+obj Model { following: bool }
+
+@derive(Messages)
+union Msg
+  Follow
+
+fn init(data: Data) -> Model = Model { following: false }
+
+fn update(model: Model, msg: Msg) -> Model
+  Model { following: not model.following }
+
+fn view(data: Data, model: Model) -> Html
+  let label = if model.following: "Following" else: "Follow"
+  <section>
+    <h1>{data.name}</h1>
+    <p>{data.bio}</p>
+    <button id="follow" on_click={() => Msg::follow()}>{label}</button>
+    <nav aria_label="Profile tabs">
+      {link("Overview", Route::Profile { user: data.name })}
+      {link("Media", Route::Media { user: data.name })}
+    </nav>
+  </section>
+
+pub fn page() -> Page<Route::Profile, Data, Model, Msg>
+  Page { route: (r) => r, init, update, view }

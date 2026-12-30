@@ -1,0 +1,34 @@
+use std::vx::portable
+use src::pages::{ feed, profile, media }
+use src::pages::feed::server::load as posts
+use src::pages::profile::server::load as people
+use src::pages::media::server::load as photos
+use src::page::load
+use src::routes::Route
+use src::social::{ Seed, reconcile, view }
+
+obj Fixture { revision: i32 }
+impl people::Directory for Fixture
+  fn lookup(self, key: String) -> String
+    if key.ends_with("/ada"):
+      return "Photographer & gardener, edition ${self.revision}"
+    "New member"
+
+fn resolve(route: Route): people::Directory -> Seed
+  match route
+    Feed: Seed::Feed { posts: load(feed::page(), route, posts::fetch) }
+    Profile: Seed::Profile { person: load(profile::page(), route, people::fetch) }
+    Media { user }:
+      let parent = Route::Profile { user }
+      Seed::Profile {
+        person: load(profile::page(), parent, people::fetch),
+        tab: load(media::page(), route, photos::fetch)
+      }
+
+pub fn request(path: String, revision: i32) -> Seed
+  let route = Route::parse(path) ?? panic("Unknown path")
+  with people::Directory = Fixture { revision }
+    resolve(route)
+
+pub fn page(seed: Seed) -> portable::Html<void>
+  portable::snapshot(view(reconcile(seed, [])))

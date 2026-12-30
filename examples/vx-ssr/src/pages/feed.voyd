@@ -1,0 +1,25 @@
+use std::vx::all
+use src::routes::Route
+use src::page::Page
+
+pub obj Data { headline: String }
+
+obj Model { likes: i32 }
+
+@derive(Messages)
+union Msg
+  Like
+
+fn init(data: Data) -> Model = Model { likes: 0 }
+
+fn update(model: Model, msg: Msg) -> Model
+  Model { likes: model.likes + 1 }
+
+fn view(data: Data, model: Model) -> Html
+  <article>
+    <h1>{data.headline}</h1>
+    <button id="like" on_click={() => Msg::like()}>Likes: {model.likes}</button>
+  </article>
+
+pub fn page() -> Page<Route::Feed, Data, Model, Msg>
+  Page { route: (r) => r, init, update, view }

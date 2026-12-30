@@ -1,0 +1,5 @@
+use src::pages::media::Data
+use src::routes::Route
+
+pub fn fetch(route: Route::Media) -> Data
+  Data { caption: "Photos by " + route.user }

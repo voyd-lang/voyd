@@ -1,0 +1,12 @@
+use src::routing::{ Routes, route, named }
+
+@derive(Routes)
+pub union Route
+  @route("/")
+  Feed
+  @route("/people/:user")
+  @named()
+  Profile { user: String }
+  @route("/people/:user/media")
+  @named()
+  Media { user: String }

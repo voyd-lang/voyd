@@ -11,6 +11,11 @@ import { Ui, type Frame } from "@voyd-lang/vx-dom/host";
 import { Window } from "happy-dom";
 import { afterEach, expect, it, vi } from "vitest";
 import { sdk } from "../../sdk.js";
+import {
+  buildSocial,
+  publicSources,
+  src,
+} from "../../../examples/vx-ssr/host.js";
 
 const windows: Window[] = [];
 const programs = new Map<string, Promise<CompileSuccessResult<unknown>>>();
@@ -229,6 +234,108 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
   );
   await shutdown(app);
 });
+
+it("denies an indirect re-export of a colocated loader in the social browser build", async () => {
+  const result = await sdk.compile({
+    roots: { src },
+    entryPath: "browser.voyd",
+    source: "use src::bridge::fetch\npub fn main() -> i32 = 1",
+    files: { bridge: "pub use src::pages::profile::server::load::fetch" },
+    sourcePolicy: publicSources,
+  });
+  expect(result.success).toBe(false);
+  expect(result.diagnostics).toMatchObject([
+    {
+      phase: "resolve",
+      span: { file: expect.stringMatching(/bridge\.voyd$/) },
+      message: expect.stringContaining("Server only."),
+    },
+  ]);
+  expect(result.diagnostics[0].message).toContain(
+    "src::browser -> src::bridge -> src::pages::profile::server::load",
+  );
+});
+
+it.each([false, true])(
+  "isolates social loaders and reconciles profile and media scopes, optimized=%s",
+  async (optimize) => {
+    const { server, browser, render, transport } = await buildSocial(
+      sdk,
+      optimize,
+    );
+    const marker = "vx_private_directory_97f3/";
+    expect(Buffer.from(server.wasm).includes(marker)).toBe(true);
+    expect(Buffer.from(browser.wasm).includes(marker)).toBe(false);
+    const run = vi.spyOn(server, "run");
+    const media = "/people/ada/media";
+    const { html, seedData } = await render(media);
+    expect(html).toContain("Photographer &amp; gardener, edition 1");
+    expect(html).toContain("Photos by ada");
+    expect(seedData).not.toContain(marker);
+    expect(seedData).not.toMatch(/draft|following|listeners/);
+    const { container, win, edit } = host();
+    container.innerHTML = html;
+    const input = () => container.querySelector("input")!;
+    const original = input();
+    const clock = controlledClock();
+    const mismatch = vi.fn();
+    const app = hydrateVxProgram({
+      container,
+      program: browser,
+      seed: seedData,
+      version: 1,
+      clock,
+      grants: [transport],
+      services: ["time.sleep", "navigation.history"],
+      onHydrationMismatch: mismatch,
+    });
+    const click = async (selector: string) => {
+      container.querySelector<HTMLElement>(selector)!.click();
+      await app.idle();
+    };
+    const visit = (path: string) => click(`a[href="${path}"]`);
+    await app.idle();
+    expect(mismatch).not.toHaveBeenCalled();
+    expect(input()).toBe(original);
+    expect(run.mock.calls.map(([call]) => call.entryName)).toEqual([
+      "request",
+      "page",
+    ]);
+    await click("#follow");
+    edit(input(), "draft");
+    await vi.waitFor(() => expect(clock.waits).toHaveLength(1));
+    await click("#refresh");
+    expect(container.textContent).toContain("edition 2");
+    expect(input().value).toBe("draft");
+    expect(clock.waits[0].signal?.aborted).toBe(false);
+    clock.waits[0].finish();
+    await vi.waitFor(() =>
+      expect(container.querySelector("#preview")!.textContent).toBe("draft"),
+    );
+    edit(input(), "obsolete");
+    await vi.waitFor(() => expect(clock.waits).toHaveLength(2));
+    await visit("/people/ada");
+    expect(win.location.pathname).toBe("/people/ada");
+    expect(container.textContent).toContain("Following");
+    expect(input()).toBeNull();
+    expect(clock.waits[1].signal?.aborted).toBe(true);
+    await visit(media);
+    clock.waits[1].finish();
+    await app.idle();
+    expect(input().value).toBe("");
+    expect(container.querySelector("#preview")!.textContent).toBe("");
+    await visit("/");
+    const like = container.querySelector<HTMLButtonElement>("#like")!;
+    like.click();
+    like.click();
+    await app.idle();
+    expect(container.textContent).toContain("Likes: 2");
+    await visit("/people/ada");
+    expect(container.querySelector("#follow")!.textContent).toBe("Follow");
+    await shutdown(app);
+  },
+  30000,
+);
 
 it("keeps keyed children through reorder and gives a reopened editor a fresh lifetime", async () => {
   const program = await example("editors");

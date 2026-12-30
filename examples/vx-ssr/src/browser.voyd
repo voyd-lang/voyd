@@ -1,0 +1,25 @@
+use std::time
+use std::vx::all
+use src::social::{ Seed, Model, reconcile, location, view }
+use src::page::{ Active, Event }
+
+@capability(id: "example.social")
+pub trait Transport
+  fn fetch(self, path: String) -> Seed
+
+fn update(model: Model, msg: Event): (schedule::Task<Event>, time::Sleep, Transport, browser::Navigation) -> Model
+  match msg
+    Deliver { apply }:
+      apply()
+      let children = model.children.map<Active<Seed>>((child) => child.snapshot())
+      Model { seed: model.seed, children }
+    Refresh: reconcile(Transport::fetch(location(model.seed).url()), model.children)
+    Navigate { to }:
+      let path = to.url()
+      let seed = Transport::fetch(path)
+      match browser::Navigation::push(path)
+        Ok: reconcile(seed, model.children)
+        Err: model
+
+pub fn restore(seed: Seed): (AppRuntime, time::Sleep, Transport, browser::Navigation) -> void
+  run(init: () => reconcile(seed, []), update: update, view: view)
