@@ -1,10 +1,11 @@
-import type { Diagnostic } from "./diagnostics.js";
+import type { Diagnostic, Span } from "./diagnostics.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 
 export class SourceError extends Error {
   constructor(
     readonly file: string,
     message: string,
+    readonly span?: Span,
   ) {
     super(message);
   }
@@ -15,7 +16,7 @@ export class SourceError extends Error {
       phase: "resolve",
       severity: "error",
       message: this.message,
-      span: { file: this.file, start: 0, end: 0 },
+      span: this.span ?? { file: this.file, start: 0, end: 0 },
     };
   }
 }
@@ -31,6 +32,7 @@ export type SourceInputs = CompileOptions & {
   sourceRoot: string;
   optimizeWasm?: boolean;
   readFile?: (path: string) => string | undefined;
+  realPath?: (path: string) => string | undefined;
   resolvePackage?: (name: string) => string | undefined;
   /** Complete virtual source tree with no package or filesystem fallback. */
   workspace?: ReadonlyMap<string, string>;
@@ -110,6 +112,7 @@ export const loadSources = ({
   return {
     entryPath,
     sourceRoot,
+    sourcePolicy: options.sourcePolicy,
     source: files.get(entryPath),
     workspace:
       !filesystem && pkgDirs.length === 0 && Object.keys(packages).length === 0

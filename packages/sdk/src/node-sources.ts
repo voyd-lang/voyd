@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import {
   createPackageResolver,
@@ -68,6 +69,14 @@ export const loadNodeSources: SourceLoader = (options) => {
     ...inputs,
     source,
     readFile: read,
+    realPath(file) {
+      if (inputs.readFile?.(file) !== undefined) return;
+      try {
+        return absolute(realpathSync.native(file));
+      } catch (error) {
+        throw new SourceError(file, String(error));
+      }
+    },
     resolvePackage(name) {
       const memory = inputs.resolvePackage?.(name);
       if (memory) return memory;

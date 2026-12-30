@@ -178,6 +178,35 @@ rejects `roots.std` overrides. The compiler reuses results only after validating
 current inputs and dependencies. Use `createSdk({ compilerCache: "none" })`
 to disable reuse between requests.
 
+### Restrict project sources
+
+Pass a synchronous `sourcePolicy` to a project operation such as `compile` or
+`check`. Return a diagnostic message to deny a file or `undefined` to allow it.
+
+```ts
+const result = await sdk.compile({
+  entryPath: "src/main.voyd",
+  sourcePolicy: ({ file, packageName }) => {
+    if (file.includes("/archive/")) return "Archive reads disabled";
+    if (packageName === "legacy") return "Use the current catalog";
+  },
+});
+```
+
+The SDK checks the entry and every existing candidate the compiler probes,
+including dependencies of packages. `file` is normalized with forward slashes.
+For dependencies, `module` is the requested module and `packageName` identifies
+an external package. Node checks disk aliases under both their logical and
+real paths. Denial stops resolution even for an alternate candidate or a
+facade. Policy builds skip bulk virtual source transfer. Unprobed files and
+the bundled standard library stay outside the policy.
+
+This controls what enters the compiler. The SDK can read a file to establish
+that it exists. Use filesystem permissions to restrict the SDK itself. On
+denial, async project operations look for a chain of parsed `use` declarations
+in allowed sources. For other references and synchronous editor queries the
+diagnostic can point directly to the denied file.
+
 ## Inspect generated implementations
 
 The self-hosted compiler's `analyze({ entryPath })` result exposes `expansions`, the same readable [implementation templates](../reference/docs/language.md#declarative-derivations) shown by `voyd expand`. The current compiler returns an empty string when there are none. Older stages may omit the field. Use the editor analysis API for source locations, generated definitions and references.
