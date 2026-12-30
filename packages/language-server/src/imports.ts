@@ -180,7 +180,7 @@ function moduleExports(
   ];
   for (const { name, definition } of index.exports[module] ?? []) {
     const kind = definitionFor(index, definition)?.kind;
-    if (isName(name) && kind !== "derive")
+    if (isName(name) && kind !== "derive" && kind !== "attribute")
       items.push({ name, path: path + "::" + name, kind });
   }
   return items;

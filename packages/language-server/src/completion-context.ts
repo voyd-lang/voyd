@@ -18,6 +18,8 @@ export type CompletionContext = {
   importModule?: string;
   supplied?: Set<string>;
   deriving?: boolean;
+  attribute?: boolean;
+  projection?: string;
   autoImport: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
@@ -67,7 +69,15 @@ export function completionContext({
     if (imported) return imported;
   }
   if (triggerCharacter === "{" || triggerCharacter === ",") return;
-  if (/^\s*@derive\([^)]*$/.test(head)) {
+  const projection =
+    /\$[\p{ID_Continue}_]+\s*\.attr\(\s*([\p{ID_Continue}_:]+)\s*\)\??\.$/u.exec(
+      head,
+    );
+  if (projection)
+    return { ...context, projection: projection[1], autoImport: false };
+  if (/(?:@|\.(?:has|attr)\(\s*)(?:[\p{ID_Continue}_]+::)*$/u.test(head))
+    return { ...context, attribute: true, autoImport: false };
+  if (/^\s*@(?:voyd::)?derive\([^)]*$/.test(head)) {
     // Mask an unfinished attribute while resolving real imports and aliases.
     const lineEnd = source.indexOf("\n", offset);
     const end = lineEnd < 0 ? source.length : lineEnd;

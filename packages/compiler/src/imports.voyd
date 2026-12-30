@@ -2,6 +2,7 @@
 //! through the imports can add members to a cyclic group of re-exports.
 //! Repeat until both the public and private overload sets stop growing.
 use src::attribute_syntax::reserved as compiler_reserved
+use src::declarative_metadata::alias_origin
 use src::diagnostics::{ DiagnosticCode, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::kinds::DeclKind
@@ -192,7 +193,8 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     return 0
   let key = d.module + "::" + name
   let ids = declarations(g, SymbolId { key: target })
-  if ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Attribute and compiler_reserved(name):
+  let attribute = not ids.is_empty() and g.declarations.at(ids.at(0)).kind is DeclKind::Attribute
+  if attribute and compiler_reserved(name):
     g.diagnostics.push(error(d.name_span, code: DiagnosticCode::Resolve {}, message: "Reserved compiler attribute @" + name))
     return 0
   let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Function
@@ -224,7 +226,18 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
         changed = true
   if not group and paths.len() == 0:
     let extension = if g.modules.contains(target): target else: parent(target)
-    if ids.is_empty() or not (g.declarations.at(ids.at(0)).kind is DeclKind::Attribute):
+    if attribute:
+      let alias = if not wildcard_module and d.name != leaf(d.result):
+        Some { value: d.name_span }
+      else:
+        let original = if wildcard_module: parent(d.result) + "::" + name else: d.result
+        alias_origin(g, d.module, name: original)
+      match alias
+        Some { value }:
+          if g.metadata.aliases.try_insert(key, value):
+            changed = true
+        None: void
+    else:
       g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
       changed = true

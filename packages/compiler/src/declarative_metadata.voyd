@@ -5,7 +5,7 @@ use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::ModuleId
 use src::kinds::{ DeclKind, ExprKind, declaration_name }
 use src::modules::{ Graph, declarations, resolve }
-use src::names::raw_args
+use src::names::{ leaf, parent, raw_args }
 use src::numbers::{ integer, number_parts }
 use src::selection::bind_arguments
 use src::source::{ Span, has_name }
@@ -14,16 +14,21 @@ use src::tree::{ Decl, Expr }
 pub obj Attachment { site: Span, attribute: i32 }
 pub obj Bound { syntax: Expr, positions: Array<i32> }
 pub obj Metadata {
+  // The alias token is a local rename boundary, independent of the
+  // canonical definition used by checking, navigation and expansion.
+  aliases: Dict<String, Span>, local: Dict<Span, Span>, parameters: Dict<Span, Span>,
   references: Dict<Span, i32>, arguments: Dict<Span, i32>, applications: Dict<Attachment, Bound>
 }
 
 pub fn empty_metadata() -> Metadata
-  Metadata { references: Dict<Span, i32>(), arguments: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
+  Metadata {
+    aliases: Dict<String, Span>(), local: Dict<Span, Span>(), parameters: Dict<Span, Span>(),
+    references: Dict<Span, i32>(), arguments: Dict<Span, i32>(), applications: Dict<Attachment, Bound>() }
 
 obj Check { data: Metadata, issues: Array<Issue> }
 
 pub fn validate_metadata(~graph: Graph) -> void
-  var check = Check { data: empty_metadata(), issues: [] }
+  var check = Check { data: graph.metadata, issues: [] }
   for d in graph.declarations:
     if d.kind is DeclKind::Attribute:
       schema(~check, d)
@@ -103,6 +108,13 @@ fn validate_literal(~check: Check, e: Expr, { ty: String }) -> void
       return
   reject(~check, e.span, message: "Expected a literal of type " + ty)
 
+pub fn alias_origin(g: Graph, module: String, { name: String }) -> Optional<Span>
+  if g.metadata.aliases.is_empty():
+    return None {}
+  let path = parent(name)
+  let scope = if path == "": module else: resolve(g, ModuleId { path: module }, name: path).key
+  g.metadata.aliases[scope + "::" + leaf(name)]
+
 fn reference(~check: Check, g: Graph, {
   module: String, name: String, token: Span, target: String
 }) -> i32
@@ -113,6 +125,9 @@ fn reference(~check: Check, g: Graph, {
     return -1
   let d = g.declarations.at(id)
   check.data.references[token] = id
+  match alias_origin(g, module, name: name)
+    Some { value }: check.data.local[token] = value
+    None: void
   if d.result != target:
     reject(~check, token, message: "@" + name + " requires a " + d.result + " target, found " + target)
     return -1
@@ -137,7 +152,10 @@ fn applications(~check: Check, g: Graph, {
     for i in 0..<positions.len():
       let index = positions.at(i)
       if index >= 0:
-        validate_literal(~check, e.items.at(index), ty: d.params.at(i).ty)
+        let param = d.params.at(i)
+        if param.label != "" and param.label == param.name:
+          check.data.parameters[e.label_spans.at(index + 1)] = param.span
+        validate_literal(~check, e.items.at(index), ty: param.ty)
         if not check.issues.is_empty():
           return
 
@@ -199,6 +217,7 @@ fn inspect(~check: Check, g: Graph, {
     for i in 0..<params.len():
       if params.at(i).name == key:
         check.data.arguments[token] = i
+        check.data.parameters[e.label_spans.at(1)] = params.at(i).span
         return
     reject(~check, e.label_spans.at(1), message: "Unknown argument " + key + " on @" + e.name)
     return

@@ -174,10 +174,13 @@ function observations(
     inferred: new Map(index.inferred.map((i) => [key(i.span), i])),
     locals,
     bindings: index.bindings,
-    references: index.references.map(({ span, definition, generated }) => ({
-      span,
-      definition: generated ? { ...definition, generated } : definition,
-    })),
+    references: index.references.map(
+      ({ span, definition, generated, alias }) => ({
+        ...(alias && { alias }),
+        span,
+        definition: generated ? { ...definition, generated } : definition,
+      }),
+    ),
     members,
   };
 }
