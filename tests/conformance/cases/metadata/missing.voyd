@@ -1,0 +1,3 @@
+attribute mark(value: bool) on obj
+@mark()
+obj Item {}

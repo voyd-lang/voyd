@@ -70,6 +70,74 @@ describe("Voyd editor analysis", () => {
   ].join("\n");
   const { analysis, at } = project(source);
 
+  it("keeps attribute aliases local while navigating applications and template queries", () => {
+    const text = `use src::model::label as tag
+derive Names for obj T
+  requires f in T.fields: @tag
+  impl T
+    each f in T.fields where f.has(tag):
+      fn $f() -> String = $f.attr(tag)?.value ?? $f.attr(src::model::label).value
+@derive(Names)
+obj Item { @tag("id") code: i32 }`;
+    const analysis = analyzeProject({
+      entryPath,
+      openDocuments: new Map([
+        [entryPath, text],
+        [model, "pub attribute label(value: String) on field"],
+      ]),
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const at = (offset: number) => ({
+      analysis,
+      uri,
+      position: analysis.documents.get(entryPath)!.positionAt(offset),
+    });
+    for (const match of text.matchAll(/tag/g)) {
+      const cursor = at(match.index! + 1);
+      expect(definitionsAtPosition(cursor)[0]?.uri).toBe(toFileUri(model));
+      expect(hoverAtPosition(cursor)?.contents).toMatchObject({
+        value: expect.stringContaining(
+          "pub attribute label(value: String) on field",
+        ),
+      });
+    }
+    const site = at(text.lastIndexOf("@tag") + 2);
+    expect(
+      referencesAtPosition({ ...site, includeDeclaration: false }),
+    ).toHaveLength(7);
+    expect(completionsAtPosition(site).map((item) => item.label)).toEqual([
+      "tag",
+    ]);
+    expect(
+      completionsAtPosition(at(text.indexOf("attr(tag") + 6)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["tag"]);
+    expect(
+      completionsAtPosition(at(text.indexOf("value") + 1)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["value"]);
+    expect(
+      completionsAtPosition(at(text.lastIndexOf("value") + 1)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["value"]);
+    const alias = renameAtPosition({
+      ...site,
+      analysis: { ...analysis, isEditable: (file) => file === entryPath },
+      newName: "column",
+    });
+    expect(alias?.changes?.[uri]).toHaveLength(5);
+    expect(alias?.changes?.[toFileUri(model)]).toBeUndefined();
+    const original = renameAtPosition({
+      ...at(text.indexOf("label")),
+      newName: "column",
+    });
+    expect(original?.changes?.[uri]).toHaveLength(2);
+    expect(original?.changes?.[toFileUri(model)]).toHaveLength(1);
+  });
+
   it("offers imported derivations and follows generated calls without confusing their shared source token", () => {
     const text = `use std::debug::Debug as Show
 @derive(Show)

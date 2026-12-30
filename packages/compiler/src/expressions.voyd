@@ -1,3 +1,4 @@
+use src::attribute_syntax::library_path
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
@@ -181,6 +182,9 @@ fn primary(~p: Cursor, { callbacks: bool, indent: i32 }) -> Expr
   if at(p, "..") or at(p, "..=") or at(p, "..<"):
     advance(~p)
     return range_expression(~p, first, start: node(ExprKind::Missing {}, start), indent: indent, callbacks: callbacks)
+  if p.template and at(p, "$") and look(p, 2).text == "." and
+    (look(p, 3).text == "has" or look(p, 3).text == "attr"):
+    return projection(~p)
   if p.template and at(p, "$") and look(p, 1).text == "args":
     advance(~p)
     advance(~p)
@@ -499,7 +503,28 @@ fn arms(~p: Cursor, head: Token) -> Array<Expr>
       parts.push(clause(~p, start))
   parts
 
-pub fn each_header(~p: Cursor) -> Expr
+fn projection(~p: Cursor) -> Expr
+  let start = advance(~p).span
+  let owner = identifier(~p)
+  expect_inline(~p, ".")
+  let presence = eat(~p, "has")
+  if not presence:
+    expect_inline(~p, "attr")
+  expect_inline(~p, "(")
+  let path = library_path(~p)
+  expect_inline(~p, ")")
+  var labels = ["has"]
+  var sites = [path.token]
+  if not presence:
+    let optional = eat(~p, "?.")
+    if not optional:
+      expect_inline(~p, ".")
+    sites.push(current(p).span)
+    let key = identifier(~p)
+    labels = [if optional: "optional" else: "required", key]
+  node(ExprKind::Metadata {}, extent(p, start), name: path.name, annotation: owner, labels: labels, label_spans: sites)
+
+pub fn each_header(~p: Cursor, { constraint: bool = false }) -> Expr
   let start = advance(~p).span
   let name = identifier(~p)
   expect_inline(~p, "in")
@@ -508,12 +533,36 @@ pub fn each_header(~p: Cursor) -> Expr
   let list = identifier(~p)
   if list == "fields":
     p.all_fields = true
+  if list == "fields" or list == "exposed_fields":
+    p.field_queries = true
   if list != "fields" and list != "exposed_fields" and list != "variants" and list != "parameters":
     report(~p, start, message: "Expected fields, variants or parameters")
-  expect_inline(~p, ":")
-  node(ExprKind::Each {}, extent(p, start), name: name, annotation: owner, labels: [list])
+  var labels = [list]
+  var sites = Array<Span>()
+  if constraint:
+    expect_inline(~p, ":")
+    expect_inline(~p, "@")
+    let path = library_path(~p)
+    labels = [list, path.name, "requires"]
+    sites.push(path.token)
+  else:
+    if eat(~p, "where"):
+      p.filtered = true
+      let negative = eat(~p, "not")
+      if identifier(~p) != name:
+        report(~p, start, message: "A filter must test the current binding " + name)
+      expect_inline(~p, ".")
+      expect_inline(~p, "has")
+      expect_inline(~p, "(")
+      let path = library_path(~p)
+      expect_inline(~p, ")")
+      labels = [list, path.name, if negative: "not" else: "has"]
+      sites.push(path.token)
+    expect_inline(~p, ":")
+  node(ExprKind::Each {}, extent(p, start), name: name, annotation: owner, labels: labels, label_spans: sites)
 
 pub fn field_list(~p: Cursor) -> String
+  p.field_queries = true
   p.all_fields = true
   expect_inline(~p, "(")
   let owner = identifier(~p)

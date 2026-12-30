@@ -1,0 +1,13 @@
+attribute absent() on field
+derive Product for obj T
+  impl T
+    fn work() -> void
+      each a in T.fields:
+        each b in T.fields:
+          each c in T.fields:
+            each d in T.fields:
+              each e in T.fields:
+                each f in T.fields where f.has(absent):
+                  void
+@derive(Product)
+obj Item { a: i32, b: i32, c: i32, d: i32, e: i32, f: i32 }

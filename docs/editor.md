@@ -90,6 +90,8 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
 
 Complete imported or local templates in `@derive(...)`. Follow a name in the attribute to its definition. Generated members appear in instance and associated function completions. A generated call's hover identifies the template, and Go to Definition points to the application, field or variant that supplied the method. Find References distinguishes generated symbols anchored on the same token. Rename is disabled on generated calls. Change the template or declaration instead. Use `voyd expand src/main.voyd` to see [all generated implementations](../packages/reference/docs/language.md#inspecting-and-troubleshooting).
 
+For [library attributes](../packages/reference/docs/language.md#library-attributes), complete names after `@` or inside `has(...)` and `attr(...)`. Projected arguments come from the declared parameters. Hover and Go to Definition follow the original declaration through imports. Rename on an alias updates the local spelling and its uses. Rename on the declaration leaves independent aliases intact.
+
 ## Decisions and limits
 
 - The server opens a synchronous [SDK analysis session](../packages/sdk/README.md#editor-analysis).

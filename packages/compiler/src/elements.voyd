@@ -7,7 +7,7 @@ use src::dispatch::convert_value
 use src::identifiers::{ is_identifier, uppercase }
 use src::ids::ModuleId
 use src::inference::has_unknown
-use src::kinds::{ DeclKind, ExprKind }
+use src::kinds::{ Directive, DeclKind, ExprKind }
 use src::modules::{ Graph, declarations, resolve }
 use src::names::{ after, base_name, scalar, type_args }
 use src::observations::reference
@@ -186,7 +186,7 @@ pub fn element_name(g: Graph, d: Decl) -> String
     return d.name
   if result != "" and result != "void":
     for builder in g.declarations:
-      if builder.module == d.module and has_attribute(builder, "text") and pattern(g, builder, raw: builder.result) == result:
+      if builder.module == d.module and has_attribute(builder, Directive::Text {}) and pattern(g, builder, raw: builder.result) == result:
         return d.name
   ""
 
@@ -197,7 +197,7 @@ fn constructor(~types: Types, module: String, { tag: String, text: bool, span: S
   if text:
     for index in 0..<g.declarations.len():
       let d = g.declarations.at(index)
-      if has_attribute(d, "text") and (module == d.module or g.imported.contains(module + " " + decimal(index))):
+      if has_attribute(d, Directive::Text {}) and (module == d.module or g.imported.contains(module + " " + decimal(index))):
         matches.push(index)
   else:
     // The local spelling includes aliases and excludes private imports.

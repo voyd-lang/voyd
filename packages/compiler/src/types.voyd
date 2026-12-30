@@ -3,7 +3,7 @@
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id, type_id }
 use src::keys::validate_key
-use src::kinds::{ DeclKind, TypeKind, type_category }
+use src::kinds::{ Directive, DeclKind, TypeKind, type_category }
 use src::method_symbols::{ MethodSymbols, method_symbols }
 use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
@@ -453,7 +453,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
   let kind: TypeKind = if
     d.kind is DeclKind::Union or family: TypeKind::Union {}
     d.kind is DeclKind::Trait: TypeKind::Trait {}
-    has_attribute(d, "intrinsic"): TypeKind::Builtin {}
+    has_attribute(d, Directive::Intrinsic {}): TypeKind::Builtin {}
     else: TypeKind::Object {}
   var info = descriptor(id, kind: kind, name: d.name, args: args, origin: index)
   info.doc = d.doc

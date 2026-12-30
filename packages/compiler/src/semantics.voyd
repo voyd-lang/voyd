@@ -3,7 +3,7 @@
 use src::application::builtin
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
-use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
+use src::kinds::{ Directive, DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
 use src::observations::{
   Trace, enter_body, frame, inferred, inferred_effects, inspect_receiver, observations, reference, replay_frame
 }
@@ -12,7 +12,7 @@ use src::branches::{ bind_pattern, branches, loop_over, optional_access, propaga
 use src::calls::call
 use src::closures::lambda
 use src::constants::check_initializers
-use src::construction::{ array_literal, construct, tuple_literal }
+use src::construction::{ array_literal, construct, none_value, tuple_literal, wrap_some }
 use src::context::{
   Body, Target, World, binding, body_for, enqueue, leave_scope, local_value, register, return_type, returning,
   snapshot
@@ -345,10 +345,10 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
     for ty in params:
       args.push(get_slot(d.span, local_slot(args.len()), ty: ty))
     if
-      has_attribute(d, "external"):
+      has_attribute(d, Directive::External {}):
         value = foreign(~w, target, args: args)
-      has_attribute(d, "intrinsic"):
-        value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
+      has_attribute(d, Directive::Intrinsic {}):
+        value = builtin(attribute(d, Directive::Intrinsic {}), d.span, ty: target.result, args: args)
       d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
         describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
         value = operation("abstract", d.span, ty: target.result, args: args)
@@ -537,6 +537,22 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Handler: misplaced(~w.types, e)
     Loan: misplaced(~w.types, e)
     Each: misplaced(~w.types, e)
+    Metadata: misplaced(~w.types, e)
+    TypedLiteral:
+      // Resolve the fixed literal types in the standard library. A local
+      // Some, None, Array or Optional must not capture generated values.
+      let ty = type_for(~w.types, e.annotation, module: "std::prelude", span: span)
+      if e.name == "required":
+        return check(~w, ~b, e: e.items.at(0), want: ty)
+      let optional = library_type(~w.types, "Optional", args: [ty], span: span)
+      let value = if e.items.is_empty():
+        none_value(~w.types, span)
+      else:
+        let data = check(~w, ~b, e: e.items.at(0), want: ty)
+        wrap_some(~w.types, data, ty: ty)
+      // Keep the union type at the expression boundary even without a
+      // contextual type. The constructor retains its concrete layout.
+      ir(InstructionKind::Block {}, span, ty: optional, args: [value])
     Missing:
       // A discarded editor hole must not terminate the block. A missing
       // result has no value against which to check the expected type.

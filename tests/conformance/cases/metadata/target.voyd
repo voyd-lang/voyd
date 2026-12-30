@@ -1,0 +1,3 @@
+attribute mark() on field
+@mark()
+obj Value {}

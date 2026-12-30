@@ -107,6 +107,7 @@ export function declarations(
       });
     }
     if (
+      item.kind === "attribute" ||
       item.kind === "obj" ||
       item.kind === "variant" ||
       item.kind === "type"
@@ -114,7 +115,7 @@ export function declarations(
       const owner = item.owner ? item.owner + "::" + item.name : item.name;
       for (const field of decl.params) {
         fileIndex.definitions.push({
-          kind: "field",
+          kind: item.kind === "attribute" ? "parameter" : "field",
           name: field.name,
           span: field.nameSpan,
           scope,
@@ -161,8 +162,8 @@ function definition({
   const method = isMethod(item);
   const kind = method
     ? "method"
-    : item.kind === "derive"
-      ? "derive"
+    : item.kind === "derive" || item.kind === "attribute"
+      ? item.kind
       : item.kind === "fn"
         ? "function"
         : item.kind === "mod"

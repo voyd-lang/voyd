@@ -1,0 +1,137 @@
+//! Only exact, unquoted compiler spellings enter Decl.attributes. Keep
+//! this decision independent of the import graph, even during recovery.
+use src::cursor::{ Cursor, advance, at, current, done, eat, end_list, expect, expect_inline, extent,
+  follows, identifier, look, report, unexpected }
+use src::diagnostics::DiagnosticCode
+use src::kinds::{ Directive, ExprKind }
+use src::lexer::TokenKind
+use src::tree::{ Expr, node }
+use src::names::after
+use src::source::{ Span, prefix }
+
+pub obj AttributePath { name: String, token: Span }
+
+pub fn attribute_path(~p: Cursor) -> AttributePath
+  var token = current(p)
+  var name = ""
+  while true:
+    token = current(p)
+    if not (token.kind is TokenKind::Word):
+      report(~p, token.span, message: "Expected an attribute identifier")
+      break
+    if token.text.byte_len() > 1024 - name.byte_len():
+      report(~p, token.span, message: "Attribute paths are limited to 1024 bytes")
+      break
+    name += identifier(~p)
+    if not follows(p, "::"):
+      break
+    advance(~p)
+    name += "::"
+  AttributePath { name, token: token.span }
+
+fn short_name(name: String) -> Optional<Directive>
+  if
+    name == "derive": Some { value: Directive::Derive {} }
+    name == "effect": Some { value: Directive::Effect {} }
+    name == "capability": Some { value: Directive::Capability {} }
+    name == "operation": Some { value: Directive::Operation {} }
+    name == "external": Some { value: Directive::External {} }
+    name == "intrinsic": Some { value: Directive::Intrinsic {} }
+    name == "text": Some { value: Directive::Text {} }
+    else: None {}
+
+pub fn reserved(name: String) -> bool
+  short_name(name) is Some<Directive>
+
+pub fn compiler_directive(~p: Cursor, path: AttributePath) -> Optional<Directive>
+  if not prefix(path.name, "voyd::"):
+    return short_name(path.name)
+  // Future qualified-only names belong here, outside short_name.
+  let directive = short_name(after(path.name, 6))
+  if directive is None:
+    report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown compiler attribute @" + path.name)
+  directive
+
+// Template constraints, filters and projections share the same reserved
+// namespace as applications, even if a module happens to be called voyd.
+pub fn library_path(~p: Cursor) -> AttributePath
+  let path = attribute_path(~p)
+  if compiler_directive(~p, path) is Some<Directive>:
+    report(~p, path.token, code: DiagnosticCode::Type {}, message: "Expected a library attribute")
+  path
+
+// The only syntax admitted for defaults and values is a scalar or a
+// single flat list. Never descend into an expression or interpolate.
+pub fn literal(~p: Cursor) -> Expr
+  if not at(p, "["):
+    return scalar(~p)
+  let opening = advance(~p)
+  var items = Array<Expr>()
+  while not done(p) and not at(p, "]"):
+    if items.len() >= 4096:
+      unexpected(~p, "Metadata arrays are limited to 4096 elements")
+      break
+    items.push(scalar(~p))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: "]")
+  node(ExprKind::ArrayLiteral {}, extent(p, opening.span), items: items)
+
+fn scalar(~p: Cursor) -> Expr
+  let start = current(p).span
+  if eat(~p, "\""):
+    let part = advance(~p)
+    if not (part.kind is TokenKind::Piece) or not at(p, "\""):
+      unexpected(~p, "Metadata requires a literal string without interpolation")
+    expect(~p, "\"")
+    return node(ExprKind::StringLiteral {}, extent(p, start), name: part.text)
+  if at(p, "true") or at(p, "false"):
+    return node(ExprKind::Boolean {}, start, name: advance(~p).text)
+  let sign = if eat(~p, "-"): "-" else: ""
+  if sign == "":
+    eat(~p, "+")
+  if not (current(p).kind is TokenKind::Number):
+    unexpected(~p, "Expected a String, bool or i32 literal")
+    return node(ExprKind::Missing {}, start)
+  let text = advance(~p).text
+  node(ExprKind::Number {}, extent(p, start), name: sign + text)
+
+// Applications keep the final identifier token apart from the argument
+// labels so an editor can navigate qualified paths and imported aliases.
+pub fn application(~p: Cursor, path: AttributePath, { start: Span }) -> Expr
+  let opening = current(p)
+  expect_inline(~p, "(")
+  var args = Array<Expr>()
+  var labels = Array<String>()
+  var sites = [path.token]
+  var seen = Set<String>()
+  while not done(p) and not at(p, ")"):
+    let site = current(p).span
+    if args.len() >= 64:
+      unexpected(~p, "An attribute accepts at most 64 arguments")
+      break
+    var label = ""
+    if look(p, 1).text == ":":
+      label = identifier(~p)
+      expect(~p, ":")
+      if seen.contains(label):
+        report(~p, site, message: "Duplicate attribute argument " + label)
+      seen.insert(label)
+    sites.push(site)
+    labels.push(label)
+    args.push(literal(~p))
+    if not eat(~p, ","):
+      break
+  end_list(~p, opening, close: ")")
+  node(ExprKind::Metadata {}, extent(p, start), name: path.name, items: args, labels: labels, label_spans: sites)
+
+pub fn annotations(~p: Cursor) -> Array<Expr>
+  var items = Array<Expr>()
+  while eat(~p, "@"):
+    let start = look(p, -1).span
+    let path = attribute_path(~p)
+    if compiler_directive(~p, path) is Some<Directive>:
+      report(~p, path.token, code: DiagnosticCode::Type {}, message: "Compiler attributes cannot annotate a variant or field")
+      break
+    items.push(application(~p, path, start: start))
+  items

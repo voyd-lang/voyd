@@ -42,7 +42,7 @@ pub fn same_header(a: Decl, b: Decl) -> bool
   // type table. The queue refreshes their declaration and body spans.
   if a.span.start != b.span.start:
     if a.owner != "" or a.trait_name != "" or not a.generics.names.is_empty() or
-      not a.attributes.is_empty() or not a.row.is_empty() or not primitive(a.result) or a.params.len() != b.params.len():
+      not a.attributes.is_empty() or not a.metadata.is_empty() or not a.row.is_empty() or not primitive(a.result) or a.params.len() != b.params.len():
       return false
     var i = 0
     for param in a.params:

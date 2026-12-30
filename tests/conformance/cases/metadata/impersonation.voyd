@@ -1,0 +1,3 @@
+@src::library::external(id: "fake@1")
+fn unauthorized() -> i32
+obj Following {}

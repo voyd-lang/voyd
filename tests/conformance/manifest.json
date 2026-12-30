@@ -2,6 +2,653 @@
   "version": 2,
   "suites": [
     {
+      "id": "runtime.attributes",
+      "entry": "cases/metadata/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.attributes.pages",
+          "entryName": "pages",
+          "title": "definition-site identities, independent aliases and nested field selections produce ordered rows",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.describe",
+          "entryName": "describe",
+          "title": "optional rename falls back and explicit private and skipped fields add no generic bound",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.literals",
+          "entryName": "literals",
+          "title": "signed boundaries, opaque strings and typed array defaults preserve value semantics",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.combined",
+          "entryName": "combined",
+          "title": "separate field queries require both selected parameters and exclude hidden and unused fields",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.filtered",
+          "entryName": "filtered",
+          "title": "metadata and generic requirements compose with filtered methods, arms and nested payloads",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.duplicate",
+      "entry": "cases/metadata/duplicate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.duplicate.rejected",
+          "title": "two import paths designate the same declaration",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@second()",
+            "mentions": ["Duplicate attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.ambiguous",
+      "entry": "cases/metadata/ambiguous.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.ambiguous.rejected",
+          "title": "distinct wildcard bindings conflict at equal priority",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "use self::two::all",
+            "mentions": ["Duplicate binding"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.private",
+      "entry": "cases/metadata/private.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.private.rejected",
+          "title": "a qualified name cannot expose private metadata",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@self::local::item()",
+            "mentions": ["Unknown attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved",
+      "entry": "cases/metadata/reserved.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved.rejected",
+          "title": "libraries cannot declare a compiler attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "intrinsic",
+            "mentions": ["Reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved-alias",
+      "entry": "cases/metadata/reserved-alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved-alias.rejected",
+          "title": "re-exports cannot claim a compiler attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "external",
+            "mentions": ["Reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.compiler-only",
+      "entry": "cases/metadata/compiler-only.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.compiler-only.rejected",
+          "title": "a library cannot occupy the compiler attribute prefix",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@voyd::custom()",
+            "mentions": ["Unknown compiler attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved-query",
+      "entry": "cases/metadata/reserved-query.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved-query.rejected",
+          "title": "template requirements cannot look up a library under the compiler prefix",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@voyd::custom",
+            "mentions": ["Unknown compiler attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.impersonation",
+      "entry": "cases/metadata/impersonation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.impersonation.rejected",
+          "title": "qualified library names never authorize omitted bodies",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "obj Following",
+            "mentions": ["Expected a block"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.intrinsic",
+      "entry": "cases/metadata/intrinsic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.intrinsic.rejected",
+          "title": "qualification preserves the intrinsic trust check",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "@voyd::intrinsic",
+            "mentions": ["trusted"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.host",
+      "entry": "cases/metadata/host.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.host.rejected",
+          "title": "compiler qualification cannot claim standard host identities",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "@voyd::capability",
+            "mentions": ["reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.target",
+      "entry": "cases/metadata/target.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.target.rejected",
+          "title": "an unused field attribute cannot annotate an object",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@mark()",
+            "mentions": ["expected field"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.function",
+      "entry": "cases/metadata/function.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.function.rejected",
+          "title": "function targets are unavailable",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "on fn",
+            "mentions": ["attribute target"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.type",
+      "entry": "cases/metadata/type.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.type.rejected",
+          "title": "arbitrary user metadata types are unavailable",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "value: Data",
+            "mentions": ["Unsupported metadata type"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.default",
+      "entry": "cases/metadata/default.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.default.rejected",
+          "title": "defaults are checked even on unused declarations",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "42",
+            "mentions": ["bool"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.missing",
+      "entry": "cases/metadata/missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.missing.rejected",
+          "title": "required arguments cannot be omitted",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@mark()",
+            "mentions": ["Missing"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.label",
+      "entry": "cases/metadata/label.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.label.rejected",
+          "title": "unknown labels are rejected",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "typo: true",
+            "mentions": ["unknown arguments"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.argument",
+      "entry": "cases/metadata/argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.argument.rejected",
+          "title": "duplicate labels are rejected",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "value: false",
+            "mentions": ["Duplicate attribute argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.mixed",
+      "entry": "cases/metadata/mixed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.mixed.rejected",
+          "title": "metadata arrays are homogeneous",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "\"2\"",
+            "mentions": ["i32"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.nested",
+      "entry": "cases/metadata/nested.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.nested.rejected",
+          "title": "nested metadata arrays are rejected without recursion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "[1]",
+            "mentions": ["literal"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.range",
+      "entry": "cases/metadata/range.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.range.rejected",
+          "title": "positive i32 overflow is rejected without expansion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "2147483648",
+            "mentions": ["outside i32 range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.underflow",
+      "entry": "cases/metadata/underflow.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.underflow.rejected",
+          "title": "negative i32 overflow is rejected without expansion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "-2147483649",
+            "mentions": ["outside i32 range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.computed",
+      "entry": "cases/metadata/computed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.computed.rejected",
+          "title": "defaults cannot invoke helpers",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "helper())",
+            "mentions": ["literal"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.interpolation",
+      "entry": "cases/metadata/interpolation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.interpolation.rejected",
+          "title": "strings are data and cannot interpolate",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "${42}",
+            "mentions": ["interpolation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.explicit",
+      "entry": "cases/metadata/explicit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.explicit.rejected",
+          "title": "zero arguments require parentheses",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "obj Item",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.expression",
+      "entry": "cases/metadata/expression.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.expression.rejected",
+          "title": "metadata cannot evaluate operators",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "+ 2",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.required",
+      "entry": "cases/metadata/required.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.required.rejected",
+          "title": "the missing requirement points at the offending variant",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "Second",
+            "mentions": ["Cannot derive Pages for Item. Missing @route"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.projection",
+      "entry": "cases/metadata/projection.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.projection.rejected",
+          "title": "a required read diagnoses the missing attachment",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "obj Item",
+            "mentions": ["Missing attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.argument-name",
+      "entry": "cases/metadata/argument-name.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.argument-name.rejected",
+          "title": "optional reads still validate projected parameter names",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "typo",
+            "mentions": ["Unknown argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.wrong-query",
+      "entry": "cases/metadata/wrong-query.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.wrong-query.rejected",
+          "title": "filters check their structural target even on empty lists",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "f.has(mark)",
+            "mentions": ["expected obj"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.unknown",
+      "entry": "cases/metadata/unknown.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.unknown.rejected",
+          "title": "optional reads require a visible attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "missing",
+            "mentions": ["Unknown attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.predicate",
+      "entry": "cases/metadata/predicate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.predicate.rejected",
+          "title": "filters do not evaluate compound conditions",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "and true",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.match",
+      "entry": "cases/metadata/match.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.match.rejected",
+          "title": "filtering arms retains ordinary exhaustiveness checks",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "@derive(Show)",
+            "mentions": ["Second"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.bound",
+      "entry": "cases/metadata/bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.bound.rejected",
+          "title": "including a previously excluded type parameter restores the bound",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "describe()",
+            "mentions": ["describe"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.empty-budget",
+      "entry": "cases/metadata/empty-budget.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.empty-budget.rejected",
+          "title": "all rejected inner items still consume work",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@derive(Product)",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.default-budget",
+      "entry": "cases/metadata/default-budget.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.default-budget.rejected",
+          "title": "each repeated default substitution charges the literal bytes",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@derive(Product)",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.derivations",
       "entry": "cases/derivations/main.voyd",
       "modes": [

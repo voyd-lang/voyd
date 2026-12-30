@@ -38,19 +38,45 @@ export function completionsAtPosition(
   const { analysis, file, offset, receiver, operator, prefix } = context;
   const scope = moduleScope(analysis.modules[file], file, offset);
   const names =
-    operator === "." || operator === "?."
+    !context.projection && (operator === "." || operator === "?.")
       ? []
       : visibleBindings(context, scope);
   if (context.markup) return markupCompletions(analysis, names, context.markup);
+  if (context.projection) {
+    const { path, token } = context.projection;
+    const target =
+      referencedDefinition(analysis, file, token) ??
+      names.find(
+        ({ name, definition }) =>
+          definition.kind === "attribute" && name === path,
+      )?.definition;
+    if (target?.kind !== "attribute") return [];
+    const decl = declarationAt(analysis, target.span);
+    return (
+      decl?.params
+        .filter((param) => param.name.startsWith(prefix))
+        .map((param) => ({
+          label: param.name,
+          kind: Kind.Property,
+          detail: param.type,
+        })) ?? []
+    );
+  }
   const candidates = operator
     ? memberCompletions(context, names, scope)
-    : context.deriving
+    : context.deriving || context.attribute
       ? names
-          .filter(({ definition }) => definition.kind === "derive")
+          .filter(
+            ({ definition }) =>
+              definition.kind === (context.attribute ? "attribute" : "derive"),
+          )
           .map(completion)
       : [
           ...names
-            .filter(({ definition }) => definition.kind !== "derive")
+            .filter(
+              ({ definition }) =>
+                definition.kind !== "derive" && definition.kind !== "attribute",
+            )
             .map(completion),
           ...keywords.map(keyword),
         ];
@@ -256,6 +282,7 @@ const kinds: Record<Definition["kind"], Kind> = {
   type: Kind.Struct,
   trait: Kind.Interface,
   derive: Kind.Snippet,
+  attribute: Kind.Property,
   module: Kind.Module,
   function: Kind.Function,
   method: Kind.Method,
@@ -287,6 +314,7 @@ const keywords = [
   "obj",
   "union",
   "derive",
+  "attribute",
   "trait",
   "type",
   "impl",
