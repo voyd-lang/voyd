@@ -1,16 +1,22 @@
 //! Clock access is supplied explicitly. Monotonic and wall time have distinct types.
 
-/// Supply a clock for reading time and suspending the current task.
-@capability(id: "voyd.std.time")
-pub trait Time
+/// Suspend the current task for a duration.
+@capability(id: "voyd.std.time.timer")
+pub trait Sleep
   @operation(id: "voyd.std.time.sleep")
   fn sleep(self, milliseconds: i64) -> void
 
+/// Read monotonic and wall time.
+@capability(id: "voyd.std.time.clock")
+pub trait Clock
   @operation(id: "voyd.std.time.monotonic_now")
   fn monotonic_now(self) -> i64
 
   @operation(id: "voyd.std.time.system_now")
   fn system_now(self) -> i64
+
+/// Both clock readings and delays.
+pub type Time = Clock & Sleep
 
 /// A span in milliseconds.
 pub obj Duration { priv millis: i64 }
@@ -37,20 +43,20 @@ pub obj Instant { priv millis: i64 }
 
 impl Instant
   /// Take a monotonic reading for measuring elapsed time.
-  fn now(): Time -> Instant
-    Instant { millis: Time::monotonic_now() }
+  fn now(): Clock -> Instant
+    Instant { millis: Clock::monotonic_now() }
 
   /// Measure the interval since this reading.
-  fn elapsed(self): Time -> Duration
-    Duration::from_millis(Time::monotonic_now() - self.millis)
+  fn elapsed(self): Clock -> Duration
+    Duration::from_millis(Clock::monotonic_now() - self.millis)
 
 /// A point on the wall clock relative to the Unix epoch.
 pub obj SystemTime { priv millis: i64 }
 
 impl SystemTime
   /// Read the wall clock.
-  fn now(): Time -> SystemTime
-    SystemTime { millis: Time::system_now() }
+  fn now(): Clock -> SystemTime
+    SystemTime { millis: Clock::system_now() }
 
   /// Construct from a signed Unix timestamp in milliseconds.
   fn from_unix_millis(ms: i64) -> SystemTime
@@ -61,9 +67,9 @@ impl SystemTime
     self.millis
 
 /// Suspend the current task without starting a child.
-pub fn sleep(ms: i64): Time -> void
-  Time::sleep(ms)
+pub fn sleep(ms: i64): Sleep -> void
+  Sleep::sleep(ms)
 
 /// Suspend for the given duration.
-pub fn sleep(duration: Duration): Time -> void
+pub fn sleep(duration: Duration): Sleep -> void
   sleep(duration.as_millis())

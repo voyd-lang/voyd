@@ -242,10 +242,10 @@ their corresponding values. Values must support equality.
   row and an additional synchronous execution guard. A conflicting
   `try_update` returns `Err<RefConflict>` before running its callback.
 - [Task](src/task.voyd) belongs to one run. Awaiting a
-  successful `Task<void>` returns `Ok<Unit>`. [Time](src/time.voyd)
-  is a trait. A local implementation can control elapsed time without a
-  real wait. A granted host clock supplies monotonic and wall time in
-  milliseconds and can suspend the current task.
+  successful `Task<void>` returns `Ok<Unit>`. [Clock readings](src/time.voyd)
+  require `time::Clock`. Suspending the current task for a delay requires
+  `time::Sleep`. Use `time::Time` for both. A test can install the same
+  virtual clock for both traits to control elapsed time without waiting.
 
 ## Writing text
 
@@ -300,11 +300,14 @@ ordinary value for the host to display.
 | `std::output` | `Stderr` | `voyd.std.stderr.write` |
 | `std::process` | `Exit` | `voyd.std.process.exit` |
 | `std::input` | `Input` | `voyd.std.input.read_line` |
-| `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
-| `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
-| `std::fs` | `Directories` | `voyd.std.fs.read_dir`, `voyd.std.fs.create_dir` |
+| `std::time` | `Clock` | `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
+| `std::time` | `Sleep` | `voyd.std.time.sleep` |
+| `std::fs` | `Read` | `voyd.std.fs.read`, `voyd.std.fs.read_dir` |
+| `std::fs` | `Write` | `voyd.std.fs.write`, `voyd.std.fs.create_dir` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
+| `std::vx` | `VxRenderer` | `voyd.std.vx.render` |
+| `std::task` | `TaskRuntime` | Supplied by the runtime through [task intrinsics](src/task.voyd) |
 
 An input line without content is `Some { value: "" }`.
 End of input is `None {}`. Environment, file and logging capabilities can
@@ -326,6 +329,32 @@ Each entry carries a base `name`, `is_file` and `is_dir`. The CLI hosts list
 immediate children in ascending UTF-8 byte order, including hidden names
 and excluding `.` and `..`. Links and special files have both flags false.
 Join the directory and name to call `fs::read_string("content/" + entry.name)`.
-`fs::create_dir("dist")` returns `Ok` for an existing directory. Both directory
-calls use `fs::Directories`, leaving file-only `fs::Fs` implementations unchanged.
+`fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
+`fs::Read` for listing and reading, `fs::Write` for creating and writing,
+or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
+`fs::Fs` for both.
 See [scoped file access](../../apps/cli/README.md#scoped-file-access) for a runnable example and errors.
+
+### Designing public effects
+
+**Group operations by what callers need to do.** Name each capability so a
+reader can tell what an exported function may do from its signature alone.
+One host can implement several capabilities.
+
+Before adding an operation or changing a group, write down two example
+signatures for review.
+
+1. **A narrow use.** Can a caller declare just the behavior it needs? Split
+   a group if a routine read-only task, such as listing a directory and
+   reading files, would also declare writes. Check for other independent
+   actions too, such as reading a clock and sleeping.
+2. **A common combination.** Can a caller describe a routine task without
+   listing the host's implementation details? Keep operations that serve one
+   purpose together. For example, all log levels use `log::Log`. Compose
+   independent capabilities when a task needs both, as with `output::Output`
+   and `output::Stderr`. Name recurring combinations with a type alias.
+
+An effect row bounds what a function may request. A host grant controls
+which requests the host will honor. Review grants separately and preserve
+[published capability and operation IDs](../../docs/architecture/wasm-abi.md)
+when regrouping effects.

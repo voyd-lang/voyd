@@ -626,7 +626,7 @@ describe.each([false, true])(
       const run = program.runManaged({
         entryName: "timers",
         grants: [
-          grant.time(clock),
+          ...grant.time(clock),
           grant.handler("database.lookup", (control, value) => {
             events.push(value);
             return control.resume(value);
@@ -654,7 +654,7 @@ describe.each([false, true])(
       const clock = createDeterministicRuntime();
       const run = program.runManaged({
         entryName: "cancel_child",
-        grants: [grant.time(clock)],
+        grants: grant.time(clock),
       });
       await clock.runUntilIdle();
       await expect(run.outcome).resolves.toBe(1);
@@ -667,7 +667,7 @@ describe.each([false, true])(
         const child = program.runManaged({
           entryName: "self_action",
           args: [cancel],
-          grants: [grant.time(clock)],
+          grants: grant.time(clock),
         });
         await clock.runUntilIdle();
         return child.outcome;

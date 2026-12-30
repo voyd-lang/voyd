@@ -46,7 +46,7 @@ pub fn defaults(): Fetch -> i32
   let omitted = read_default()
   supplied * 10 + omitted
 
-pub fn directory(): fs::Directories -> Result<String, fs::IoError>
+pub fn directory(): fs::Fs -> Result<String, fs::IoError>
   let entries = fs::read_dir("content")?
   let first = entries.at(0)
   if first.is_file and not first.is_dir:

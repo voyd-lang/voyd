@@ -2087,6 +2087,35 @@ A closed row lists the capabilities the function may require. An open row permit
 | `fn(): (Clock, open) -> i64` | Includes `Clock` and allows additional requirements |
 | `fn(): (open) -> i64` | Allows requirements determined by the particular use |
 
+### Naming a group of effects
+
+Use `&` to combine traits in a type alias. In an effect row, the compiler
+expands the alias into its individual traits. For example, `fs::Fs` already
+combines `fs::Read` and `fs::Write`. Add diagnostics to name the requirements
+shared by several publishing functions.
+
+<!-- example: clock.voyd#groups -->
+```voyd
+use std::fs
+
+type BuildEffects = fs::Fs & output::Stderr
+
+pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+  fs::create_dir("dist")?
+  let title = fs::read_string("title.txt")?
+  fs::write("dist/page.txt", title + text)?
+  print("Published", to: stderr)
+  Ok { value: Unit {} }
+```
+
+Here `: BuildEffects` means `: (fs::Read, fs::Write, output::Stderr)`.
+Groups also work in callback types and open rows such as `: (BuildEffects, open)`.
+Repeated traits count once. Distinct generic specializations stay separate.
+Every member must be a trait. In a type declaration, `(A, B)` names a tuple.
+
+Implement and install the individual traits with `impl` and `with`. An alias
+adds no operation or host grant.
+
 ### Forwarding callback effects
 
 In a callback parameter, `fn() -> T` lets the caller choose the callback's requirements. Calling the callback forwards those requirements. Consider the two calls to `run_once`.
@@ -2248,14 +2277,14 @@ Here the local clock counts seconds. The [standard library clock](#choosing-a-ho
 ```voyd
 use std::time
 
-fn system_time(): time::Time -> i64
+fn system_time(): time::Clock -> i64
   try
     current_time()
   Clock::now(tail):
-    tail(time::Time::system_now() / 1000i64)
+    tail(time::Clock::system_now() / 1000i64)
 ```
 
-The caller must now supply `time::Time`. On the CLI, `--grant time.system_now` gives access to just that operation.
+The caller must now supply `time::Clock`. On the CLI, `--grant time.system_now` gives access to just that operation.
 
 ### Handling overloaded operations
 
@@ -2602,7 +2631,7 @@ fn status(): task::TaskRuntime -> String
 
 The host supplies `task::TaskRuntime` as part of the run. Starting a task gives it no additional grants. An unobserved failure in an attached child fails its owner. Cancelling an owner cancels its attached children. `task::detach` starts work owned by the run, and the runtime reports detached failures separately.
 
-Use `task::cancel(child)` to request cancellation and `task::yield_now()` to give other tasks a turn. After `use std::time`, `time::sleep(250i64)` requires `time::Time` and suspends the caller for 250 milliseconds without creating a child.
+Use `task::cancel(child)` to request cancellation and `task::yield_now()` to give other tasks a turn. After `use std::time`, `time::sleep(250i64)` requires `time::Sleep` and suspends the caller for 250 milliseconds without creating a child.
 
 ## Standard library
 
@@ -2641,9 +2670,10 @@ Importing a module makes its names visible. A local [implementation](#installing
 | `std::output` | `Output` | `print("ready")` |
 | `std::output` | `Stderr` | `print("invalid", to: stderr)` |
 | `std::process` | `Exit` | `exit(2)` |
-| `std::time` | `Time` | `time::sleep(250i64)` |
-| `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
-| `std::fs` | `Directories` | `fs::read_dir("content")` |
+| `std::time` | `Clock` | `time::Instant::now()` |
+| `std::time` | `Sleep` | `time::sleep(250i64)` |
+| `std::fs` | `Read` | `fs::read_string("content/notes.txt")`, `fs::read_dir("content")` |
+| `std::fs` | `Write` | `fs::create_dir("dist")`, `fs::write("dist/page.txt", "Hello")` |
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 

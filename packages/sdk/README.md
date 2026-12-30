@@ -337,12 +337,12 @@ for direct access to the continuation, source span and cancellation signal.
 generated schema. Use typed bindings for reusable policies. A suffix or a
 display label never dispatches a request. Duplicate grants fail at setup.
 
-The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Fs`, `Directories`, `Log` and `Time` descriptors.
-Use `Directories.readDir(handler)` or `Directories.createDir(handler)` independently of `Fs.read(handler)` and `Fs.write(handler)`.
+The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Read`, `Write`, `Log`, `Clock` and `Sleep` descriptors.
+Use `Read.readDir(handler)`, `Read.read(handler)`, `Write.createDir(handler)` or `Write.write(handler)` independently.
 They have no access to the host until bound. `grant.input(readLine)` treats
-`null` or `undefined` as end of input. `grant.time(systemClock)` supplies
-real time. Use `grant.time(createDeterministicRuntime())` for a host-driven
-clock. To supply only the wall clock, use `Time.systemNow(() => 123n)`.
+`null` or `undefined` as end of input. `grants: grant.time(systemClock)` supplies
+real time. Spread `...grant.time(systemClock)` inside a longer grant list. Use `grant.time(createDeterministicRuntime())` for a host-driven
+clock. To supply only the wall clock, use `Clock.systemNow(() => 123n)`.
 
 ### Handling diagnostics and exit
 
@@ -436,7 +436,7 @@ function. Top-level grants and sibling functions are independent.
 
 ```ts
 const delayed = grant.external(externals.delayed, provider, {
-  grants: [Time.sleep(async milliseconds => advance(milliseconds))],
+  grants: [Sleep.sleep(async milliseconds => advance(milliseconds))],
 });
 ```
 

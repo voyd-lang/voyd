@@ -62,7 +62,7 @@ export {
   type DeterministicRuntime,
   type DeterministicRuntimeOptions,
 } from "./runtime/deterministic.js";
-export { systemClock, type Clock } from "./runtime/clock.js";
+export { systemClock, type Clock as RuntimeClock } from "./runtime/clock.js";
 export { VoydDataError, encodeJson } from "./data.js";
 export { externalContracts } from "./runtime/external.js";
 

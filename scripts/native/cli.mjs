@@ -195,11 +195,11 @@ writeFileSync(
   files,
   readFileSync("examples/static-files/main.voyd", "utf8") +
     `
-pub fn list(path: String): fs::Directories -> Result<Array<fs::DirEntry>, fs::IoError>
+pub fn list(path: String): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
   fs::read_dir(path)
-pub fn read(path: String): fs::Fs -> Result<String, fs::IoError>
+pub fn read(path: String): fs::Read -> Result<String, fs::IoError>
   fs::read_string(path)
-pub fn write(path: String): fs::Fs -> Result<Unit, fs::IoError>
+pub fn write(path: String): fs::Write -> Result<Unit, fs::IoError>
   fs::write(path, "changed")
 `,
 );

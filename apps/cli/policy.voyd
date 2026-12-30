@@ -63,12 +63,13 @@ pub obj StandardGrant {
   id: String,
   names: Array<String>,
   operations: Array<String>,
+  capabilities: Array<String>,
   request: bool,
   directory: bool
 }
 
 // Exposing a new standard operation requires an explicit policy decision.
-// A clock grant retains its capability ID when delegated to a provider.
+// Only a complete group delegates its constituent capabilities to a provider.
 fn standard_grants() -> Array<StandardGrant>
   let sleep = operation("time.sleep", request: true)
   let monotonic = operation("time.monotonic_now", request: true)
@@ -92,6 +93,7 @@ fn standard_grants() -> Array<StandardGrant>
       id: clock,
       names: ["time", clock],
       operations: [sleep.id, monotonic.id, system.id],
+      capabilities: [qualified("time.clock"), qualified("time.timer")],
       request: true,
       directory: false
     }
@@ -102,7 +104,7 @@ fn operation(name: String, { alias?: String, request: bool, directory: bool = fa
   let names = match alias
     Some { value }: [value, name, qualified(value), id]
     None: [name, id]
-  StandardGrant { id, names, operations: [id], request, directory }
+  StandardGrant { id, names, operations: [id], capabilities: [], request, directory }
 
 fn qualified(name: String) -> String = "voyd.std." + name
 

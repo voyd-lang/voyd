@@ -1,6 +1,6 @@
 // Exercise the package-author workflow with one Rust source, one set of
 // Voyd tests and two providers. Keep the Wasm Rust target out of npm test.
-import { grant, Time } from "@voyd-lang/sdk";
+import { Clock, grant, Sleep } from "@voyd-lang/sdk";
 import { fixtureCompiler } from "../selfhost/fixture-compiler.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -134,7 +134,7 @@ try {
       kind: "adapter",
       adapter: interfaces[1],
       provider: "wire",
-      capabilities: ["voyd.std.time"],
+      capabilities: ["voyd.std.time.clock", "voyd.std.time.timer"],
       grants: ["time.monotonic_now", "time.sleep"],
     },
     "adapter:" + interfaces[2],
@@ -324,7 +324,7 @@ async function checkSuspension(adapters) {
   const first = app.run({
     signal: abort.signal,
     ...options(
-      grant.time({
+      ...grant.time({
         monotonicNowMillis: () => BigInt(++reads),
         sleepMillis: (ms, signal) => {
           assert.equal(ms, 1);
@@ -338,7 +338,7 @@ async function checkSuspension(adapters) {
   const other = (isolation) =>
     app.run({
       ...options(
-        grant.time({
+        ...grant.time({
           monotonicNowMillis: () => 100n,
           sleepMillis: async () => {},
         }),
@@ -356,7 +356,8 @@ async function checkSuspension(adapters) {
   await assert.rejects(
     app.run(
       options(
-        grant.handler(Time.monotonicNow, (control) => control.tail("invalid")),
+        Sleep.sleep(async () => {}),
+        grant.handler(Clock.monotonicNow, (control) => control.tail("invalid")),
       ),
     ),
     /i64/,
@@ -405,7 +406,7 @@ function checkEffects(runtime, grants) {
       {
         kind: "external",
         external,
-        capabilities: ["voyd.std.time"],
+        capabilities: ["voyd.std.time.clock", "voyd.std.time.timer"],
         grants: delegated,
       },
     ]);
@@ -440,7 +441,7 @@ async function checkBrowser(wasm) {
     stdin: {
       contents: `import {grant,runWasm,systemClock} from "@voyd-lang/js-host";
         import {adapters} from ${JSON.stringify(join(dir, "registry.ts"))};
-        const grants = [grant.external("delayed", adapters[0], { grants: [grant.time(systemClock)] })];
+        const grants = [grant.external("delayed", adapters[0], { grants: grant.time(systemClock) })];
         globalThis.run = wasm => runWasm({wasm,grants,entryName:"after_delay"});`,
       resolveDir: root,
     },
