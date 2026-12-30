@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- [Library attributes](packages/reference/docs/language.md#library-attributes) attach typed literal data to objects, unions, variants and fields. Derivations can require metadata, project arguments and filter repetitions. Excluded fields no longer impose generic bounds in filtered templates. Compiler attributes also accept the reserved `@voyd::` prefix.
+
 - [Type spread](packages/reference/docs/language.md#type-spread) lets you write `{ ...Page }` for the visible fields of a `Page`. Use `{ ...Page, body?: String }` to make the body optional in a new structural type.
 
 - [Declarative derivations](packages/reference/docs/language.md#declarative-derivations) generate ordinary methods and trait implementations for named objects and unions. Import `std::debug::Debug`, apply `@derive(Debug)` and inspect the result with `voyd expand`. The editor offers completion and navigation for generated methods. The compiler now bootstraps from the [v2 seed](packages/compiler/seed/README.md#provenance-of-v2).
