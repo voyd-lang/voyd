@@ -11,7 +11,7 @@ use src::lexer::{ Lexed, Token, TokenKind, lex }
 use src::names::{ leaf, parent }
 use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
 use src::syntax::{ AttributeArgument, Generics }
-use src::tree::{ Attribute, Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
+use src::tree::{ Attribute, Decl, Expr, Parameter, Parsed, TemplateHead, has_attribute, node }
 use src::type_syntax::{ annotation, declaration_row, generics, parse_fields, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
@@ -431,7 +431,10 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     decl.result = annotation(~p)
     decl.header = extent(p, first.span)
     expect_inline(~p, "=")
+    let pos = p.pos
     decl.body = line_or_block(~p, first)
+    if p.pos - pos > 256:
+      check_depth(~p, decl.body)
   else:
     decl.generics = generics(~p)
     decl.header = extent(p, first.span)
@@ -520,6 +523,7 @@ fn methods(~p: Cursor, ~out: Array<Decl>, { first: Token, owner: Decl }) -> void
 
 fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   let first = current(p)
+  let pos = p.pos
   var decl = info
   decl.kind = if requirement: DeclKind::Requirement {} else: DeclKind::Function {}
   if take_head(~p, "resume"):
@@ -576,7 +580,23 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
     if not may_omit or (not done(p) and current(p).indent > first.indent):
       decl.body = block(~p, first)
   decl.span = extent(p, info.span)
+  if p.template or p.pos - pos > 256:
+    check_depth(~p, decl.body)
+    for param in decl.params:
+      check_depth(~p, param.initial)
   decl
+
+// Postfix and left-associative chains are built in loops. The parser
+// stack alone cannot protect recursive consumers such as module discovery
+// or the editor from a deeply nested tree, even in an unused template.
+fn check_depth(~p: Cursor, expr: Expr, { depth: i32 = 0 }) -> void
+  if not p.diagnostics.is_empty():
+    return
+  if depth > 256:
+    report(~p, expr.span, code: DiagnosticCode::ParseDepth {}, message: "Syntax nesting exceeds 256 levels")
+    return
+  for child in expr.items:
+    check_depth(~p, child, depth: depth + 1)
 
 fn parameters(~p: Cursor, { metadata: bool = false }) -> Array<Parameter>
   var params = Array<Parameter>()

@@ -34,6 +34,15 @@
           }
         },
         {
+          "id": "runtime.attributes.combined",
+          "entryName": "combined",
+          "title": "separate field queries require both selected parameters and exclude hidden and unused fields",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.attributes.filtered",
           "entryName": "filtered",
           "title": "metadata and generic requirements compose with filtered methods, arms and nested payloads",
@@ -141,6 +150,23 @@
             "kind": "diagnostic",
             "code": "resolve",
             "at": "@voyd::custom()",
+            "mentions": ["Unknown compiler attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved-query",
+      "entry": "cases/metadata/reserved-query.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved-query.rejected",
+          "title": "template requirements cannot look up a library under the compiler prefix",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@voyd::custom",
             "mentions": ["Unknown compiler attribute"]
           }
         }

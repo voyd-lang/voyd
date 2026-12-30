@@ -624,6 +624,11 @@ obj Second { ${repeat(8)
       "4096",
     ],
     ["attribute a(x: Array<i32>) on obj\n@a(" + "[".repeat(5000), "literal"],
+    [
+      "attribute a(x: String) on obj\nderive D for obj T\n  impl T\n    fn m() -> i32 = $T.attr(a).x" +
+        ".x".repeat(30_000),
+      "nesting exceeds",
+    ],
   ]) {
     const rejected = await sdk.analyze({ source });
     expect(rejected.diagnostics[0]?.message).toContain(reason);

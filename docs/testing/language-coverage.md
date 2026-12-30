@@ -119,9 +119,9 @@ From the repository root, use `npm run test:acceptance` for the acceptance suite
 
 ## Declarative derivations
 
-The [attribute library](../../tests/conformance/cases/metadata/library.voyd) exercises `runtime.attributes.pages`, `runtime.attributes.describe`, `runtime.attributes.literals`, `runtime.attributes.filtered`.
+The [attribute library](../../tests/conformance/cases/metadata/library.voyd) exercises `runtime.attributes.pages`, `runtime.attributes.describe`, `runtime.attributes.literals`, `runtime.attributes.filtered`, `runtime.attributes.combined`.
 
-- Resolution and trust are covered by `attributes.duplicate.rejected`, `attributes.ambiguous.rejected`, `attributes.private.rejected`, `attributes.reserved.rejected`, `attributes.reserved-alias.rejected`, `attributes.compiler-only.rejected`, `attributes.impersonation.rejected`, `attributes.intrinsic.rejected`, `attributes.host.rejected`, `attributes.target.rejected`, `attributes.function.rejected`.
+- Resolution and trust are covered by `attributes.duplicate.rejected`, `attributes.ambiguous.rejected`, `attributes.private.rejected`, `attributes.reserved.rejected`, `attributes.reserved-alias.rejected`, `attributes.compiler-only.rejected`, `attributes.reserved-query.rejected`, `attributes.impersonation.rejected`, `attributes.intrinsic.rejected`, `attributes.host.rejected`, `attributes.target.rejected`, `attributes.function.rejected`.
 - Literal validation is covered by `attributes.type.rejected`, `attributes.default.rejected`, `attributes.missing.rejected`, `attributes.label.rejected`, `attributes.argument.rejected`, `attributes.mixed.rejected`, `attributes.nested.rejected`, `attributes.range.rejected`, `attributes.underflow.rejected`, `attributes.computed.rejected`, `attributes.interpolation.rejected`, `attributes.explicit.rejected`, `attributes.expression.rejected`.
 - Structural expansion and limits are covered by `attributes.required.rejected`, `attributes.projection.rejected`, `attributes.argument-name.rejected`, `attributes.wrong-query.rejected`, `attributes.unknown.rejected`, `attributes.predicate.rejected`, `attributes.match.rejected`, `attributes.bound.rejected`, `attributes.empty-budget.rejected`, `attributes.default-budget.rejected`.
 

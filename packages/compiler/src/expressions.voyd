@@ -1,4 +1,4 @@
-use src::attribute_syntax::attribute_path
+use src::attribute_syntax::library_path
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
@@ -511,7 +511,7 @@ fn projection(~p: Cursor) -> Expr
   if not presence:
     expect_inline(~p, "attr")
   expect_inline(~p, "(")
-  let path = attribute_path(~p)
+  let path = library_path(~p)
   expect_inline(~p, ")")
   var labels = ["has"]
   var sites = [path.token]
@@ -542,7 +542,7 @@ pub fn each_header(~p: Cursor, { constraint: bool = false }) -> Expr
   if constraint:
     expect_inline(~p, ":")
     expect_inline(~p, "@")
-    let path = attribute_path(~p)
+    let path = library_path(~p)
     labels = [list, path.name, "requires"]
     sites.push(path.token)
   else:
@@ -554,7 +554,7 @@ pub fn each_header(~p: Cursor, { constraint: bool = false }) -> Expr
       expect_inline(~p, ".")
       expect_inline(~p, "has")
       expect_inline(~p, "(")
-      let path = attribute_path(~p)
+      let path = library_path(~p)
       expect_inline(~p, ")")
       labels = [list, path.name, if negative: "not" else: "has"]
       sites.push(path.token)

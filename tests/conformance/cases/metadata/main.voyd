@@ -52,7 +52,7 @@ pub fn describe() -> bool
   }
   account.describe() == "user_id: 42, name: \"Ada\""
 
-pub fn main() -> bool = pages() and describe() and literals() and filtered()
+pub fn main() -> bool = pages() and describe() and literals() and filtered() and combined()
 
 use src::literals::all
 
@@ -112,3 +112,31 @@ pub fn filtered() -> bool
   let a: Message<i32, Secret> = Message::Saved<i32, Secret> { values: [1], opaque: Secret {} }
   let b: Message<i32, Secret> = Message::Hidden<i32, Secret> { secret: Secret {} }
   Message<i32, Secret>::saved() == 42 and a.show() == "[1]" and b.show() == "other"
+
+// An explicit import takes priority over the implicit prelude.
+use src::library::child as print
+
+derive Both for obj T
+  requires Debug
+  impl T
+    fn both(self) -> String
+      var parts = Array<String>()
+      each f in T.exposed_fields where f.has(print):
+        parts.push(self.$f.Debug::debug())
+      each f in T.exposed_fields where f.has(rename):
+        parts.push(self.$f.Debug::debug())
+      parts.join(separator: ",")
+
+@derive(Both)
+obj Pair<A, B, C> {
+  @rename("second") second: B,
+  @print() first: Array<A>,
+  unused: C,
+  @print() priv hidden: C
+}
+
+pub fn combined() -> bool
+  let value = Pair<i32, i32, Secret> {
+    second: 2, first: [1], unused: Secret {}, hidden: Secret {}
+  }
+  value.both() == "[1],2"

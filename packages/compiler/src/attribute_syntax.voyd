@@ -52,6 +52,14 @@ pub fn compiler_directive(~p: Cursor, path: AttributePath) -> Optional<Directive
     report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown compiler attribute @" + path.name)
   directive
 
+// Template constraints, filters and projections share the same reserved
+// namespace as applications, even if a module happens to be called voyd.
+pub fn library_path(~p: Cursor) -> AttributePath
+  let path = attribute_path(~p)
+  if compiler_directive(~p, path) is Some<Directive>:
+    report(~p, path.token, code: DiagnosticCode::Type {}, message: "Expected a library attribute")
+  path
+
 // The only syntax admitted for defaults and values is a scalar or a
 // single flat list. Never descend into an expression or interpolate.
 pub fn literal(~p: Cursor) -> Expr

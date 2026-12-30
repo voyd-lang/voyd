@@ -1,0 +1,7 @@
+mod voyd
+  pub attribute custom() on field
+
+derive Names for obj T
+  requires f in T.fields: @voyd::custom
+  impl T
+    fn count() -> i32 = 0

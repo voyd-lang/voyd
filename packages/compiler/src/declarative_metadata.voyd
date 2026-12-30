@@ -199,12 +199,9 @@ fn loop_scope(~check: Check, g: Graph, {
   inner
 
 fn inspect(~check: Check, g: Graph, {
-  module: String, e: Expr, bindings: Dict<String, String>, depth: i32 = 0
+  module: String, e: Expr, bindings: Dict<String, String>
 }) -> void
   if not check.issues.is_empty():
-    return
-  if depth > 256:
-    reject(~check, e.span, message: "Template syntax nesting exceeds 256 levels")
     return
   if e.kind is ExprKind::Metadata:
     let target = bindings[e.annotation] ?? ""
@@ -225,4 +222,4 @@ fn inspect(~check: Check, g: Graph, {
   if e.kind is ExprKind::Each:
     inner = loop_scope(~check, g, module: module, loop: e, bindings: bindings)
   for child in e.items:
-    inspect(~check, g, module: module, e: child, bindings: inner, depth: depth + 1)
+    inspect(~check, g, module: module, e: child, bindings: inner)
