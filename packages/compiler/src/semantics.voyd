@@ -122,14 +122,13 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
   else:
-    // A concrete call can trigger the export check before the generic
-    // declaration is probed. Recover its abstract row without changing
-    // the diagnostic or publishing any speculative bindings.
+    // Concrete calls can expose missing effects before generic bodies
+    // are probed. Recover their abstract rows without changing diagnostics
+    // or publishing any speculative bindings.
     if w.trace.enabled and not verified.is_empty():
-      let issue = w.types.diagnostics.at(0)
       var recovery = w
       recovery.types.diagnostics = []
-      check_templates(~recovery, verified, only: issue.span)
+      check_templates(~recovery, verified, only: w.types.diagnostics)
       w.trace.rows = recovery.trace.rows
   // Restore deferred errors before warnings, reachability or cache publication.
   var issues = w.types.graph.deferred_errors
@@ -229,17 +228,24 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
 // Verify generic bodies with fresh abstract inputs even if all observed
 // specializations happen to support an operation. The probe gets
 // its own queue so no abstract witness or signature reaches Wasm codegen.
-fn check_templates(~w: World, verified: Array<Summary>, { only?: Span }) -> void
+fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [] }) -> void
   let g = w.types.graph
   var issues = Array<Issue>()
   var index = -1
   for d in g.declarations:
     index += 1
-    if only is Some and d.name_span != only.value:
-      continue
     let generic = d.kind is DeclKind::Function and d.generics.names.len() > 0
     if g.trusted.contains(d.module) or (not generic and not (d.kind is DeclKind::Requirement)):
       continue
+    if not only.is_empty():
+      var affected = false
+      for issue in only:
+        let site = issue.span
+        if d.span.file == site.file and site.start >= d.span.start and site.end <= d.span.end:
+          affected = true
+          break
+      if not affected:
+        continue
     var trial = w
     var scope = abstract_scope(~trial.types, d, index: index)
     if d.kind is DeclKind::Requirement:

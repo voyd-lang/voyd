@@ -1,3 +1,4 @@
+import type { EffectAddition, InferredEffects } from "@voyd-lang/sdk/analysis";
 import {
   CodeActionKind,
   TextEdit,
@@ -33,26 +34,35 @@ export function codeActions(
   if (!doc || !analysis.isEditable(file)) return actions;
   const start = doc.offsetAt(range.start);
   const end = doc.offsetAt(range.end);
-  const row = analysis.inferredEffects.find(
-    ({ span }) => covers(span, file, start) && end <= span.end,
-  );
+  const contains = ({ span }: InferredEffects) =>
+    covers(span, file, start) && end <= span.end;
+  const addition = analysis.effectAdditions.find(contains);
+  const row = addition ?? analysis.inferredEffects.find(contains);
   if (!row) return actions;
 
-  // Missing export annotations are diagnosed on the function name.
+  // A row violation is often diagnosed on a call. The client sends no
+  // diagnostics for that call when the cursor is on the function name.
+  const onName = covers(row.nameSpan, file, start) && end <= row.nameSpan.end;
+  const diagnostics =
+    addition && onName
+      ? (analysis.diagnosticsByUri.get(uri) ?? [])
+      : context.diagnostics;
   const diagnostic =
     fixes &&
-    context.diagnostics.find(
+    diagnostics.find(
       (item) =>
         item.source === "voyd" &&
         item.code === "effect" &&
         doc.offsetAt(item.range.start) >= row.span.start &&
-        doc.offsetAt(item.range.end) <= row.offset,
+        doc.offsetAt(item.range.end) <= (addition ? row.span.end : row.offset),
     );
   if (!diagnostic && !rewrite) return actions;
-  const edit = TextEdit.insert(
-    doc.positionAt(row.offset),
-    ": (" + row.effects.join(", ") + ")",
-  );
+  const edit = addition
+    ? extendRow(doc, addition)
+    : TextEdit.insert(
+        doc.positionAt(row.offset),
+        ": (" + row.effects.join(", ") + ")",
+      );
   // A written row is a promise at every call, even when the caller
   // overrides an effectful default. Keep a clean project error-free.
   if (
@@ -62,12 +72,42 @@ export function codeActions(
   )
     return actions;
   actions.push({
-    title: "Make inferred effects explicit",
+    title: addition
+      ? "Add missing effects to declaration"
+      : "Make inferred effects explicit",
     kind: diagnostic ? CodeActionKind.QuickFix : CodeActionKind.RefactorRewrite,
     diagnostics: diagnostic ? [diagnostic] : undefined,
     edit: { changes: { [uri]: [edit] } },
   });
   return actions;
+}
+
+function extendRow(doc: TextDocument, { written, effects }: EffectAddition) {
+  const start = doc.positionAt(written.start);
+  const end = doc.positionAt(written.end);
+  // Follow a vertical list's indentation and line endings.
+  const indent = doc.getText({
+    start: { line: start.line, character: 0 },
+    end: start,
+  });
+  const separator =
+    indent.trim() === "" && written.kind !== "bare"
+      ? (doc.getText().includes("\r\n") ? ",\r\n" : ",\n") + indent
+      : ", ";
+  const names = effects.join(separator);
+  switch (written.kind) {
+    case "bare":
+      return TextEdit.replace(
+        { start, end },
+        "(" + doc.getText({ start, end }) + ", " + names + ")",
+      );
+    case "empty":
+      return TextEdit.insert(start, names);
+    case "list":
+      return TextEdit.insert(end, separator + names);
+    case "open":
+      return TextEdit.insert(start, names + separator);
+  }
 }
 
 // VS Code asks again as the cursor moves within the same function.

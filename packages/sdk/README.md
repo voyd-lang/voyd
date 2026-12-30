@@ -209,6 +209,9 @@ definitions, inferred signatures, scope ranges, resolved references, imports,
 exports and diagnostics. For functions without an annotation, `inferredEffects`
 lists the declaration span, UTF-16 insertion offset and effect names in source
 syntax. An empty list of effects means the inferred row is `()`.
+For an incomplete annotation, `effectAdditions` lists only the missing
+effects. Its `written` range identifies the bare type, the final list entry
+(including `open`) or the insertion point in an empty row.
 A file module uses an empty range at offset zero.
 Pass the start of a member token to inspect its receiver. An unresolved call
 can contribute candidates. Inspect diagnostics before applying an edit.

@@ -916,6 +916,106 @@ pub fn main() -> String = Msg::saved()`;
     expect(project(edited).analysis.diagnostics).toEqual([]);
   });
 
+  it("adds all missing effects from the call or function name, scoped to each declaration", () => {
+    const code = [
+      "use src::model::{ Clock as Watch, Supply }",
+      "fn generate_site() -> i64",
+      '  print("now", to: stderr)',
+      "  Watch::now() + Supply<i64>::take(0) + Watch::now()",
+      "pub fn main(): (",
+      "  Watch, // keep this alias",
+      "  Supply<i32>,",
+      ") -> i64 = generate_site()",
+      "pub fn dev(): () -> i64 = generate_site()",
+    ].join("\r\n");
+    const { analysis, doc, at } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    expect(diagnostics).toMatchObject([
+      { code: "effect", message: expect.stringContaining("Stderr") },
+      { code: "effect", message: expect.stringContaining("Stderr") },
+    ]);
+    const actions = (name: string, kind: string) => {
+      const start = at(code.indexOf(name)).position;
+      return codeActions(analysis, {
+        textDocument: { uri },
+        range: { start, end: start },
+        context: { diagnostics: [], only: [kind] },
+      });
+    };
+    const fixes = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { diagnostics: [diagnostics[0]!], only: ["quickfix"] },
+    });
+    expect(fixes).toMatchObject([
+      {
+        title: "Add missing effects to declaration",
+        kind: "quickfix",
+        diagnostics: [diagnostics[0]],
+      },
+    ]);
+    expect(actions("main", "quickfix")).toEqual(fixes);
+    expect(actions("main", "refactor")).toMatchObject([
+      { kind: "refactor.rewrite", edit: fixes[0]!.edit },
+    ]);
+    expect(actions("main", "refactor.extract")).toEqual([]);
+    const dev = actions("dev", "quickfix");
+    expect(dev).toMatchObject([{ diagnostics: [diagnostics[1]] }]);
+    const edited = TextDocument.applyEdits(doc, [
+      ...fixes[0]!.edit!.changes![uri]!,
+      ...dev[0]!.edit!.changes![uri]!,
+    ]);
+    expect(edited).toBe(
+      code
+        .replace(
+          "Supply<i32>,",
+          "Supply<i32>,\r\n  output::Stderr,\r\n  Supply<i64>,",
+        )
+        .replace("dev(): ()", "dev(): (output::Stderr, Watch, Supply<i64>)"),
+    );
+    const next = project(edited).analysis;
+    expect(next.diagnostics).toEqual([]);
+    expect(next.effectAdditions).toEqual([]);
+  });
+
+  it.each([
+    ["Watch", "(Watch, output::Output)"],
+    ["(Watch, open)", "(Watch, output::Output, open)"],
+  ])("extends %s without replacing declared capabilities", (row, expected) => {
+    const code = [
+      "use src::model::Clock as Watch",
+      "pub fn log(): " + row + ' -> void = print("hello")',
+    ].join("\n");
+    const { analysis, doc, at } = project(code);
+    const start = at(code.indexOf("log")).position;
+    const [action] = codeActions(analysis, {
+      textDocument: { uri },
+      range: { start, end: start },
+      context: { diagnostics: [], only: ["quickfix"] },
+    });
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(code.replace(": " + row, ": " + expected));
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
+  it("repairs the generic declaration when a caller exposes its invalid row", () => {
+    const code = [
+      "use src::model::Supply",
+      "fn read<T>(): () -> T = Supply<T>::take(0)",
+      "fn call() = read<i32>()",
+    ].join("\n");
+    const { analysis, doc } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    const [action] = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { diagnostics, only: ["quickfix"] },
+    });
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(code.replace(": ()", ": (Supply<T>)"));
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
   it("annotates a multiline method after the outer parameters and excludes handled effects", () => {
     const code = [
       "use src::model::Clock",

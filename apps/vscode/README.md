@@ -26,6 +26,9 @@ fn tick(): (Clock) -> i64
 - Remove `: (Clock)` from `tick`. With the cursor in the function, choose
   **Refactor… → Make inferred effects explicit** to put it back. The same
   action is a quick fix for an exported function missing its effect row.
+- Change the row to `: ()`. On the underlined call or the function name,
+  choose **Quick Fix… → Add missing effects to declaration** to extend the
+  row with all missing effects.
 - Use **Find All References** or **Rename Symbol** on a source identifier.
   Rename checks the edited project and preserves imported aliases.
   Bundled library sources open read-only.

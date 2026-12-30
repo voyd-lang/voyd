@@ -49,9 +49,13 @@ diagnostic. Undo the edit to clear it.
 Remove `: (Clock)` from `tick` and choose **Refactor… → Make inferred effects
 explicit** anywhere in the function. The server inserts the inferred row
 after the parameter list. It writes `: ()` for a pure function and keeps
-`open` for forwarded callback effects. It leaves existing annotations alone.
-For an exported function missing a required row, use the same action from
-**Quick Fix…** on the function name.
+`open` for forwarded callback effects. For an exported function missing a
+required row, use the same action from **Quick Fix…** on the function name.
+
+Now change `: (Clock)` to `: ()`. Choose **Quick Fix… → Add missing effects
+to declaration** on the underlined call or on `tick`. The action adds all
+missing effects in one edit, preserving existing entries and keeping `open`
+last. You can also choose it from **Refactor…** in the function.
 
 In a return type such as `Result<Array<i32>, IoError>`, type `IoE` and select
 `IoError` from `std::fs` to insert `use std::fs::IoError`. If you've already
