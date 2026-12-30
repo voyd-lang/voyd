@@ -11,7 +11,7 @@ use src::names::{ leaf, parent }
 use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
 use src::syntax::{ Attribute, AttributeArgument, Generics }
 use src::tree::{ Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
-use src::type_syntax::{ annotation, generics, parse_fields, parse_row, parse_type, record_alias }
+use src::type_syntax::{ annotation, declaration_row, generics, parse_fields, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
 // stream. A single declaration can expand to several imports or methods.
@@ -505,8 +505,10 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
   same_line(~p)
   decl.params = parameters(~p)
   decl.params_end = look(p, -1).span.end
-  decl.explicit_row = follows(p, ":")
-  decl.row = parse_row(~p)
+  let row = declaration_row(~p)
+  decl.explicit_row = row.site is Some
+  decl.row_site = row.site
+  decl.row = row.names
   if follows(p, "->"):
     let arrow = advance(~p)
     continuation(~p, arrow)

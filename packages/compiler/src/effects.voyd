@@ -59,7 +59,9 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
     let result = study.summaries.at(i)
     w.types.diagnostics.extend(result.issues)
   if not w.types.diagnostics.is_empty():
-    return []
+    // A call can report a callee's row violation here, before checked_row.
+    // The editor still needs the converged events to repair the declaration.
+    return if w.trace.enabled: study.summaries else: []
   var cursor = ids.len()
   var issues = Array<Issue>()
   while cursor > 0:
@@ -243,7 +245,7 @@ fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<Str
       return result
   result
 
-fn trait_row(types: Types, target: Target) -> Array<String>
+pub fn trait_row(types: Types, target: Target) -> Array<String>
   let index = types.requirements[target.origin] ?? -1
   if index < 0:
     return ["open"]

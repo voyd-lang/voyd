@@ -39,11 +39,15 @@ pub obj TemplateHead {
   target: DeclKind, variable: String, parameter: String, requirement: String, exposed: bool
 }
 
+// A bare type needs parentheses when extended. In a list, keep the
+// last entry's token range so trailing commas and comments stay intact.
+pub obj RowSite { kind: String, start: i32, end: i32 }
+
 pub obj Decl {
   kind: DeclKind, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
-  params_end: i32, row: Array<String>, explicit_row: bool, mode: ContinuationMode,
+  params_end: i32, row: Array<String>, row_site?: RowSite, explicit_row: bool, mode: ContinuationMode,
   body: Expr, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 

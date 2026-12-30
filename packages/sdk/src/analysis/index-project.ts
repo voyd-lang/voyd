@@ -93,7 +93,10 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     references: shared.references,
     inferredEffects: index.delta
       ? previous!.analysis.inferredEffects
-      : index.rows,
+      : index.rows.filter((row) => !("written" in row)),
+    effectAdditions: index.delta
+      ? previous!.analysis.effectAdditions
+      : index.rows.filter((row) => "written" in row),
     members: shared.members,
   });
   return { analysis, files, shared };
@@ -106,6 +109,7 @@ export function missingSource(diagnostic: Diagnostic): Analysis {
     definitions: [],
     references: [],
     inferredEffects: [],
+    effectAdditions: [],
     imports: [],
     exports: {},
     diagnostics: [diagnostic],

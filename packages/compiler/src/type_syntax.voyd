@@ -9,7 +9,7 @@ use src::lexer::{ Token, TokenKind }
 use src::names::encode_label
 use src::source::{ Span, has_name, join_text }
 use src::syntax::Generics
-use src::tree::{ Parameter, node }
+use src::tree::{ Parameter, RowSite, node }
 
 pub fn parse_type(~p: Cursor) -> String
   if not enter(~p):
@@ -111,13 +111,18 @@ pub fn record_alias(~p: Cursor, record: String, { indent: i32 }) -> String
   let first = intersection_tail(~p, record, indent: indent)
   union_tail(~p, first, indent: indent)
 
-pub fn parse_row(~p: Cursor) -> Array<String>
+pub obj ParsedRow { names: Array<String>, site?: RowSite }
+
+pub fn parse_row(~p: Cursor) -> Array<String> = declaration_row(~p).names
+
+pub fn declaration_row(~p: Cursor) -> ParsedRow
   if not follows(p, ":"):
-    return Array<String>()
+    return ParsedRow { names: [] }
   let colon = advance(~p)
   continuation(~p, colon)
   if eat(~p, "("):
     let opening = look(p, -1)
+    var site = RowSite { kind: "empty", start: opening.span.end, end: opening.span.end }
     var row = Array<String>()
     var open = false
     while not done(p) and not at(p, ")"):
@@ -125,13 +130,17 @@ pub fn parse_row(~p: Cursor) -> Array<String>
         unexpected(~p, "'open' must come last in an effect row")
       // Only this unquoted token in a list is a row marker. A bare
       // annotation or a quoted identifier still goes through name lookup.
+      let start = current(p).span.start
       open = eat(~p, "open")
       row.push(if open: "#open" else: parse_type(~p))
+      site = RowSite { kind: if open: "open" else: "list", start, end: look(p, -1).span.end }
       if not eat(~p, ","):
         break
     end_list(~p, opening, close: ")")
-    return row
-  [parse_type(~p)]
+    return ParsedRow { names: row, site }
+  let first = current(p).span
+  let name = parse_type(~p)
+  ParsedRow { names: [name], site: RowSite { kind: "bare", start: first.start, end: extent(p, first).end } }
 
 pub fn annotation(~p: Cursor) -> String
   if follows(p, ":"):

@@ -37,6 +37,7 @@ export type ProjectAnalysis = Pick<
   | "definitions"
   | "references"
   | "inferredEffects"
+  | "effectAdditions"
   | "members"
   | "imports"
   | "exports"
@@ -97,6 +98,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     definitions,
     references,
     inferredEffects,
+    effectAdditions,
     members,
     imports,
     exports,
@@ -127,6 +129,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     definitions,
     references,
     inferredEffects,
+    effectAdditions,
     members,
     imports,
     exports,
