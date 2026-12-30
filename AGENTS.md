@@ -13,6 +13,7 @@ Use Node 26 and npm 11. Run commands from the repository root. On a fresh checko
 ## Read by task
 
 - Before writing Voyd, including fixtures and examples, read the [quick reference](docs/agent-voyd-quick-reference.md) and follow its API conventions. Use the [docs index](docs/README.md) for subsystem guides.
+- When adding or changing std effects, [group operations by caller needs](packages/std/README.md#designing-public-effects). Check both a narrow use and a common combination in exported signatures.
 - After changing bundled std, web or SDK worker code, run `npm run bundle:sources` before isolated checks. Root build, check and test already do this. For standard host contract changes, refresh the bundle before `npm run generate:grants`.
 - In TypeScript, put the main export first and use a named options object for more than three parameters.
 

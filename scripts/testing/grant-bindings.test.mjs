@@ -42,7 +42,7 @@ it("rejects ambiguous aliases and groups that expose a restricted operation", ()
 
 it("requires a policy decision when the public clock gains an operation", () => {
   const changed = structuredClone(capabilities);
-  const clock = changed.find((capability) => capability.id === "voyd.std.time");
+  const clock = changed.find((capability) => capability.id === "voyd.std.time.clock");
   clock.operations.push({
     contract: { id: "voyd.std.time.extra", effect: clock.id },
   });

@@ -1,66 +1,31 @@
-//! Fs handles file contents. Directories handles names and directory creation.
-//! FileChanges handles renaming and removal. The host chooses which paths to grant.
+//! Read file contents and directory entries, or modify files and directories.
+//! The host chooses which operations and paths to grant.
 
 /// A failed file operation. The host supplies a stable code and explanation.
 pub obj IoError { code: String, message: String }
-
-/// The minimal file capability. A program may install an in-memory implementation.
-@capability(id: "voyd.std.fs")
-pub trait Fs
-  @operation(id: "voyd.std.fs.read")
-  fn read(self, path: String) -> Result<Bytes, IoError>
-
-  @operation(id: "voyd.std.fs.write")
-  fn write(self, path: String, bytes: Bytes) -> Result<Unit, IoError>
-
-/// Read the entire file without interpreting its contents.
-pub fn read_bytes(path: String): Fs -> Result<Bytes, IoError>
-  Fs::read(path)
-
-/// Read and strictly decode a UTF-8 file.
-pub fn read_string(path: String): Fs -> Result<String, IoError>
-  let bytes = read_bytes(path)?
-  match from_utf8(bytes)
-    Ok { value }: Ok { value }
-    Err { error }: Err { error: IoError { code: "UTF8", message: error.message } }
-
-/// Write an exact byte sequence.
-pub fn write(path: String, bytes: Bytes): Fs -> Result<Unit, IoError>
-  Fs::write(path, bytes)
-
-/// Encode text as UTF-8 before writing.
-pub fn write(path: String, text: StringSlice): Fs -> Result<Unit, IoError>
-  write(path, text.to_bytes())
-
-/// Write an entire string as UTF-8.
-pub fn write(path: String, text: String): Fs -> Result<Unit, IoError>
-  write(path, text.as_slice())
 
 /// One child name, without its parent path. Links and special files
 /// have both flags clear. Listing a link never follows its target.
 pub obj DirEntry { name: String, is_file: bool, is_dir: bool }
 
-/// Separate from Fs so file-only implementations need no directory support.
-@capability(id: "voyd.std.fs.directories")
-pub trait Directories
+/// Inspect files and list directories without changing them.
+@capability(id: "voyd.std.fs.reader")
+pub trait Read
+  @operation(id: "voyd.std.fs.read")
+  fn read(self, path: String) -> Result<Bytes, IoError>
+
   @operation(id: "voyd.std.fs.read_dir")
   fn read_dir(self, path: String) -> Result<Array<DirEntry>, IoError>
+
+/// Create, replace, rename and remove filesystem entries.
+@capability(id: "voyd.std.fs.writer")
+pub trait Write
+  @operation(id: "voyd.std.fs.write")
+  fn write(self, path: String, bytes: Bytes) -> Result<Unit, IoError>
 
   @operation(id: "voyd.std.fs.create_dir")
   fn create_dir(self, path: String) -> Result<Unit, IoError>
 
-/// List immediate children in ascending UTF-8 byte order, excluding . and ..
-pub fn read_dir(path: String): Directories -> Result<Array<DirEntry>, IoError>
-  Directories::read_dir(path)
-
-/// Ensure one directory exists. Its parent must already exist.
-pub fn create_dir(path: String): Directories -> Result<Unit, IoError>
-  Directories::create_dir(path)
-
-/// File changes are independent of content and directory providers.
-/// Hosts can grant each operation separately.
-@capability(id: "voyd.std.fs.changes")
-pub trait FileChanges
   @operation(id: "voyd.std.fs.remove_file")
   fn remove_file(self, path: String) -> Result<Unit, IoError>
 
@@ -70,15 +35,49 @@ pub trait FileChanges
   @operation(id: "voyd.std.fs.rename")
   fn rename(self, path: String, to: String) -> Result<Unit, IoError>
 
+/// Both read and write access.
+pub type Fs = Read & Write
+
+/// Read the entire file without interpreting its contents.
+pub fn read_bytes(path: String): Read -> Result<Bytes, IoError>
+  Read::read(path)
+
+/// Read and strictly decode a UTF-8 file.
+pub fn read_string(path: String): Read -> Result<String, IoError>
+  let bytes = read_bytes(path)?
+  match from_utf8(bytes)
+    Ok { value }: Ok { value }
+    Err { error }: Err { error: IoError { code: "UTF8", message: error.message } }
+
+/// Write an exact byte sequence.
+pub fn write(path: String, bytes: Bytes): Write -> Result<Unit, IoError>
+  Write::write(path, bytes)
+
+/// Encode text as UTF-8 before writing.
+pub fn write(path: String, text: StringSlice): Write -> Result<Unit, IoError>
+  write(path, text.to_bytes())
+
+/// Write an entire string as UTF-8.
+pub fn write(path: String, text: String): Write -> Result<Unit, IoError>
+  write(path, text.as_slice())
+
+/// List immediate children in ascending UTF-8 byte order, excluding . and ..
+pub fn read_dir(path: String): Read -> Result<Array<DirEntry>, IoError>
+  Read::read_dir(path)
+
+/// Ensure one directory exists. Its parent must already exist.
+pub fn create_dir(path: String): Write -> Result<Unit, IoError>
+  Write::create_dir(path)
+
 /// Remove a regular file. Missing files return an error.
-pub fn remove_file(path: String): FileChanges -> Result<Unit, IoError>
-  FileChanges::remove_file(path)
+pub fn remove_file(path: String): Write -> Result<Unit, IoError>
+  Write::remove_file(path)
 
 /// Remove one empty directory. Never removes descendants.
-pub fn remove_dir(path: String): FileChanges -> Result<Unit, IoError>
-  FileChanges::remove_dir(path)
+pub fn remove_dir(path: String): Write -> Result<Unit, IoError>
+  Write::remove_dir(path)
 
 /// Move a regular file, replacing an existing regular file at the destination.
 /// The standard CLI grants both names within one directory.
-pub fn rename(path: String, { to: String }): FileChanges -> Result<Unit, IoError>
-  FileChanges::rename(path, to)
+pub fn rename(path: String, { to: String }): Write -> Result<Unit, IoError>
+  Write::rename(path, to)

@@ -1,5 +1,10 @@
 import type { Diagnostic, SourceFile, Span } from "../diagnostics.js";
-import type { Declaration, InferredEffects, Reference } from "./model.js";
+import type {
+  Declaration,
+  EffectAddition,
+  InferredEffects,
+  Reference,
+} from "./model.js";
 
 // Private ABI of src/editor_index.voyd. Compiled code and callers use
 // the stable source model instead of depending on the wire format.
@@ -32,7 +37,7 @@ export type Index = {
     mutable: boolean;
   })[];
   inferred: Inferred[];
-  rows: InferredEffects[];
+  rows: (InferredEffects | EffectAddition)[];
   choices: {
     matched: boolean;
     members: {

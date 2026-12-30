@@ -160,10 +160,10 @@ When a consumer imports `pkg::text` from this custom npm scope, include `"voyd":
 An effectful provider can use a host service without linking to Node or Wasmtime. For example, save this in `src/pkg.voyd`.
 
 ```voyd
-use std::time::Time
+use std::time::Sleep
 
 @external(id: "example:text/format@1")
-pub fn delayed(value: i32): Time -> i32
+pub fn delayed(value: i32): Sleep -> i32
 ```
 
 Generate bindings as above. Use the same crate layout and `adapter()` factory. The portable implementation is ordinary Rust.
@@ -199,7 +199,7 @@ voyd run main.voyd --grants delayed.json
 voyd run main.voyd --runtime native --grants delayed.json
 ```
 
-A linked platform implementation owns its own I/O. For that implementation, explicitly approve `"capabilities": ["voyd.std.time"]` on the method. A single delegated operation cannot authorize platform code to use the entire clock.
+A linked platform implementation owns its own I/O. For that implementation, explicitly approve `"capabilities": ["voyd.std.time.timer"]` on the method. Delegating the sleep operation alone only authorizes a portable provider.
 
 For custom capabilities, give the trait a stable `@capability` ID. A concrete, immutable instance method with a data-only signature becomes an awaitable helper. Unique methods derive IDs from the trait ID and method name. Use explicit `@operation` IDs for overloads and published methods whose identities must survive renaming. A leading dot makes the operation ID relative to its capability. Generic methods, mutable parameters and non-data signatures are excluded from portable operation tables. Older `@effect` traits retain their original IDs and require explicit operation IDs for portable calls.
 

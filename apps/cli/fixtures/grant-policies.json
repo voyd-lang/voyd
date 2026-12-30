@@ -33,7 +33,7 @@
   },
   {
     "name": "no implicit blanket changes grant",
-    "policy": { "grants": ["voyd.std.fs.changes:dist"] },
+    "policy": { "grants": ["voyd.std.fs.writer:dist"] },
     "expected": null
   },
   {

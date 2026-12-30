@@ -2,7 +2,7 @@ import {
   grant,
   runManaged,
   CancelledRunError,
-  type Clock,
+  type RuntimeClock,
   type ManagedRun,
   type RunOptions,
   type RunStats,
@@ -23,7 +23,7 @@ export type MountVxProgramOptions = Omit<RunOptions, "entryName"> & {
   program: VxProgram | Uint8Array | WebAssembly.Module;
   entryName?: string;
   services?: readonly Service[];
-  clock?: Clock;
+  clock?: RuntimeClock;
   capacity?: number;
   allowImages?: boolean;
   onError?: (error: unknown) => void;

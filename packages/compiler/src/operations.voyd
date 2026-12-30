@@ -6,7 +6,7 @@ use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::kinds::ExprKind
 use src::modules::Graph
-use src::names::{ applied, substitute, type_args }
+use src::names::{ applied, row_members, substitute, type_args }
 use src::relations::{ Bindings, pattern }
 use src::semantics::check_target
 use src::source::{ Span, has_name, join_text }
@@ -29,7 +29,7 @@ pub fn declared_row(g: Graph, d: Decl, { bindings: Bindings }) -> Array<String>
   var result = Array<String>()
   for raw in d.row:
     result.push(substitute(pattern(g, d, raw: raw), bindings))
-  result
+  row_members(result)
 
 pub fn describe_operation(~w: World, index: i32, {
   trait_id: String, bindings: Bindings, span: Span

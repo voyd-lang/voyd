@@ -1,4 +1,9 @@
-import { grant, systemClock, type Clock, type Grant } from "@voyd-lang/js-host";
+import {
+  grant,
+  systemClock,
+  type RuntimeClock,
+  type Grant,
+} from "@voyd-lang/js-host";
 import {
   Channels,
   Clipboard,
@@ -31,7 +36,7 @@ type Context = {
   container: Element;
   services: ReadonlySet<Service>;
   changed: () => void;
-  clock?: Clock;
+  clock?: RuntimeClock;
 };
 
 /** A mount gets exactly the requested services. Optional browser facilities
@@ -47,7 +52,7 @@ export function browserGrants({
   const grants: Grant[] = [];
   const element = (target: { id: string }) =>
     resolveElement(container, target.id);
-  if (services.has("time")) grants.push(grant.time(clock ?? systemClock));
+  if (services.has("time")) grants.push(...grant.time(clock ?? systemClock));
   if (services.has("document"))
     grants.push(
       grant.capability(Document, {

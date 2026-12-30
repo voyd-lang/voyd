@@ -12,7 +12,6 @@ import {
   ExecutionLimitError,
   CancelledRunError,
   Output,
-  Time,
   UnhandledCapabilityError,
   type CompileSuccessResult,
   type Grant,
@@ -680,8 +679,8 @@ pub fn handled() -> String
   Database::remove(tail, id):
     tail()
 
-pub fn current(): time::Time -> i64
-  time::Time::system_now()
+pub fn current(): time::Clock -> i64
+  time::Clock::system_now()
 
 pub fn line(): input::Input -> String
   input::read_line() ?? "eof"
@@ -915,7 +914,7 @@ test "lookup"
   it("provides input and time explicitly, including partial clocks", async () => {
     const clock = createDeterministicRuntime({ startSystemMs: 123 });
     const sandbox = sdk.sandbox({
-      grants: [grant.input(async () => "value"), grant.capability(Time, clock)],
+      grants: [grant.input(async () => "value"), ...grant.time(clock)],
     });
     await expect(sandbox.run(program, { entryName: "line" })).resolves.toBe(
       "value",
@@ -929,7 +928,7 @@ test "lookup"
     await expect(
       program.run({
         entryName: "current",
-        grants: [grant.time({ sleepMillis: async () => {} })],
+        grants: grant.time({ sleepMillis: async () => {} }),
       }),
     ).rejects.toBeInstanceOf(UnhandledCapabilityError);
   });
@@ -1001,7 +1000,7 @@ test "lookup"
         program.measure({
           entryName: "yield_once",
           isolation,
-          grants: [clock],
+          grants: clock,
         }),
       ).rejects.toThrow("custom scheduler failed");
   });

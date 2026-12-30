@@ -1,6 +1,6 @@
 use std::fs
 
-pub fn main(): (fs::Directories, fs::Fs) -> Result<i32, fs::IoError>
+pub fn main(): fs::Fs -> Result<i32, fs::IoError>
   let entries = fs::read_dir("content")?
   fs::create_dir("dist")?
   var pages = 0

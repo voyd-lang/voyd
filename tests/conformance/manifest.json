@@ -1621,6 +1621,40 @@
       ]
     },
     {
+      "id": "effects.group-bound",
+      "entry": "cases/effects/group-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.group-bound.rejected",
+          "title": "A group of read-only traits excludes sleep",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "time::sleep(1i64)",
+            "code": "effect",
+            "mentions": ["Sleep"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.invalid-group",
+      "entry": "cases/effects/invalid-group.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.invalid-group.rejected",
+          "title": "An intersection containing a record cannot serve as an effect row",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "pub fn main(): Invalid",
+            "code": "effect",
+            "mentions": ["Effect row requires traits"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.handler-capture",
       "entry": "cases/effects/handler-capture.voyd",
       "modes": ["debug", "optimized"],
@@ -1693,6 +1727,15 @@
           "expect": {
             "kind": "equals",
             "value": 93
+          }
+        },
+        {
+          "id": "effects.handlers.grouped-effects",
+          "title": "nested generic effect aliases preserve distinct specializations in open rows and callbacks",
+          "entryName": "grouped_effects",
+          "expect": {
+            "kind": "equals",
+            "value": 100
           }
         },
         {
@@ -2584,7 +2627,7 @@
           "entryName": "directory",
           "host": {
             "effects": {
-              "Directories::read_dir": {
+              "Read::read_dir": {
                 "action": "resume",
                 "value": {
                   "$variant": "Ok",
@@ -2593,7 +2636,7 @@
                   ]
                 }
               },
-              "Directories::create_dir": {
+              "Write::create_dir": {
                 "action": "resume",
                 "value": { "$variant": "Ok", "value": {} }
               }
@@ -2602,12 +2645,12 @@
           "interactions": [
             {
               "kind": "effect",
-              "label": "Directories::read_dir",
+              "label": "Read::read_dir",
               "args": ["content"]
             },
             {
               "kind": "effect",
-              "label": "Directories::create_dir",
+              "label": "Write::create_dir",
               "args": ["dist"]
             }
           ],

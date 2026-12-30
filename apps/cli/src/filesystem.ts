@@ -1,5 +1,5 @@
 import { fork } from "node:child_process";
-import { Directories, FileChanges, Fs } from "@voyd-lang/sdk/grants";
+import { Read, Write } from "@voyd-lang/sdk/grants";
 import type { Request, Response } from "./filesystem-worker.js";
 
 type Entry = { name: string; is_file: boolean; is_dir: boolean };
@@ -55,35 +55,35 @@ export function filesystemGrants() {
     }
 
     switch (id) {
-      case Directories.readDir.contract.id:
-        return Directories.readDir((path) =>
+      case Read.readDir.contract.id:
+        return Read.readDir((path) =>
           run<Entry[]>(path, () => directory(path, "list")),
         );
-      case Directories.createDir.contract.id:
-        return Directories.createDir((path) =>
+      case Write.createDir.contract.id:
+        return Write.createDir((path) =>
           run(path, () => directory(path, "create")),
         );
-      case Fs.read.contract.id:
-        return Fs.read((path) =>
+      case Read.read.contract.id:
+        return Read.read((path) =>
           run<Uint8Array>(path, () => ({ op: "read", ...child(path) })),
         );
-      case Fs.write.contract.id:
-        return Fs.write((path, bytes) =>
+      case Write.write.contract.id:
+        return Write.write((path, bytes) =>
           run(path, () => ({ op: "write", ...child(path), bytes })),
         );
-      case FileChanges.removeFile.contract.id:
-        return FileChanges.removeFile((path) =>
+      case Write.removeFile.contract.id:
+        return Write.removeFile((path) =>
           run(path, () => ({ op: "remove_file", ...child(path) })),
         );
-      case FileChanges.removeDir.contract.id:
-        return FileChanges.removeDir((path) =>
+      case Write.removeDir.contract.id:
+        return Write.removeDir((path) =>
           run(path, () => ({
             op: "remove_dir",
             ...child(path.replace(/\/$/, "")),
           })),
         );
-      case FileChanges.rename.contract.id:
-        return FileChanges.rename((path, to) =>
+      case Write.rename.contract.id:
+        return Write.rename((path, to) =>
           run(path, () => {
             const source = child(path);
             const target = child(to);

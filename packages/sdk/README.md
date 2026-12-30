@@ -211,6 +211,9 @@ definitions, inferred signatures, scope ranges, resolved references, imports,
 exports and diagnostics. For functions without an annotation, `inferredEffects`
 lists the declaration span, UTF-16 insertion offset and effect names in source
 syntax. An empty list of effects means the inferred row is `()`.
+For an incomplete annotation, `effectAdditions` lists only the missing
+effects. Its `written` range identifies the bare type, the final list entry
+(including `open`) or the insertion point in an empty row.
 A file module uses an empty range at offset zero.
 Pass the start of a member token to inspect its receiver. An unresolved call
 can contribute candidates. Inspect diagnostics before applying an edit.
@@ -336,19 +339,19 @@ for direct access to the continuation, source span and cancellation signal.
 generated schema. Use typed bindings for reusable policies. A suffix or a
 display label never dispatches a request. Duplicate grants fail at setup.
 
-The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Fs`, `Directories`, `FileChanges`, `Log` and `Time` descriptors.
-Use `Directories.readDir(handler)` or `Directories.createDir(handler)` independently of `Fs.read(handler)` and `Fs.write(handler)`.
-Bind `FileChanges.removeFile(path => …)`, `FileChanges.removeDir(path => …)`
-and `FileChanges.rename((path, to) => …)` separately. These operations return
+The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Read`, `Write`, `Log`, `Clock` and `Sleep` descriptors.
+Use `Read.readDir(handler)`, `Read.read(handler)`, `Write.createDir(handler)` or `Write.write(handler)` independently.
+Bind `Write.removeFile(path => …)`, `Write.removeDir(path => …)`
+and `Write.rename((path, to) => …)` separately. These operations return
 `Ok` with the unit value `{}` or `Err` with an `IoError` containing `code`
 and `message`. An SDK handler defines its own path policy. Authorize both
 names before renaming, including when replacing an existing file. See
 [CLI grants](../../apps/cli/README.md#scoped-file-access) for the standard policy.
 
 Descriptors have no access to the host until bound. `grant.input(readLine)` treats
-`null` or `undefined` as end of input. `grant.time(systemClock)` supplies
-real time. Use `grant.time(createDeterministicRuntime())` for a host-driven
-clock. To supply only the wall clock, use `Time.systemNow(() => 123n)`.
+`null` or `undefined` as end of input. `grants: grant.time(systemClock)` supplies
+real time. Spread `...grant.time(systemClock)` inside a longer grant list. Use `grant.time(createDeterministicRuntime())` for a host-driven
+clock. To supply only the wall clock, use `Clock.systemNow(() => 123n)`.
 
 ### Handling diagnostics and exit
 
@@ -442,7 +445,7 @@ function. Top-level grants and sibling functions are independent.
 
 ```ts
 const delayed = grant.external(externals.delayed, provider, {
-  grants: [Time.sleep(async milliseconds => advance(milliseconds))],
+  grants: [Sleep.sleep(async milliseconds => advance(milliseconds))],
 });
 ```
 

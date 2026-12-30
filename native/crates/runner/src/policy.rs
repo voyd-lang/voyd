@@ -378,9 +378,7 @@ impl Host<'_> {
             delegated.delegated = true;
             let mut capabilities = binding.capabilities;
             for Permission { grant, .. } in &binding.grants {
-                if !grant.operations.contains(&grant.id) {
-                    capabilities.push(grant.id.clone());
-                }
+                capabilities.extend(grant.capabilities.iter().cloned());
             }
             self.install(&mut delegated, binding.grants)?;
             self.registry.grant(

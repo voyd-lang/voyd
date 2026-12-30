@@ -66,21 +66,8 @@
       }
     },
     {
-      "id": "voyd.std.time.sleep",
-      "effect": "voyd.std.time",
-      "mode": "tail",
-      "params": [
-        {
-          "kind": "i64"
-        }
-      ],
-      "result": {
-        "kind": "void"
-      }
-    },
-    {
       "id": "voyd.std.time.monotonic_now",
-      "effect": "voyd.std.time",
+      "effect": "voyd.std.time.clock",
       "mode": "tail",
       "params": [],
       "result": {
@@ -89,11 +76,24 @@
     },
     {
       "id": "voyd.std.time.system_now",
-      "effect": "voyd.std.time",
+      "effect": "voyd.std.time.clock",
       "mode": "tail",
       "params": [],
       "result": {
         "kind": "i64"
+      }
+    },
+    {
+      "id": "voyd.std.time.sleep",
+      "effect": "voyd.std.time.timer",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "i64"
+        }
+      ],
+      "result": {
+        "kind": "void"
       }
     },
     {
@@ -143,7 +143,7 @@
     },
     {
       "id": "voyd.std.fs.read",
-      "effect": "voyd.std.fs",
+      "effect": "voyd.std.fs.reader",
       "mode": "tail",
       "params": [
         {
@@ -193,63 +193,8 @@
       }
     },
     {
-      "id": "voyd.std.fs.write",
-      "effect": "voyd.std.fs",
-      "mode": "tail",
-      "params": [
-        {
-          "kind": "string"
-        },
-        {
-          "kind": "bytes"
-        }
-      ],
-      "result": {
-        "kind": "union",
-        "variants": [
-          {
-            "name": "Ok",
-            "fields": [
-              {
-                "name": "value",
-                "schema": {
-                  "kind": "record",
-                  "fields": []
-                }
-              }
-            ]
-          },
-          {
-            "name": "Err",
-            "fields": [
-              {
-                "name": "error",
-                "schema": {
-                  "kind": "record",
-                  "fields": [
-                    {
-                      "name": "code",
-                      "schema": {
-                        "kind": "string"
-                      }
-                    },
-                    {
-                      "name": "message",
-                      "schema": {
-                        "kind": "string"
-                      }
-                    }
-                  ]
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": "voyd.std.fs.read_dir",
-      "effect": "voyd.std.fs.directories",
+      "effect": "voyd.std.fs.reader",
       "mode": "tail",
       "params": [
         {
@@ -322,8 +267,63 @@
       }
     },
     {
+      "id": "voyd.std.fs.write",
+      "effect": "voyd.std.fs.writer",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "bytes"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "voyd.std.fs.create_dir",
-      "effect": "voyd.std.fs.directories",
+      "effect": "voyd.std.fs.writer",
       "mode": "tail",
       "params": [
         {
@@ -375,7 +375,7 @@
     },
     {
       "id": "voyd.std.fs.remove_file",
-      "effect": "voyd.std.fs.changes",
+      "effect": "voyd.std.fs.writer",
       "mode": "tail",
       "params": [
         {
@@ -427,7 +427,7 @@
     },
     {
       "id": "voyd.std.fs.remove_dir",
-      "effect": "voyd.std.fs.changes",
+      "effect": "voyd.std.fs.writer",
       "mode": "tail",
       "params": [
         {
@@ -479,7 +479,7 @@
     },
     {
       "id": "voyd.std.fs.rename",
-      "effect": "voyd.std.fs.changes",
+      "effect": "voyd.std.fs.writer",
       "mode": "tail",
       "params": [
         {
@@ -582,6 +582,7 @@
       "operations": [
         "voyd.std.input.read_line"
       ],
+      "capabilities": [],
       "request": false,
       "directory": false
     },
@@ -596,6 +597,7 @@
       "operations": [
         "voyd.std.output.write"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -610,6 +612,7 @@
       "operations": [
         "voyd.std.stderr.write"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -624,6 +627,7 @@
       "operations": [
         "voyd.std.log.write"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -638,6 +642,7 @@
       "operations": [
         "voyd.std.process.exit"
       ],
+      "capabilities": [],
       "request": false,
       "directory": false
     },
@@ -652,6 +657,7 @@
       "operations": [
         "voyd.std.vx.render"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -664,6 +670,7 @@
       "operations": [
         "voyd.std.fs.read"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -676,6 +683,7 @@
       "operations": [
         "voyd.std.fs.write"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -688,6 +696,7 @@
       "operations": [
         "voyd.std.fs.read_dir"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -700,6 +709,7 @@
       "operations": [
         "voyd.std.fs.create_dir"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -712,6 +722,7 @@
       "operations": [
         "voyd.std.fs.remove_file"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -724,6 +735,7 @@
       "operations": [
         "voyd.std.fs.remove_dir"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -736,6 +748,7 @@
       "operations": [
         "voyd.std.fs.rename"
       ],
+      "capabilities": [],
       "request": false,
       "directory": true
     },
@@ -748,6 +761,7 @@
       "operations": [
         "voyd.std.time.sleep"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -760,6 +774,7 @@
       "operations": [
         "voyd.std.time.monotonic_now"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -772,6 +787,7 @@
       "operations": [
         "voyd.std.time.system_now"
       ],
+      "capabilities": [],
       "request": true,
       "directory": false
     },
@@ -785,6 +801,10 @@
         "voyd.std.time.sleep",
         "voyd.std.time.monotonic_now",
         "voyd.std.time.system_now"
+      ],
+      "capabilities": [
+        "voyd.std.time.clock",
+        "voyd.std.time.timer"
       ],
       "request": true,
       "directory": false

@@ -352,7 +352,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     writeFileSync(
       input,
       `use std::fs
-pub fn main(): fs::FileChanges -> Result<Unit, fs::IoError>
+pub fn main(): fs::Write -> Result<Unit, fs::IoError>
   fs::rename("site/new", to: "site/page")?
   fs::remove_file("site/old")?
   fs::remove_dir("site/empty")`,
@@ -445,7 +445,7 @@ pub fn main(): fs::FileChanges -> Result<Unit, fs::IoError>
       `use std::input
 use std::time
 
-pub fn main(): (input::Input, output::Output, time::Time) -> void
+pub fn main(): (input::Input, output::Output, time::Sleep) -> void
   let first = input::read_line() ?? "missing"
   let second = input::read_line() ?? "missing"
   let third = input::read_line() ?? "missing"

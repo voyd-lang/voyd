@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { Directories, Fs, type ExecutionLimits } from "@voyd-lang/sdk/grants";
+import { Read, type ExecutionLimits } from "@voyd-lang/sdk/grants";
 import { assertHttpLimits } from "@voyd-lang/sdk/js-host";
 import { validDirectory } from "./filesystem.js";
 import type { PolicyOptions } from "./commands.js";
@@ -159,8 +159,8 @@ function standard(
     );
   for (const operation of grant.operations) {
     const key =
-      operation === Fs.read.contract.id ||
-      operation === Directories.readDir.contract.id
+      operation === Read.read.contract.id ||
+      operation === Read.readDir.contract.id
         ? operation + ":" + directory
         : operation;
     if (seen.has(key))

@@ -29,12 +29,12 @@ impl Site
     Ok { value: output }
 
 /// Check Vite's public assets and publish the production site.
-pub fn build(site: Site): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+pub fn build(site: Site): fs::Fs -> void
   check_assets()
   finish(publish_site(site, dir: "dist"))
 
 /// Publish the development preview without changing production files.
-pub fn build_dev(site: Site): (fs::Fs, fs::Directories, fs::FileChanges) -> void
+pub fn build_dev(site: Site): fs::Fs -> void
   finish(publish_site(site, dir: ".voyd-dev"))
 
 fn finish(result: Status) -> void

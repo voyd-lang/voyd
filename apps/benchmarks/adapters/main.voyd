@@ -1,6 +1,6 @@
 use pkg::values::{ Row, increment, invert, reverse }
 use pkg::markdown::{ to_static, StaticHtmlNode }
-use std::time::{ Time, Instant }
+use std::time::{ Clock, Instant }
 
 fn scalars(count: i32) -> void
   var value = 0
@@ -49,7 +49,7 @@ fn batch({ task: i32, count: i32, data: Bytes, rows: Array<Row> }) -> void
   if task == 4:
     renders(count)
 
-pub fn main({ task: i32, warm: i32, count: i32 }): Time -> i32
+pub fn main({ task: i32, warm: i32, count: i32 }): Clock -> i32
   let size = if task == 1: 4096 else: if task == 2: 65536 else: 0
   var buffer = ByteBuffer()
   for i in 0..<size:

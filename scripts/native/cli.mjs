@@ -208,26 +208,26 @@ writeFileSync(
   files,
   readFileSync("examples/static-files/main.voyd", "utf8") +
     `
-pub fn list(path: String): fs::Directories -> Result<Array<fs::DirEntry>, fs::IoError>
+pub fn list(path: String): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
   fs::read_dir(path)
-pub fn read(path: String): fs::Fs -> Result<String, fs::IoError>
+pub fn read(path: String): fs::Read -> Result<String, fs::IoError>
   fs::read_string(path)
-pub fn read_scopes(): (fs::Directories, fs::Fs) -> bool
+pub fn read_scopes(): fs::Read -> bool
   assert((read("content/A.md") ?? "") == "home")
   assert((list("public/") ?? []).len() == 1)
   assert((read("site/archive/old.md") ?? "") == "archive")
   assert(list("content") is Ok)
   assert((read("content/A.md") ?? "") == "home")
   true
-pub fn write(path: String): fs::Fs -> Result<Unit, fs::IoError>
+pub fn write(path: String): fs::Write -> Result<Unit, fs::IoError>
   fs::write(path, "changed")
-pub fn remove(path: String): fs::FileChanges -> Result<Unit, fs::IoError>
+pub fn remove(path: String): fs::Write -> Result<Unit, fs::IoError>
   fs::remove_file(path)
 fn code(result: Result<Unit, fs::IoError>) -> String
   match result
     Ok: "ok"
     Err { error }: error.code
-pub fn changes(hard: String): fs::FileChanges -> bool
+pub fn changes(hard: String): fs::Write -> bool
   let tmp = "dist/publish.tmp"
   let page = "dist/published.html"
   for path in [hard, "dist/link", "dist/pipe", "dist/../outside.txt", "dist/occupied/old",

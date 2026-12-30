@@ -1,7 +1,7 @@
 //! Type spellings use angle brackets for nested type lists. Split only at
 //! the current level so records, function types and tuples compose.
 use src::identifiers::is_identifier
-use src::source::{ decoded, digit_value, join_text, part, prefix }
+use src::source::{ decoded, digit_value, has_name, join_text, part, prefix }
 
 // Compute the reflection key once per bound declaration. Builtins keep
 // their published short names, and variants include their parent.
@@ -23,6 +23,26 @@ pub fn base_name(name: String) -> String
       return part(name, start: 0, end: i)
     i += 1
   name
+
+pub fn intersection_members(ty: String) -> Array<String>
+  if not has_base(ty, "#intersection"):
+    return [ty]
+  var sources = Array<String>()
+  for member in type_args(ty):
+    sources.extend(intersection_members(member))
+  sources
+
+// Expand intersections only in effect position. Generic substitution can
+// introduce another intersection or make two members identical.
+pub fn row_members(items: Array<String>) -> Array<String>
+  if items.is_empty() or (items.len() == 1 and not has_base(items.at(0), "#intersection")):
+    return items
+  var effects = Array<String>()
+  for item in items:
+    for member in intersection_members(item):
+      if not has_name(effects, member):
+        effects.push(member)
+  effects
 
 pub fn row_spec(name: String) -> String
   if prefix(name, "#fn<#row"): raw_args(name)[0] ?? "" else: ""
@@ -160,7 +180,7 @@ pub fn substitute(name: String, bindings: Dict<String, String>) -> String
       args.push(key + ":" + substitute(after(arg, key.byte_len() + 1), bindings))
     else:
       args.push(substitute(arg, bindings))
-  applied(mapped, args)
+  applied(mapped, if mapped == "#row": row_members(args) else: args)
 
 pub fn bind_names(names: Array<String>, args: Array<String>) -> Dict<String, String>
   var result = Dict<String, String>()

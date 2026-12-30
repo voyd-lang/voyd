@@ -4,15 +4,17 @@
 //! failed attempts, without making any of them a resolved reference.
 use src::context::{ Target, World }
 use src::contracts::method_visible
+use src::effects::trait_row
 use src::effect_values::Summary
 use src::element_inference::derived_parameter
 use src::ids::{ ModuleId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
 use src::modules::{ home, resolve, type_index }
 use src::names::{ applied, base_name, leaf, parent, type_args }
+use src::operations::declared_row
 use src::selection::potential
 use src::source::{ Span, has_name, origin, prefix }
-use src::tree::{ Decl, Expr }
+use src::tree::{ Decl, Expr, RowSite }
 use src::type_text::{ short_type, type_text }
 use src::types::{ Types, describe, field_index }
 
@@ -21,7 +23,7 @@ pub obj LocalInfo {
   parameter: bool, mutable: bool, source: Span
 }
 pub obj Inferred { span: Span, ty: String, nominal: Span }
-pub obj InferredEffects { span: Span, offset: i32, effects: Array<String> }
+pub obj InferredEffects { span: Span, nameSpan: Span, offset: i32, effects: Array<String>, written?: RowSite }
 pub obj Use { span: Span, name: String, target: Span, receiver: Span, generated: String }
 pub obj Member {
   kind: String, name: String, ty: String, optional: bool, declaration: Span, generated: String
@@ -112,7 +114,7 @@ pub fn inferred(~w: World, target: Target) -> void
 pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) -> void
   let target = w.targets.at(index)
   let d = target.decl
-  if target.origin < 0 or not (d.kind is DeclKind::Function) or d.explicit_row or
+  if target.origin < 0 or not (d.kind is DeclKind::Function) or
     d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
@@ -120,22 +122,32 @@ pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) ->
     var events = summaries.at(index).events
     for slot in w.trace.defaults[d.name_span] ?? []:
       events.extend(summaries.at(slot).events)
+    if d.explicit_row and events.is_empty():
+      return
+    let declared = declared_row(w.types.graph, d, bindings: target.bindings)
+    let allowed = trait_row(w.types, target)
     var seen = Set<String>()
     var open = false
     for event in events:
       let id = event.effect.trait_id
       if id == "":
-        open = true
+        open = not has_name(declared, "open")
         continue
-      if not seen.insert(id):
+      if has_name(declared, id) or not seen.insert(id):
         continue
+      if not has_name(allowed, "open") and not has_name(allowed, id):
+        return
       let name = effect_name(w.types, d, id: id)
       if name == "":
         return
       effects.push(name)
     if open:
       effects.push("open")
-  w.trace.rows.push(InferredEffects { span: d.span, offset: d.params_end, effects })
+  if d.explicit_row and effects.is_empty():
+    return
+  w.trace.rows.push(InferredEffects {
+    span: d.span, nameSpan: d.name_span, offset: d.params_end, effects, written: d.row_site
+  })
 
 fn effect_name(types: Types, d: Decl, { id: String }) -> String
   let info = describe(types, id)
