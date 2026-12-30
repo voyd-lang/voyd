@@ -1,15 +1,21 @@
 import {
+  Clock,
+  Sleep,
   grant,
   systemClock,
   type RuntimeClock,
-  type Grant,
+  type CapabilityGrant,
 } from "@voyd-lang/js-host";
 import {
   Channels,
-  Clipboard,
+  ClipboardRead,
+  ClipboardWrite,
+  ExternalNavigation,
+  LocationRead,
   Document,
   Navigation,
-  Storage,
+  StorageRead,
+  StorageWrite,
 } from "../browser.generated.js";
 import {
   attempt,
@@ -20,18 +26,26 @@ import {
   resolveElement,
   status,
 } from "./platform.js";
-import { canvasGrant } from "./canvas.js";
+import { canvasDrawGrant, canvasMeasureGrant } from "./canvas.js";
 
 export type Service =
+  | "clock"
+  | "sleep"
+  | "timers"
   | "time"
   | "window"
   | "keyboard"
+  | "location"
   | "navigation"
+  | "external-navigation"
   | "document"
-  | "storage"
-  | "clipboard"
+  | "storage-read"
+  | "storage-write"
+  | "clipboard-read"
+  | "clipboard-write"
   | "channels"
-  | "canvas";
+  | "canvas-draw"
+  | "canvas-measure";
 type Context = {
   container: Element;
   services: ReadonlySet<Service>;
@@ -46,13 +60,23 @@ export function browserGrants({
   services,
   changed,
   clock,
-}: Context): Grant[] {
+}: Context): CapabilityGrant[] {
   const win = browserWindow(container);
   const doc = container.ownerDocument;
-  const grants: Grant[] = [];
+  const grants: CapabilityGrant[] = [];
   const element = (target: { id: string }) =>
     resolveElement(container, target.id);
-  if (services.has("time")) grants.push(...grant.time(clock ?? systemClock));
+  if (services.has("time") || services.has("sleep") || services.has("clock")) {
+    const providers = grant.time(clock ?? systemClock);
+    grants.push(
+      ...providers.filter(
+        ({ id }) =>
+          services.has("time") ||
+          (id === Clock.id && services.has("clock")) ||
+          (id === Sleep.id && services.has("sleep")),
+      ),
+    );
+  }
   if (services.has("document"))
     grants.push(
       grant.capability(Document, {
@@ -104,6 +128,10 @@ export function browserGrants({
           }),
       }),
     );
+  if (services.has("location"))
+    grants.push(
+      grant.capability(LocationRead, { location: () => locationOf(win) }),
+    );
   if (services.has("navigation")) {
     const navigate = (url: string, replace: boolean) =>
       status(() => {
@@ -116,7 +144,6 @@ export function browserGrants({
       });
     grants.push(
       grant.capability(Navigation, {
-        location: () => locationOf(win),
         push: (url) => navigate(url, false),
         replace: (url) => navigate(url, true),
         hash: (fragment) => navigate("#" + fragment.replace(/^#/, ""), false),
@@ -126,16 +153,21 @@ export function browserGrants({
               throw new RangeError("Expected a nonzero history offset");
             win.history.go(steps);
           }),
+      }),
+    );
+  }
+  if (services.has("external-navigation"))
+    grants.push(
+      grant.capability(ExternalNavigation, {
         external: (url) =>
           status(() => win.location.assign(address(win, url).href)),
       }),
     );
-  }
-  if (services.has("storage")) {
-    const store = (area: { $variant: "Local" | "Session" }) =>
-      area.$variant === "Local" ? win.localStorage : win.sessionStorage;
+  const store = (area: { $variant: "Local" | "Session" }) =>
+    area.$variant === "Local" ? win.localStorage : win.sessionStorage;
+  if (services.has("storage-read"))
     grants.push(
-      grant.capability(Storage, {
+      grant.capability(StorageRead, {
         read: (area, key) =>
           attempt(() => {
             const value = store(area).getItem(key);
@@ -143,16 +175,20 @@ export function browserGrants({
               ? { $variant: "None" as const }
               : { $variant: "Some" as const, value };
           }),
+      }),
+    );
+  if (services.has("storage-write"))
+    grants.push(
+      grant.capability(StorageWrite, {
         write: (area, key, value) =>
           status(() => store(area).setItem(key, value)),
         remove: (area, key) => status(() => store(area).removeItem(key)),
         clear: (area) => status(() => store(area).clear()),
       }),
     );
-  }
-  if (services.has("clipboard"))
+  if (services.has("clipboard-read"))
     grants.push(
-      grant.capability(Clipboard, {
+      grant.capability(ClipboardRead, {
         async read() {
           try {
             return {
@@ -163,6 +199,11 @@ export function browserGrants({
             return failure(error);
           }
         },
+      }),
+    );
+  if (services.has("clipboard-write"))
+    grants.push(
+      grant.capability(ClipboardWrite, {
         async write(value) {
           try {
             await win.navigator.clipboard.writeText(value);
@@ -187,7 +228,8 @@ export function browserGrants({
           }),
       }),
     );
-  if (services.has("canvas")) grants.push(canvasGrant(container));
+  if (services.has("canvas-draw")) grants.push(canvasDrawGrant(container));
+  if (services.has("canvas-measure")) grants.push(canvasMeasureGrant(doc));
   return grants;
 }
 

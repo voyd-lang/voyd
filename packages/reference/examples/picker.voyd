@@ -39,7 +39,7 @@ fn view(model: Model) -> Html
 // #endregion
 
 // #region start
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 // #endregion
 

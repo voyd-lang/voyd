@@ -13,6 +13,9 @@ The [VX reference](../reference/docs/language.md#vx-reference) lists the names i
 Use `sub::every` for timers, `event::options` for listener behavior and `css::classes` for conditional styles.
 Use the optional [browser](src/vx/browser.voyd)
 and [canvas](src/vx/canvas.voyd) modules for host services.
+Declare `AppRuntime` on a managed entry. Add the narrowest effect for each
+[service](../reference/docs/language.md#mount-an-application), such as
+`browser::StorageRead` to load preferences or `canvas::CanvasDraw` to paint.
 `render_static(tree)` escapes an HTML fragment. Use
 `render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
 Both return `Result<String, String>` without a host grant.
@@ -346,7 +349,7 @@ immediate children in ascending UTF-8 byte order, including hidden names
 and excluding `.` and `..`. Links and special files have both flags false.
 Join the directory and name to call `fs::read_string("content/" + entry.name)`.
 `fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
-`fs::Read` for listing and reading, `fs::Write` for creating and writing,
+`fs::Read` for listing and reading, `fs::Write` for creating, writing, renaming and removing,
 or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
 `fs::Fs` for both.
 

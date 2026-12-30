@@ -269,12 +269,13 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
           VoydProbe.mount({
             code,
             services: [
-              "time",
+              "timers",
               "window",
               "channels",
-              "storage",
+              "storage-read",
+              "storage-write",
               "document",
-              "clipboard",
+              "clipboard-write",
             ],
           }),
         Buffer.from(services.wasm).toString("base64"),
@@ -321,7 +322,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       expect(await page.locator("#root p").textContent()).toBe("Submitted new");
       expect(await dispose()).toMatchObject({ listeners: 0, subscriptions: 0 });
       await page.evaluate(
-        (code) => VoydProbe.mount({ code, services: ["time"] }),
+        (code) => VoydProbe.mount({ code, services: ["sleep"] }),
         await code("editors"),
       );
       for (const name of ["B", "A"]) {
@@ -349,7 +350,14 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
         (code) =>
           VoydProbe.mount({
             code,
-            services: ["navigation", "document", "storage", "keyboard"],
+            services: [
+              "location",
+              "navigation",
+              "storage-read",
+              "storage-write",
+              "document",
+              "keyboard",
+            ],
           }),
         await code("browser"),
       );
@@ -387,7 +395,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
 
       const sketch = await code("canvas");
       await page.evaluate(
-        (code) => VoydProbe.mount({ code, services: ["canvas"] }),
+        (code) => VoydProbe.mount({ code, services: ["canvas-draw"] }),
         sketch,
       );
       const pad = page.locator("canvas");
@@ -421,12 +429,12 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
         `
 use std::vx::all
 use std::vx::browser::element_ref
-use std::vx::canvas::{ Canvas, Draw, draw }
+use std::vx::canvas::{ Canvas, CanvasMeasure, Draw, draw }
 
 fn init() -> String
   perform<String>() do:
     let target = element_ref("pad")
-    let metrics = Canvas::measure("12px serif", "Hello")
+    let metrics = CanvasMeasure::measure("12px serif", "Hello")
     match metrics
       Ok { value }: assert(value.width > 0.0)
       Err { error }: panic(error)
@@ -446,13 +454,17 @@ fn init() -> String
 fn view(status: String) -> Html
   <section><canvas id="pad" /><p>{status}</p></section>
 
-pub fn main(): (Ui, TaskRuntime, Canvas) -> void
+pub fn main(): (AppRuntime, Canvas) -> void
   run(init: init, update: (model, msg: String) => msg, view: view)
 `,
         false,
       );
       await page.evaluate(
-        (code) => VoydProbe.mount({ code, services: ["canvas"] }),
+        (code) =>
+          VoydProbe.mount({
+            code,
+            services: ["canvas-draw", "canvas-measure"],
+          }),
         Buffer.from(invalid.wasm).toString("base64"),
       );
       await page.waitForFunction(() =>

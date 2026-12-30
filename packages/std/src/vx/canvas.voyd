@@ -42,13 +42,18 @@ pub union Draw
 pub obj Drawing { version: i32, width: i32, height: i32, commands: Array<Draw> }
 pub obj Metrics { width: f64, ascent: f64, descent: f64 }
 
+pub type Canvas = CanvasDraw & CanvasMeasure
+
 @capability(id: "voyd.std.vx.canvas")
-pub trait Canvas
+pub trait CanvasDraw
   @operation(id: "voyd.std.vx.canvas.paint")
   fn paint(self, target: ElementRef, frame: Drawing) -> Status
+
+@capability(id: "voyd.std.vx.canvas.metrics")
+pub trait CanvasMeasure
   @operation(id: "voyd.std.vx.canvas.measure")
   fn measure(self, font: String, text: String) -> Result<Metrics, String>
 
 /// Present a complete frame. A rejected drawing leaves the last frame intact.
-pub fn draw(target: ElementRef, { width: i32, height: i32, commands: Array<Draw> }): Canvas -> Status
-  Canvas::paint(target, Drawing { version: 1, width, height, commands })
+pub fn draw(target: ElementRef, { width: i32, height: i32, commands: Array<Draw> }): CanvasDraw -> Status
+  CanvasDraw::paint(target, Drawing { version: 1, width, height, commands })

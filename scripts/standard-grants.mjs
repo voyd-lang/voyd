@@ -13,8 +13,9 @@ const { operations, grants } = model;
 const browser = await createSdk().compile({
   files: {
     "main.voyd": `pub use std::vx::Ui
-pub use std::vx::browser::{ Navigation, Document, Storage, Clipboard, Channels }
-pub use std::vx::canvas::Canvas`,
+pub use std::vx::browser::{ LocationRead, Navigation, ExternalNavigation, Document,
+  StorageRead, StorageWrite, ClipboardRead, ClipboardWrite, Channels }
+pub use std::vx::canvas::{ CanvasDraw, CanvasMeasure }`,
   },
 });
 if (!browser.success) throw new Error(JSON.stringify(browser.diagnostics));

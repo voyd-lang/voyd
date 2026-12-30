@@ -30,7 +30,7 @@ fn view(titles: Array<String>) -> Html
   let status = if titles.is_empty(): "Loading" else: titles.join(separator: ", ")
   <p>{status}</p>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   with Notes = Notebook { titles: ["Harbor", "Hill"] }
     run(init: init, update: update, view: view)
 // #endregion

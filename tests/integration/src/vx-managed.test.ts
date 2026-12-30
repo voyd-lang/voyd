@@ -96,7 +96,7 @@ for (const optimize of [false, true]) {
           program,
           isolation,
           clock,
-          services: ["time"],
+          services: ["sleep"],
         });
         await app.ready;
         const input = container.querySelector("input")!;
@@ -214,7 +214,7 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
   const app = hydrateVxProgram({
     ...options,
     version: 1,
-    services: ["time"],
+    services: ["sleep"],
     clock,
     onHydrationMismatch: mismatch,
   });
@@ -234,7 +234,7 @@ it("keeps keyed children through reorder and gives a reopened editor a fresh lif
   const program = await example("editors");
   const { container, edit } = host();
   const clock = controlledClock();
-  const app = mountVxProgram({ container, program, services: ["time"], clock });
+  const app = mountVxProgram({ container, program, services: ["sleep"], clock });
   await app.ready;
   const [reverse, toggle] = Array.from(container.querySelectorAll("button"));
   const [a, b] = Array.from(container.querySelectorAll("input"));
@@ -277,7 +277,7 @@ it("reuses an interval through ticks and applies focus after committing the enab
   const app = mountVxProgram({
     container,
     program,
-    services: ["time", "document"],
+    services: ["timers", "document"],
   });
   await app.ready;
   const [start, pause] = Array.from(container.querySelectorAll("button"));
@@ -304,6 +304,9 @@ it("reuses an interval through ticks and applies focus after committing the enab
 const effects = `
 use std::vx::all
 
+fn save(work: fn(): (open) -> i32): (schedule::Task<i32>, open) -> void
+  perform_latest<i32>("save", work)
+
 fn init() -> i32 = 0
 fn update(count: i32, msg: i32) -> i32
   if msg == -6:
@@ -320,10 +323,10 @@ fn update(count: i32, msg: i32) -> i32
   if msg == -5:
     return -5
   if msg == -4:
-    perform_latest<i32>("save") do:
+    save() do:
       print("superseded")
       1
-    perform_latest<i32>("save") do:
+    save() do:
       print("saved")
       42
     perform_latest<i32>("preview") do:
@@ -355,7 +358,7 @@ fn view(count: i32) -> Html
     {map_view<String, i32>(<button on_click={() => multiple()}>Batch</button>, (text) => text.byte_len())}
   </section>
 
-pub fn main(): (Ui, TaskRuntime, output::Output) -> void
+pub fn main(): (AppRuntime, output::Output) -> void
   run(init: init, update: update, view: view)
 `;
 let effectful: Promise<CompileSuccessResult<unknown>> | undefined;
@@ -484,7 +487,7 @@ it("fails closed on queue overflow, missing service grants and worker deadlines"
   const denied = mountVxProgram({ program: timer, container });
   await denied.ready;
   container.querySelector("button")!.click();
-  await expect(denied.outcome).rejects.toThrow(/requires time/);
+  await expect(denied.outcome).rejects.toThrow(/requires timers/);
   expect(denied.stats().subscriptions).toBe(0);
   const limited = mountVxProgram({
     program,

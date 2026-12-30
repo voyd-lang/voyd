@@ -15,10 +15,16 @@ pub fn element_ref(id: String, { scope?: String }) -> ElementRef
 /// Failures include unavailable elements, browser restrictions and invalid arguments.
 pub type Status = Result<Unit, String>
 
-@capability(id: "voyd.std.vx.navigation")
-pub trait Navigation
+/// Read and change the current route. Leaving the application is a separate effect.
+pub type Routing = LocationRead & Navigation
+
+@capability(id: "voyd.std.vx.location")
+pub trait LocationRead
   @operation(id: "voyd.std.vx.navigation.location")
   fn location(self) -> Location
+
+@capability(id: "voyd.std.vx.navigation")
+pub trait Navigation
   @operation(id: "voyd.std.vx.navigation.push")
   fn push(self, url: String) -> Status
   @operation(id: "voyd.std.vx.navigation.replace")
@@ -27,6 +33,9 @@ pub trait Navigation
   fn hash(self, fragment: String) -> Status
   @operation(id: "voyd.std.vx.navigation.go")
   fn go(self, steps: i32) -> Status
+
+@capability(id: "voyd.std.vx.external_navigation")
+pub trait ExternalNavigation
   @operation(id: "voyd.std.vx.navigation.external")
   fn external(self, url: String) -> Status
 
@@ -56,10 +65,15 @@ pub union Area
   Local
   Session
 
+pub type Storage = StorageRead & StorageWrite
+
 @capability(id: "voyd.std.vx.storage")
-pub trait Storage
+pub trait StorageRead
   @operation(id: "voyd.std.vx.storage.read")
   fn read(self, area: Area, key: String) -> Result<Optional<String>, String>
+
+@capability(id: "voyd.std.vx.storage.writer")
+pub trait StorageWrite
   @operation(id: "voyd.std.vx.storage.write")
   fn write(self, area: Area, key: String, value: String) -> Status
   @operation(id: "voyd.std.vx.storage.remove")
@@ -68,10 +82,15 @@ pub trait Storage
   @operation(id: "voyd.std.vx.storage.clear")
   fn clear(self, area: Area) -> Status
 
+pub type Clipboard = ClipboardRead & ClipboardWrite
+
 @capability(id: "voyd.std.vx.clipboard")
-pub trait Clipboard
+pub trait ClipboardRead
   @operation(id: "voyd.std.vx.clipboard.read")
   fn read(self) -> Result<String, String>
+
+@capability(id: "voyd.std.vx.clipboard.writer")
+pub trait ClipboardWrite
   @operation(id: "voyd.std.vx.clipboard.write")
   fn write(self, text: String) -> Status
 

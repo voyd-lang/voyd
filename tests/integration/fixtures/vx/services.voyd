@@ -1,5 +1,6 @@
 use std::vx::all
-use std::vx::browser::{ Area, Channels, Clipboard, Document, Storage, element_ref }
+use std::vx::browser::{ Area, Channels, ClipboardWrite, Document,
+  StorageRead, StorageWrite, Storage, element_ref }
 
 obj Model {
   text: String, answer: String, narrow: bool, width: i32, animated: bool, received: bool
@@ -18,16 +19,16 @@ union Msg
 fn init() -> Model
   perform<Msg>() do:
     let area = Area::Session {}
-    assert(Storage::write(area, "test", "first") is Ok)
-    assert(Storage::clear(area) is Ok)
-    assert(Storage::read(area, "test") == Ok { value: None {} })
+    assert(StorageWrite::write(area, "test", "first") is Ok)
+    assert(StorageWrite::clear(area) is Ok)
+    assert(StorageRead::read(area, "test") == Ok { value: None {} })
     assert(Document::focus(element_ref("outside")) is Err)
     assert(Document::focus(element_ref("title")) is Ok)
     assert(Document::select(element_ref("title"), 0, 4) is Ok)
     assert(Document::scroll_window_by(0.0, 20.0) is Ok)
     assert(Document::scroll_window_to(0.0, 0.0) is Ok)
     assert(Channels::publish("vx.test", "arrived") is Ok)
-    match Clipboard::write("ignored")
+    match ClipboardWrite::write("ignored")
       Err { error }: Msg::Answer { text: error }
       Ok: Msg::Answer { text: "unexpected" }
   Model { text: "demo", answer: "", narrow: false, width: 0, animated: false, received: false }
@@ -75,5 +76,5 @@ fn view(model: Model) -> Html
     <output>{"${model.narrow} ${model.width} ${model.animated} ${model.received}"}</output>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, Channels, Clipboard, Document, Storage) -> void
+pub fn main(): (AppRuntime, Channels, ClipboardWrite, Document, Storage) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)

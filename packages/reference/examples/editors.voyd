@@ -77,7 +77,7 @@ fn view(model: Model) -> Html
     {children}
   </main>
 
-pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+pub fn main(): (AppRuntime, time::Sleep) -> void
   run(init: init, update: update, view: view)
 // #endregion
 

@@ -36,7 +36,7 @@ const program = await WebAssembly.compileStreaming(fetch("/app.wasm"))
 const app = mountVxProgram({
   container: document.querySelector("#app")!,
   program,
-  services: ["time"],
+  services: ["sleep"],
   onError: console.error,
 })
 await app.ready

@@ -81,6 +81,7 @@ function start(
   const { container, program, capacity = 1024, entryName = "main" } = options;
   if (owners.has(container)) throw new Error("VX container is already mounted");
   const services = new Set(options.services);
+  if (services.has("time")) services.add("timers");
   const queue = createQueue(capacity);
   const barrier = createBarrier();
   const subscriptions = createSubscriptions({

@@ -13,7 +13,7 @@ A counter can keep its existing [functions](../../packages/reference/examples/co
 ```voyd
 use std::vx::all
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -62,7 +62,7 @@ fn view(model: Model) -> Html
     <p>{status}</p>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+pub fn main(): (AppRuntime, time::Sleep) -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -110,6 +110,10 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 ### Browser services
 
 The core `Ui` grant presents validated frames, receives events and coordinates tasks. Publish separate grants for privileged browser services. Static render permissions confer no live browser access. The standard browser host accepts explicit opt-ins. Application services can use scoped implementations with deterministic substitutes in tests.
+
+A preference loader can declare `fn load(): StorageRead -> String`. A settings screen that also saves uses `pub fn main(): (AppRuntime, Storage) -> void`. `Storage` combines `StorageRead & StorageWrite`. Install the two traits separately. Apply the same split to clipboard access and to measuring text versus drawing a canvas. `Routing` combines `LocationRead & Navigation` and leaves `ExternalNavigation` explicit. Keep `Document`, `Channels` and `Ui` cohesive.
+
+`AppRuntime` combines `Ui & TaskRuntime`. A helper that stages work without posting a message uses `schedule::Work`. A helper that schedules a message uses `schedule::Task<Msg>`. Callback effects flow through an open row. Delay adds only `time::Sleep`.
 
 | Area | Responsibilities |
 | --- | --- |

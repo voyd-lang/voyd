@@ -1,6 +1,7 @@
 // #region model
 use std::vx::all
-use std::vx::browser::{ Navigation, Document, Storage, Area, Status, element_ref }
+use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+  StorageRead, StorageWrite, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
 
@@ -21,8 +22,8 @@ fn complete(result: Status) -> Msg
 
 // #region route
 fn init() -> Model
-  let path = Navigation::location().path
-  let saved = Storage::read(Area::Local {}, "notes.filter")
+  let path = LocationRead::location().path
+  let saved = StorageRead::read(Area::Local {}, "notes.filter")
   match saved
     Ok { value }: Model { path, filter: value ?? "all", status: "" }
     Err { error }: Model { path, filter: "all", status: error }
@@ -54,7 +55,7 @@ fn update(model: Model, msg: Msg) -> Model
     Choose { filter }: next.filter = filter
     Save { filter }:
       perform<Msg>() do:
-        complete(Storage::write(Area::Local {}, "notes.filter", filter))
+        complete(StorageWrite::write(Area::Local {}, "notes.filter", filter))
     Key { key }:
       if key == "Escape":
         next.filter = "all"
@@ -80,6 +81,6 @@ fn view(model: Model) -> Html
     <output aria_live="polite">{model.status}</output>
   </main>
 
-pub fn main(): (Ui, TaskRuntime, Navigation, Storage, Document) -> void
+pub fn main(): (AppRuntime, Routing, Storage, Document) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)
 // #endregion

@@ -1,7 +1,7 @@
 // #region draw
 use std::vx::all
 use std::vx::browser::element_ref
-use std::vx::canvas::{ Canvas, Draw, draw }
+use std::vx::canvas::{ CanvasDraw, Draw, draw }
 
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }
@@ -66,6 +66,6 @@ fn view(model: Model) -> Html
     <p aria_live="polite">{model.error}</p>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, Canvas) -> void
+pub fn main(): (AppRuntime, CanvasDraw) -> void
   run(init: init, update: update, view: view)
 // #endregion

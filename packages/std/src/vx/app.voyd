@@ -1,11 +1,10 @@
 //! One managed application per mount. Keep the model, messages and callbacks in Voyd.
 
-use std::task
 use std::vx::Html
 use std::vx::events::{ Binding, deliver }
 use std::vx::subscriptions::{ Sub, no_subscriptions }
 use std::vx::wire::{ Ui, presentation, Event }
-use std::vx::tasks::{ Scope, Schedule, Mailbox, turn, tasks, join }
+use std::vx::tasks::{ AppRuntime, Scope, Schedule, Mailbox, turn, tasks, join }
 
 /// Run a managed application until its host stops it. Each event can post zero or
 /// more messages. Apply its updates in order, then present one frame.
@@ -14,7 +13,7 @@ pub fn run<Model, Msg>({
   update: fn(Model, Msg): (open) -> Model,
   view: fn(Model): () -> Html,
   subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
-}): (Ui, task::TaskRuntime, open) -> void
+}): (AppRuntime, open) -> void
   let sequence = Ref(0)
   let answers = Ref(Dict<i32, Msg>())
   let mailbox = Mailbox<Msg> { send: (token, message) => store(answers, token, message) }

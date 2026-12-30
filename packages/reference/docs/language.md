@@ -3005,7 +3005,7 @@ fn view(count: i32) -> Html
     <button disabled={count == 0} on_click={() => Msg::reset()}>Reset</button>
   </section>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 
 test "reset returns to zero"
@@ -3019,7 +3019,7 @@ The counter uses the model–view–update pattern from Elm. `Msg` lists the act
 1. `init` returns the first **model**, the state the application remembers. An integer is enough for this app.
 2. `view` builds an `Html` tree. The buttons store functions for later. Nothing is posted while the tree is built.
 3. Clicking **Add one** calls `Msg::add()`. VX passes the message and the current count to `update`, then renders the new count.
-4. `main` connects these functions with `run`. VX repeats the cycle until the host stops the app. `Ui` lets the host display the view and report input. `TaskRuntime` manages work for this run.
+4. `main` connects these functions with `run`. VX repeats the cycle until the host stops the app. `AppRuntime` combines the two effects the mount supplies. `Ui` displays the view and reports input. `TaskRuntime` manages work for this run.
 
 The counter ignores the details of each click. A search field needs the text the user types. Both use [event handlers](#handle-events).
 
@@ -3036,7 +3036,7 @@ npm run dev
 
 Edit `src/main.voyd`. Saving recompiles the program and reloads the page, so the model starts over. Run `npm test` for Voyd tests and `npm run build` for the deployable app. The starter's `client.js` loads the compiled module and calls [`mountVxProgram`](#browser-runtime). You can change the model, messages and view entirely in Voyd.
 
-The playground supplies time and canvas access. In a local project, choose the [browser services](#vx-browser-services) your app needs in `client.js`. The counter needs only the default mount. [Debounced search](#debounced-search) also uses a clock.
+The playground supplies time and canvas access. In a local project, choose the [browser services](#vx-browser-services) your app needs in `client.js`. The counter needs only the default mount. [Debounced search](#debounced-search) also needs permission to sleep.
 
 ### Compose markup
 
@@ -3100,7 +3100,7 @@ Connect the picker to `run`. Try selecting **Harbor** and then typing `Fo`. Only
 
 <!-- example: picker.voyd#start -->
 ```voyd
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -3419,7 +3419,7 @@ fn view(model: Model) -> Html
     <p aria_live="polite">{status}</p>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+pub fn main(): (AppRuntime, time::Sleep) -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -3433,7 +3433,7 @@ pub fn main(): (Ui, TaskRuntime, time::Time) -> void
 
 `<Msg>` on `perform_latest` selects the complete message union. A single constructor such as `Msg::Found` can otherwise give a generic call the narrower type of just that variant.
 
-For local use, paste the example into the [browser starter](#start-a-browser-project) and add `services: ["time"]` in `client.js`. The time service lets `time::sleep` suspend. The value `300i64` is a duration in milliseconds.
+For local use, paste the example into the [browser starter](#start-a-browser-project) and add `services: ["sleep"]` in `client.js`. The `sleep` service lets `time::sleep` suspend without granting access to clock readings. The value `300i64` is a duration in milliseconds.
 
 ### Choose how work runs
 
@@ -3494,7 +3494,7 @@ fn view(titles: Array<String>) -> Html
   let status = if titles.is_empty(): "Loading" else: titles.join(separator: ", ")
   <p>{status}</p>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   with Notes = Notebook { titles: ["Harbor", "Hill"] }
     run(init: init, update: update, view: view)
 ```
@@ -3551,11 +3551,11 @@ fn view(model: Model) -> Html
     <button disabled={not model.running} on_click={() => Msg::pause()}>Pause</button>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, Document) -> void
+pub fn main(): (AppRuntime, Document) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)
 ```
 
-Mount this example with `services: ["time", "document"]`. VX compares each subscription's key and configuration with the previous frame. Keeping `"clock"` and the duration unchanged preserves the running interval. Changing the duration replaces it. Returning `sub::none()` releases it.
+Mount this example with `services: ["timers", "document"]`. VX compares each subscription's key and configuration with the previous frame. Keeping `"clock"` and the duration unchanged preserves the running interval. Changing the duration replaces it. Returning `sub::none()` releases it.
 
 Use `sub::batch([…])` for several sources. Keys must be unique within a scope. Different children may reuse local keys. See [subscription sources](#subscription-sources) for keyboard, location, storage and animation events.
 
@@ -3648,7 +3648,7 @@ fn view(model: Model) -> Html
     {children}
   </main>
 
-pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+pub fn main(): (AppRuntime, time::Sleep) -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -3696,22 +3696,42 @@ Start with the [browser starter](#start-a-browser-project) and put the [notes ex
 const app = mountVxProgram({
   container,
   program,
-  services: ["time"],
+  services: ["sleep"],
 });
 ```
 
 Keep the returned handle. Await `app.ready` for the first render. The starter awaits `app.outcome` to report an unexpected failure and calls `app.dispose()` during hot reload. If your page removes the app itself, await disposal before reusing its container.
 
+Choose services separately for reading, changing and observing data. For example, an app that copies a link can call `ClipboardWrite::write(url)` with just `services: ["clipboard-write"]`. Reading the clipboard needs its own grant.
+
+| Mount service | Voyd effect or subscription |
+| --- | --- |
+| `sleep`, `clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
+| `timers` | `sub::every` and `sub::animation_frames` |
+| `time` | All three time services |
+| `location` | `LocationRead` and `sub::location_changes` |
+| `navigation` | `Navigation` for same-origin routes and history |
+| `external-navigation` | `ExternalNavigation` for loading another page |
+| `storage-read`, `storage-write` | `storage-read` enables `StorageRead` and `sub::storage_changes`. `storage-write` enables `StorageWrite` to write, remove or clear keys. |
+| `clipboard-read`, `clipboard-write` | `ClipboardRead` and `ClipboardWrite` respectively |
+| `canvas-measure`, `canvas-draw` | `CanvasMeasure` for text metrics, `CanvasDraw` for painting |
+| `document` | `Document` for title, selection, focus and scrolling |
+| `channels` | `Channels` and `sub::broadcasts` |
+| `keyboard`, `window` | [Keyboard and window subscriptions](#subscription-sources) |
+
+Use `Routing` for `LocationRead & Navigation`, `Storage` for `StorageRead & StorageWrite`, `Clipboard` for `ClipboardRead & ClipboardWrite` and `Canvas` for `CanvasDraw & CanvasMeasure`. These [aliases](#naming-a-group-of-effects) shorten signatures. Call operations on the individual traits and grant each service the app uses.
+
 A missing grant prevents a required operation from running. Even with a grant, a browser can still deny a request. For example, writing to storage can fail when the user's quota is full. The next app shows how to present that failure in the view.
 
 ### Navigation and forms
 
-Build a small notes filter that follows the URL, remembers a preference and resets on Escape. Use the next four blocks together as `src/main.voyd`. Mount it with `services: ["navigation", "keyboard", "storage", "document"]`. When serving the app, make both `/notes` and `/archive` load the same HTML shell so a refresh works on either page.
+Build a small notes filter that follows the URL, remembers a preference and resets on Escape. Use the next four blocks together as `src/main.voyd`. Mount it with `services: ["location", "navigation", "storage-read", "storage-write", "document", "keyboard"]`. When serving the app, make both `/notes` and `/archive` load the same HTML shell so a refresh works on either page.
 
 <!-- example: browser.voyd#model -->
 ```voyd
 use std::vx::all
-use std::vx::browser::{ Navigation, Document, Storage, Area, Status, element_ref }
+use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+  StorageRead, StorageWrite, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
 
@@ -3735,8 +3755,8 @@ Read the location and saved preference once in `init`. Subscribe to changes so t
 <!-- example: browser.voyd#route -->
 ```voyd
 fn init() -> Model
-  let path = Navigation::location().path
-  let saved = Storage::read(Area::Local {}, "notes.filter")
+  let path = LocationRead::location().path
+  let saved = StorageRead::read(Area::Local {}, "notes.filter")
   match saved
     Ok { value }: Model { path, filter: value ?? "all", status: "" }
     Err { error }: Model { path, filter: "all", status: error }
@@ -3771,7 +3791,7 @@ fn update(model: Model, msg: Msg) -> Model
     Choose { filter }: next.filter = filter
     Save { filter }:
       perform<Msg>() do:
-        complete(Storage::write(Area::Local {}, "notes.filter", filter))
+        complete(StorageWrite::write(Area::Local {}, "notes.filter", filter))
     Key { key }:
       if key == "Escape":
         next.filter = "all"
@@ -3800,7 +3820,7 @@ fn view(model: Model) -> Html
     <output aria_live="polite">{model.status}</output>
   </main>
 
-pub fn main(): (Ui, TaskRuntime, Navigation, Storage, Document) -> void
+pub fn main(): (AppRuntime, Routing, Storage, Document) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)
 ```
 
@@ -3820,11 +3840,11 @@ Call `after_render` to focus, scroll or select text in a newly created node. Use
 | `Document::scroll(target, left, top)` | Set the element's scroll position in CSS pixels, both `f64`. |
 | `Document::scroll_into_view(target)` | Ask the browser to reveal the element. |
 | `Document::scroll_window_to(left, top)`, `Document::scroll_window_by(dx, dy)` | Move the window to a position or by a distance in CSS pixels, using finite `f64` values. |
-| `Navigation::location() -> browser::Location` | Read `href`, `path`, `query` and `hash` as strings. Nonempty query and hash include `?` and `#`. |
+| `LocationRead::location() -> browser::Location` | Read `href`, `path`, `query` and `hash` as strings. Nonempty query and hash include `?` and `#`. |
 | `Navigation::push(url)`, `Navigation::replace(url)` | Add or replace a same-origin HTTP or HTTPS history entry. |
 | `Navigation::hash(fragment)` | Push a fragment, with or without the leading `#`. |
 | `Navigation::go(steps)`, `back()`, `forward()` | Request history traversal. The offset is a nonzero `i32`. Observe the destination through `sub::location_changes`. |
-| `Navigation::external(url)` | Navigate the browser to an HTTP or HTTPS URL. This can unload the app. |
+| `ExternalNavigation::external(url)` | Navigate the browser to an HTTP or HTTPS URL. This can unload the app. |
 
 ### Stored and shared data
 
@@ -3832,15 +3852,15 @@ Use `Area::Local {}` for local storage and `Area::Session {}` for session storag
 
 | Operation in `std::vx::browser` | Result |
 | --- | --- |
-| `Storage::read(area, key)` | `Result<Optional<String>, String>`. `Ok` with `None` means the key was absent. |
-| `Storage::write(area, key, value)`, `Storage::remove(area, key)` | `Status`. Also update the local model. Browsers send storage events to other documents. |
-| `Storage::clear(area)` | `Status`. Removes every key in the storage area, including keys used by other apps on this origin. Use `remove` for a single preference. |
+| `StorageRead::read(area, key)` | `Result<Optional<String>, String>`. `Ok` with `None` means the key was absent. |
+| `StorageWrite::write(area, key, value)`, `StorageWrite::remove(area, key)` | `Status`. Also update the local model. Browsers send storage events to other documents. |
+| `StorageWrite::clear(area)` | `Status`. Removes every key in the storage area, including keys used by other apps on this origin. Use `remove` for a single preference. |
 | `Channels::publish(channel, text)` | `Status`. Use `sub::broadcasts` to receive strings from a named BroadcastChannel. Validate incoming data before using it. |
-| `Clipboard::read()`, `Clipboard::write(text)` | `Result<String, String>` and `Status` respectively. A secure context, permission and recent user action may be required. Give the user a manual alternative on failure. |
+| `ClipboardRead::read()`, `ClipboardWrite::write(text)` | `Result<String, String>` and `Status` respectively. A secure context, permission and recent user action may be required. Give the user a manual alternative on failure. |
 
 ### Draw on a canvas
 
-Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas"]`.
+Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas-draw"]`.
 
 A canvas frame is a complete list of drawing operations. Schedule it after the view commits so the target exists. The first frame places the dot in the center. A rejected frame leaves the previous drawing visible.
 
@@ -3848,7 +3868,7 @@ A canvas frame is a complete list of drawing operations. Schedule it after the v
 ```voyd
 use std::vx::all
 use std::vx::browser::element_ref
-use std::vx::canvas::{ Canvas, Draw, draw }
+use std::vx::canvas::{ CanvasDraw, Draw, draw }
 
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }
@@ -3919,7 +3939,7 @@ fn view(model: Model) -> Html
     <p aria_live="polite">{model.error}</p>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, Canvas) -> void
+pub fn main(): (AppRuntime, CanvasDraw) -> void
   run(init: init, update: update, view: view)
 ```
 
@@ -3939,7 +3959,7 @@ fn restored(seed: Seed) -> Model
 pub fn page(seed: Seed) -> portable::Html<void>
   portable::snapshot(view(restored(seed)))
 
-pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
+pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
   run(init: () => restored(seed), update: update, view: view)
 ```
 
@@ -3972,7 +3992,7 @@ export function restore(document: Document, program: WebAssembly.Module) {
   return hydrateVxProgram({
     container: document.querySelector("#notes")!,
     program,
-    services: ["time"],
+    services: ["sleep"],
     version: 1,
     seed: document.querySelector("#initial")!.textContent!,
     onHydrationMismatch: (change) => console.warn(change),
@@ -3999,7 +4019,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 | Area | Names in scope |
 | --- | --- |
 | [Trees and rendering](#html-trees) | `Html`, `fragment`, `render_static`, `render_document` |
-| [Application](#run-an-application) | `run`, `Ui`, `TaskRuntime`, `Messages` |
+| [Application](#run-an-application) | `run`, `AppRuntime`, `Ui`, `TaskRuntime`, `Messages` |
 | [Scheduling](#scheduling-messages) | `perform`, `perform_latest`, `cancel_latest`, `after_render`, `dispatch`, `delay` |
 | [Composition](#component-lifetime) and [subscriptions](#subscription-sources) | `Component`, `map_view`, `scoped`, `Sub` |
 
@@ -4210,18 +4230,27 @@ Call `run(init: init, update: update, view: view)` from the entry function. Add 
 | `view` | `fn(Model): () -> Html` | After initialization and each nonempty batch. Pure. |
 | `subscriptions` | `fn(Model): () -> Sub<M>` | Alongside the view. Pure. Defaults to no subscriptions. |
 
-`run` returns `void` when the host stops the application. It requires `Ui` and `std::task::TaskRuntime`. Additional effects of `init`, `update`, event handlers and scheduled work propagate to the entry. VX supplies `schedule::Scope` and `schedule::Schedule<M>` during each transition. A [static page](#render-a-page) needs no application loop.
+`run` returns `void` when the host stops the application. It requires `AppRuntime`, an alias for `Ui & TaskRuntime`. Additional effects of `init`, `update`, event handlers and scheduled work propagate to the entry. VX supplies `schedule::Scope` and `schedule::Schedule<M>` during each transition. A [static page](#render-a-page) needs no application loop.
 
 ### Scheduling messages
 
 These functions are available during a transition. Work begins after a successful presentation. Calls are staged in source order. An invalid view starts none of its staged work.
 
-Private helpers can infer their effects. When exporting a helper that calls `dispatch<Msg>`, declare `(schedule::Scope, schedule::Schedule<Msg>, Ui, TaskRuntime)`. The scope tracks which component owns the work and the schedule routes results to the right message queue. The application entry declares only the effects that remain after `run` handles the transition.
+Private helpers can infer their effects. For an exported helper, choose the smallest signature that describes its work.
+
+| Helper calls | Required effects |
+| --- | --- |
+| `cancel_latest` | `schedule::Scope` for the current transition |
+| `after_render` | `schedule::Work`, which combines `schedule::Scope & AppRuntime` |
+| `dispatch<Msg>`, `perform<Msg>`, `perform_latest<Msg>` | `schedule::Task<Msg>`, which adds `schedule::Schedule<Msg>` to `schedule::Work` |
+| `delay<Msg>` | `(schedule::Task<Msg>, time::Sleep)` |
+
+Add the effects of any callback. A forwarding helper can accept `work: fn(): (open) -> Msg` and declare `(schedule::Task<Msg>, open)`. The scope tracks which component owns the work and the schedule routes results to its queue. The application entry declares only the effects that remain after `run` handles the transition.
 
 | Call | Delivery |
 | --- | --- |
 | `dispatch<M>(message)` | Queue a message for a later transition. |
-| `delay<M>(millis: i64, message)` | Sleep once with `time::Time`, then deliver the message. |
+| `delay<M>(millis: i64, message)` | Sleep once with `time::Sleep`, then deliver the message. |
 | `perform<M>(work)` | Call `fn() -> M` independently and enqueue its answer. |
 | `perform_latest<M>(key, work)` | Replace pending work at this nonempty string key. Suppress older answers in the same scope. |
 | `cancel_latest(key)` | Invalidate the current task and any queued answer under that key. A missing key is harmless. |
@@ -4236,16 +4265,16 @@ Each source returns `Sub<M>`. The first positional argument is a stable string k
 
 | Source | Value delivered | Service |
 | --- | --- | --- |
-| `sub::every(key:, millis:, value:)` | A fixed message every positive `i32` milliseconds | `time` |
-| `sub::animation_frames(key, decode)` | `f64` timestamp in milliseconds. A newer frame can replace one still queued. | `time` |
+| `sub::every(key:, millis:, value:)` | A fixed message every positive `i32` milliseconds | `timers` |
+| `sub::animation_frames(key, decode)` | `f64` timestamp in milliseconds. A newer frame can replace one still queued. | `timers` |
 | `sub::key_down(key, decode)`, `sub::key_up(key, decode)` | Window-level `event::KeyEvent` | `keyboard` |
 | `sub::visibility(key, decode)` | `true` when the document becomes visible | `window` |
 | `sub::connectivity(key, decode)` | Browser online flag. This does not guarantee a particular server is reachable. | `window` |
 | `sub::window_focus(key, decode)` | `true` on focus and `false` on blur | `window` |
 | `sub::resize(key, decode)` | `event::WindowSize { width: i32, height: i32 }` | `window` |
 | `sub::media_query(key, query, decode)` | Whether the media query now matches | `window` |
-| `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `navigation` |
-| `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage` |
+| `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `location` |
+| `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage-read` |
 | `sub::broadcasts(key, channel, decode)` | A string received on the named channel | `channels` |
 
 Return `sub::none<M>()` for an empty set or `sub::batch(groups)` to combine an array of subscriptions. Each key must be nonempty and unique per scope. The source kind, configuration and interval determine whether a resource can be retained. A new handler alone does not restart it. Change notifications describe future events. Read initial values separately.
@@ -4280,7 +4309,7 @@ fn list_item(id: String) -> Html
 
 ### Drawing commands
 
-Import `std::vx::canvas`. The `canvas` service provides `Canvas`. `draw(target, width:, height:, commands:)` calls `Canvas::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `Canvas::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
+Import `std::vx::canvas`. Grant `canvas-draw` to draw and `canvas-measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
 
 Each entry below names a `Draw` variant followed by its fields. Use `Draw::Save {}` for a variant with no fields. Numbers are finite `f64` values. Angles are in radians. Text, color, cap, join, mode, font, align and baseline are strings.
 
@@ -4306,8 +4335,8 @@ The browser uses Canvas 2D style names. Each frame starts with fresh state. Bala
 | --- | --- |
 | `container`, `program` | Required DOM element and SDK compilation result, `WebAssembly.Module` or Wasm `Uint8Array`. |
 | `entryName`, `args`, `argsFormat` | Defaults to `main`, no arguments and host values. Use `"json"` for SDK JSON arguments. |
-| `services` | Opt in to `time`, `keyboard`, `window`, `navigation`, `document`, `storage`, `channels`, `clipboard` or `canvas`. None are enabled by default. The core UI bridge and task runtime are supplied by the mount. |
-| `grants`, `clock` | Additional SDK grants and an optional clock for `time::Time`. Browser intervals and animation subscriptions use the window's timers. |
+| `services` | Choose [browser services](#mount-an-application) individually. None are enabled by default. The core UI bridge and task runtime are supplied by the mount. |
+| `grants`, `clock` | Additional SDK grants and an optional `RuntimeClock` for sleep and clock readings. Browser intervals and animation subscriptions use the window's timers. |
 | `capacity` | Positive queue capacity, default 1,024. Overflow ends the run with an error. |
 | `allowImages` | Set to `false` to reject image sources in a preview. |
 | `signal`, `limits`, `isolation` | SDK cancellation signal and execution limits. Use an SDK result for `isolation: "worker"`. A hard timeout requires a worker. |

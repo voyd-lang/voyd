@@ -101,8 +101,8 @@ export function createSubscriptions({
 }
 
 const required = new Map<string, Service>([
-  ["interval", "time"],
-  ["animation", "time"],
+  ["interval", "timers"],
+  ["animation", "timers"],
   ["keydown", "keyboard"],
   ["keyup", "keyboard"],
   ["resize", "window"],
@@ -110,8 +110,8 @@ const required = new Map<string, Service>([
   ["online", "window"],
   ["visibility", "window"],
   ["media", "window"],
-  ["location", "navigation"],
-  ["storage", "storage"],
+  ["location", "location"],
+  ["storage", "storage-read"],
   ["broadcast", "channels"],
 ]);
 

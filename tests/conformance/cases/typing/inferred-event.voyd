@@ -6,5 +6,5 @@ fn view(count: i32) -> Html
   let rows = [1, 2].map((id) => <li><Save /></li>)
   <ul>{fragment(rows)}</ul>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)

@@ -20,7 +20,7 @@ fn view(count: i32) -> Html
     <button disabled={count == 0} on_click={() => Msg::reset()}>Reset</button>
   </section>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 
 test "reset returns to zero"

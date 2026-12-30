@@ -117,7 +117,7 @@ fn view(model: Model) -> Html
     </article>
   </section>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 
 test "save applies changes and preserves the previous model"

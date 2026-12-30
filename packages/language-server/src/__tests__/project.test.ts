@@ -859,7 +859,7 @@ pub fn main() -> String = Msg::saved()`;
       "use std::vx::all",
       "fn Title() = <button on_click={() => messages::post<i32>(0)}>Read</button>",
       "fn home(count: i32) -> Html = <Title />",
-      "pub fn main(): (Ui, TaskRuntime) -> void",
+      "pub fn main(): AppRuntime -> void",
       "  run(init: () => 0, update: (n, m: i32) => n + m, view: home)",
     ].join("\n");
     // Keep both the syntax header and all subsequent source offsets unchanged.

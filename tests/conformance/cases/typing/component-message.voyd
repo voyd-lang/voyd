@@ -5,5 +5,5 @@ fn Save() -> Html = <button on_click={() => messages::post<String>("save")}>Save
 fn view(count: i32) -> Html
   <section><div><Save /></div></section>
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)

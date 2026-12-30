@@ -5,6 +5,7 @@ import type { Frame, Source } from "../host.js";
 import { decodePresentation, type Route } from "../managed/frame.js";
 import { nativeEvents } from "../managed/input.js";
 import { createQueue } from "../managed/queue.js";
+import { browserGrants, type Service } from "../managed/services.js";
 import { createSubscriptions } from "../managed/subscriptions.js";
 import { element } from "./fixtures.js";
 
@@ -43,6 +44,66 @@ function frame(listener = click, sources: Source[] = [source]): Frame {
 }
 
 afterEach(() => vi.restoreAllMocks());
+
+it("grants exactly the requested browser operations", () => {
+  function operations(...services: Service[]) {
+    return browserGrants({
+      container: document.body,
+      services: new Set(services),
+      changed: vi.fn(),
+    })
+      .flatMap((group) => group.operations.map((op) => op.id))
+      .sort();
+  }
+  const cases: [Service, string[]][] = [
+    ["storage-read", ["storage.read"]],
+    ["storage-write", ["storage.write", "storage.remove", "storage.clear"]],
+    ["clipboard-read", ["clipboard.read"]],
+    ["clipboard-write", ["clipboard.write"]],
+    ["location", ["navigation.location"]],
+    [
+      "navigation",
+      [
+        "navigation.push",
+        "navigation.replace",
+        "navigation.hash",
+        "navigation.go",
+      ],
+    ],
+    ["external-navigation", ["navigation.external"]],
+    ["canvas-draw", ["canvas.paint"]],
+    ["canvas-measure", ["canvas.measure"]],
+  ];
+  expect(operations()).toEqual([]);
+  for (const [service, ids] of cases)
+    expect(operations(service), service).toEqual(
+      ids.map((id) => "voyd.std.vx." + id).sort(),
+    );
+  expect(operations("timers")).toEqual([]);
+  expect(operations("sleep")).toEqual(["voyd.std.time.sleep"]);
+  expect(operations("clock")).toEqual([
+    "voyd.std.time.monotonic_now",
+    "voyd.std.time.system_now",
+  ]);
+  expect(operations("time", "sleep")).toEqual(operations("clock", "sleep"));
+});
+
+it("requires read access to observe location and storage changes", () => {
+  for (const [kind, read, write] of [
+    ["location", "location", "navigation"],
+    ["storage", "storage-read", "storage-write"],
+  ] as const) {
+    const validate = (service: Service) =>
+      createSubscriptions({
+        container: document.body,
+        queue: createQueue(8),
+        services: new Set([service]),
+        fail: vi.fn(),
+      }).validate(frame(click, [{ ...source, kind }]));
+    expect(() => validate(write)).toThrow("requires " + read);
+    expect(() => validate(read)).not.toThrow();
+  }
+});
 
 it("requires an ordered presentation with a complete tree and contiguous handler slots", () => {
   const valid = frame();
@@ -172,7 +233,7 @@ it("updates a source's decoder without resetting the clock, and retires replaced
   const subs = createSubscriptions({
     container: document.body,
     queue,
-    services: new Set(["time"]),
+    services: new Set(["timers"]),
     fail,
   });
   const interval = vi.spyOn(window, "setInterval");

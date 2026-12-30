@@ -11,7 +11,7 @@ pub use std::vx::messages::Messages
 pub use std::vx::component::Component
 pub use std::vx::events::map_view
 pub use std::vx::subscriptions::Sub
-pub use std::vx::tasks::{ perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
+pub use std::vx::tasks::{ AppRuntime, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
 pub use std::vx::{ browser, canvas, css, messages, portable }
 
 /// Handler arguments and listener options.
@@ -27,7 +27,7 @@ pub mod sub
 
 /// Effects for helpers that schedule work during init or update.
 pub mod schedule
-  pub use std::vx::tasks::{ Scope, Schedule }
+  pub use std::vx::tasks::{ Scope, Schedule, Work, Task }
 
 /// A tree of text, fragments and elements with deferred event handlers.
 pub type Html = portable::Html<Binding>

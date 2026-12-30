@@ -1,17 +1,21 @@
 import { grant } from "@voyd-lang/js-host";
-import { Canvas, type CanvasHandlers } from "../browser.generated.js";
+import {
+  CanvasDraw,
+  CanvasMeasure,
+  type CanvasDrawHandlers,
+} from "../browser.generated.js";
 import { attempt, browserWindow, resolveElement, status } from "./platform.js";
 import { paintedSize } from "../canvas-size.js";
 
-type Drawing = Parameters<CanvasHandlers["paint"]>[1];
+type Drawing = Parameters<CanvasDrawHandlers["paint"]>[1];
 type Draw = Drawing["commands"][number];
 
 /** Execute into a disposable surface. Invalid commands, styles and stack
  * underflow must leave the previous drawing and its dimensions untouched. */
-export function canvasGrant(container: Element) {
+export function canvasDrawGrant(container: Element) {
   const win = browserWindow(container);
   const document = container.ownerDocument;
-  return grant.capability(Canvas, {
+  return grant.capability(CanvasDraw, {
     paint: (target, frame) =>
       status(() => {
         const node = resolveElement(container, target.id);
@@ -44,6 +48,11 @@ export function canvasGrant(container: Element) {
         output.drawImage(buffer, 0, 0);
         paintedSize.set(node, { width: frame.width, height: frame.height });
       }),
+  });
+}
+
+export function canvasMeasureGrant(document: Document) {
+  return grant.capability(CanvasMeasure, {
     measure: (font, text) =>
       attempt(() => {
         const ctx = context(document.createElement("canvas"));

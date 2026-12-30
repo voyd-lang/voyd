@@ -43,7 +43,7 @@ use std::vx::all
 ${portable ? "pub " : ""}fn update(count: i32, message: i32) -> i32 = -count
 ${portable ? rows(true) : ""}
 ${rows(false)}
-pub fn main(count: i32): (Ui, TaskRuntime) -> void
+pub fn main(count: i32): AppRuntime -> void
   run(init: () => count, update: update, view: controls)
 `;
   const program = await createSdk().compile({ source, optimize: true });

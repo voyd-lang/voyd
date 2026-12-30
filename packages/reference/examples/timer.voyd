@@ -40,7 +40,7 @@ fn view(model: Model) -> Html
     <button disabled={not model.running} on_click={() => Msg::pause()}>Pause</button>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, Document) -> void
+pub fn main(): (AppRuntime, Document) -> void
   run(init: init, update: update, view: view, subscriptions: subscriptions)
 // #endregion
 

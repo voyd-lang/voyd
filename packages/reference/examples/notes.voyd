@@ -49,7 +49,7 @@ fn view(model: Model) -> Html
     <p aria_live="polite">{status}</p>
   </section>
 
-pub fn main(): (Ui, TaskRuntime, time::Time) -> void
+pub fn main(): (AppRuntime, time::Sleep) -> void
   run(init: init, update: update, view: view)
 // #endregion
 
@@ -62,7 +62,7 @@ fn restored(seed: Seed) -> Model
 pub fn page(seed: Seed) -> portable::Html<void>
   portable::snapshot(view(restored(seed)))
 
-pub fn restore(seed: Seed): (Ui, TaskRuntime, time::Time) -> void
+pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
   run(init: () => restored(seed), update: update, view: view)
 // #endregion
 

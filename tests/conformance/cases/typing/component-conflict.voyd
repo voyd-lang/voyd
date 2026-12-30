@@ -10,5 +10,5 @@ fn Toolbar()
 fn view(count: i32) -> Html
   map_view<bool, i32>(<Toolbar />, (flag) => 1)
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)

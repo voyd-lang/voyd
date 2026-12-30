@@ -60,7 +60,7 @@ fn update(n: i32, msg: Msg) -> i32
     Increment: n + 1
     Reset: 0
 
-pub fn main(): (Ui, TaskRuntime) -> void
+pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
 
 test "reset clears the counter"

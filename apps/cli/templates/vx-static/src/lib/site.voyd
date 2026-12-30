@@ -44,7 +44,7 @@ fn finish(result: Status) -> void
 
 // Vite copies public/ after generation. Keep its assets out of reserved names,
 // including on machines where filenames are case insensitive.
-fn check_assets() -> void
+fn check_assets(): fs::Read -> void
   match fs::read_dir("public")
     Err { error }:
       if error.code != "ENOENT":
@@ -90,7 +90,7 @@ fn ownership(text: String) -> Result<Set<String>, String>
     return Err { error: "Invalid .voyd-pages manifest" }
   Ok { value: owned }
 
-fn existing(path: String) -> Result<Optional<String>, String>
+fn existing(path: String): fs::Read -> Result<Optional<String>, String>
   match fs::read_string(path)
     Ok { value }: Ok { value: Some { value } }
     Err { error }:
@@ -99,7 +99,7 @@ fn existing(path: String) -> Result<Optional<String>, String>
       Err { error: path + ": " + error.message }
 
 // Publish a complete file with one rename. Keep the old name live during writes.
-fn publish(path: String, { text: String, temp: String }) -> Status
+fn publish(path: String, { text: String, temp: String }): fs::Write -> Status
   let saved = fs::write(temp, text).then(() => fs::rename(temp, to: path))
   match saved
     Ok: Ok { value: Unit {} }
@@ -107,7 +107,7 @@ fn publish(path: String, { text: String, temp: String }) -> Status
       fs::remove_file(temp)
       Err { error: path + ": " + error.message }
 
-fn publish_site(site: Site, { dir: String }) -> Status
+fn publish_site(site: Site, { dir: String }): fs::Fs -> Status
   let pages = site.render()?
   fs::create_dir(dir).map_error((error) => error.message)?
   let out = dir + "/"
