@@ -1,0 +1,3 @@
+derive Show for obj T
+  impl T
+    fn show() -> String = $T.attr(missing)?.name ?? ""

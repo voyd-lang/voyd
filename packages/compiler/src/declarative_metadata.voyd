@@ -129,7 +129,7 @@ fn reference(~check: Check, g: Graph, {
     Some { value }: check.data.local[token] = value
     None: void
   if d.result != target:
-    reject(~check, token, message: "@" + name + " requires a " + d.result + " target, found " + target)
+    reject(~check, token, message: "@" + name + ": expected " + d.result + " target, found " + target)
     return -1
   id
 

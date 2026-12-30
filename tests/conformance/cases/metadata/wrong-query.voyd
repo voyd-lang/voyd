@@ -1,0 +1,5 @@
+attribute mark() on obj
+derive Show for obj T
+  impl T
+    each f in T.fields where f.has(mark):
+      fn $f() -> String = $f.name

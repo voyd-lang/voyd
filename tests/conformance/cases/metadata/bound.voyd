@@ -1,0 +1,6 @@
+use src::library::{ Describe, skip }
+obj Secret {}
+@derive(Describe)
+obj Note<A> { @skip() token: A, values: Array<A> }
+pub fn main() -> String
+  Note<Secret> { token: Secret {}, values: [] }.describe()

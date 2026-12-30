@@ -1,0 +1,2 @@
+obj Data {}
+attribute data(value: Data) on field

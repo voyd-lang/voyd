@@ -1,0 +1,15 @@
+pub attribute options(
+  title: String,
+  { active: bool = true, size: i32 = -2147483648, ids: Array<i32> = [], flags: Array<bool> = [false, true] }
+) on obj
+
+pub derive Read for obj T
+  impl T
+    fn title() -> String = $T.attr(options).title
+    fn ids() -> Array<i32>
+      let ids = $T.attr(options).ids
+      ids
+    fn valid() -> bool
+      let limit = $T.attr(options)?.size ?? 0
+      let flags = $T.attr(options).flags
+      $T.has(options) and $T.attr(options).active and limit == -2147483648 and flags == [false, true]

@@ -1,0 +1,1 @@
+attribute flag({ active: bool = 42 }) on union

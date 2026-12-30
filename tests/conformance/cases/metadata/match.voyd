@@ -1,0 +1,12 @@
+attribute mark() on variant
+derive Show for union T
+  impl T
+    fn show(self) -> String
+      match self
+        each V in T.variants where V.has(mark):
+          $V: $V.name
+@derive(Show)
+union Item
+  @mark()
+  First
+  Second
