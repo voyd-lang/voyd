@@ -3,11 +3,10 @@
 use src::diagnostics::DiagnosticCode
 use src::ids::SymbolId
 use src::json::quoted
-use src::kinds::{ DeclKind, ExprKind }
+use src::kinds::{ Directive, DeclKind, ExprKind, directive_name }
 use src::modules::{ Graph, declarations, type_index }
 use src::source::{ Span, has_name, prefix }
-use src::syntax::{ Attribute, arg_value }
-use src::tree::{ Decl, attribute, find_attribute, has_attribute }
+use src::tree::{ Attribute, Decl, arg_value, attribute, find_attribute, has_attribute }
 use src::types::{ Types, fail }
 
 pub fn validate_attributes(~types: Types) -> void
@@ -20,57 +19,61 @@ pub fn validate_attributes(~types: Types) -> void
       return
     let trusted = graph.trusted.contains(d.module)
     for attr in d.attributes:
-      let name = attr.name
+      let name = directive_name(attr.kind)
       let id = arg_value(attr, "id")
       let span = attr.span
-      if has_name(["capability", "effect", "operation", "external"], name) and not argument(attr, "id"):
+      if attr.kind is Directive::Capability | Directive::Effect | Directive::Operation | Directive::External and not argument(attr, "id"):
         fail(~types, span, message: "@" + name + " requires a nonempty id")
         return
-      if
-        name == "derive":
+      match attr.kind
+        Derive:
           if not (d.kind is DeclKind::Object | DeclKind::Union):
             fail(~types, span, message: "@derive requires a named obj or union")
-        name == "intrinsic":
+        Intrinsic:
           if not trusted:
             fail(~types, span, code: DiagnosticCode::Access {}, message: "Raw intrinsics are reserved for the trusted standard library")
-        name == "capability" or name == "effect":
-          if not (d.kind is DeclKind::Trait):
-            fail(~types, span, code: DiagnosticCode::Effect {}, message: "@" + name + " belongs on a trait")
-          host_id(~types, span, id: id, trusted: trusted)
-          if not capabilities.try_insert(id, true):
-            fail(~types, span, code: DiagnosticCode::Effect {}, message: "Duplicate " + name + " identity " + id)
-        name == "operation":
+        Capability: capability(~types, ~capabilities, d: d, attr: attr, trusted: trusted)
+        Effect: capability(~types, ~capabilities, d: d, attr: attr, trusted: trusted)
+        Operation:
           if not instance(d):
             fail(~types, span, code: DiagnosticCode::Effect {}, message: "@operation requires an instance operation on a trait")
-        name == "external":
+        External:
           external(~types, d, attr: attr, id: id)
           if not adapters.try_insert(id + "::" + d.name, true):
             fail(~types, span, code: DiagnosticCode::Effect {}, message: "Duplicate external identity " + id + "::" + d.name)
-        name == "text":
+        Text:
           if not (d.kind is DeclKind::Function) or d.owner != "" or d.body.kind is ExprKind::Missing:
             fail(~types, span, message: "@" + name + " requires a function body")
           if not attr.args.is_empty():
             fail(~types, span, message: "@text takes no arguments")
-        else:
-          fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown attribute @" + name)
     if not instance(d):
       continue
     let index = type_index(graph, SymbolId { key: d.module + "::" + d.owner })
     if index < 0:
       continue
     let owner = graph.declarations.at(index)
-    let raw = attribute(d, "operation")
-    if has_attribute(owner, "capability") and (raw == "." or prefix(raw, "..")):
+    let raw = attribute(d, Directive::Operation {})
+    if has_attribute(owner, Directive::Capability {}) and (raw == "." or prefix(raw, "..")):
       fail(~types, d.span, code: DiagnosticCode::Effect {}, message: "Expected a relative operation name after '.'")
     let stable = stable_id(graph, owner, method: d)
     if stable == "":
       continue
-    let site = match find_attribute(d, "operation")
+    let site = match find_attribute(d, Directive::Operation {})
       Some { value }: value.span
       None: d.span
     host_id(~types, site, id: stable, trusted: trusted)
     if not methods.try_insert(stable, true):
       fail(~types, site, code: DiagnosticCode::Effect {}, message: "Duplicate operation identity " + stable)
+
+fn capability(~types: Types, ~capabilities: Dict<String, bool>, { d: Decl, attr: Attribute, trusted: bool }) -> void
+  let span = attr.span
+  let name = directive_name(attr.kind)
+  let id = arg_value(attr, "id")
+  if not (d.kind is DeclKind::Trait):
+    fail(~types, span, code: DiagnosticCode::Effect {}, message: "@" + name + " belongs on a trait")
+  host_id(~types, span, id: id, trusted: trusted)
+  if not capabilities.try_insert(id, true):
+    fail(~types, span, code: DiagnosticCode::Effect {}, message: "Duplicate " + name + " identity " + id)
 
 fn instance(d: Decl) -> bool
   d.kind is DeclKind::Requirement and not d.params.is_empty() and d.params.at(0).name == "self"
@@ -127,10 +130,10 @@ fn versioned(id: String) -> bool
   true
 
 pub fn stable_id(graph: Graph, owner: Decl, { method: Decl }) -> String
-  let raw = attribute(method, "operation")
-  if not has_attribute(owner, "capability"):
+  let raw = attribute(method, Directive::Operation {})
+  if not has_attribute(owner, Directive::Capability {}):
     return raw
-  let id = attribute(owner, "capability")
+  let id = attribute(owner, Directive::Capability {})
   if raw != "":
     return if prefix(raw, "."): id + raw else: raw
   let key = owner.module + "::" + owner.name + "::" + method.name

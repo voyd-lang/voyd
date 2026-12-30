@@ -777,9 +777,9 @@ describe("the SDK capability boundary", () => {
 use std::task
 use std::input
 
-@capability(id: "demo.database")
+@voyd::capability(id: "demo.database")
 pub trait Database
-  @operation(id: ".by_key")
+  @voyd::operation(id: ".by_key")
   fn lookup(self, key: String) -> String
   @operation(id: ".by_id")
   fn lookup(self, id: i64) -> String

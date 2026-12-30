@@ -1,7 +1,7 @@
 //! Stable parser results. Convert the internal tree only at the public
 //! parse_file entry. Normal compilation works directly on the typed tree.
 use src::diagnostics::public_diagnostics
-use src::kinds::{ ContinuationMode, declaration_name, expression_name }
+use src::kinds::{ ContinuationMode, declaration_name, directive_name, expression_name }
 use src::tree::{ Decl as TreeDecl, Expr as TreeExpr, Parameter as TreeParameter, Parsed as Tree }
 use src::source::{ Diagnostic, Span }
 
@@ -19,12 +19,6 @@ pub obj Generics { names: Array<String>, bounds: Array<String>, spans: Array<Spa
 
 pub obj AttributeArgument { key: String, value: String, span: Span }
 pub obj Attribute { name: String, span: Span, args: Array<AttributeArgument> }
-
-pub fn arg_value(attr: Attribute, key: String) -> String
-  for arg in attr.args:
-    if arg.key == key:
-      return arg.value
-  ""
 
 pub obj Decl {
   kind: String, name: String, span: Span, name_span: Span, header: Span, module: String, doc: String,
@@ -46,12 +40,15 @@ fn declaration(d: TreeDecl) -> Decl
   var params = Array<Parameter>(capacity: d.params.len())
   for p in d.params:
     params.push(parameter(p))
+  var attributes = Array<Attribute>()
+  for attr in d.attributes:
+    attributes.push(Attribute { name: directive_name(attr.kind), span: attr.span, args: attr.args })
   Decl {
     kind: declaration_name(d.kind), name: d.name, span: d.span, name_span: d.name_span,
     header: d.header, module: d.module, doc: d.doc, visible: d.visible, hidden: d.hidden,
     owner: d.owner, trait_name: d.trait_name, generics: d.generics, params, result: d.result,
     row: d.row, explicit_row: d.explicit_row, resume: d.mode is ContinuationMode::Resume,
-    body: expression(d.body), metadata: expressions(d.metadata), attributes: d.attributes
+    body: expression(d.body), metadata: expressions(d.metadata), attributes
   }
 
 fn parameter(p: TreeParameter) -> Parameter

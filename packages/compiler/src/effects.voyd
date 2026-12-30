@@ -4,7 +4,7 @@
 use src::call_graph::{ Edge, Seeds, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, ModuleId, function_id }
-use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::kinds::{ Directive, DeclKind, InstructionKind, TypeKind }
 use src::program::IR
 use src::context::{ Target, World }
 use src::contracts::requirement_scope
@@ -213,7 +213,7 @@ fn needs_analysis(w: World) -> bool
       return true
     if info.kind is TypeKind::Trait and info.origin >= 0:
       let d = w.types.graph.declarations.at(info.origin)
-      if has_attribute(d, "capability") or has_attribute(d, "effect"):
+      if has_attribute(d, Directive::Capability {}) or has_attribute(d, Directive::Effect {}):
         return true
   false
 

@@ -3,11 +3,11 @@
 use src::cursor::{ Cursor, advance, at, current, done, eat, end_list, expect, expect_inline, extent,
   follows, identifier, look, report, unexpected }
 use src::diagnostics::DiagnosticCode
-use src::kinds::ExprKind
+use src::kinds::{ Directive, ExprKind }
 use src::lexer::TokenKind
 use src::tree::{ Expr, node }
 use src::names::after
-use src::source::{ Span, has_name, prefix }
+use src::source::{ Span, prefix }
 
 pub obj AttributePath { name: String, token: Span }
 
@@ -19,28 +19,38 @@ pub fn attribute_path(~p: Cursor) -> AttributePath
     if not (token.kind is TokenKind::Word):
       report(~p, token.span, message: "Expected an attribute identifier")
       break
+    if token.text.byte_len() > 1024 - name.byte_len():
+      report(~p, token.span, message: "Attribute paths are limited to 1024 bytes")
+      break
     name += identifier(~p)
     if not follows(p, "::"):
       break
     advance(~p)
     name += "::"
-    if name.byte_len() > 1024:
-      report(~p, token.span, message: "Attribute path is too long")
-      break
   AttributePath { name, token: token.span }
 
-pub fn reserved(name: String) -> bool
-  has_name(["derive", "effect", "capability", "operation", "external", "intrinsic", "text"], name)
+fn short_name(name: String) -> Optional<Directive>
+  if
+    name == "derive": Some { value: Directive::Derive {} }
+    name == "effect": Some { value: Directive::Effect {} }
+    name == "capability": Some { value: Directive::Capability {} }
+    name == "operation": Some { value: Directive::Operation {} }
+    name == "external": Some { value: Directive::External {} }
+    name == "intrinsic": Some { value: Directive::Intrinsic {} }
+    name == "text": Some { value: Directive::Text {} }
+    else: None {}
 
-pub fn compiler_name(~p: Cursor, path: AttributePath) -> String
-  if reserved(path.name):
-    return path.name
-  if prefix(path.name, "voyd::"):
-    let name = after(path.name, 6)
-    if reserved(name):
-      return name
+pub fn reserved(name: String) -> bool
+  short_name(name) is Some<Directive>
+
+pub fn compiler_directive(~p: Cursor, path: AttributePath) -> Optional<Directive>
+  if not prefix(path.name, "voyd::"):
+    return short_name(path.name)
+  // Future qualified-only names belong here, outside short_name.
+  let directive = short_name(after(path.name, 6))
+  if directive is None:
     report(~p, path.token, code: DiagnosticCode::Resolve {}, message: "Unknown compiler attribute @" + path.name)
-  ""
+  directive
 
 // The only syntax admitted for defaults and values is a scalar or a
 // single flat list. Never descend into an expression or interpolate.
@@ -70,6 +80,8 @@ fn scalar(~p: Cursor) -> Expr
   if at(p, "true") or at(p, "false"):
     return node(ExprKind::Boolean {}, start, name: advance(~p).text)
   let sign = if eat(~p, "-"): "-" else: ""
+  if sign == "":
+    eat(~p, "+")
   if not (current(p).kind is TokenKind::Number):
     unexpected(~p, "Expected a String, bool or i32 literal")
     return node(ExprKind::Missing {}, start)
@@ -110,7 +122,7 @@ pub fn annotations(~p: Cursor) -> Array<Expr>
   while eat(~p, "@"):
     let start = look(p, -1).span
     let path = attribute_path(~p)
-    if compiler_name(~p, path) != "":
+    if compiler_directive(~p, path) is Some<Directive>:
       report(~p, path.token, code: DiagnosticCode::Type {}, message: "Compiler attributes cannot annotate a variant or field")
       break
     items.push(application(~p, path, start: start))

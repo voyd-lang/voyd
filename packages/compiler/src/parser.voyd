@@ -1,4 +1,4 @@
-use src::attribute_syntax::{ annotations, application, attribute_path, compiler_name, literal }
+use src::attribute_syntax::{ annotations, application, attribute_path, compiler_directive, literal }
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
@@ -6,12 +6,12 @@ use src::cursor::{
 }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::expressions::{ block, each_header, expression, field_list, line_or_block }
-use src::kinds::{ ContinuationMode, DeclKind, ExprKind }
+use src::kinds::{ Directive, ContinuationMode, DeclKind, ExprKind, directive_name }
 use src::lexer::{ Lexed, Token, TokenKind, lex }
 use src::names::{ leaf, parent }
 use src::source::{ ByteOffset, SourceFile, Span, Utf16Offset, units_for_byte }
-use src::syntax::{ Attribute, AttributeArgument, Generics }
-use src::tree::{ Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
+use src::syntax::{ AttributeArgument, Generics }
+use src::tree::{ Attribute, Decl, Parameter, Parsed, TemplateHead, has_attribute, node }
 use src::type_syntax::{ annotation, declaration_row, generics, parse_fields, parse_type, record_alias }
 
 // Record only declaration boundaries, never a second copy of the token
@@ -222,37 +222,9 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
   while take_head(~p, "@"):
     let start = look(p, -1).span
     let path = attribute_path(~p)
-    let name = compiler_name(~p, path)
-    if name == "":
-      info.metadata.push(application(~p, path, start: start))
-      if newline(p) and current(p).indent != head.indent:
-        unexpected(~p, "Align the attribute with its declaration")
-      continue
-    var args = Array<AttributeArgument>()
-    if follows(p, "("):
-      let opening = advance(~p)
-      var keys = Set<String>()
-      while not done(p) and not at(p, ")"):
-        let site = current(p).span
-        let key = identifier(~p)
-        var value = ""
-        if name != "derive":
-          expect(~p, ":")
-          value = constant_string(~p)
-        if keys.contains(key):
-          report(~p, site, message: "Duplicate attribute argument '" + key + "'")
-        keys.insert(key)
-        args.push(AttributeArgument { key, value, span: site })
-        if not eat(~p, ","):
-          break
-      end_list(~p, opening, close: ")")
-    let span = extent(p, start)
-    if name == "derive" and args.is_empty():
-      report(~p, span, message: "Expected at least one derivation name")
-    let duplicate = (name == "effect" and has_attribute(info, "capability")) or (name == "capability" and has_attribute(info, "effect"))
-    if duplicate or has_attribute(info, name):
-      report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate attribute @" + name)
-    info.attributes.push(Attribute { name, span, args })
+    match compiler_directive(~p, path)
+      None: info.metadata.push(application(~p, path, start: start))
+      Some { value }: compiler_attribute(~p, ~info, kind: value, start: start)
     if newline(p) and current(p).indent != head.indent:
       unexpected(~p, "Align the attribute with its declaration")
   if at(p, "pub") or at(p, "priv"):
@@ -266,6 +238,33 @@ fn modifiers(~p: Cursor, module: String, { method: bool }) -> Decl
     if at(p, "pub") or at(p, "priv"):
       unexpected(~p, "Use only one visibility modifier")
   info
+
+fn compiler_attribute(~p: Cursor, ~info: Decl, { kind: Directive, start: Span }) -> void
+  var args = Array<AttributeArgument>()
+  if follows(p, "("):
+    let opening = advance(~p)
+    var keys = Set<String>()
+    while not done(p) and not at(p, ")"):
+      let site = current(p).span
+      let key = identifier(~p)
+      var value = ""
+      if not (kind is Directive::Derive):
+        expect(~p, ":")
+        value = constant_string(~p)
+      if keys.contains(key):
+        report(~p, site, message: "Duplicate attribute argument '" + key + "'")
+      keys.insert(key)
+      args.push(AttributeArgument { key, value, span: site })
+      if not eat(~p, ","):
+        break
+    end_list(~p, opening, close: ")")
+  let span = extent(p, start)
+  if kind is Directive::Derive and args.is_empty():
+    report(~p, span, message: "Expected at least one derivation name")
+  let duplicate = (kind is Directive::Effect and has_attribute(info, Directive::Capability {})) or (kind is Directive::Capability and has_attribute(info, Directive::Effect {}))
+  if duplicate or has_attribute(info, kind):
+    report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate attribute @" + directive_name(kind))
+  info.attributes.push(Attribute { kind, span, args })
 
 fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
   let first = current(p)
@@ -573,7 +572,7 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
       report(~p, sign.span, message: "A short '=' body requires an expression on the same line")
     decl.body = expression(~p)
   else:
-    let may_omit = requirement or has_attribute(info, "intrinsic") or has_attribute(info, "external")
+    let may_omit = requirement or has_attribute(info, Directive::Intrinsic {}) or has_attribute(info, Directive::External {})
     if not may_omit or (not done(p) and current(p).indent > first.indent):
       decl.body = block(~p, first)
   decl.span = extent(p, info.span)

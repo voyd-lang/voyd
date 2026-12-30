@@ -4,7 +4,7 @@ use src::derivations::expand
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::{ bind_imports, publish }
-use src::kinds::DeclKind
+use src::kinds::{ Directive, DeclKind }
 use src::declarative_metadata::{ Metadata, empty_metadata, validate_metadata }
 use src::module_syntax::{ ParseCache, Reference, absolute, empty_cache, module_syntax }
 use src::names::{ after, base_name, nominal_name, parent, separator }
@@ -134,7 +134,7 @@ pub fn advance(~state: Resolver) -> Array<Reference>
           state.graph.no_prelude[child] = true
       let index = state.graph.declarations.len()
       state.graph.declarations.push(d)
-      if has_attribute(d, "derive"):
+      if has_attribute(d, Directive::Derive {}):
         state.graph.applications.push(index)
       state.graph.nominals.push(nominal_spelling(d))
       if not (d.kind is DeclKind::Import):

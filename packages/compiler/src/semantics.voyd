@@ -3,7 +3,7 @@
 use src::application::builtin
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
-use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
+use src::kinds::{ Directive, DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
 use src::observations::{
   Trace, enter_body, frame, inferred, inferred_effects, inspect_receiver, observations, reference, replay_frame
 }
@@ -345,10 +345,10 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
     for ty in params:
       args.push(get_slot(d.span, local_slot(args.len()), ty: ty))
     if
-      has_attribute(d, "external"):
+      has_attribute(d, Directive::External {}):
         value = foreign(~w, target, args: args)
-      has_attribute(d, "intrinsic"):
-        value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
+      has_attribute(d, Directive::Intrinsic {}):
+        value = builtin(attribute(d, Directive::Intrinsic {}), d.span, ty: target.result, args: args)
       d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
         describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
         value = operation("abstract", d.span, ty: target.result, args: args)

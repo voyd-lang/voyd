@@ -5,7 +5,7 @@ use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::identifiers::is_identifier
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::publish
-use src::kinds::{ DeclKind, ExprKind }
+use src::kinds::{ Directive, DeclKind, ExprKind }
 use src::modules::{ DeriveScope, Graph, declarations, resolve, type_index }
 use src::names::{
   after, applied, base_name, field_key, includes_type, leaf, parent, primitive, raw_args
@@ -47,7 +47,7 @@ pub fn expand(~g: Graph) -> void
     if not (target.kind is DeclKind::Object | DeclKind::Union):
       g.diagnostics.push(error(target.span, code: DiagnosticCode::Type {}, message: "@derive requires a named obj or union"))
       return
-    match find_attribute(target, "derive")
+    match find_attribute(target, Directive::Derive {})
       None: continue
       Some { value }:
         for arg in value.args:

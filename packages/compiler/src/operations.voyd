@@ -4,7 +4,7 @@ use src::attributes::{ label_key, stable_id }
 use src::context::{ Body, RequestSpec, World, parameter_type, register }
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
-use src::kinds::ExprKind
+use src::kinds::{ Directive, ExprKind }
 use src::modules::Graph
 use src::names::{ applied, row_members, substitute, type_args }
 use src::relations::{ Bindings, pattern }
@@ -19,10 +19,10 @@ pub fn effect_id(types: Types, trait_id: String) -> String
   if info.origin < 0:
     return trait_id
   let owner = types.graph.declarations.at(info.origin)
-  if has_attribute(owner, "capability"):
-    return attribute(owner, "capability")
-  if has_attribute(owner, "effect"):
-    return attribute(owner, "effect")
+  if has_attribute(owner, Directive::Capability {}):
+    return attribute(owner, Directive::Capability {})
+  if has_attribute(owner, Directive::Effect {}):
+    return attribute(owner, Directive::Effect {})
   trait_id
 
 pub fn declared_row(g: Graph, d: Decl, { bindings: Bindings }) -> Array<String>

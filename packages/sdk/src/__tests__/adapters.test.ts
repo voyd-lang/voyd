@@ -40,7 +40,7 @@ it("keeps the public external contract when an overload prevents a Wasm export",
   const result = await createSdk().compile({
     entryPath: "/src/pkg.voyd",
     source: `#!no_prelude
-@external(id: "${math}")
+@voyd::external(id: "${math}")
 pub fn convert(n: i32) -> i32
 pub fn convert(n: i64) -> i64 = n
 @external(id: "${math}")

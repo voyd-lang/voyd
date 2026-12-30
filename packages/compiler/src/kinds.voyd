@@ -1,6 +1,25 @@
 //! Closed compiler categories. The string names are part of the parser,
 //! inspection and artifact protocols. Keep them at the conversion boundary.
 
+pub union Directive
+  Derive
+  Effect
+  Capability
+  Operation
+  External
+  Intrinsic
+  Text
+
+pub fn directive_name(kind: Directive) -> String
+  match kind
+    Derive: "derive"
+    Effect: "effect"
+    Capability: "capability"
+    Operation: "operation"
+    External: "external"
+    Intrinsic: "intrinsic"
+    Text: "text"
+
 pub union ExprKind
   ArrayLiteral
   Assign
