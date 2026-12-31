@@ -78,8 +78,8 @@ fn evaluate(~frame: Frame, study: Study, { value: IR, read: bool = true }) -> Va
   match study.callbacks.paths(value.ty)
     Some { value: paths }: result.sources = fold_paths(result.sources, paths)
     None: void
-  if value.limit != "":
-    let allowed = type_args(value.limit)
+  if value.data.limit != "":
+    let allowed = type_args(value.data.limit)
     if frame.checking and not has_name(allowed, "open"):
       for item in result.sources:
         if item.field == "" and item.trait_id != "" and not has_name(allowed, item.trait_id):

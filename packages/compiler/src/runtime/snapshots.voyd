@@ -1,5 +1,5 @@
 //! Mark shared objects iteratively so deeply nested records do not consume the Wasm stack.
-use src::runtime_symbols::{ rt_at, rt_copy, rt_len, rt_operation, rt_values }
+use src::runtime_symbols::{ rt_at, rt_copy, rt_len, rt_operation, rt_record_children, rt_values }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
@@ -7,7 +7,7 @@ use src::runtime::layout::all
 
 pub fn define_snapshots(~m: Module) -> void
   structure(~m, "Snapshot", fields: [slot("value", "eqref"), slot("next", "eqref")])
-  define(~m, "record.references",
+  define(~m, rt_record_children(),
     params: [slot("v", "eqref")],
     results: ["eqref"],
     body: [
@@ -56,8 +56,16 @@ pub fn define_snapshots(~m: Module) -> void
             [tail_call("record.share", [call("trait.value", [local("v")]), local("pending")])]
           ),
           // A typed projection can finish all its work in place.
-          assign("items", call("record.references", [local("v")])),
+          assign("items", call(rt_record_children(), [local("v")])),
           when_true(is_null(local("items")), [give(local("pending"))]),
+          // A single nested field can reuse the current walk. Only a
+          // vector of siblings needs a pending item and a cursor.
+          when_true(i32_eqz(test_ref(vector_type(), local("items"))),
+            [tail_call("record.share", [local("items"), local("pending")])]
+          ),
+          // The first batch of siblings needs no link. The bottom
+          // of the pending list is always a bare vector.
+          when_true(is_null(local("pending")), [give(local("items"))]),
           give(construct("Snapshot", [local("items"), local("pending")]))
         ]
       ),
@@ -90,8 +98,13 @@ pub fn define_snapshots(~m: Module) -> void
           repeat("walk",
             [
               jump_if("done", is_null(local("pending"))),
-              assign("items", field("Snapshot", "value", of: cast("Snapshot", local("pending")))),
-              assign("pending", field("Snapshot", "next", of: cast("Snapshot", local("pending")))),
+              when_true(test_ref("Snapshot", local("pending")),
+                [
+                  assign("items", field("Snapshot", "value", of: cast("Snapshot", local("pending")))),
+                  assign("pending", field("Snapshot", "next", of: cast("Snapshot", local("pending"))))
+                ],
+                otherwise: [assign("items", local("pending")), assign("pending", null_ref("eq"))]
+              ),
               assign("i", num(0)),
               repeat("fields",
                 [

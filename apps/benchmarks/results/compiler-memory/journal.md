@@ -2222,3 +2222,48 @@ descriptor replacement to the existing type table test. Compared 672
 additional generated programs (462 valid), 54 effect executions, the
 editor and inspection corpus, diagnostics and all 84 binaries.
 Bootstrap and the compiler, SDK and host suites passed.
+
+## Walk single children directly and shrink instruction copies
+
+A typed projection can mark its collection leaves in place. If just
+one nested field remains, return the field directly and tail call the
+walker. Keep the existing vector path for siblings and older runtimes.
+A pending list starts with a bare vector. Only another batch on top
+needs a link. After marking a record first, neither recursion through
+a trait nor a direct child consumes another stack frame.
+
+On the merged input this removed 97,045 work items and 41,979 vectors.
+On its own the walker moved the frozen median from 488,800 to 669,808
+KiB. V8 collected while more data was live. In the same experiment,
+sharing default literal bits and effect bounds across instructions
+gave 495,680 KiB frozen and 582,336 KiB merged. A repeat measured
+484,992 and 578,112 KiB, 176.35 and 280.32 ms. Moving only these two
+immutable fields out of line keeps the array leaf traversal unchanged.
+Together the changes reduced the merged estimate from 264.1 to
+259.8 MB and constructions from 6,791,891 to 6,666,467.
+The public instruction view still presents the original fields.
+
+Moving the row as well created a new mutable child on every
+instruction and increased native merged compilation time by about
+50 ms. Making the bits alone optional lost most of the savings
+and left the frozen peak at 664,960 KiB. Kept neither alternative.
+
+Wall time in ms for 262,144 snapshots, Voyd / release
+
+| Storage | V8 before | V8 after | Wasmtime before | Wasmtime after |
+| --- | ---: | ---: | ---: | ---: |
+| Leaf | 1.81 / 1.96 | 1.75 / 1.88 | 15.72 / 12.82 | 15.59 / 12.66 |
+| Single | 4.07 / 4.59 | 3.44 / 3.96 | 29.31 / 24.46 | 27.44 / 23.14 |
+| Chain | 8.78 / 9.12 | 5.81 / 6.98 | 50.41 / 38.96 | 45.07 / 35.53 |
+| Siblings | 8.60 / 9.27 | 7.40 / 7.70 | 54.92 / 45.97 | 50.80 / 42.17 |
+| Optional | 12.10 / 12.32 | 10.83 / 11.31 | 80.91 / 69.86 | 75.08 / 66.95 |
+
+Three native compiler rotations took 1,424.45 vs 1,426.67 ms on
+the merged input and 1,015.06 vs 1,004.38 ms on frozen. Tested 40
+different iteration counts with arrays, buffers, dictionaries,
+nested siblings and optionals at all three levels on both hosts.
+Added a portable four-leaf mutation case. The bootstrap, compiler,
+conformance, host, SDK, inspection and editor tests passed. All
+compared public surfaces and diagnostics matched. The changed
+runtime affected 81 of 84 binaries. Linking four older runtimes
+produced identical bytes on all three tested compiler inputs.

@@ -103,7 +103,7 @@ pub fn lambda(~w: World, ~b: Body, { e: Expr, want: String, selecting: bool = fa
   let inferred = value_row(row, w.functions.at(closure.slot).effects)
   let ty = compound(~w.types, "#fn", args: signature, row: inferred)
   var value = operation("closure", e.span, ty: ty, target: closure.slot, args: closure.args)
-  value.limit = row
+  value.data.limit = row
   value
 
 pub fn close(~w: World, ~b: Body, {

@@ -6,7 +6,7 @@ use src::diagnostics::Issue
 use src::interfaces::Interfaces
 use src::kinds::InstructionKind
 use src::observations::Trace
-use src::program::{ FunctionView, IR, ProgramCodegenView, unit, with_args }
+use src::program::{ FunctionView, IR, ProgramCodegenView, ir, unit, with_args }
 use src::semantics::Analysis
 use src::source::Span
 
@@ -102,7 +102,7 @@ fn write(~a: Archive, v: IR) -> void
   a.types.push(v.ty)
   a.names.push(v.name)
   a.slots.push(v.slot)
-  if v.labels.is_empty() and v.types.is_empty() and v.row.is_empty() and v.limit == "" and v.bits == 0i64:
+  if v.labels.is_empty() and v.types.is_empty() and v.row.is_empty() and v.data.limit == "" and v.data.bits == 0i64:
     a.arities.push(v.args.len())
   else:
     a.arities.push(-1 - v.args.len())
@@ -125,7 +125,4 @@ fn read(~index: i32, ~details: i32, a: Archive) -> IR
     let original = a.extra.at(detail)
     if count == 0: original else: with_args(original, args)
   else:
-    IR {
-      kind: a.kinds.at(i), ty: a.types.at(i), span: a.spans.at(i), name: a.names.at(i), slot: a.slots.at(i),
-      args, labels: [], types: [], bits: 0i64, row: [], limit: ""
-    }
+    ir(a.kinds.at(i), a.spans.at(i), ty: a.types.at(i), name: a.names.at(i), slot: a.slots.at(i), args: args)

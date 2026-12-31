@@ -5528,6 +5528,15 @@
           }
         },
         {
+          "id": "runtime.storage.nested-snapshot",
+          "title": "a snapshot preserves all four mutable leaves beneath a single nested field",
+          "entryName": "nested_snapshot",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.storage.lazy-insertion",
           "title": "a missing key can wait for the factory while a present key skips it",
           "entryName": "lazy_insertion",

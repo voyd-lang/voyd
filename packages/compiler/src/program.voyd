@@ -10,14 +10,20 @@ use src::view::{ DispatchTable, EntryRequirements, TestInfo }
 pub obj IR {
   kind: InstructionKind, ty: String, span: Span, name: String, slot: i32,
   args: Array<IR>, labels: Array<String>, types: Array<String>,
-  row: Array<String>, limit: String, bits: i64
+  row: Array<String>, data: InstructionData
 }
+
+// Most instructions have neither literal bits (or a byte offset) nor
+// an effect bound. Share one immutable default across those instructions.
+pub obj InstructionData { limit: String, bits: i64 }
+let empty_data = InstructionData { limit: "", bits: 0i64 }
 
 pub fn ir(kind: InstructionKind, span: Span, {
   ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
   args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
 }) -> IR
-  IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
+  let data = if bits == 0i64: empty_data else: InstructionData { limit: "", bits }
+  IR { kind, ty, span, name, slot, args, labels, types, row: [], data }
 
 // Call only after a recursive rewrite changed at least one argument.
 // Leave untouched paths shared with the checked program.

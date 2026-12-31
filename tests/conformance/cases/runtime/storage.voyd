@@ -314,3 +314,22 @@ pub fn observer_snapshot() -> i32
   while not box.values.is_empty():
     box.values.pop()
   first + saved.at(0)
+
+obj Duo { priv a: Group, priv b: Group }
+obj Quartet { priv left: Duo, priv right: Duo }
+obj Ensemble { priv groups: Quartet }
+
+pub fn nested_snapshot() -> i32
+  var current = Ensemble { groups: Quartet {
+    left: Duo { a: Group { xs: [3] }, b: Group { xs: [5] } },
+    right: Duo { a: Group { xs: [11] }, b: Group { xs: [23] } }
+  } }
+  let saved = current
+  current.groups.left.a.xs[0] = 1
+  current.groups.left.b.xs[0] = 2
+  current.groups.right.a.xs[0] = 4
+  current.groups.right.b.xs[0] = 8
+  assert(current.groups.right.b.xs.at(0) == 8)
+  let left = saved.groups.left
+  let right = saved.groups.right
+  left.a.xs.at(0) + left.b.xs.at(0) + right.a.xs.at(0) + right.b.xs.at(0)

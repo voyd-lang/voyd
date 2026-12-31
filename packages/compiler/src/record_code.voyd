@@ -2,7 +2,8 @@
 //! fields in source order. Each layout is a different index in one
 //! Wasm recursive type group, even if its lanes match another layout.
 //! This lets the cast check field order and scalar tags too.
-use src::runtime_symbols::{ rt_field, rt_share_leaf, rt_unique_record, rt_unique_value, rt_update_local, rt_write_field }
+use src::runtime_symbols::{ rt_field, rt_record_children, rt_share_leaf, rt_unique_record,
+  rt_unique_value, rt_update_local, rt_write_field }
 use src::runtime_schema::{ record_parent, record_header, record_width, byte_field, mutable_word, kind_record,
   project_keys, project_values, project_references }
 use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
@@ -204,7 +205,10 @@ pub fn project_body(~em: Emitter, layout: Layout) -> Bytes
   if direct and pending == 0:
     boxed(~out, em.runtime, ty: "void") // null means traversal is complete
   else:
-    vector(~out, pending)
+    // A single child can stay on the stack when the walker accepts it.
+    // Only the internal sibling list can be a raw runtime vector.
+    if pending != 1 or not em.runtime.symbols.contains(rt_record_children()):
+      vector(~out, pending)
   out.push(15)
   out.push(11)
   for mode in [project_keys, project_values]:

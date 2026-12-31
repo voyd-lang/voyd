@@ -164,7 +164,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
     ByteView:
       emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
       helper(~out, em.runtime, name: rt_bytes_view())
-      let offset = to_i32(value.bits)
+      let offset = to_i32(value.data.bits)
       store(~out, offset + 1)
       store(~out, offset)
       store(~out, value.slot)
@@ -241,7 +241,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       let right = args.at(1)
       emit(~em, ~out, value: left, depth: depth)
       if em.meta.optimize and left.ty == "i32" and right.kind is InstructionKind::Literal and (value.name == "+" or value.name == "-"):
-        checked_offset(~em, ~out, value: value, amount: right.bits)
+        checked_offset(~em, ~out, value: value, amount: right.data.bits)
         return
       emit(~em, ~out, value: right, depth: depth)
       // Checked arithmetic and conversions mark their panic calls separately.
@@ -306,7 +306,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     return
   if integer_type(ty):
     out.push(if wasm_type(ty) == 127: 65 else: 66)
-    signed(~out, value.bits)
+    signed(~out, value.data.bits)
     return
   if ty == "String":
     let id = intern(~em.meta, value.name)
@@ -316,7 +316,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     return
   if ty == "f32" or ty == "f64":
     out.push(if ty == "f32": 67 else: 68)
-    float_bytes(~out, value.bits, single: ty == "f32", negative: prefix(value.name, "-"))
+    float_bytes(~out, value.data.bits, single: ty == "f32", negative: prefix(value.name, "-"))
     return
   failed(~em, value.span, message: "Unknown literal type " + ty)
 

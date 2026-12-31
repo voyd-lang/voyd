@@ -652,7 +652,7 @@ fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool, hint: String = "" }
   let ty = if hint != "": hint else: type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
   var initial = check(~w, ~b, e: e.items.at(1), want: ty)
   if row_spec(ty) != "":
-    initial.limit = row_spec(ty)
+    initial.data.limit = row_spec(ty)
   if initial.ty == "never":
     // Preserve a simple binding for later statements after a bad initializer.
     // A genuine diverging initializer still ends the block.

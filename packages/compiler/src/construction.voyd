@@ -143,7 +143,7 @@ pub fn construct(~w: World, ~b: Body, {
             value = convert_value(~w, ~b, value: input, expected: member.ty)
           if object and target.origin >= 0 and base_name(member.ty) == "#fn" and row_spec(member.ty) == "":
             if base_name(w.types.graph.declarations.at(target.origin).params.at(pos).ty) == "#fn":
-              value.limit = "#row"
+              value.data.limit = "#row"
           layout.push(member)
         else:
           layout.push(Field { name: key, ty: input.ty, optional: false, visible: true, doc: "" })

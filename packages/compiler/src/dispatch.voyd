@@ -30,7 +30,7 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
     if target.args == source.args:
       var result = value
       if row_spec(expected) != "":
-        result.limit = row_spec(expected)
+        result.data.limit = row_spec(expected)
       return result
     return function_adapter(~w, value, expected: expected)
   if target.kind is TypeKind::Trait:

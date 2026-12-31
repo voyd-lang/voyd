@@ -88,11 +88,11 @@ fn supported(old: IR) -> bool
 fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: bool }) -> bool
   let kind = old.kind
   if kind != next.kind or (not closed and old.span != next.span) or old.ty != next.ty or old.args.len() != next.args.len() or
-    old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
+    old.labels != next.labels or old.types != next.types or old.row != next.row or old.data.limit != next.data.limit:
     return false
   if not supported(old) and not (closed and kind is InstructionKind::Call):
     return false
-  if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
+  if old.slot != next.slot or old.data.bits != next.data.bits or old.name != next.name:
     if cursor >= edits.len():
       return false
     let edit = edits.at(cursor)

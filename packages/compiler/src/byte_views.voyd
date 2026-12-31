@@ -79,7 +79,7 @@ fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
       value.slot = offset
   if node.kind is InstructionKind::Store and offsets.contains(node.slot):
     value.kind = InstructionKind::ByteView {}
-    value.bits = to_i64(offsets[node.slot] ?? -1)
+    value.data.bits = to_i64(offsets[node.slot] ?? -1)
   var args = Array<IR>()
   for arg in node.args:
     args.push(rewrite(offsets, arg))

@@ -170,7 +170,7 @@ pub fn as_place(value: IR) -> IR
 // function or moving it out of a block, but a closed annotation erases
 // the identity. Field projections and returns carry only the function type.
 pub fn callable(body: Body, value: IR) -> i32
-  if value.limit != "" and not has_name(type_args(value.limit), "open"):
+  if value.data.limit != "" and not has_name(type_args(value.data.limit), "open"):
     return -1
   if value.kind is InstructionKind::Load:
     return body.flow.callables[value.slot] ?? -1
