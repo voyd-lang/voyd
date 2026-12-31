@@ -43,19 +43,33 @@ pub fn combined(key: i32) -> i32
 pub fn lookup_keys() -> i32
   var ids = Set<i32>()
   var labels = Dict<String, i32>()
+  var offsets = Set<i64>()
+  var words = Dict<u64, i32>()
+  var slots = Set<u32>()
   assert(not ids.contains(0) and not labels.contains("é"))
   var text = "é"
   for i in 0..<64:
     ids.insert(-i)
     labels[text] = i
+    offsets.insert(shift_left(to_i64(i), 32) + to_i64(i))
+    words[0xffffffffffffffffu64 - to_u64(to_u32(i))] = i
+    slots.insert(0xffffffffu32 - to_u32(i))
     text = text + "."
   let old = ids
+  let snapshot = offsets
   var key = "é"
   var sum = 0
   for i in 0..<64:
     assert(ids.contains(-i))
     ids.remove(-i)
     assert(not ids.contains(-i) and old.contains(-i))
+    let range = shift_left(to_i64(i), 32) + to_i64(i)
+    assert(offsets.contains(range) and offsets.remove(range))
+    assert(not offsets.contains(range) and snapshot.contains(range))
+    let word = 0xffffffffffffffffu64 - to_u64(to_u32(i))
+    assert((words[word] ?? -1) == i and slots.contains(0xffffffffu32 - to_u32(i)))
+    words.remove(word)
+    assert(not words.contains(word))
     sum += labels[key] ?? -1
     labels.remove(key)
     assert(not labels.contains(key))
@@ -542,8 +556,8 @@ describe.each(levels)("collection storage (%s)", (level) => {
       const lookup = wasmText
         .split("\n (func ")
         .find((s) => s.split("\n", 1)[0]!.includes("::lookup_keys "));
-      expect(lookup).toContain("(call $table.index.i32");
-      expect(lookup).toContain("(call $table.index.String");
+      for (const type of ["i32", "String", "i64", "u64", "u32"])
+        expect(lookup).toContain(`(call $table.index.${type}`);
     }
   });
 

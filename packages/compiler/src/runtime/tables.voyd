@@ -1,7 +1,7 @@
 //! Open addressing with cached hashes, separate key and value columns and linear probing.
 use src::runtime_symbols::{
   rt_at, rt_box, rt_key_same_text, rt_len, rt_operation, rt_put, rt_read, rt_type, rt_unbox,
-  rt_table_index_i32, rt_table_index_string, rt_vec, rt_write
+  rt_table_lookup, rt_vec, rt_write
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -230,8 +230,8 @@ pub fn define_tables(~m: Module) -> void
     locals: probe_locals(),
     body: probe(call("table.matches", [local("t"), local("i"), local("key")]), rehash: true)
   )
-  define_lookup(~m, "i32")
-  define_lookup(~m, "String")
+  for ty in ["i32", "String", "u32", "i64", "u64"]:
+    define_lookup(~m, ty)
 
   define(~m, "table.rehash",
     params: [slot("dst", "?Table"), slot("src", "?Table")],
@@ -459,17 +459,32 @@ fn probe(equal: Inst, { rehash: bool = false }) -> Array<Inst>
 fn table_payload(value: Inst) -> Inst
   cast("Table", field("Payload", "data", of: cast("Payload", value)))
 
+// Mix the upper word before combining it with the lower one. A plain
+// xor maps nearby offsets, including identical pairs, to very few slots.
+// This affects only table placement. Hasher still uses key.wide.
+pub fn wide_table_hash(word: Inst) -> Inst
+  let low = i32_wrap_i64(word)
+  let high = i32_wrap_i64(i64_shr_u(word, wide(32i64)))
+  call("key.integer", [i32_xor(low, call("key.integer", [high]))])
+
 // The expression can have a more specific type than the table key.
 // Check the table before bypassing dynamic hash and equality dispatch.
 fn define_lookup(~m: Module, ty: String) -> void
-  let integer = ty == "i32"
+  let text = ty == "String"
+  let lane = if text: "eqref" else: element_lane(ty)
   let key = local("key")
-  let boxed = if integer: call(rt_box("i32"), [key]) else: key
+  let boxed = if text: key else: call(rt_box(ty), [key])
   let keys = field("Table", "keys", of: local("t"))
-  let equal = if integer:
-    i32_eq(item("Ints", cast("Ints", keys), index: local("i")), key)
-  else:
-    call(rt_key_same_text(), [item(vector_type(), cast(vector_type(), keys), index: local("i")), key])
+  let entry = item(vector_type(), cast(vector_type(), keys), index: local("i"))
+  let equal = if
+    ty == "i32": i32_eq(item("Ints", cast("Ints", keys), index: local("i")), key)
+    text: call(rt_key_same_text(), [entry, key])
+    lane == "i64": i64_eq(call(rt_unbox(ty), [entry]), key)
+    else: i32_eq(call(rt_unbox(ty), [entry]), key)
+  let hash = if
+    text: field("TextSpan", "hash", of: cast("TextSpan", key))
+    lane == "i64": wide_table_hash(key)
+    else: call("key.integer", [key])
   var body = [
     assign("t", table_payload(local("source"))),
     when_true(i32_ne(field("Table", "keyType", of: local("t")), token(ty)),
@@ -477,16 +492,16 @@ fn define_lookup(~m: Module, ty: String) -> void
     when_true(i32_eqz(field("Table", "count", of: local("t"))), [give(num(-1))]),
     // Only a cache miss needs the byte walk. A zero result still
     // maps to one because zero marks a vacant slot in the table.
-    assign("hash", if integer: call("key.integer", [key]) else: field("TextSpan", "hash", of: cast("TextSpan", key))),
-    when_true(i32_eqz(local("hash")), if integer: [assign("hash", num(1))] else: [
+    assign("hash", hash),
+    when_true(i32_eqz(local("hash")), if text: [
       assign("hash", call("key.hashText", [key])),
       when_true(i32_eqz(local("hash")), [assign("hash", num(1))])
-    ])
+    ] else: [assign("hash", num(1))])
   ]
   body.extend(probe(equal))
   var locals = [slot("t", "Table"), slot("hash", "i32")]
   locals.extend(probe_locals())
-  define(~m, if integer: rt_table_index_i32() else: rt_table_index_string(),
-    params: [slot("source", "eqref"), slot("key", if integer: "i32" else: "eqref")],
+  define(~m, rt_table_lookup(ty),
+    params: [slot("source", "eqref"), slot("key", lane)],
     results: ["i32"], locals: locals, body: body
   )

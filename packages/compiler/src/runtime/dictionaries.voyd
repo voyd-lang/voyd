@@ -1,12 +1,13 @@
 //! Dictionary and set operations on the same open-addressed table. A set omits values.
 use src::runtime_symbols::{
   rt_array_wrap, rt_at, rt_box, rt_cell, rt_copy, rt_fail, rt_none, rt_operation, rt_read,
-  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size,
+  rt_read_i32, rt_record, rt_table_index, rt_table_insert, rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_type,
   rt_unbox, rt_vec, rt_write_i32
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
+use src::runtime::tables::wide_table_hash
 
 pub fn define_dictionaries(~m: Module) -> void
   define(~m, "table.arg",
@@ -90,26 +91,30 @@ pub fn define_dictionaries(~m: Module) -> void
     body: [call(rt_table_insert(), [local("place"), local("key"), null_ref("eq"), num(0)])]
   )
 
+  let key_type = field("Table", "keyType", of: local("t"))
   define(~m, "table.hash",
     params: [slot("t", "?Table"), slot("key", "eqref")],
     results: ["i32"],
-    locals: [slot("hash", "i32")],
+    locals: [slot("hash", "i32"), slot("word", "i64"), slot("ty", "i32")],
     body: [
-      assign("hash",
-        when_true(
-          test_ref("Ints", field("Table", "keys", of: local("t"))),
-          [call("key.integer", [call(rt_unbox("i32"), [local("key")])])],
-          otherwise: [
-            when_true(
-              i32_eq(field("Table", "keyType", of: local("t")), token("String")),
-              [call("key.hashText", [local("key")])],
-              otherwise: [call("hashKey", [field("Table", "keyType", of: local("t")), local("key")])],
-              result: "i32"
-            )
-          ],
-          result: "i32"
-        )
-      ),
+      block("done", [
+        when_true(test_ref("Ints", field("Table", "keys", of: local("t"))), [
+          assign("hash", call("key.integer", [call(rt_unbox("i32"), [local("key")])])),
+          jump("done")
+        ]),
+        when_true(i32_eq(key_type, token("String")), [
+          assign("hash", call("key.hashText", [local("key")])),
+          jump("done")
+        ]),
+        // Also cover a wide integer passed through a generic key type.
+        assign("ty", call(rt_type(), [local("key")])),
+        when_true(i32_or(i32_eq(local("ty"), token("i64")), i32_eq(local("ty"), token("u64"))), [
+          assign("word", call(rt_unbox("i64"), [local("key")])),
+          assign("hash", wide_table_hash(local("word"))),
+          jump("done")
+        ]),
+        assign("hash", call("hashKey", [key_type, local("key")]))
+      ]),
       choose(local("hash"), num(1), condition: local("hash"))
     ]
   )

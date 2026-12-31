@@ -4197,3 +4197,42 @@ after an edit with a 2,736 MiB process peak. The retained session used
 
 Added synchronous and rejected upload cases to the existing isolation
 test and ran the host, SDK and bootstrap suites and inventory check.
+
+## Spread wide integer keys over the table
+
+Editor navigation deduplicates references within a file by packing
+two UTF-16 offsets into one i64. Xoring the two words before hashing
+makes equal pairs collide and related pairs cluster. Mix the upper
+word before combining them for table placement. Leave public hashing,
+custom witnesses, structural keys and floating-point handling intact.
+Set and Dict traversal order is unspecified and can change for these
+keys. Reuse the table probe for u32, i64 and u64 lookups with a guard
+on the actual table type and a fallback for older runtime objects.
+
+Insert each key once and test membership in the same set, in ms.
+
+| Input | V8 | V8 release | Wasmtime | Wasmtime release |
+| --- | ---: | ---: | ---: | ---: |
+| 2,048 ranges (9i, 9i+3) | 4.458 → 0.104 | 4.554 → 0.121 | 10.065 → 0.172 | 7.638 → 0.154 |
+| 2,048 pairs (i, i) | 19.148 → 0.078 | 22.195 → 0.097 | 53.232 → 0.164 | 38.999 → 0.146 |
+| 65,536 nonpositive i64 | 3.155 → 2.588 | 3.635 → 3.124 | 8.456 → 5.229 | 7.367 → 4.676 |
+| 65,536 consecutive u64 | 3.252 → 2.502 | 3.648 → 2.993 | 8.288 → 5.022 | 7.218 → 4.499 |
+
+The new placement alone resolved clustering. Unboxed lookups kept
+the win for ordinary sequences, especially in Wasmtime. Dropped a
+separate wide comparison in generic probes. It added code to all
+structural comparisons. The compiler benchmark grew 65 bytes before
+post-link and 142 in release. Small programs without tables also
+gained 6–8 bytes before post-link and none in release.
+
+On the 99,001-function SDK graph, 17 timed edits after two warmups,
+expanding the first body took 99.66 → 82.05 ms. Expanding the doc
+comment took 101.70 → 85.64 ms. Adding a trailing blank line took
+28.41 → 12.64 ms. Same-width edits stayed around 4.3 ms.
+
+Extended the growth and deletion test. Passed both bootstrap stages,
+1,418 tests, 538 diagnostic comparisons and the full editor and
+incremental comparison runs. Ran 297 key checks per engine, level
+and compiler/runtime pair, including both mixed pairs with and
+without instrumentation. Aliases, generic reads, sign bits, growth,
+copying, compaction and equality after reverse insertion all matched.
