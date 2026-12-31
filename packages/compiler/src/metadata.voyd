@@ -119,10 +119,13 @@ fn row(~m: Metadata, values: Array<i32>) -> i32
     return existing
   let address = m.header + m.rows.len() / 4
   m.addresses[values] = address
-  word(~m.rows, values.len())
-  for value in values:
-    word(~m.rows, value)
+  write_row(~m.rows, values)
   address
+
+fn write_row(~out: ByteBuffer, values: Array<i32>) -> void
+  word(~out, values.len())
+  for value in values:
+    word(~out, value)
 
 // Fixed-layout rows are read through meta.get, which supplies zero for
 // missing columns. Sequences such as field lists retain their exact length.

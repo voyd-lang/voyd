@@ -71,13 +71,14 @@ pub fn complete(result: Checked) -> Analysis
   match result.archive
     None: void
     Some { value }:
-      var r = Cursor { node: 0, detail: 0 }
+      var index = 0
+      var details = 0
       for i in 0..<value.packed.len():
         if value.packed.at(i):
           var f = view.functions.at(i)
-          f.body = read(~r, value)
+          f.body = read(~index, ~details, value)
           view.functions[i] = f
-      assert(r.node == value.arities.len() and r.detail == value.extra.len())
+      assert(index == value.arities.len() and details == value.extra.len())
   Analysis { view, diagnostics: result.diagnostics, api: result.api, trace: result.trace }
 
 // Preorder columns share immutable spans and strings. An ordinary
@@ -109,19 +110,17 @@ fn write(~a: Archive, v: IR) -> void
   for child in v.args:
     write(~a, child)
 
-obj Cursor { node: i32, detail: i32 }
-
-fn read(~r: Cursor, a: Archive) -> IR
-  let i = r.node
-  r.node += 1
+fn read(~index: i32, ~details: i32, a: Archive) -> IR
+  let i = index
+  index += 1
   let n = a.arities.at(i)
-  let detail = r.detail
+  let detail = details
   if n < 0:
-    r.detail += 1
+    details += 1
   let count = if n < 0: -1 - n else: n
   var args = if count == 0: [] else: Array<IR>(capacity: count)
   for _ in 0..<count:
-    args.push(read(~r, a))
+    args.push(read(~index, ~details, a))
   if n < 0:
     let original = a.extra.at(detail)
     if count == 0: original else: with_args(original, args)

@@ -78,9 +78,10 @@ impl Decl
     match root
       Expr: root
       PackedBody:
-        var position = BodyCursor { index: 0, extra: 0 }
-        let result = expand(~position, root)
-        assert(position.index == root.arities.len() and position.extra == root.extra.len())
+        var index = 0
+        var details = 0
+        let result = expand(~index, ~details, root)
+        assert(index == root.arities.len() and details == root.extra.len())
         result
 
   pub fn missing_body(self) -> bool
@@ -119,19 +120,17 @@ fn store(~data: PackedBody, e: Expr) -> void
   for child in e.items:
     store(~data, child)
 
-obj BodyCursor { index: i32, extra: i32 }
-
-fn expand(~position: BodyCursor, data: PackedBody) -> Expr
-  let i = position.index
-  position.index += 1
+fn expand(~index: i32, ~details: i32, data: PackedBody) -> Expr
+  let i = index
+  index += 1
   let size = data.arities.at(i)
-  let extra = position.extra
+  let extra = details
   if size < 0:
-    position.extra += 1
+    details += 1
   let n = if size < 0: -1 - size else: size
   var items = if n == 0: [] else: Array<Expr>(capacity: n)
   for _ in 0..<n:
-    items.push(expand(~position, data))
+    items.push(expand(~index, ~details, data))
   if size < 0:
     let fields = data.extra.at(extra)
     return node(data.kinds.at(i), data.spans.at(i), name: data.names.at(i), items: items,

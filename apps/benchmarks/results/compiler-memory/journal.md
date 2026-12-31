@@ -1028,3 +1028,22 @@ the compiler and the analyzer reproduced. Of 84 program builds,
 six binaries changed. All public entries, tests, requirements,
 diagnostics and instrumentation settings matched. Compared 311
 programs with fresh and cached inspections.
+
+## Pass primitive offsets through archive readers
+
+Two fields in the syntax reader accounted for 149,192 boxed
+integers per full build. Advancing a field of a mutable record
+also needs an update through a field location. Use two integer
+parameters for the node and detail offsets in both syntax and
+checked-body restoration. The combined compiler saved 298,384
+constructions on the merged input. Advancing primitive offsets
+keeps the preorder format and final length assertions intact.
+
+Also pass the metadata byte buffer once per row to the writer.
+Previously each word took a fresh field location, even though all
+words go to the same buffer. This saved 35,277 more constructions.
+Both changes emitted the same merged program bytes as the previous
+stage. Together with the name resolution changes, 84 binary
+comparisons matched exactly and all 538 diagnostic comparisons,
+311 inspection checks, 432 resized edits and 24 code-size boundary
+checks passed.
