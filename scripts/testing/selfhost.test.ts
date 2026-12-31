@@ -1816,6 +1816,34 @@ pub fn main() -> i32 = add(1) + base`,
       !!file?.includes("answer"),
     );
   }
+  // The first match consults the imports for Local<bool>. The second
+  // resolves a separate specialization only while checking its body.
+  const families = `pub union Shape<T>
+  Small
+  Big { n: T }
+pub type Alias<T> = Shape<T>
+pub union Other<T>
+  Small
+  Big { n: T }`;
+  for (const imported of ["Alias", "Other", "Shape", "Alias"]) {
+    const use = `use src::lib::${imported} as Local
+pub fn first(x: Local<bool>) -> i32
+  match x
+    Small: 1
+    Big: 2
+pub fn main() -> i32
+  let s: src::lib::Alias<i32> = src::lib::Alias<i32>::Big { n: 42 }
+  match s
+    Small: 0
+    Big { n }: n`;
+    const { actual } = await compare(
+      { source: use, files: { lib: families } },
+      imported !== "Other",
+    );
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(42);
+    else expect(actual.diagnostics[0]?.message).toContain("No visible variant");
+  }
   // The same filenames can arrive through different grants. A valid
   // closed lookup cannot make a deleted disk file visible or vice versa.
   const folder = mkdtempSync(join(dir, "session-"));

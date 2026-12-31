@@ -45,12 +45,14 @@ pub obj Types {
   graph: Graph, methods: MethodSymbols, order: Array<TypeDescriptor>, table: Dict<String, i32>,
   applications: Specializations<TypeId>,
   priv probing: bool, priv revised: bool, priv probe_names: Dict<String, i32>, priv probe_order: Array<TypeDescriptor>,
-  shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
+  priv family_imports: Dict<String, Set<String>>, priv aliases_by_type: Dict<String, Array<String>>,
+  shapes: Array<String>, priv aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
 }
 
 pub fn types_for(graph: Graph) -> Types
   var types = Types {
     graph, methods: method_symbols(graph), applications: specializations<TypeId>(), order: [], shapes: [], table: Dict<String, i32>(), aliases: Dict<String, String>(),
+    family_imports: Dict<String, Set<String>>(), aliases_by_type: Dict<String, Array<String>>(),
     probing: false, revised: false, probe_names: Dict<String, i32>(), probe_order: [],
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
@@ -486,11 +488,9 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
       layout.doc = d.doc
       layout.fields = fields
       put_type(~types, layout)
-      types.aliases[id] = id
-      return id
+      return finish_alias(~types, id, target: id)
     let actual = type_for(~types, d.result, module: d.module, span: d.span, bindings: bindings)
-    types.aliases[id] = actual
-    return actual
+    return finish_alias(~types, id, target: actual)
   let kind: TypeKind = if
     d.kind is DeclKind::Union or family: TypeKind::Union {}
     d.kind is DeclKind::Trait: TypeKind::Trait {}
@@ -521,6 +521,52 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
       info.fields.push(Field { name: field.name, ty, optional: field.optional, visible: field.visible, doc: field.doc })
   put_type(~types, info)
   id
+
+// A contextual variant can name an imported family or one of its
+// specializations. Only a miss on the declared name needs this index.
+// The graph is fixed during a check. New aliases can still be resolved
+// while checking a body, including in a private overload probe.
+pub fn imported_family(~types: Types, module: String, {
+  owner: String, input: String, original: String
+}) -> bool
+  if types.graph.aliases.is_empty():
+    return false
+  if types.family_imports.is_empty():
+    var family_imports = Dict<String, Set<String>>()
+    for item in types.graph.aliases:
+      family_imports.update_or_insert(parent(item.key), default: () => Set<String>()) do(~names):
+        names.insert(item.value)
+        void
+    types.family_imports = family_imports
+    var aliases = Dict<String, Array<String>>()
+    for item in types.aliases:
+      remember_alias(~aliases, item.key, target: item.value)
+    types.aliases_by_type = aliases
+  let names = match types.family_imports[module]
+    Some { value }: value
+    None: return false
+  names.contains(owner) or visible_name(types, names, input) or
+    (input != original and visible_name(types, names, original))
+
+fn visible_name(types: Types, names: Set<String>, ty: String) -> bool
+  if names.contains(base_name(ty)):
+    return true
+  for name in types.aliases_by_type[ty] ?? []:
+    if names.contains(name):
+      return true
+  false
+
+fn finish_alias(~types: Types, id: String, { target: String }) -> String
+  // Type resolution can reserve a provisional target for recursive
+  // aliases. Only a completed resolution reaches a pattern check.
+  types.aliases[id] = target
+  if not types.family_imports.is_empty():
+    remember_alias(~types.aliases_by_type, id, target: target)
+  target
+
+fn remember_alias(~index: Dict<String, Array<String>>, id: String, { target: String }) -> void
+  index.update_or_insert(target, default: () => Array<String>()) do(~names):
+    names.push(base_name(id))
 
 pub fn field_index(info: TypeDescriptor, name: String) -> i32
   var i = 0

@@ -9,14 +9,14 @@ use src::ids::{ ModuleId, declaration_id }
 use src::inference::infer
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
 use src::modules::{ resolve, type_index }
-use src::names::{ applied, base_name, parent, type_args }
+use src::names::{ applied, base_name, type_args }
 use src::observations::variant_use
 use src::relations::{ bounded, matches, pattern }
 use src::source::{ Span, has_name }
 use src::tree::Expr
 use src::type_identity::same_type
 use src::type_text::type_text
-use src::types::{ Types, describe, fail, instantiate, qualified_variant, type_for }
+use src::types::{ Types, describe, fail, imported_family, instantiate, qualified_variant, type_for }
 use src::program::{ IR, dead, operation }
 
 pub fn type_test(~w: World, b: Body, { source: IR, expr: Expr }) -> IR
@@ -132,7 +132,7 @@ pub fn variant(~types: Types, b: Body, {
     if index >= 0 and choice.origin == index:
       direct.push(id)
     else:
-      if choice.name == base_name(name) and contextual_name(types, b.module, origin: choice.origin, input: input, original: original):
+      if choice.name == base_name(name) and contextual_name(~types, b.module, origin: choice.origin, input: input, original: original):
         contextual.push(id)
   let choices = if direct.is_empty(): contextual else: direct
   if choices.len() == 1:
@@ -161,7 +161,7 @@ fn same_arguments(types: Types, args: Array<String>, { actual: Array<String> }) 
     i += 1
   true
 
-fn contextual_name(types: Types, module: String, { origin: i32, input: String, original: String }) -> bool
+fn contextual_name(~types: Types, module: String, { origin: i32, input: String, original: String }) -> bool
   if origin < 0:
     return false
   let g = types.graph
@@ -173,12 +173,4 @@ fn contextual_name(types: Types, module: String, { origin: i32, input: String, o
   let owner = d.module + "::" + d.owner
   if d.owner != "" and resolve(g, ModuleId { path: module }, name: d.owner).key == owner:
     return true
-  for alias in g.aliases:
-    if parent(alias.key) != module:
-      continue
-    if alias.value == owner or alias.value == base_name(input) or alias.value == base_name(original):
-      return true
-    for item in types.aliases:
-      if base_name(item.key) == alias.value and (item.value == input or item.value == original):
-        return true
-  false
+  imported_family(~types, module, owner: owner, input: input, original: original)

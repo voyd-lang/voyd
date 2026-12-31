@@ -2575,3 +2575,53 @@ and 285 rejected sections including Unicode, nesting, reordered,
 older and incomplete metadata. Added a host regression for nested
 delimiters and frozen values. Type checks and all 79 selected host,
 SDK and integration tests passed.
+
+## Measure syntax columns and qualified owners
+
+A diagnostic build retaining just the declaration graph added 25.08 MB
+to the 14.49 MB heap after collection on the merged input. The four
+packed body columns for kinds, arities, names and spans accounted for
+14.11 MB. Extra fields added another 5.25 MB. Separating argument
+labels and spans into flat vectors per archived body saved about
+2.4 MB in an editing session but moved the native median from
+1,374 to 1,578 ms. A loop version still took 1,510 ms against 1,368.
+Sharing labels with pre-sized argument lists and retaining flat spans
+got back to within 5 ms on the native test. Process peaks on V8 grew
+from 488,960 to 567,248 KiB on the historical workload and from
+649,776 to 728,944 on the merged project. Kept the existing archive.
+Comparing owner prefixes and sharing qualifier splits saved 12,448
+constructions but also failed to improve native time (1,345 vs
+1,349 ms). Dropped that change as well.
+
+## Resolve imported variant families by module and type
+
+Matching an unqualified variant without its family's original name
+in scope scanned imports, then every type alias for each import.
+With 160 exported generic unions, one i32 specialization and one
+renamed import per union, matching two variants in each function
+called the name splitting helpers over four million times. Index
+imports by the consumer's module and resolved aliases by the exact
+type they denote. Populate both only on the first fallback and record
+specializations as they finish, including during body checks. Private
+probes retain their own changes. Revisions already invalidate the
+snapshot for changes in imports or visible headers.
+
+With three warmups and four rotated SDK check samples per compiler,
+the two-module case at 160 renamed specializations went from 255.21
+to 14.24 ms and at 400 from 3,759.17 to 23.82 ms. With 400 plain
+renamed unions it went from 41.89 to 19.15 ms. The 160-case probe
+fell from 4,240,554 calls of the contextual lookup, base and parent
+helpers combined to 10,385. Indexing imports alone took 222 ms
+at 1,600 specializations, against 77 with both indexes. Rebuilding
+the reverse index after each new resolution took 201 ms when all
+1,300 specializations first appeared in bodies, versus 91 updating
+it in place. On the merged project there were eight additional
+tracked constructions and the native median was 1,340.76 vs
+1,340.61 ms.
+
+Reused the incremental compiler test to change a renamed import
+between unrelated unions with the same variant names and restore
+it after a diagnostic. Compared 576 more module combinations to
+the earlier fresh compiler including check, inspection, diagnostics,
+exact output and 284 successful program results. The 168 qualified
+name cases, compiler fixtures and editor comparisons also agreed.
