@@ -8,7 +8,7 @@ use src::diagnostics::DiagnosticCode
 use src::ids::{ DeclarationId, FunctionId, declaration_id, type_id }
 use src::keys::key_method
 use src::kinds::{ DeclKind, TypeKind }
-use src::method_symbols::method
+use src::method_symbols::{ method, methods_for }
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
@@ -142,7 +142,7 @@ fn attach(~site: Dispatch, receiver: String, { target: FunctionId }) -> void
 fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
   let graph = w.types.graph
   let req = graph.declarations.at(site.requirement_index)
-  let methods = graph.methods[req.name] ?? Array<i32>()
+  let methods = methods_for(w.types, req.name, receiver: receiver)
   for index in methods:
     let d = graph.declarations.at(index)
     if not (d.kind is DeclKind::Function) or d.trait_name == "" or d.params.len() != req.params.len():

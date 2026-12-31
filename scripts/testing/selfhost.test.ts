@@ -1744,6 +1744,42 @@ pub fn main() -> i32 = add(1) + base`,
   await compare(probes("40", "Read::data()"), false);
   await compare(probes("41", "answer"));
 
+  // Cross the receiver index threshold, with the matching method at
+  // either end. An alias still overlaps its concrete implementation.
+  const readings = (size: number, conflict = false) => ({
+    source: [
+      "trait Reading",
+      "  fn score(self) -> i32",
+      "  fn adjusted(self) -> i32 = self.score() + 1",
+      ...Array.from({ length: size }, (_, i) =>
+        [
+          `obj Row${i} {}`,
+          `impl Reading for Row${i}`,
+          `  fn score(self) -> i32 = ${i}`,
+        ].join("\n"),
+      ),
+      ...(conflict
+        ? [
+            "type Same = Row0",
+            "impl Reading for Same",
+            "  fn score(self) -> i32 = 0",
+          ]
+        : []),
+      "fn take(row: Reading) -> i32 = row.score()",
+      `pub fn main() -> i32 = take(Row0 {}) + Row${size - 1} {}.adjusted()`,
+    ].join("\n"),
+  });
+  for (const size of [22, 24, 27]) {
+    const { actual } = await compare(readings(size));
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(size);
+  }
+  const overlap = await compare(readings(27, true), false);
+  expect(overlap.actual.diagnostics[0]?.message).toMatch(
+    /Overlapping implementations/,
+  );
+  await compare(readings(27));
+
   // The most recent request owns the instance and index even across
   // mixed entry points. A compatible check can leave pending edits.
   await compare(local(0, 1));

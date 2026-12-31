@@ -1947,3 +1947,44 @@ with 132 valid results. Ran handler, bootstrap, conformance, byte and
 diagnostic comparisons as well. Including the preceding exports change,
 main took 282.26 vs 283.06 ms on V8, 1,392.04 vs 1,394.42 ms on
 Wasmtime. Frozen peak was 504,240 vs 514,416 KiB in three rotated runs.
+
+## Index large method and implementation groups
+
+Reuse bound method headers during contract and overlap checks. For
+groups of at least 24 declarations, select the matching concrete
+nominal owners and merge them with all general candidates in declaration
+order. Keep requirements, aliases, blanket and structural patterns in
+the general list. A static call may use the declaration of a closed
+receiver. Unification looks at the actual pattern. Retain the full
+overload set for mismatch diagnostics and its original width for
+argument grouping. Check both sides of a coherent pair conservatively.
+
+Testing cutoffs of 8, 12, 24 and 64 found an increase of about
+25–35 ms on native main with the lower two cutoffs. Keep the shorter
+standard library lists on the ordinary path. Checking 850 different
+receiver types gave these V8 medians in ms. Each row adds one call
+per type, with the same method name across the program.
+
+| Case | Before | After |
+| --- | ---: | ---: |
+| Inherent method | 67.61 | 24.77 |
+| Two overloads | 114.12 | 33.75 |
+| Trait implementation | 285.16 | 29.02 |
+| Generic trait bound | 340.40 | 34.38 |
+| Default method | 389.01 | 32.66 |
+| Dynamic dispatch | 408.19 | 32.53 |
+| Static function reference | 60.36 | 28.15 |
+
+Checking 330 explicit pairs of equality and hash implementations
+took 23.87 vs 213.20 ms. Compared check, editor and compile results
+with and without reuse in 670 additional cases including crossed
+bounds, aliases, ambiguity, argument labels and reordered declarations.
+Matched all 538 diagnostic comparisons, 84 binaries and 311 inspection
+checks. The regression crosses the cutoff, executes a default and
+a dynamic call, introduces an overlap through an alias, then repairs it.
+
+Three rotated process pairs on the merged compiler moved from 285.22
+to 283.55 ms, 2.94 to 2.92 ms per edit and 626,160 to 616,096 KiB.
+Peak varied up to 853,152 KiB. Frozen full, edit and peak went from
+178.03 to 178.10 ms, 2.25 to 2.25 ms and 514,272 to 507,344 KiB.
+The native main build took 1,395.77 vs 1,390.43 ms.

@@ -116,13 +116,14 @@ pub fn nominal_key(g: Graph, declaration: DeclarationId) -> String
 
 // Prefer the bound declaration for closed receivers. Static calls and
 // speculative hints can still refer to an unapplied type.
-pub fn has_origin(types: Types, name: String, { declaration: DeclarationId }) -> bool
+pub fn receiver_origin(types: Types, name: String) -> i32
   let index = types.table[name] ?? -1
-  if index >= 0:
-    let handle = type_id(index)
-    let origin = type_at(types, handle).origin
-    if origin >= 0:
-      return declaration.index == origin
+  if index < 0: -1 else: type_at(types, type_id(index)).origin
+
+pub fn has_origin(types: Types, name: String, { declaration: DeclarationId }) -> bool
+  let origin = receiver_origin(types, name)
+  if origin >= 0:
+    return declaration.index == origin
   has_base(name, nominal_key(types.graph, declaration))
 
 pub fn type_for(~types: Types, raw: String, {

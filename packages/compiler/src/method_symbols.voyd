@@ -7,9 +7,18 @@ use src::modules::{ Graph, resolve, type_index }
 use src::names::{ base_name, primitive }
 use src::relations::pattern
 use src::source::{ has_name, prefix }
+use src::types::{ Types, receiver_origin }
 
-pub obj MethodSymbols { priv entries: Array<MethodSymbol>, by_trait: Dict<String, Array<i32>> }
+pub obj MethodSymbols {
+  priv entries: Array<MethodSymbol>, priv by_trait: Dict<String, Array<i32>>,
+  priv by_name: Dict<String, Owners>, priv implementations: Dict<String, Owners>
+}
 pub obj MethodSymbol { root: String, origin: i32, blanket: bool, owner: String, trait_name: String }
+
+obj Owners { fixed: Dict<String, Array<i32>>, general: Array<i32> }
+
+// Small groups are cheaper to scan, including the common library methods.
+let group_threshold = 24
 
 pub fn method(symbols: MethodSymbols, id: DeclarationId) -> MethodSymbol
   symbols.entries.at(id.index)
@@ -34,8 +43,91 @@ pub fn method_symbols(g: Graph) -> MethodSymbols
     let trait_name = pattern(g, decl, raw: decl.trait_name)
     if decl.kind is DeclKind::Implementation and decl.trait_name != "":
       let key = base_name(trait_name)
-      var ids = by_trait[key] ?? Array<i32>()
-      ids.push(entries.len())
-      by_trait[key] = ids
+      let id = entries.len()
+      if not by_trait.update(key, (~ids) => ids.push(id)):
+        by_trait[key] = [id]
     entries.push(MethodSymbol { root, origin, blanket, owner, trait_name })
-  MethodSymbols { entries, by_trait }
+  MethodSymbols {
+    entries, by_trait, by_name: groups(g, entries, lists: g.methods),
+    implementations: groups(g, entries, lists: by_trait)
+  }
+
+// Only a concrete nominal head rules out other receivers. Requirements,
+// blanket implementations, aliases and structural patterns must remain
+// visible to the ordinary selection and unification rules.
+fn fixed_owner(g: Graph, id: i32, { symbol: MethodSymbol }) -> String
+  if symbol.origin < 0 or symbol.blanket or g.declarations.at(symbol.origin).kind is DeclKind::Alias:
+    return ""
+  let key = g.nominals.at(symbol.origin)
+  let d = g.declarations.at(id)
+  if d.kind is DeclKind::Requirement or has_name(d.generics.names, key):
+    return ""
+  if key != "" and not prefix(key, "#") and base_name(symbol.owner) == key: key else: ""
+
+fn groups(g: Graph, entries: Array<MethodSymbol>, {
+  lists: Dict<String, Array<i32>>
+}) -> Dict<String, Owners>
+  var result = Dict<String, Owners>()
+  for item in lists:
+    if item.value.len() < group_threshold:
+      continue
+    var fixed = Dict<String, Array<i32>>()
+    var general = Array<i32>()
+    for id in item.value:
+      let owner = fixed_owner(g, id, symbol: entries.at(id))
+      if owner == "":
+        general.push(id)
+      else:
+        if not fixed.update(owner, (~matches) => matches.push(id)):
+          fixed[owner] = [id]
+    if not fixed.is_empty():
+      result[item.key] = Owners { fixed, general }
+  result
+
+// Both lists follow publication order. Interleave them by declaration
+// index to preserve tie breaking and the first diagnostic.
+fn merge(owners: Owners, key: String) -> Array<i32>
+  let fixed = owners.fixed[key] ?? []
+  if owners.general.is_empty():
+    return fixed
+  if fixed.is_empty():
+    return owners.general
+  var ordered = Array<i32>(capacity: fixed.len() + owners.general.len())
+  var i = 0
+  for id in owners.general:
+    while i < fixed.len() and fixed.at(i) < id:
+      ordered.push(fixed.at(i))
+      i += 1
+    ordered.push(id)
+  while i < fixed.len():
+    ordered.push(fixed.at(i))
+    i += 1
+  ordered
+
+pub fn methods_for(types: Types, name: String, { receiver: String, nominal: bool = false }) -> Array<i32>
+  let ids = types.graph.methods[name] ?? []
+  if ids.len() < group_threshold or receiver == "":
+    return ids
+  let owners = match types.methods.by_name[name]
+    Some { value }: value
+    None: return ids
+  // Selection checks has_origin, including for a static call with
+  // inferred arguments. Pattern unification checks the written head.
+  if nominal:
+    let owner = receiver_origin(types, receiver)
+    if owner >= 0:
+      return merge(owners, types.graph.nominals.at(owner))
+  merge(owners, base_name(receiver))
+
+pub fn implementations(symbols: MethodSymbols, name: String, { receiver: String }) -> Array<i32>
+  let ids = symbols.by_trait[name] ?? []
+  if ids.len() < group_threshold or receiver == "":
+    return ids
+  match symbols.implementations[name]
+    Some { value }: merge(value, base_name(receiver))
+    None: ids
+
+pub fn competing(types: Types, id: DeclarationId) -> Array<i32>
+  let symbol = method(types.methods, id)
+  let owner = fixed_owner(types.graph, id.index, symbol: symbol)
+  implementations(types.methods, base_name(symbol.trait_name), receiver: owner)

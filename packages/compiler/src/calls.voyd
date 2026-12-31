@@ -11,6 +11,7 @@ use src::function_values::{ indirect, type_arguments }
 use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::imports::namespace
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
+use src::method_symbols::methods_for
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{ base_name, leaf, parent, substitute, type_args }
 use src::observations::{ argument_uses, inspect_receiver, resolved_call }
@@ -174,7 +175,8 @@ fn call_arguments(types: Types, b: Body, { e: Expr, first: IR, dot: bool, reques
 fn report_mismatch(~types: Types, b: Body, { e: Expr, query: Query, args: Arguments }) -> void
   let receiver = query.receiver
   let name = query.name
-  var choices = named(types, b, name: name, receiver: receiver, static: query.static)
+  // Rejections from other receivers also contribute to this diagnostic.
+  var choices = named(types, b, name: name, receiver: receiver, static: query.static, narrow: false)
   // An imported operation competes under its local alias, with an implicit self.
   if receiver == "":
     for path in types.graph.operations[query.path] ?? Array<String>():
@@ -264,7 +266,7 @@ fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
 
 fn nominal_object(types: Types, ty: String) -> bool
   let info = describe(types, ty)
-  for id in types.graph.methods["init"] ?? Array<i32>():
+  for id in methods_for(types, "init", receiver: ty):
     let declaration = declaration_id(id)
     if receivers(types, declaration, actual: ty).len() > 0:
       return false

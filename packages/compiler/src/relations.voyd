@@ -3,7 +3,7 @@
 use src::ids::{ DeclarationId, ModuleId, SymbolId, declaration_id }
 use src::keys::derives
 use src::kinds::{ DeclKind, TypeKind }
-use src::method_symbols::method
+use src::method_symbols::{ implementations, method }
 use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, field_key, includes_type, primitive,
@@ -195,7 +195,7 @@ pub fn supported(types: Types, actual: String, { required: String, depth: i32 = 
     let inner = type_args(required)
     if inner.len() == 1 and inner.at(0) == actual:
       return derives(types, actual, trait: name, depth: depth + 1)
-  for index in types.methods.by_trait[name] ?? Array<i32>():
+  for index in implementations(types.methods, name, receiver: actual):
     let d = types.graph.declarations.at(index)
     let declaration = declaration_id(index)
     for bindings in receivers(types, declaration, actual: actual, required: required, depth: depth, limit: 1):
@@ -267,7 +267,7 @@ fn infer_witness(types: Types, d: Decl, {
     return solutions(types, search, equations: equations, bindings: bindings)
   for value in parents(types, actual):
     result.extend(matches(types, bound, actual: value, generics: d.generics.names, bindings: bindings))
-  for index in types.methods.by_trait[base_name(bound)] ?? Array<i32>():
+  for index in implementations(types.methods, base_name(bound), receiver: actual):
     let impl = types.graph.declarations.at(index)
     let declaration = declaration_id(index)
     let trait = method(types.methods, declaration).trait_name

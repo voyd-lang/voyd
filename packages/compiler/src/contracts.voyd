@@ -10,6 +10,7 @@ use src::flow::changed_by
 use src::identifiers::is_identifier
 use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
+use src::method_symbols::{ competing, method as header }
 use src::modules::{ home, Graph, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, encode_label, includes_type, substitute, type_args
@@ -29,7 +30,6 @@ pub fn validate(~w: World) -> void
   let g = w.types.graph
   var signatures = Dict<String, bool>()
   var inherent = Dict<String, bool>()
-  var previous = Array<i32>()
   var group = ""
   var i = 0
   while i < g.declarations.len() and w.types.diagnostics.len() == 0:
@@ -47,16 +47,16 @@ pub fn validate(~w: World) -> void
         fail(~w.types, d.span, code: DiagnosticCode::Resolve {}, message: "Expected an identifier for a type parameter")
         return
     if d.kind is DeclKind::Implementation:
-      let receiver = pattern(g, d, raw: d.owner)
-      let trait = pattern(g, d, raw: d.trait_name)
+      let symbol = header(w.types.methods, declaration_id(index))
+      let receiver = symbol.owner
+      let trait = symbol.trait_name
       for name in d.generics.names:
         if not includes_type(receiver, name) and not includes_type(trait, name):
           fail(~w.types, d.span, code: DiagnosticCode::Trait {}, message: "Unconstrained implementation parameter " + name)
           return
       group = decimal(index)
       if d.trait_name != "":
-        implementation(~w.types, index, previous: previous)
-        previous.push(index)
+        implementation(~w.types, index)
     if not (d.kind is DeclKind::Function) and not (d.kind is DeclKind::Requirement):
       continue
     if d.result == "~self" and (d.owner == "" or d.params.len() == 0 or d.params.at(0).name != "self" or not d.params.at(0).mutable):
@@ -79,7 +79,7 @@ pub fn validate(~w: World) -> void
         if names.len() > 0 or param.label != "" or param.optional or not (param.initial.kind is ExprKind::Missing):
           fail(~w.types, param.span, message: "The self receiver must be the first positional parameter")
           return
-        if param.ty != "" and pattern(g, d, raw: param.ty) != pattern(g, d, raw: d.owner):
+        if param.ty != "" and pattern(g, d, raw: param.ty) != header(w.types.methods, declaration_id(index)).owner:
           fail(~w.types, param.span, message: "The self receiver must have the implementation type")
           return
       names.push(param.name)
@@ -99,7 +99,7 @@ pub fn validate(~w: World) -> void
       var parameters = Dict<String, String>()
       for name in d.generics.names:
         parameters[name] = "$" + decimal(parameters.len())
-      let key = substitute(pattern(g, d, raw: d.owner), parameters) + ":" + shape
+      let key = substitute(header(w.types.methods, declaration_id(index)).owner, parameters) + ":" + shape
       if not inherent.try_insert(key, true) and g.scopes.contains(d.module):
         fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Generated method " + d.name + " conflicts with an existing implementation")
         return
@@ -136,17 +136,19 @@ fn erased(ty: String) -> String
     args.push(erased(arg))
   applied(base_name(ty), args)
 
-fn implementation(~types: Types, index: i32, { previous: Array<i32> }) -> void
+fn implementation(~types: Types, index: i32) -> void
   let g = types.graph
   let impl = g.declarations.at(index)
-  let trait = pattern(g, impl, raw: impl.trait_name)
-  let owner = pattern(g, impl, raw: impl.owner)
-  for prior in previous:
-    let other = g.declarations.at(prior)
-    let required = pattern(g, other, raw: other.trait_name)
-    if base_name(required) != base_name(trait):
+  let current = declaration_id(index)
+  let symbol = header(types.methods, current)
+  let trait = symbol.trait_name
+  let owner = symbol.owner
+  for prior in competing(types, current):
+    if prior >= index:
+      break
+    if g.trusted.contains(g.declarations.at(prior).module):
       continue
-    if overlap(types, impl, other: other):
+    if overlap(types, current, other: declaration_id(prior)):
       fail(~types, impl.span, code: DiagnosticCode::Trait {},
         message: "Overlapping implementations of " + type_text(impl.trait_name) + " for " + type_text(impl.owner))
       return

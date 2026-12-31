@@ -2,13 +2,13 @@
 //! and the trait equal. Neither declaration is privileged. Open their
 //! parameters in separate namespaces before unification.
 use src::alternatives::{ Choice, can_cover, insert_choice }
-use src::ids::SymbolId
+use src::ids::{ DeclarationId, SymbolId }
+use src::method_symbols::method
 use src::kinds::DeclKind
 use src::modules::type_index
 use src::names::{ after, base_name, field_key, includes_type, row_spec, substitute, type_args }
 use src::relations::{ Bindings, pattern, supported }
 use src::source::{ decimal, has_name, prefix }
-use src::tree::Decl
 use src::types::{ Types, type_for }
 
 obj Pair { left: String, right: String }
@@ -20,15 +20,17 @@ obj Group {
   terms: Array<Choice>, choices: Array<String>, covered: Array<i32>, index: i32, concrete: bool
 }
 
-pub fn overlap(types: Types, a: Decl, { other: Decl }) -> bool
+pub fn overlap(types: Types, a: DeclarationId, { other: DeclarationId }) -> bool
   var proof = Proof { equations: [], constraints: [], bindings: Dict<String, String>(), sets: [], groups: [] }
-  let left = open_impl(~proof, types, decl: a, namespace: "$L.")
-  let right = open_impl(~proof, types, decl: other, namespace: "$R.")
+  let left = open_impl(~proof, types, id: a, namespace: "$L.")
+  let right = open_impl(~proof, types, id: other, namespace: "$R.")
   proof.equations.push(Pair { left: left.left, right: right.left })
   proof.equations.push(Pair { left: left.right, right: right.right })
   solve(types, proof)
 
-fn open_impl(~proof: Proof, types: Types, { decl: Decl, namespace: String }) -> Pair
+fn open_impl(~proof: Proof, types: Types, { id: DeclarationId, namespace: String }) -> Pair
+  let decl = types.graph.declarations.at(id.index)
+  let symbol = method(types.methods, id)
   var scope = Dict<String, String>()
   for name in decl.generics.names:
     scope[name] = namespace + decimal(scope.len())
@@ -38,8 +40,8 @@ fn open_impl(~proof: Proof, types: Types, { decl: Decl, namespace: String }) -> 
     if bound != "":
       let right = substitute(pattern(types.graph, decl, raw: bound), scope)
       proof.constraints.push(Pair { left: namespace + decimal(i), right })
-  let left = substitute(pattern(types.graph, decl, raw: decl.owner), scope)
-  let right = substitute(pattern(types.graph, decl, raw: decl.trait_name), scope)
+  let left = substitute(symbol.owner, scope)
+  let right = substitute(symbol.trait_name, scope)
   Pair { left, right }
 
 fn variable(ty: String) -> bool = prefix(ty, "$L.") or prefix(ty, "$R.")

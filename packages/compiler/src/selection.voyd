@@ -5,7 +5,7 @@ use src::ids::{ DeclarationId, ModuleId, declaration_id }
 use src::inference::infer_from
 use src::keys::derives
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
-use src::method_symbols::method
+use src::method_symbols::{ implementations, method, methods_for }
 use src::modules::{ lexical, home, declarations, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, field_key, has_base, includes_type, integer_type,
@@ -188,7 +188,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
     // A concrete conformer can inherit a default body. Preserve the
     // concrete self type while specializing the trait's type parameters.
     if choices.len() == 0 and not decl.missing_body():
-      for impl_id in types.methods.by_trait[id] ?? Array<i32>():
+      for impl_id in implementations(types.methods, id, receiver: receiver):
         let implementation = graph.declarations.at(impl_id)
         let impl_decl = declaration_id(impl_id)
         let trait = method(types.methods, impl_decl).trait_name
@@ -277,11 +277,13 @@ fn collect_evidence(~evidence: Array<Equation>, formal: String, { actual: String
   if (arg.kind is ExprKind::Name | ExprKind::Record | ExprKind::StringLiteral | ExprKind::Boolean | ExprKind::Void | ExprKind::Number):
     evidence.push(Equation { formal, actual })
 
-pub fn named(types: Types, body: Body, { name: String, receiver: String, static: bool }) -> Array<i32>
+pub fn named(types: Types, body: Body, {
+  name: String, receiver: String, static: bool, narrow: bool = true
+}) -> Array<i32>
   let graph = types.graph
   var choices = Array<i32>()
   if receiver != "":
-    choices = graph.methods[name] ?? Array<i32>()
+    choices = if narrow: methods_for(types, name, receiver: receiver, nominal: true) else: graph.methods[name] ?? []
   if not static:
     let key = resolve(graph, ModuleId { path: body.module }, name: name)
     for index in declarations(graph, key):

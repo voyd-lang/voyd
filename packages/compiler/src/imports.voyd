@@ -19,7 +19,8 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   if d.kind is DeclKind::Test:
     return
   if d.kind is DeclKind::Requirement or (d.kind is DeclKind::Function and d.owner != ""):
-    insert(~g.methods, d.name, id: index)
+    if not g.methods.update(d.name, (~ids) => ids.push(index)):
+      g.methods[d.name] = [index]
     if not (d.kind is DeclKind::Requirement):
       return
   let member = d.kind is DeclKind::Variant or d.kind is DeclKind::Requirement

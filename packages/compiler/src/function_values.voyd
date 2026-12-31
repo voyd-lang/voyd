@@ -11,6 +11,7 @@ use src::handlers::continue_call
 use src::ids::{ FunctionId, ModuleId, declaration_id }
 use src::inference::{ infer, infer_from }
 use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::method_symbols::methods_for
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{
   after, base_name, decode_label, encode_label, field_key, leaf, parent, substitute, type_args
@@ -36,7 +37,10 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     receiver = type_for(~w.types, owner, module: b.module, span: e.span, bindings: b.bindings)
     name = leaf(name)
   let key = resolve(graph, ModuleId { path: b.module }, name: base_name(name))
-  let ids = if static: graph.methods[base_name(name)] ?? Array<i32>() else: declarations(graph, key)
+  let ids = if static:
+    methods_for(w.types, base_name(name), receiver: receiver, nominal: true)
+  else:
+    declarations(graph, key)
   let explicit = type_arguments(~w.types, b, raw: name, span: e.span)
   let expected = if base_name(want) == "#fn": type_args(want) else: Array<String>()
   var id = -1

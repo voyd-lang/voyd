@@ -76,6 +76,13 @@ fn request_arguments(args: Arguments, query: Query) -> Arguments
   let first = ir(InstructionKind::Receiver {}, query.span, ty: query.receiver)
   Arguments { written, labels, hints, first, pack: None {} }
 
+// Grouping considers the width of the original overload set, even
+// if indexing the receiver left only one direct candidate.
+fn overloaded(w: World, query: Query, { ids: Array<i32> }) -> bool
+  if ids.len() > 1:
+    return true
+  query.receiver != "" and (query.dot or query.static) and (w.types.graph.methods[query.name] ?? []).len() > 1
+
 fn collect(w: World, b: Body, ~errors: Array<Issue>, {
   query: Query, args: Arguments
 }) -> Array<Decision>
@@ -91,7 +98,8 @@ fn collect(w: World, b: Body, ~errors: Array<Issue>, {
     refined.hints = refine(w, b, args: args)
     if refined.hints != args.hints:
       options = direct(w.types, b, query: query, args: refined, ids: ids)
-  if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and (options.is_empty() or ids.len() > 1):
+  if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and
+    (options.is_empty() or overloaded(w, query, ids: ids)):
     for id in ids:
       let decl = w.types.graph.declarations.at(id)
       if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):

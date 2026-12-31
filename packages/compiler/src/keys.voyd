@@ -3,7 +3,7 @@
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::declaration_id
 use src::kinds::{ DeclKind, InstructionKind, TypeKind }
-use src::method_symbols::method
+use src::method_symbols::{ method, methods_for }
 use src::names::{ applied, base_name, primitive }
 use src::relations::{ Bindings, bounded, parents, receivers }
 use src::source::{ Span, has_name }
@@ -54,8 +54,11 @@ pub obj KeyMethod { index: i32, bindings: Bindings }
 pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -> Optional<KeyMethod>
   let g = types.graph
   let name = if trait == "Eq": "eq" else: "hash"
+  let ids = methods_for(types, name, receiver: ty)
+  if ids.is_empty():
+    return None {}
   let required = applied(trait, [ty])
-  for index in g.methods[name] ?? Array<i32>():
+  for index in ids:
     let d = g.declarations.at(index)
     if not (d.kind is DeclKind::Function) or d.trait_name == "":
       continue
