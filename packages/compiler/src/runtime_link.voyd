@@ -3,7 +3,7 @@
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
-use src::binary::{ Runtime, blob, leb, read_blob, signed, unsigned }
+use src::binary::{ Runtime, leb, read_blob, signed, unsigned }
 use src::metadata::{ Image, Metadata, image, intern }
 use src::relocations::{ References, references }
 use src::program::Headers
@@ -11,7 +11,7 @@ use src::program::Headers
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }
 pub obj Linked {
-  layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32, data: Image
+  layout: Layout, functions: Bytes, code: Bytes, calls: Array<i32>, start: Bytes, segments: i32, data: Image
 }
 
 pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
@@ -95,15 +95,16 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     let signature = leb(declarations, ~type_pos)
     if live.at(i) and (not external or i != 0):
       unsigned(~types, signature)
-      let body = relocate(bodies.at(i), layout, calls: links.at(i).calls)
-      blob(~functions, body.as_bytes())
+      let body = bodies.at(i)
+      unsigned(~functions, body.len())
+      append_relocated(~functions, body, layout: layout, calls: links.at(i).calls)
     i += 1
   var start = ByteBuffer()
   if not lazy:
     unsigned(~start, mapped(layout, initial))
   Linked {
     layout, functions: types.as_bytes(), code: functions.as_bytes(), start: start.as_bytes(),
-    program: relocate(program, layout, calls: user.calls), segments, data
+    calls: user.calls, segments, data
   }
 
 fn resolve_tokens(~meta: Metadata, rt: Runtime, { body: Bytes, index: i32 }) -> Bytes
@@ -130,8 +131,10 @@ fn enqueue(~pending: Array<i32>, ~live: Array<bool>, { index: i32 }) -> void
     pending.push(index)
 
 fn follow(~pending: Array<i32>, ~live: Array<bool>, { bytes: Bytes, calls: Array<i32> }) -> void
+  // Reuse a single mutable LEB cursor for all the operands in a body.
+  var pos = 0
   for at in calls:
-    var pos = at
+    pos = at
     let index = leb(bytes, ~pos)
     enqueue(~pending, ~live, index: index)
 
@@ -142,11 +145,13 @@ pub fn mapped(layout: Layout, index: i32) -> i32
   assert(target >= 0)
   target
 
-pub fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
-  var out = ByteBuffer()
+// The operand width is invariant. Write directly after the existing
+// prefix, whether it is a single body length or a complete module.
+pub fn append_relocated(~out: ByteBuffer, bytes: Bytes, { layout: Layout, calls: Array<i32> }) -> void
   var start = 0
+  var end = 0
   for offset in calls:
-    var end = offset
+    end = offset
     let index = leb(bytes, ~end)
     var target = mapped(layout, index)
     if target == index:
@@ -154,11 +159,12 @@ pub fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuff
     out.extend(bytes.slice(from: start, len: offset - start))
     // Removing definitions can only lower indices. Preserve the original
     // LEB width, so body lengths and all source-map offsets remain valid.
-    while out.len() + 1 < end:
+    var width = end - offset
+    while width > 1:
       out.push(bit_or(0x80, bit_and(target, 0x7f)))
       target = shift_right_logical(target, 7)
+      width -= 1
     assert(target >= 0 and target < 0x80)
     out.push(target)
     start = end
   out.extend(bytes.slice(from: start, len: bytes.len() - start))
-  out

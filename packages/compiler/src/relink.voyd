@@ -2,7 +2,7 @@
 //! Keep one layout from the last successful link. Even for a proven local
 //! edit we require exact agreement with the old relocated bytes and all
 //! their side tables. On any mismatch the caller runs the ordinary linker.
-use src::binary::{ Runtime, blob, leb, section, unsigned }
+use src::binary::{ Runtime, leb, section, unsigned }
 use src::emit::function_body
 use src::kinds::InstructionKind
 use src::metadata::{ Site, metadata }
@@ -10,7 +10,7 @@ use src::names::primitive
 use src::optimize::optimize_functions
 use src::program::{ FunctionView, ProgramCodegenView, Replacement }
 use src::relocations::{ References, references }
-use src::runtime_link::{ Layout, relocate }
+use src::runtime_link::{ Layout, append_relocated }
 use src::source::SourceFile
 use src::source_map::{ Locations, Mappings, WasmOffset, line_starts, locations, source_map }
 use src::storage::storage
@@ -221,5 +221,6 @@ fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i
 
 fn encoded(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> Bytes
   var out = ByteBuffer()
-  blob(~out, relocate(bytes, layout, calls: calls).as_bytes())
+  unsigned(~out, bytes.len())
+  append_relocated(~out, bytes, layout: layout, calls: calls)
   out.as_bytes()

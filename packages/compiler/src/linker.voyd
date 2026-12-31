@@ -17,7 +17,7 @@ use src::optimize::optimize_functions
 use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
 use src::relink::Image
 use src::resumable::{ enter, entry, resumable }
-use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
+use src::runtime_link::{ Layout, NamedFunction, append_relocated, link_runtime, mapped }
 use src::source::{ Compilation, SourceFile, decimal }
 use src::source_map::{ Mappings, WasmOffset, locations, relocate, source_map }
 use src::storage::storage
@@ -266,11 +266,13 @@ pub fn assemble(result: Emission) -> Compilation
     exports: input.exports, external: input.external, lazy: input.lazy, cleanup: input.cleanup)
   var out = ByteBuffer()
   out.extend("\0asm\x01\0\0\0".to_bytes())
-  section(~out, id: 1, payload: extend_vector(sections.at(1), input.types, count: input.groups))
+  start_vector(~out, sections.at(1), id: 1, count: input.groups, extra: input.types.len())
+  out.extend(input.types.as_bytes())
   if input.external:
     assert((runtime.symbols[external_stub()] ?? -1) == 0)
     section(~out, id: 2, payload: external_import(sections.at(3)))
-  section(~out, id: 3, payload: extend_vector(linked.functions, input.indices, count: input.total))
+  start_vector(~out, linked.functions, id: 3, count: input.total, extra: input.indices.len())
+  out.extend(input.indices.as_bytes())
   section(~out, id: 4, payload: table_section(input.tables, input.table_start))
   section(~out, id: 6, payload: sections.at(6))
   section(~out, id: 7, payload: named_functions(input.exports, linked.layout, public: true))
@@ -291,7 +293,8 @@ pub fn assemble(result: Emission) -> Compilation
   if linked.segments > 0:
     section(~out, id: 12, payload: segments.as_bytes())
   let size_offset = out.len() + 1
-  section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: input.total))
+  start_vector(~out, linked.code, id: 10, count: input.total, extra: input.code.len())
+  append_relocated(~out, input.code, layout: linked.layout, calls: linked.calls)
   let code_start = out.len() - input.code.len()
   if linked.segments > 0:
     section(~out, id: 11, payload: data_segments(linked.data, previous: sections.at(11), count: linked.segments))
@@ -366,14 +369,18 @@ fn named_functions(entries: Array<NamedFunction>, layout: Layout, { public: bool
       blob(~out, item.name.to_bytes())
   out.as_bytes()
 
-fn extend_vector(previous: Bytes, additions: ByteBuffer, { count: i32 }) -> Bytes
+// Write the section header and the runtime entries. The caller appends
+// the exact number of extra bytes declared here, including body lengths.
+fn start_vector(~out: ByteBuffer, previous: Bytes, { id: i32, count: i32, extra: i32 }) -> void
   var pos = 0
   let n = leb(previous, ~pos)
-  var bytes = ByteBuffer()
-  unsigned(~bytes, n + count)
-  bytes.extend(previous.slice(from: pos, len: previous.len() - pos))
-  bytes.extend(additions.as_bytes())
-  bytes.as_bytes()
+  var header = ByteBuffer()
+  unsigned(~header, n + count)
+  let size = previous.len() - pos
+  out.push(id)
+  unsigned(~out, header.len() + size + extra)
+  out.extend(header.as_bytes())
+  out.extend(previous.slice(from: pos, len: size))
 
 fn counted(data: ByteBuffer, size: i32) -> Bytes
   var bytes = ByteBuffer()

@@ -1291,3 +1291,33 @@ ms. The regression exercises a generic specialization before an
 inferred body on a later page, then edits the body and verifies
 reuse, execution and parity with clean builds. Matched all 538
 diagnostic comparisons, 84 binaries and 311 inspection comparisons.
+
+## Stream relocated code into the final Wasm module
+
+Relocation changes function indices and preserves operand widths. Use
+the original byte counts for both individual bodies and the whole
+program. Write each directly into its enclosing vector and reuse one
+mutable LEB cursor for the calls in a body. This removes the relocated
+program buffer and the subsequent concatenated section. Reuse the
+same routine for incremental links.
+
+The merged binary stayed identical. Constructions fell by 128,096 to
+8,252,841 and estimated payload fell 6.94 MB. An alternative returning
+an index and end offset as a record saved only 696 more constructions.
+Three early pairs on frozen input took 196.25 vs 196.00 ms with median
+peaks of 500,928 and 510,576 KiB. On the merged input the corresponding
+times were 313.25 and 313.58 ms with peaks of 864,992 and 876,720 KiB.
+The direct emitter now counts down the width from the original span.
+In a further 150 consecutive edits on each input, medians were 2.06
+vs 2.07 ms and 2.92 vs 2.90 ms. Matched 864 clean and cached builds,
+24 section length boundary edits, 538 diagnostics, 84 binaries and
+311 repeated inspections.
+
+The previous runtime timer included program relocation inside the
+linker. Keep charging the same work to runtime after moving the call.
+The new stage spent 0.85 ms in that call on the frozen input, 6.42 ms
+in runtime overall and 4.63 ms in serialization. Charging relocation to
+serialization instead would give 5.46 ms. Both are below the original
+budget. The unmodified older stages never enter the split timer and
+measured 8.02 ms for serialization on the historical compiler and
+8.23 ms on merged main.
