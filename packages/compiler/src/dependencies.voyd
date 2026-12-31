@@ -93,12 +93,13 @@ fn positional(d: Decl) -> bool
   not d.params.any((p) => p.label != "" or not p.metadata.is_empty())
 
 // The editor can replace a self-contained body in place if the signature
-// pass preserved its callable name and only local parameter tokens moved.
+// pass preserved its inputs. The editor also relocates incoming uses.
 // Check both syntax and IR, just as for ordinary dependency replay.
 pub fn isolated(w: World, slot: i32, { prior: Decl }) -> bool
   let target = w.targets.at(slot)
   let next = target.decl
-  if prior.name_span != next.name_span or not positional(next) or not no_calls(prior.expression()) or not no_calls(next.expression()):
+  if (not w.trace.enabled and prior.name_span != next.name_span) or not positional(next) or
+    not no_calls(prior.expression()) or not no_calls(next.expression()):
     return false
   let f = w.functions.at(slot)
   let caller = function_id(slot)

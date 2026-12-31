@@ -11,7 +11,7 @@ use src::kinds::DeclKind
 use src::local_edits::{ local_edit, project_edit, scalar_replacement }
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
-use src::observations::{ Trace, observations, replace_frame, same_names }
+use src::observations::{ Trace, observations, relocate_calls, replace_frame, same_names }
 use src::program::{ IR, Replacement, unit }
 use src::reachable::foldable
 use src::revisions::{ Revision, changes, matching_functions }
@@ -226,6 +226,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
   var w = initial
   var checked = 0
   var trace = saved.analysis.trace
+  var names = Dict<Span, Span>()
   for index in revision.changed:
     let slot = initial.monomorphic[index] ?? -1
     if slot < 0:
@@ -267,11 +268,15 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
         return None {}
       if reusable and not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
         return None {}
+      if reusable and prior.name_span != d.name_span:
+        names[prior.name_span] = d.name_span
     current.deps.bodies[stored] = next
     if saved.settings.fold_literals and foldable(old):
       literals[slot] = next.body
     if saved.deps.live.at(slot) >= 0:
       slots.push(slot)
+  if not names.is_empty():
+    relocate_calls(~trace, saved.analysis.trace, moved: names)
   if not literals.is_empty() and not include_literal_users(~slots, saved.deps, literals: literals):
     return None {}
   // Apply all edits before projecting callers. A caller can change in

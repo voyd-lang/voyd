@@ -2,6 +2,7 @@
 //! The bound graph is reusable only while that complete set (including
 //! unused files), the runtime library and all name dependencies agree.
 //! Never reuse a negative lookup across host-backed source requests.
+use src::kinds::DeclKind
 use src::module_syntax::{ ModuleSyntax, ParseCache, module_syntax }
 use src::modules::{ Graph, Request, has_errors }
 use src::revisions::{ Revision, same_header }
@@ -107,7 +108,12 @@ pub fn revisit(~cache: ParseCache, request: Request, { library: Array<SourceFile
         let prefix = syntax.document.reused_prefix
         let suffix = syntax.document.reused - prefix
         for n in prefix..<(next.declarations.len() - suffix):
-          graph.declarations[part.first + n] = next.declarations.at(n)
+          // Relexing can include an import just before the edit. For
+          // non-functions same_header required full declaration equality.
+          let d = next.declarations.at(n)
+          if not (d.kind is DeclKind::Function):
+            continue
+          graph.declarations[part.first + n] = d
           changed.push(part.first + n)
       var next = value
       // Recovery is usable for this query if every import and header

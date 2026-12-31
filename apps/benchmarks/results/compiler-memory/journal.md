@@ -4236,3 +4236,48 @@ incremental comparison runs. Ran 297 key checks per engine, level
 and compiler/runtime pair, including both mixed pairs with and
 without instrumentation. Aliases, generic reads, sign bits, growth,
 copying, compaction and equality after reverse insertion all matched.
+
+## Refresh callers of displaced positional functions
+
+On a 99,001-function edit the checker could report 98,910 reused bodies
+while still visiting every slot to reconstruct frames, effect rows and
+dependencies. For an isolated function the positional parameters are
+local, but its name can move under an unchanged call. Patch the local
+observations, refresh the name and position in the matching effect row
+and retarget callers from the original trace after all movements are
+known. Filter by file before hashing a full target span. Fall back on
+overlapping frames, different observation counts, mismatched rows,
+named parameters, calls inside the moved body or failed proofs.
+
+The editor also accepts moving a plain named parameter type whose
+identity comes from its declaration. Type arguments, structural types,
+changes to the declaration or unresolved inputs still take the full
+path. Leave compiler movement checks intact. A parser restart sometimes
+includes the preceding import. The workspace header check already
+requires equality for every non-function, so exclude unchanged imports
+and other unchanged declarations from the dirty set.
+
+Median SDK ms on the same projects with only this change. In each case
+edit one leaf per turn. Discard the first two edits and time 17 ordinary
+or 13 field-heavy edits. The latter has 420 leaves of 50 functions
+reading fields from an imported record.
+
+| Edit | 99,001 functions | 21,001 with fields |
+| --- | ---: | ---: |
+| Same-width replacement | 4.27 → 4.12 | 58.42 → 2.10 |
+| Expand first body | 82.05 → 23.57 | 168.64 → 11.12 |
+| Expand leading documentation | 85.64 → 28.04 | 170.34 → 12.32 |
+| Append blank line | 12.64 → 12.73 | 8.09 → 8.16 |
+
+Excluding the unchanged import alone took the field-heavy same-width
+case to 2.13 ms. Filtering calls by file saved about 3 ms in the wider
+edits. A nested table of offsets had similar latency and added about
+6 KiB to the guest.
+
+Both new cache assertions failed on the prior guest. Passed bootstrap,
+1,419 tests, 538 diagnostic comparisons, 84 byte comparisons, 311
+inspections and 720 editor queries. Compared 2,565 edits moving
+functions in the same file or across import edges and another 2,560
+edits involving fields and parameter types against fresh analysis.
+They included 994 requests with diagnostics, overlapping offsets,
+aliases, cursor queries, changing readers and recovery after errors.

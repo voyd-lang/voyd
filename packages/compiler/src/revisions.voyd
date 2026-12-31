@@ -76,9 +76,9 @@ fn compare_header(a: Decl, b: Decl, { editor: bool, outline: bool }) -> bool
     var i = 0
     for param in a.params:
       let next = b.params.at(i)
-      // A plain nominal input already has its identity in the signature
-      // table. The editor can refresh its parameter site in a fixed slot.
-      let fixed_input = editor and a.span.start == b.span.start and not param.ty.starts_with("#") and not param.ty.contains("<")
+      // A plain nominal input takes its identity from the type declaration.
+      // The editor refreshes the parameter site even if the function moved.
+      let fixed_input = editor and not param.ty.starts_with("#") and not param.ty.contains("<")
       if (not outline and not primitive(param.ty) and not fixed_input) or
         not (param.initial.kind is ExprKind::Missing) or not (next.initial.kind is ExprKind::Missing):
         return false

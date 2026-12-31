@@ -185,7 +185,11 @@ pub fn main() -> String = Event::saved()`;
     const first = check(before);
     expect(first.diagnostics).toEqual([]);
     const renamed = check(after);
-    expect(session.stats()).toMatchObject({ reusedSignatures: 4 });
+    expect(session.stats()).toMatchObject({
+      reusedSignatures: 4,
+      checkedBodies: 2,
+      reusedBodies: 2,
+    });
     expect(renamed.modules[helper]).toBe(first.modules[helper]);
     // A failed edit can move the next function and its callers' targets.
     // The parser can advance beyond the last successful semantic snapshot.
@@ -227,6 +231,52 @@ pub fn main() -> String = Event::saved()`;
     check(before, longer.replace("number * 2", "missing(number)"));
     check(before, longer);
     expect(first.sources[profiles]).toBe(before);
+  });
+
+  it("reuses a caller when a changed file starts with an unchanged import", () => {
+    const session = createAnalysisSession();
+    const prices = "/src/prices.voyd";
+    const first = "pub fn price(item: Item) -> i32 = item.cost";
+    const second = "pub fn twice(item: Item) -> i32 = item.cost";
+    const check = (revision: number, padding = "") => {
+      const options = {
+        entryPath,
+        files: {
+          [entryPath]: [
+            "use src::prices::{ base, price, twice }",
+            "use src::items::Item",
+            "pub fn main(item: Item) -> i32 = base() + price(item) + twice(item)",
+          ].join("\n"),
+          "/src/items.voyd": "pub obj Item { cost: i32 }",
+          [prices]: [
+            "use src::items::Item",
+            `/// revision ${revision}`,
+            `pub fn base() -> i32 = ${revision}`,
+            padding + first,
+            second,
+          ].join("\n"),
+        },
+      };
+      const result = session.analyze(options);
+      expect(result.diagnostics).toEqual([]);
+      expect(result).toEqual(analyze(options));
+    };
+    check(0);
+    check(1);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+    });
+    check(22);
+    expect(session.stats()).toMatchObject({
+      reusedSignatures: 4,
+      checkedBodies: 3,
+      reusedBodies: 1,
+    });
+    // The first reader now occupies the second reader's old frame.
+    check(22, "\n".repeat(first.length + 1));
+    check(22);
+    check(0);
   });
 
   it("refreshes shifted targets while retaining unrelated checked references", () => {
