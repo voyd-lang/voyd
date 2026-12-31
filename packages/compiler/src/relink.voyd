@@ -240,7 +240,7 @@ fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i
   // A singleton view has no callees for whole-program analysis.
   // Apply the local pass shared by both optimization levels. The old
   // body must still reproduce the linked bytes exactly.
-  let promoted = promote_locals(f, functions: [], wrappers: Set<i32>(), local_arrays: false)
+  let promoted = promote_locals(f, functions: [], wrappers: Set<i32>())
   let view = ProgramCodegenView { functions: [promoted], types: [], tables: [], operations: [], tests: [], requirements: [] }
   var em = Emitter {
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(view, optimize: optimize),

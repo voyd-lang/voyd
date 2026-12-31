@@ -1682,3 +1682,46 @@ in the suspension pass. This reduced the second walk from 1,486 to
 2 ms in V8. It needed extra state for preserving callback order and
 retiring arms. The native main build took 1,596.52 ms and the
 traces peaked at 609–613 MiB. Leave that pass unchanged.
+
+## Keep unaliased record updates in Wasm locals
+
+For simple field assignments to a proven local, evaluate the input,
+then read the current base. An input can itself replace the base.
+Keep the existing copy when an old value escapes. Reuse a unique
+value for a concrete record containing references, and use the
+ordinary write path through a temporary cell for a dynamic witness.
+Keep a write dispatch entry even if all the writers were promoted.
+The added storage case trapped without that entry. Other runtimes,
+borrowed places and unproven layouts still use the ordinary place.
+The two older runtime samples produced identical bytes for all
+three comparison projects with the updated compiler.
+
+Main constructions dropped from 7,145,041 to 7,010,011, including
+115,840 fewer cells. Estimated payload fell by 3.27 MB. Four paired
+runs on the frozen input measured 186.50 to 187.93 ms and edits 2.91
+to 2.86 ms. Main took 295.54 to 294.00 ms and 3.58 to 3.78 ms. Native
+main stayed near 1,582 ms. The local record loop of 262,144 updates
+improved from 2.84 to 1.74 ms on V8 and 11.99 to 10.23 on Wasmtime.
+After post-link those were 3.52 to 2.25 and 10.13 to 8.79 ms.
+Bootstrap, storage, compiler, conformance, SDK, host, inspections and
+effects passed. Five comparison modules changed code and all 84
+retained their public contracts. Additional runs covered suspension,
+deferred cleanup, replacement, borrowing and saved mutable fields.
+
+An alternative specialized integer cell saved 3.40 MB of payload
+and brought native main down to 1,443 ms. But a borrowed integer
+loop on Wasmtime slowed from 0.85 to 2.01 ms and 0.50 to 1.71 ms
+after post-link. Frozen native builds regressed from 1,027 to
+1,051 ms and merged V8 from 294 to 298. Reusing a place field as
+integer storage gave no consistent win either. Also dropped inline
+token positions. Removing 285,632 spans required rebuilding 262,458
+of them and increased payload by 3.52 MB. Three different layouts
+for indexing local names saved only 9,000–57,000 constructions and
+took 295–297 ms vs 294 on merged input.
+
+For comparison, a separate forced collection of a single main build
+just before the local update change retained 65,679,960 bytes vs
+107,281,888 on main. Dropping the linked image left 60,494,048.
+Dropping only the checked data left 49,032,928. Dropping both left
+43,624,920. Dropping the workspace as well left 14,906,488. These
+are overlapping retained sets, measured apart from process peaks.

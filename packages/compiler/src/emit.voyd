@@ -6,7 +6,7 @@ use src::runtime_symbols::{
   rt_bytes_view, rt_cell_i32, rt_constant_read, rt_enter, rt_empty_variant, rt_field, rt_field_lens,
   rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
   rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
-  rt_unique_record, rt_write_field, rt_write_i32
+  rt_update_local, rt_unique_record, rt_write_field, rt_write_i32
 }
 use src::runtime_schema::{ bytes_type }
 use src::binary::{ float_bytes, signed, unsigned }
@@ -14,7 +14,7 @@ use src::byte_views::{ cache_views, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
-use src::storage::{ constructor, direct_tag, accessor, skip_snapshot }
+use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
 use src::names::integer_type
@@ -436,6 +436,18 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     emit(~em, ~out, value: args.at(1), depth: depth)
     helper(~out, rt, name: name)
     return
+  if op == "update_local":
+    let target = accessor(~em.storage, value.ty, key: value.labels.at(0), result: args.at(0).ty, kind: AccessKind::Update {})
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    if target >= 0:
+      emit(~em, ~out, value: args.at(1), depth: depth)
+      opcode(~out, 16, operand: target)
+      return
+    boxed(~out, rt, ty: args.at(0).ty)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    constant(~out, intern(~em.meta, value.labels.at(0)))
+    helper(~out, rt, name: rt_update_local())
+    return
   if op == "write":
     let place = args.at(0)
     // An immediate assignment only needs the parent and field key.
@@ -443,7 +455,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     if em.meta.optimize and place.kind is InstructionKind::Runtime and place.name == "lens" and rt.symbols.contains(rt_write_field()):
       emit(~em, ~out, value: place.args.at(0), depth: depth)
       if not place.types.is_empty() and rt.symbols.contains(rt_unique_record()):
-        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, write: true)
+        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, kind: AccessKind::Write {})
         if target >= 0:
           emit(~em, ~out, value: args.at(1), depth: depth)
           opcode(~out, 16, operand: target)

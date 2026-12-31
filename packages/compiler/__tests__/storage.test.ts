@@ -421,6 +421,41 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
   });
 });
 
+// The shared fixture contains escaping field addresses. Those would keep
+// the fallback update table live even if all the writes below lost it.
+it("links the copy path when every field write uses a Wasm local", async () => {
+  const result = await compile({
+    entryPath: "src/local-update.voyd",
+    level: "voyd",
+    emitWasmText: true,
+    source: `
+obj Row { total: i32, items: Array<i32>, active: bool }
+
+pub fn update(order: i32, replace: bool) -> i32
+  var row = if
+    order == 0: Row { total: 1, items: [2], active: false }
+    order == 1: Row { items: [2], total: 1, active: false }
+    else: Row { active: false, items: [2], total: 1 }
+  let old = row
+  row.total = if replace:
+    row = Row { total: 0, items: [10], active: false }
+    32
+  else:
+    40
+  row.active = true
+  assert(row.active and not old.active and old.total == 1 and old.items.at(0) == 2)
+  row.total + row.items.at(0)
+`,
+  });
+  expect(result.wasmText).toContain("(call $record.local.");
+  expect(result.wasmText).not.toContain("(call $fieldLens");
+  const w = new WebAssembly.Instance(result.module).exports as Functions;
+  for (const order of [0, 1, 2]) {
+    expect(w.update(order, false)).toBe(42);
+    expect(w.update(order, true)).toBe(42);
+  }
+});
+
 function packText(w: Functions, tokens: readonly string[], input: string) {
   const data = new TextEncoder().encode(input);
   const bytes = w.$bytes(data.length);

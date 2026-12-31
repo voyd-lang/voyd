@@ -19,7 +19,7 @@ pub fn lower_cleanup(~view: ProgramCodegenView, waits: Array<bool>, { scopes: Ar
     var f = view.functions.at(index)
     let body = rewrite(~view, ~f, value: f.body, waits: waits)
     f.body = body
-    view.functions[index] = promote_locals(f, functions: [], wrappers: Set<i32>(), local_arrays: false)
+    view.functions[index] = promote_locals(f, functions: [], wrappers: Set<i32>())
 
 fn rewrite(~view: ProgramCodegenView, ~f: FunctionView, { value: IR, waits: Array<bool> }) -> IR
   let exits = value.kind is InstructionKind::Block and value.name == "cleanup_exits"

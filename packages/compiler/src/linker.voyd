@@ -1,7 +1,7 @@
 //! Link a checked program and its reachable runtime into a WasmGC module.
 //! Provisional function indices become final once all calls are known.
 use src::diagnostics::{ Issue, public_diagnostics }
-use src::runtime_symbols::{ rt_array_append, rt_array_set_local, rt_at, rt_guard_finally, rt_record_field, rt_resume_state }
+use src::runtime_symbols::{ rt_unique_value, rt_update_local, rt_array_append, rt_array_set_local, rt_at, rt_guard_finally, rt_record_field, rt_resume_state }
 use src::runtime_schema::{ external_stub, project_signature, update_signature, dispatch_tables,
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
@@ -13,14 +13,14 @@ use src::costs::{ Cost, explain }
 use src::embedding::{ embedding, export_names }
 use src::emit::function_body
 use src::metadata::{ Metadata, data_segments, metadata }
-use src::optimize::optimize_functions
+use src::optimize::{ LocalUpdates, optimize_functions }
 use src::record_code::{ definitions, project_body, access_body, record_names, update_body }
 use src::relink::Image
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, append_relocated, link_runtime, mapped }
 use src::source::{ Compilation, SourceFile, decimal }
 use src::source_map::{ Mappings, WasmOffset, locations, relocate, source_map }
-use src::storage::storage
+use src::storage::{ AccessKind, storage }
 use src::suspension::analyze_suspension
 use src::program::{ FunctionView, Headers, ProgramCodegenView, headers }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
@@ -58,8 +58,11 @@ pub fn plan(program: ProgramCodegenView, runtime: Runtime, {
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
   if not diagnostics.is_empty():
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(diagnostics) }
-  let local_arrays = optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32"))
-  optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
+  let updates = LocalUpdates {
+    arrays: optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32")),
+    records: optimize and runtime.symbols.contains(rt_unique_value()) and runtime.symbols.contains(rt_update_local())
+  }
+  optimize_functions(~view, optimize: optimize, updates: updates)
   let explanation = match report
     Some { value }: Some { value: Explanation { original: program, report: value } }
     None: None {}
@@ -190,13 +193,16 @@ pub fn generate(input: Generation) -> Emission
   var type_count = count + 2 + native.blocks.len() + records.layouts.len()
   var total = count + resumed.len()
   for accessor in records.accessors:
-    let prefix = if accessor.write: "record.set." else: "record.get."
+    let prefix = match accessor.kind
+      Read: "record.get."
+      Write: "record.set."
+      Update: "record.local."
     let name = prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
     names.push(NamedFunction { name, index: base + total })
-    if accessor.write:
-      signature(~types, ["$ref", accessor.lane], result: "void")
-    else:
-      signature(~types, ["$ref"], result: accessor.lane)
+    match accessor.kind
+      Read: signature(~types, ["$ref"], result: accessor.lane)
+      Write: signature(~types, ["$ref", accessor.lane], result: "void")
+      Update: signature(~types, [accessor.lane, "$ref"], result: "$ref")
     unsigned(~indices, type_index + type_count)
     blob(~code, access_body(~em, accessor))
     type_count += 1
@@ -229,7 +235,7 @@ pub fn generate(input: Generation) -> Emission
     blob(~code, project_body(~em, layout))
     total += 1
   let first_update = base + total
-  if records.lenses:
+  if records.updates:
     for layout in records.layouts:
       updates.push(layout.id)
       unsigned(~indices, runtime.gc[update_signature()] ?? panic("Missing lens signature"))

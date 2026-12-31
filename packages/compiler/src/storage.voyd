@@ -14,13 +14,20 @@ pub obj Layout {
 
 pub obj Reference { index: i32, leaf: bool }
 
+// A write through a place returns nothing. A local update takes the
+// new field before its receiver and returns the updated record.
+pub union AccessKind
+  Read
+  Write
+  Update
+
 pub obj Accessor {
-  layout: i32, index: i32, lane: String, write: bool, alternate: i32, alternate_index: i32
+  layout: i32, index: i32, lane: String, kind: AccessKind, alternate: i32, alternate_index: i32
 }
 
 pub obj Storage {
   types: Dict<String, TypeDescriptor>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
-  layouts: Array<Layout>, families: Dict<String, Array<i32>>, lenses: bool,
+  layouts: Array<Layout>, families: Dict<String, Array<i32>>, updates: bool,
   accessors: Array<Accessor>, accesses: Array<i32>, first_heap: i32, first_accessor: i32
 }
 
@@ -32,7 +39,7 @@ pub fn skip_snapshot(immutable: Dict<String, bool>, value: IR) -> bool
 pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
   var plan = Storage {
     types: Dict<String, TypeDescriptor>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
-    layouts: [], families: Dict<String, Array<i32>>(), lenses: false, accessors: [],
+    layouts: [], families: Dict<String, Array<i32>>(), updates: false, accessors: [],
     accesses: [], first_heap: 0, first_accessor: 0
   }
   if optimize:
@@ -102,8 +109,10 @@ pub fn direct_tag(plan: Storage, ty: String, { member: String }) -> bool
 
 fn inspect(~plan: Storage, node: IR) -> void
   if node.kind is InstructionKind::Runtime:
-    if node.name == "lens":
-      plan.lenses = true
+    // Shared local values still need a copy when no field address
+    // survives promotion anywhere in the program.
+    if node.name == "lens" or node.name == "update_local":
+      plan.updates = true
     if node.name == "record":
       register(~plan, node.ty, keys: node.labels)
   for child in node.args:
@@ -144,12 +153,13 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
         references.push(Reference { index: lanes.len(), leaf: not field.optional and leaf(plan, field.ty) })
       lanes.push(lane)
     id = plan.layouts.len()
-    // Each field has consecutive slots for a reader and a writer. The
+    // Each field has consecutive slots for the three access kinds. The
     // linker allocates each helper only when a body uses it.
     let first_slot = plan.accesses.len()
     for i in 0..<keys.len():
       plan.accesses.push(-1) // read
       plan.accesses.push(-1) // write
+      plan.accesses.push(-1) // local update
     plan.layouts.push(Layout { id, ty, keys, lanes, canonical, references, count: 1, first_slot })
     family.push(id)
     plan.families[ty] = family
@@ -186,52 +196,61 @@ pub fn constructor(plan: Storage, value: IR) -> i32
 
 // Allocate an accessor only when it is used. Cover two field orders.
 // Other layouts, other variants and generic host records use reflection.
-pub fn accessor(~plan: Storage, ty: String, { key: String, result: String, write: bool = false }) -> i32
+pub fn accessor(~plan: Storage, ty: String, {
+  key: String, result: String, kind: AccessKind = AccessKind::Read {}
+}) -> i32
   if result == "never" or result == "void":
     return -1
   let info = match plan.types[ty]
     Some { value }: value
     None: return -1
-  let variants = if info.kind is TypeKind::Union: info.variants else: [ty]
   let lane = if scalar(result): result else: "$ref"
-  for variant in variants:
-    let family = plan.families[variant] ?? Array<i32>()
-    if family.is_empty():
-      continue
-    let id = family.at(0)
-    let layout = plan.layouts.at(id)
-    // Closed values skip snapshot traversal. They cannot prove uniqueness.
-    if write and layout.references.is_empty():
-      continue
-    let index = field_slot(layout, key, lane: lane)
-    if index < 0:
-      continue
-    let slot = access_slot(layout, index, write: write)
-    let existing = plan.accesses.at(slot)
-    if existing >= 0:
-      return existing
-    let next = plan.first_accessor + plan.accessors.len()
-    plan.accesses[slot] = next
-    // Prefer the most frequent remaining order. Mark both fields
-    // before emitting the Wasm mutability flags.
-    var alternate = -1
-    var alternate_index = -1
-    for j in 1..<family.len():
-      let other = plan.layouts.at(family.at(j))
-      if alternate >= 0 and other.count <= plan.layouts.at(alternate).count:
-        continue
-      if write and other.references.is_empty():
-        continue
-      let k = field_slot(other, key, lane: lane)
-      if k >= 0:
-        alternate = other.id
-        alternate_index = k
-    if alternate >= 0:
-      let other = plan.layouts.at(alternate)
-      plan.accesses[access_slot(other, alternate_index, write: write)] = next
-    plan.accessors.push(Accessor { layout: id, index, lane, write, alternate, alternate_index })
-    return next
+  if not (info.kind is TypeKind::Union):
+    return family_accessor(~plan, ty, key: key, lane: lane, kind: kind)
+  for variant in info.variants:
+    let id = family_accessor(~plan, variant, key: key, lane: lane, kind: kind)
+    if id >= 0:
+      return id
   -1
+
+fn family_accessor(~plan: Storage, variant: String, { key: String, lane: String, kind: AccessKind }) -> i32
+  let write = not (kind is AccessKind::Read)
+  let family = plan.families[variant] ?? Array<i32>()
+  if family.is_empty():
+    return -1
+  let id = family.at(0)
+  let layout = plan.layouts.at(id)
+  // Closed values skip snapshot traversal. They cannot prove uniqueness.
+  if write and layout.references.is_empty():
+    return -1
+  let index = field_slot(layout, key, lane: lane)
+  if index < 0:
+    return -1
+  let slot = access_slot(layout, index, kind: kind)
+  let existing = plan.accesses.at(slot)
+  if existing >= 0:
+    return existing
+  let next = plan.first_accessor + plan.accessors.len()
+  plan.accesses[slot] = next
+  // Prefer the most frequent remaining order. Mark both fields
+  // before emitting the Wasm mutability flags.
+  var alternate = -1
+  var alternate_index = -1
+  for j in 1..<family.len():
+    let other = plan.layouts.at(family.at(j))
+    if alternate >= 0 and other.count <= plan.layouts.at(alternate).count:
+      continue
+    if write and other.references.is_empty():
+      continue
+    let k = field_slot(other, key, lane: lane)
+    if k >= 0:
+      alternate = other.id
+      alternate_index = k
+  if alternate >= 0:
+    let other = plan.layouts.at(alternate)
+    plan.accesses[access_slot(other, alternate_index, kind: kind)] = next
+  plan.accessors.push(Accessor { layout: id, index, lane, kind, alternate, alternate_index })
+  next
 
 fn field_slot(layout: Layout, key: String, { lane: String }) -> i32
   for i in 0..<layout.keys.len():
@@ -239,5 +258,9 @@ fn field_slot(layout: Layout, key: String, { lane: String }) -> i32
       return i
   -1
 
-pub fn access_slot(layout: Layout, index: i32, { write: bool }) -> i32
-  layout.first_slot + index * 2 + (if write: 1 else: 0)
+pub fn access_slot(layout: Layout, index: i32, { kind: AccessKind }) -> i32
+  let offset = match kind
+    Read: 0
+    Write: 1
+    Update: 2
+  layout.first_slot + index * 3 + offset
