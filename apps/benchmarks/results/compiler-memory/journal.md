@@ -3852,3 +3852,27 @@ were 774 changed hits, 50 exact repeats and 276 fallbacks after the
 44 initial builds. Another 556 release comparisons, SDK type checks,
 61 library, SDK and integration tests passed. The SDK regression runs
 the old and new modules after an edit that must change instructions.
+
+## Cache byte ranges for repeatedly read parameters
+
+Count repeated reads of a Bytes parameter in direct bodies. One use
+inside a loop also qualifies. Cache the array and range on entry to
+each iteration of the self tail-call loop. Reject parameter writes,
+including lane stores. Keep the original parameter available to
+escaping loads and read each byte from the array at its point of use.
+
+A scan of 262,144 bytes took 0.178 → 0.168 ms on V8 and 1.014 → 0.259
+ms on Wasmtime before Binaryen. Paired reads took 0.291 → 0.286 and
+1.700 → 0.362 ms. After Binaryen the V8 change was within 0.005 ms
+on all five samples. The native scan and paired reads went from 0.567
+to 0.255 and 0.883 to 0.376 ms. On the merged compiler workload median
+full builds were 250.81 → 249.11 ms and 653.04 → 649.93 ms respectively.
+Process peaks varied in both directions.
+
+Rebuilt the compiler. All 1,335 compiler and conformance tests, 83 host,
+SDK and integration tests, 538 diagnostic comparisons and 720 editor
+requests passed. Eight of 84 binaries changed, all at the Voyd level.
+Ran two additional 90-input suites at all three levels on both engines,
+covering partial UTF-8 bytes, offset slices, mutually recursive calls,
+captures and dictionary keys. The storage regression checks the emitted
+view and exchanges arrays and ranges across a self tail call.

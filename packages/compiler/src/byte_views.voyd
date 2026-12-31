@@ -1,9 +1,9 @@
-//! An immutable Bytes local used only for reads can hold the backing
-//! array, start and length. Never cache the bytes themselves. The host
+//! Cache the backing array, start and length of an immutable Bytes
+//! parameter or local. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
 use src::ids::local_slot
 use src::kinds::InstructionKind
-use src::program::{ FunctionView, IR, get_slot }
+use src::program::{ FunctionView, IR, get_slot, ir, sequence }
 use src::source::has_name
 use src::wasm::Emitter
 
@@ -23,22 +23,28 @@ let unseen = Reads { count: -1, keep_owner: false }
 
 // Offset and length use consecutive locals. Storage normally replaces
 // the Bytes local. A slice or append still needs the owner in that
-// local, so its backing storage follows the two integers instead.
+// local, so its backing storage follows the two integers instead. A
+// parameter must keep its original Wasm type and can escape unchanged.
 pub fn byte_storage(em: Emitter, slot: i32, { offset: i32 }) -> i32
-  if em.locals.at(slot - em.params) == "Bytes": offset + 2 else: slot
+  if slot < em.params or em.locals.at(slot - em.params) == "Bytes": offset + 2 else: slot
 
 pub fn cache_views(f: FunctionView) -> FunctionView
-  if f.suspending or not has_name(f.locals, "Bytes"):
+  if f.suspending or not (has_name(f.locals, "Bytes") or has_name(f.params, "Bytes")):
     return f
   var reads = Dict<i32, Reads>()
-  var slot = f.params.len()
+  var slot = 0
+  for ty in f.params:
+    if ty == "Bytes":
+      reads[slot] = Reads { count: 0, keep_owner: true }
+    slot += 1
   for ty in f.locals:
     if ty == "Bytes":
       reads[slot] = unseen
     slot += 1
-  inspect(~reads, f.body)
+  inspect(~reads, f.body, params: f.params.len())
   var next = f
   var offsets = Dict<i32, i32>()
+  var prefix = Array<IR>()
   for entry in reads:
     if entry.value.count >= 2:
       let offset = f.params.len() + next.locals.len()
@@ -49,8 +55,16 @@ pub fn cache_views(f: FunctionView) -> FunctionView
       else:
         next.locals[entry.key - f.params.len()] = "$byte_storage"
       offsets[entry.key] = offset
+      if entry.key < f.params.len():
+        // Put this inside the function body so a self tail call that
+        // rewrites the parameters also refreshes their cached ranges.
+        let load = get_slot(f.span, local_slot(entry.key), ty: "Bytes")
+        prefix.push(ir(InstructionKind::ByteView {}, f.span, slot: entry.key, bits: to_i64(offset), args: [load]))
   if not offsets.is_empty():
     next.body = rewrite(offsets, f.body)
+    if not prefix.is_empty():
+      prefix.push(next.body)
+      next.body = sequence(prefix, f.span)
   next
 
 fn direct_read(name: String) -> bool = name == "bytes_at" or name == "bytes_len"
@@ -63,12 +77,15 @@ fn input_index(node: IR) -> i32
       return 1
   -1
 
-fn inspect(~reads: Dict<i32, Reads>, node: IR) -> void
+fn inspect(~reads: Dict<i32, Reads>, node: IR, { params: i32, looped: bool = false }) -> void
   if reads.is_empty():
     return
+  if node.kind is InstructionKind::StoreLanes:
+    for i in 0..<node.types.len():
+      reads.remove(node.slot + i)
   if node.kind is InstructionKind::Store and reads.contains(node.slot):
     let init = node.args.at(0)
-    inspect(~reads, init)
+    inspect(~reads, init, params: params, looped: looped)
     if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot]?.count ?? -2) == -1:
       // A single syntactic read can execute on every loop iteration.
       // Eliminating a span conversion already pays for the cached view.
@@ -84,17 +101,19 @@ fn inspect(~reads: Dict<i32, Reads>, node: IR) -> void
       let seen = reads[input.slot] ?? unseen
       if seen.count >= 0:
         if direct_read(node.name):
-          reads[input.slot] = Reads { count: seen.count + 1, keep_owner: seen.keep_owner }
+          let count = if looped and input.slot < params: 2 else: seen.count + 1
+          reads[input.slot] = Reads { count, keep_owner: seen.keep_owner }
         else:
           reads[input.slot] = Reads { count: seen.count, keep_owner: true }
         for i in 0..<node.args.len():
           if i != index:
-            inspect(~reads, node.args.at(i))
+            inspect(~reads, node.args.at(i), params: params, looped: looped)
         return
-  if node.kind is InstructionKind::Load:
+  if node.kind is InstructionKind::Load and node.slot >= params:
     reads.remove(node.slot)
+  let repeated = looped or node.kind is InstructionKind::While
   for child in node.args:
-    inspect(~reads, child)
+    inspect(~reads, child, params: params, looped: repeated)
 
 fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
   if node.args.is_empty():

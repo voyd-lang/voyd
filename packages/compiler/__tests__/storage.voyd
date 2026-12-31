@@ -404,6 +404,17 @@ pub fn escaped_view(input: String) -> Bytes
   assert(out.len() == data.len() and data.at(0) == 65)
   data
 
+fn alternate_bytes(data: Bytes, next: Bytes, count: i32, sum: i32) -> i32
+  if count == 0:
+    return sum
+  var total = sum
+  for i in 0..<data.len():
+    total += data.at(i)
+  alternate_bytes(next, data, count - 1, total)
+
+pub fn alternate_views(input: Bytes) -> i32
+  alternate_bytes(input.slice(from: 1, len: 2), "Z".to_bytes(), 3, 0)
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0

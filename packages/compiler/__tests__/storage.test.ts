@@ -83,6 +83,10 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
         /\((?:call \$bytes\.read|array\.get_u \$Bytes)\s/,
       );
       expect(body("view_byte")).not.toMatch(/\(call \$(?:bytes\.at|byteLen)\s/);
+      expect(body("alternate_bytes")).toMatch(/\(call \$bytes\.view\s/);
+      expect(body("alternate_bytes")).not.toMatch(
+        /\(call \$(?:bytes\.at|byteLen)\s/,
+      );
       expect(body("append_view")).not.toContain("(call $text.cast");
       expect(body("mixed_views")).not.toMatch(
         /\(call \$(?:bytes\.at|text\.cast)\s/,
@@ -372,6 +376,8 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const escaped = w.escaped_view(text);
     expect(w.$type(escaped)).toBe(tokens.indexOf("Bytes"));
     expect(decode(w, escaped)).toBe("ABCD");
+    // Each tail call replaces both the backing array and the slice bounds.
+    expect(w.alternate_views(escaped)).toBe(66 + 67 + 90 + 66 + 67);
   });
 
   it("appends only the selected UTF-8 range and keeps the slice check", () => {

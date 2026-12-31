@@ -165,7 +165,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
       let offset = to_i32(value.data.bits)
       let storage = byte_storage(em, value.slot, offset: offset)
-      if storage != value.slot:
+      if value.slot >= em.params and storage != value.slot:
         opcode(~out, 34, operand: value.slot) // local.tee the owner
       helper(~out, em.runtime, name: rt_bytes_view())
       store(~out, offset + 1)
