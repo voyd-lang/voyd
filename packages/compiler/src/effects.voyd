@@ -154,7 +154,8 @@ fn infer(w: World, ids: Array<i32>, {
 }) -> Optional<Study>
   var cleanup = false
   if complete:
-    for target in w.targets:
+    for slot in 0..<w.targets.len():
+      let target = w.targets.at(slot)
       if target.decl.name == "$finally":
         cleanup = true
         break
@@ -212,7 +213,8 @@ fn resolve_inputs(~study: Study) -> bool
 fn needs_analysis(w: World) -> bool
   if w.requests.len() > 0 or w.prompts.len() > 0:
     return true
-  for target in w.targets:
+  for slot in 0..<w.targets.len():
+    let target = w.targets.at(slot)
     if target.decl.name == "$finally":
       return true
     let row = target.decl.row

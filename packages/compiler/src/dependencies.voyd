@@ -28,9 +28,8 @@ pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Depen
   var independent = Array<bool>(capacity: fixed)
   var sheets = Dict<String, i32>()
   var visible = 0
-  var i = -1
-  for f in w.functions:
-    i += 1
+  for i in 0..<w.functions.len():
+    let f = w.functions.at(i)
     let target = w.targets.at(i)
     origins.push(target.origin)
     if visible < view.functions.len() and view.functions.at(visible).id == f.id:
@@ -39,8 +38,8 @@ pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Depen
     else:
       live.push(-1)
     let caller = function_id(i)
-    if target.origin < 0 and w.parents.at(i) >= 0:
-      edges.push(call_edge(caller, function_id(w.parents.at(i))))
+    if target.origin < 0 and target.parent >= 0:
+      edges.push(call_edge(caller, function_id(target.parent)))
     let pure = collect(~edges, f.body, caller: caller, w: w, fixed: fixed)
     if i < fixed:
       let clean = pure and f.effects.is_empty()

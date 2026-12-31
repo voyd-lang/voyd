@@ -110,9 +110,8 @@ fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) 
           previous = Some { value: value.analysis.trace }
         stats.invalidated_bodies = value.deps.origins.len()
         let matches = matching_functions(value.initial.types.graph, graph)
-        var i = -1
-        for target in initial.targets:
-          i += 1
+        for i in 0..<initial.targets.len():
+          let target = initial.targets.at(i)
           if target.origin < 0:
             continue
           let id = value.initial.monomorphic[matches.at(target.origin)] ?? -1
@@ -203,7 +202,8 @@ fn commit(~stats: Stats, w: World, {
     retain(Snapshot { settings, initial, deps, analysis: retain_program(analysis, deps) })
   else:
     var complete = 0
-    for target in w.targets:
+    for slot in 0..<w.targets.len():
+      let target = w.targets.at(slot)
       if target.state == 2:
         complete += 1
     for entry in replay:

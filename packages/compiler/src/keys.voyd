@@ -10,6 +10,7 @@ use src::source::{ Span, has_name }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail }
 use src::program::{ FunctionView, IR }
+use src::work_queue::WorkQueue
 
 pub fn validate_key(~types: Types, ty: String, { span: Span }) -> void
   if not derives(types, ty, trait: "Eq") or not derives(types, ty, trait: "Hash"):
@@ -68,12 +69,12 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
 
 // Follow selected sites after witness resolution. A custom equality without
 // a matching hash is correct only with a constant fallback at that node.
-pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Issue>
+pub fn key_warnings(types: Types, functions: WorkQueue<FunctionView>) -> Array<Issue>
   if not needs_key_check(types):
     return []
   var warnings = Warnings { types, visited: Dict<String, bool>(), items: [] }
-  for f in functions:
-    inspect(~warnings, f.body)
+  for i in 0..<functions.len():
+    inspect(~warnings, functions.at(i).body)
   warnings.items
 
 // All selected witnesses are in the type table. Walk the unpruned

@@ -1250,3 +1250,44 @@ On the merged input the probe removed 42,463 constructions and about
 took 312.53 vs 320.79 ms. The SDK test checked the warning, span,
 execution, uncached check and later emission error. Both bootstrap
 stages agreed and 538 diagnostic cases and 84 binaries matched.
+
+## Page the semantic work queue
+
+An overload trial or numeric fallback takes a value snapshot of the
+World. The next edit to a target or its body used to copy the entire
+queue and publish all of its children as shared. Keep pages of 32
+entries, one writable current page and a table of prior pages. Store
+the specialization parent on each target. Only the backend needs a
+flat array of functions. The compiler still uses dense, stable IDs.
+
+A first version copied a page on every write. At 4,000 plain arithmetic
+functions this cost 63 vs 58 ms. Keeping the current page writable
+helped. With that change, eleven uncached checks after three warmups
+on each generated input gave these medians in ms against `f14ee576`.
+Each row was checked in alternating order with identical diagnostics
+and binary. All public functions took x of type i32 and returned i32.
+The array example used two calls to an identity function, then read
+the first element. The overload example called choose(1) with i32
+and f64 parameter alternatives.
+
+| Bodies | Work | Contiguous | Paged |
+| ---: | --- | ---: | ---: |
+| 2,000 | x + 1 | 26.03 | 26.74 |
+| 2,000 | Array | 74.83 | 52.13 |
+| 4,000 | x + 1 | 56.38 | 60.01 |
+| 4,000 | Array | 195.92 | 111.13 |
+| 4,000 | Overload | 152.97 | 71.73 |
+| 8,000 | x + 1 | 159.65 | 159.20 |
+| 8,000 | Array | 603.35 | 269.48 |
+| 8,000 | Overload | 514.07 | 180.51 |
+
+There is still an extra lookup for unambiguous code. A fork that
+modifies many different pages may still copy the page table. On the
+merged compiler workload estimated payload fell from 313.20 to 307.70
+MB while constructions rose from 8,338,145 to 8,380,937. In five
+paired cached sessions first builds went from 355 to 336 ms, first
+checks from 231 to 238 ms and builds after checking from 111 to 115
+ms. The regression exercises a generic specialization before an
+inferred body on a later page, then edits the body and verifies
+reuse, execution and parity with clean builds. Matched all 538
+diagnostic comparisons, 84 binaries and 311 inspection comparisons.

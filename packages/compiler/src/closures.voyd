@@ -170,7 +170,7 @@ pub fn close(~w: World, ~b: Body, {
   boundary.borrowed = borrow
   if delimited:
     boundary = Boundary { active: true, borrowed: borrow, result: return_type(b), loop: b.loops > 0 or b.boundary.loop }
-  let target = Target { origin: -1, boundary, decl, bindings: b.bindings, params: types, result, exports: [], state: 0, flow }
+  let target = Target { parent: w.current, origin: -1, boundary, decl, bindings: b.bindings, params: types, result, exports: [], state: 0, flow }
   let id = enqueue(~w, target)
   check_target(~w, id)
   if delimited:

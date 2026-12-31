@@ -1,0 +1,53 @@
+//! Type checking forks the World to try overloads and infer literal
+//! types. Use value semantics for each page so a write after a fork
+//! copies a short page and, on a page change, a table of page pointers.
+use std::subscript::SubscriptWrite
+
+let page_size = 32
+
+pub obj WorkQueue<T> {
+  priv pages: Array<Array<T>>, priv current: Array<T>, priv index: i32, priv size: i32
+}
+
+pub fn work_queue<T>() -> WorkQueue<T>
+  WorkQueue<T> { pages: [], current: [], index: 0, size: 0 }
+
+impl<T> WorkQueue<T>
+  pub fn len(self) -> i32 = self.size
+
+  // Checks normally advance in slot order. Keep the active page out
+  // of the table while editing it. Its old entry, if any, is stale.
+  fn focus(~self, index: i32) -> void
+    if index == self.index:
+      return
+    if self.index == self.pages.len():
+      self.pages.push(self.current)
+    else:
+      self.pages[self.index] = self.current
+    self.current = if index == self.pages.len(): Array<T>(capacity: page_size) else: self.pages.at(index)
+    self.index = index
+
+  pub fn push(~self, value: T) -> void
+    self.focus(self.size / page_size)
+    self.current.push(value)
+    self.size += 1
+
+  pub fn at(self, i: i32) -> T
+    let page = i / page_size
+    let slot = i % page_size
+    if page == self.index: self.current.at(slot) else: self.pages.at(page).at(slot)
+
+  pub fn to_array(self) -> Array<T>
+    if self.pages.is_empty():
+      return self.current
+    var result = Array<T>(capacity: self.size)
+    for i in 0..<self.pages.len():
+      result.extend(if self.index == i: self.current else: self.pages.at(i))
+    if self.index == self.pages.len():
+      result.extend(self.current)
+    result
+
+impl<T> SubscriptWrite<i32, T> for WorkQueue<T>
+  fn subscript_set(~self, i: i32, value: T) -> void
+    self.focus(i / page_size)
+    self.current[i % page_size] = value

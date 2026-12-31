@@ -9,6 +9,7 @@ use src::tree::{ Decl, Expr, Parameter }
 use src::types::{ Types, fail, library_type, resolve_row, type_for }
 use src::program::{ FunctionView, IR, Operation, get_slot, ir, operation, read_place, set_slot, unit }
 use src::view::{ DispatchTable, TestInfo }
+use src::work_queue::WorkQueue
 
 pub obj Boundary { active: bool, borrowed: bool, result: String, loop: bool }
 
@@ -26,7 +27,7 @@ pub fn returning(b: Body, value: IR, { span: Span }) -> IR
   ir(InstructionKind::Return {}, span, ty: "never", args: [value])
 
 pub obj Target {
-  origin: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
+  origin: i32, parent: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
   result: String, exports: Array<String>, state: i32, flow: Flow
 }
 
@@ -52,10 +53,10 @@ pub obj Prompt {
 
 pub obj World {
   trace: Trace,
-  types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
+  types: Types, targets: WorkQueue<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
-  parents: Array<i32>, current: i32, hinting: bool, diagnostic_element: String,
-  functions: Array<FunctionView>, tests: Array<TestInfo>,
+  current: i32, hinting: bool, diagnostic_element: String,
+  functions: WorkQueue<FunctionView>, tests: Array<TestInfo>,
   witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
   requests: Array<RequestSpec>, installations: Array<Installation>, prompts: Array<Prompt>
 }
@@ -265,7 +266,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
         if growth >= 5:
           fail(~w.types, decl.span, message: "Unbounded recursive specialization of " + decl.name)
           return function_id(cursor)
-      cursor = w.parents.at(cursor)
+      cursor = prior.parent
   var params = Array<String>()
   for param in decl.params:
     let ty = parameter_type(~w.types, param, decl: decl, bindings: bindings)
@@ -281,7 +282,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
       let bound = type_for(~w.types, raw, module: decl.module, span: decl.span, bindings: bindings)
       scope["$bound:" + args.at(i)] = bound
     i += 1
-  let target = Target { origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
+  let target = Target { parent: w.current, origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
   let id = enqueue(~w, target)
   if plain:
     w.monomorphic[index] = id.index
@@ -299,7 +300,6 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
     let ty = if d.params.at(i).mutable: "$place" else: target.params.at(i)
     params.push(ty)
     i += 1
-  w.parents.push(w.current)
   w.targets.push(target)
   w.functions.push(FunctionView {
     id, name: debug_name(d, w.types.graph), exports: target.exports, span: d.span, params, locals: [],

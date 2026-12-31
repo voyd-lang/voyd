@@ -13,12 +13,11 @@ use src::source::{ has_name, prefix }
 use src::types::{ Types, describe, fail }
 
 pub fn check_initializers(~w: World) -> void
-  var i = 0
-  for target in w.targets:
+  for i in 0..<w.targets.len():
+    let target = w.targets.at(i)
     if target.decl.kind is DeclKind::Constant and cyclic(w, function_id(i)):
       fail(~w.types, target.decl.span, code: DiagnosticCode::Resolve {}, message: "Cyclic initialization of " + target.decl.name)
       return
-    i += 1
 
 obj Edges { targets: Array<i32>, indirect: bool }
 

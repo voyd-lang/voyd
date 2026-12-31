@@ -217,7 +217,7 @@ pub fn apply(~w: World, ~b: Body, {
       // Retain declaration indices, including the owner of a nested lambda.
       var caller = w.current
       while caller >= 0 and w.targets.at(caller).origin < 0:
-        caller = w.parents.at(caller)
+        caller = w.targets.at(caller).parent
       let origin = if caller < 0: -1 else: w.targets.at(caller).origin
       let code = DiagnosticCode::Inference { declaration: chosen.index, caller: origin }
       fail(~w.types, span, code: code, message: message)

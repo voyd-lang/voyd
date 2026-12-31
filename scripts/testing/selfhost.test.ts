@@ -1432,6 +1432,27 @@ pub fn main() -> i32 = add(1) + base`,
   await compare(inferred("("), false);
   await compare(inferred("x"));
 
+  // Check a later inferred result and enqueue a specialization while
+  // the overload probe and the cached revision share earlier pages.
+  for (const n of [1, 2]) {
+    const { actual, stats } = await compare({
+      source: [
+        "pub fn main() -> i32 = choose(id(late())) + v0(v31(v32(v63(0))))",
+        "fn choose(x: f64) -> i32 = 0",
+        "fn choose(x: i32) -> i32 = x",
+        "fn id<T>(x: T) -> T = x",
+        ...Array.from(
+          { length: 64 },
+          (_, i) => `fn v${i}(x: i32) -> i32 = x + 1`,
+        ),
+        `fn late() = ${n}`,
+      ].join("\n"),
+    });
+    if (!actual.success) throw new Error("Expected a valid specialization");
+    expect(await actual.run({ entryName: "main" })).toBe(n + 4);
+    if (n === 2) expect(stats?.reusedBodies).toBeGreaterThanOrEqual(64);
+  }
+
   // Include rejected candidates and invalidate negative lookups when
   // the import, overload group or set of implementations changes.
   const overloaded = (body: string) => ({
