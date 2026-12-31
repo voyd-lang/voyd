@@ -742,3 +742,81 @@ probe matched 538 diagnostics and 84 binaries. All 311 repeated
 inspection cases including 42 successful links matched fresh sessions.
 Width-changing edits still reproduced fresh code on both sides of a
 two-byte section length boundary.
+
+## Check memory after syntax packing
+
+The three-process frozen gate at `31f27fb2` measured 6,963,787
+constructions, 210.23 ms per full build, 4.68 ms per edit and peaks
+of 625,696 / 819,808 KiB. Only the two process peaks exceeded the
+historical limits. Matched the earlier root removal diagnostic on
+the merged project. Each stage produced the same binary.
+
+| Roots removed | Main, MB | Packed syntax, MB |
+| --- | ---: | ---: |
+| None | 109.10 | 66.81 |
+| Image | 104.18 | 61.50 |
+| Checked snapshot | 68.27 | 49.96 |
+| Both | 63.13 | 44.43 |
+| Both and workspace | 60.63 | 41.97 |
+| Both and parse cache | 61.31 | 42.76 |
+| All four | 14.82 | 14.97 |
+| All four and decoded runtime | 14.21 | 14.36 |
+
+V8 collection timing is still important. In five diagnostic frozen runs
+tracing collection, the largest old-space collection began at about
+325–448 MiB and retained 62–113 MiB. On the larger merged project those
+numbers were 530–541 and 124–131 MiB in four runs.
+
+Tried sharing just the immutable compiler module and its frozen ABI
+graph across separate SDK sessions. Constructing both from one set of
+in-memory inputs gave 503,312 vs 635,424 KiB on the frozen project.
+Retaining the regular file reads and manifest verification gave
+619,184 KiB with synchronous compilation and 618,968 KiB with async.
+The larger project rose from 832,448 to 894,832 and 879,392 KiB
+respectively. Leave the explicit loader alone. The ordinary packaged SDK
+already shares its verified inputs.
+
+## Test lower-cost probes and smaller caches
+
+A length mask for aggregate types and an early return from repacking
+an empty ring both gave small, inconsistent timing changes. Leave the
+extra type filters and runtime branches out. Restricting syntax packing
+to sessions with retained caches avoided 764,340 constructions in a cold
+full build but raised the frozen peak from 616,656 to 663,232 KiB and
+the full build from 208.57 to 215.91 ms.
+
+Replacing stored syntax spans with start and end columns saved 1.20 MB
+after 15 edits but required 138,336 extra constructions to restore the
+positions. Storing only the optional fields of uncommon instructions
+in the checked archive saved another 1.16 MB. Combined, the frozen peak
+barely changed and the main peak rose from 819,056 to 835,520 KiB.
+Main full builds went from 346.99 to 353.18 ms.
+
+Tried reusing resolved paths and scanning once for union and intersection
+markers in receiver types. The full prototype reduced 10,694,877
+constructions to 10,556,290. It appeared promising on its own,
+829,024 vs 743,168 KiB on main and 616,656 vs 516,976 KiB frozen.
+Adding the same prototype after eliminating an unnecessary traversal
+of the call graph raised the frozen median from 615,248 to 740,592 KiB.
+Caching the markers in method symbols gave 728,576 KiB. The timing
+difference on main was below a millisecond. These changes are excluded
+from the next trials.
+
+## Build the caller lists and detect indirect edges together
+
+One search for an indirect edge through the general sequence interface
+stepped an iterator 67,830 times on the merged project. A complete walk
+is already necessary to build reverse adjacency. Record the flag there
+and share the forward and reverse construction code. Keep component
+analysis for indirect calls, including unknown targets.
+
+The initial version reduced full builds on main from 340.25 to 333.71 ms
+and frozen builds from 209.23 to 205.56 ms. Factoring both directions
+into one loop measured 340.01 vs 335.50 and 209.98 vs 204.75 ms in
+three fresh processes per producer on each input. Peaks were similar.
+The integrated compiler executed 9,677,291 constructions on main, down
+1,017,586. Both runtime objects, compiler and analyzer reproduced.
+All 1,294 compiler and conformance tests passed. The comparison of the
+factored loop against the prior compiler matched all 538 diagnostic
+results and 84 binaries. All 311 repeated inspection programs matched,
+including 42 complete links.

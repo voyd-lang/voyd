@@ -52,10 +52,8 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
   var pending = seeds.indices
   // Direct reachability only walks callers. Keep the second adjacency
   // list for the component analysis needed by indirect calls.
-  if edges.any((item) => item.indirect):
-    var forward = adjacency(size, capacity: edges.len())
-    for edge in edges:
-      connect(~forward, source_vertex(edge), to: target_vertex(edge))
+  if reverse.has_indirect:
+    let forward = adjacency(edges, size: size, reverse: false)
     let group = components(forward, reverse)
     for edge in edges:
       if not edge.indirect:
@@ -67,10 +65,7 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
   reachable_callers(reverse, Seeds { indices: pending })
 
 pub fn incoming(edges: Array<Edge>, { size: i32 }) -> Adjacency
-  var reverse = adjacency(size, capacity: edges.len())
-  for edge in edges:
-    connect(~reverse, target_vertex(edge), to: source_vertex(edge))
-  reverse
+  adjacency(edges, size: size, reverse: true)
 
 // A fixed-point pass only needs one step, even through recursive groups.
 pub fn direct_callers(reverse: Adjacency, changed: Array<i32>) -> Array<i32>
@@ -102,22 +97,30 @@ pub fn reachable_callers(reverse: Adjacency, seeds: Seeds) -> Array<bool>
       cursor = reverse.next.at(cursor)
   transfers
 
-// Each insertion adds a single link, even for high fan-in targets.
 // The missing link belongs to the list representation, never a VertexId.
 let no_link = -1
-pub obj Adjacency { priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32> }
+pub obj Adjacency {
+  priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32>, priv has_indirect: bool
+}
 
-fn adjacency(size: i32, { capacity: i32 }) -> Adjacency
+// Check for indirect edges as we build the reverse adjacency list.
+// Direct-only graphs need no second pass over the edges.
+fn adjacency(edges: Array<Edge>, { size: i32, reverse: bool }) -> Adjacency
   var head = Array<i32>(capacity: size)
   while head.len() < size:
     head.push(no_link)
-  Adjacency { head, vertices: Array<i32>(capacity: capacity), next: Array<i32>(capacity: capacity) }
-
-fn connect(~graph: Adjacency, from: VertexId, { to: VertexId }) -> void
-  let next = graph.head.at(from.index)
-  graph.head[from.index] = graph.vertices.len()
-  graph.vertices.push(to.index)
-  graph.next.push(next)
+  var vertices = Array<i32>(capacity: edges.len())
+  var next = Array<i32>(capacity: edges.len())
+  var has_indirect = false
+  for link in edges:
+    let from = if reverse: link.to_index else: link.from_index
+    let to = if reverse: link.from_index else: link.to_index
+    next.push(head.at(from))
+    head[from] = vertices.len()
+    vertices.push(to)
+    if link.indirect:
+      has_indirect = true
+  Adjacency { head, vertices, next, has_indirect }
 
 // Kosaraju's two depth-first walks use explicit stacks. A negative entry
 // marks the second visit to a vertex after visiting all of its successors.
