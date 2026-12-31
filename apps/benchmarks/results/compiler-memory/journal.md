@@ -1116,3 +1116,36 @@ The timing of that collection changed the subsequent interval.
   15.86 ms on V8 and 27.81 to 36.05 ms on Wasmtime. The failed-cast
   form saved 22 KB in the release module but slowed the two V8 field
   loops. Kept the current getters.
+
+## Remove repeated work on integer rows
+
+Caller probes identified 214,432 integer boxes in metadata hashing,
+comparison and trimming. Find the last nonzero column before calling
+truncate once. Follow the packed integer backing arrays in the
+structural key walk after checking shape, length and user-defined
+witnesses. Mix each integer in the same order, including a deque's
+logical head. Either operand can force the general walk if it has
+boxed storage.
+
+Truncation alone saved 304,739 constructions. The packed walk saved
+another 200,085, bringing the total to 8,449,718. Three paired
+processes on the merged input measured 317.86 to 321.43 ms full,
+3.80 to 3.66 ms edit, and 800,640 to 644,672 KiB peak. The frozen
+medians were 200.11 to 199.90 ms, 2.90 to 3.15 ms, and 522,272
+to 542,160 KiB. The main benefit outside compilation was on programs
+using structural keys. A six-integer query over 256 rows with one
+miss in four and a separate comparison of equal 128-integer arrays
+each ran 16,384 times. Times below are medians in ms.
+
+| Engine | Optimization | Row lookup before → after | Equality before → after |
+| --- | --- | --- | --- |
+| V8 | voyd | 2.197 → 0.650 | 22.465 → 2.443 |
+| V8 | release | 2.206 → 0.664 | 22.937 → 2.556 |
+| Wasmtime | voyd | 13.422 → 2.373 | 109.797 → 8.292 |
+| Wasmtime | release | 8.294 → 1.315 | 57.009 → 6.127 |
+
+The collection fixture now checks nested keys, negative integers
+and a host-supplied array. Both bootstrap runtimes, 1,303 compiler
+and conformance tests, 77 SDK and host tests, 538 diagnostics, 84
+interface comparisons, 311 inspection checks, 432 resized edits and
+24 boundary tests passed.

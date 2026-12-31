@@ -62,6 +62,15 @@ pub fn lookup_keys() -> i32
     key = key + "."
   sum
 
+pub fn row_keys(input: Array<i32>) -> i32
+  let row = [1, 2, 3]
+  let other = [1, 2, -3]
+  let rows = Dict<Array<i32>, i32>().set(row, 10).set(other, 20)
+  let nested = Dict<Array<Array<i32>>, i32>().set([other, input], 12)
+  assert(row == input and row != other)
+  assert(not nested.contains([row, other]))
+  (rows[input] ?? 0) + (rows[other] ?? 0) + (nested[[other, row]] ?? 0)
+
 pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
   items.get(i)
 
@@ -364,6 +373,10 @@ describe.each(levels)("collection storage (%s)", (level) => {
       expect(lookup).toContain("(call $table.index.i32");
       expect(lookup).toContain("(call $table.index.String");
     }
+  });
+
+  it("hashes packed and host-supplied integer rows alike inside composite keys", () => {
+    expect(w.row_keys(input())).toBe(42);
   });
 
   it("protects a slice receiver only when an endpoint can mutate it", () => {

@@ -162,6 +162,7 @@ pub fn define_keys(~m: Module) -> void
               when_true(
                 local("length"),
                 [
+                  packed_key(),
                   assign("frame",
                     construct("KeyWalk",
                       [
@@ -317,6 +318,15 @@ pub fn define_keys(~m: Module) -> void
         [give(call(rt_len(), [call(rt_values(), [local("v")])]))]
       ),
       call("fieldCount", [local("t")])
+    ]
+  )
+
+  define(~m, "key.ints",
+    params: [slot("v", "eqref")],
+    results: ["i32"],
+    body: [
+      when_true(i32_eqz(test_ref("Ring", local("v"))), [give(num(0))]),
+      test_ref("Ints", field("Ring", "items", of: cast("Ring", local("v"))))
     ]
   )
 
@@ -675,3 +685,29 @@ fn compare_bytes() -> Inst
       jump("next")
     ]
   )
+
+// Hash the same shape and integer leaves as the general walk. Both
+// operands of an equality must be packed. Host inputs can be boxed.
+fn packed_key() -> Inst
+  block("genericKey", [
+    jump_if("genericKey", i32_eqz(call("key.ints", [local("a")]))),
+    when_true(i32_eqz(local("hashing")),
+      [jump_if("genericKey", i32_eqz(call("key.ints", [local("b")])))]
+    ),
+    assign("i", num(0)),
+    repeat("integers", [
+      when_true(local("hashing"), [
+        assign("answer", call("key.mix", [local("answer"), call("key.integer", [integer_at("a")])]))
+      ], otherwise: [
+        when_true(i32_ne(integer_at("a"), integer_at("b")), [give(num(0))])
+      ]),
+      assign("i", i32_add(local("i"), num(1))),
+      jump_if("integers", i32_lt_u(local("i"), local("length")))
+    ]),
+    jump("leaf")
+  ])
+
+fn integer_at(source: String) -> Inst
+  let ring = cast("Ring", local(source))
+  item("Ints", cast("Ints", field("Ring", "items", of: ring)),
+    index: call("ring.index", [ring, local("i")]))

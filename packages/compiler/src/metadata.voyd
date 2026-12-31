@@ -130,9 +130,11 @@ fn write_row(~out: ByteBuffer, values: Array<i32>) -> void
 // Fixed-layout rows are read through meta.get, which supplies zero for
 // missing columns. Sequences such as field lists retain their exact length.
 fn sparse(~m: Metadata, values: Array<i32>) -> i32
+  var n = values.len()
+  while n > 0 and values.at(n - 1) == 0:
+    n -= 1
   var columns = values
-  while not columns.is_empty() and columns.at(columns.len() - 1) == 0:
-    columns.pop()
+  columns.truncate(to: n)
   row(~m, columns)
 
 fn tokens(~m: Metadata, values: Array<String>) -> i32
