@@ -237,3 +237,54 @@ some functions even when handlers are present was unnecessary for this
 gain. Keep the conservative scope path. The two-mode comparison matched
 536 diagnostic outcomes and all 84 successful binaries. The focused
 effect and dispatch runs passed 298 tests, including the new case.
+
+## Attribute retained memory on the merged project
+
+Three fresh processes at `9dc08a8b` gave 433.42 ms full builds,
+12.18 ms edits and median peaks of 1,022,608 / 1,198,192 KiB. The same
+producer with the compatible frozen project gave 231.97 ms, 7.67 ms and
+872,976 / 1,060,336 KiB. Keep these inputs separate in all comparisons.
+
+A single incremental SDK session on main used 107.28 MB of heap after
+one build and 107.48 MB after 200 alternating edits. The dispatch change
+gave 107.44 MB at edit 200. Both reused 1,356 signatures and 1,775 bodies
+and checked and emitted one body. In disposable stages only, after an
+initial build remove roots before returning to JS, allow the stack to
+unwind and collect three times. The numbers below are decimal MB of
+**total** V8 heap used. Shared structures make differences nonadditive.
+
+| Roots removed on main | MB |
+| --- | ---: |
+| None | 107.28 |
+| Image | 104.18 |
+| Checked snapshot | 68.27 |
+| Both | 63.13 |
+| Both and workspace | 60.63 |
+| Both and parse cache | 61.31 |
+| All four | 14.82 |
+| All four and decoded runtime | 14.21 |
+
+A second diagnostic at the dispatch change kept individual outputs in
+isolation. Sources used 15.92 MB, declaration headers with placeholder
+bodies 22.57 MB, declarations 58.72 MB, documents 60.55 MB, the resolved
+graph 61.22 MB, checked functions 56.83 MB and analysis 57.35 MB. Graph
+and analysis together used 95.26 MB. The declaration index alone used
+17.28 MB. Dropping just one of the two paths to syntax saves very little.
+Neither retained heap nor counts of constructed values predict peak RSS
+reliably. For instance V8 traced a major collection from 743 to 208 MiB
+in a separate alternating run.
+
+## Index promotion candidates by local slot
+
+Replace the hash table of possible local promotions with a dense vector
+only in functions with places. Distinguish an uninitialized place, a
+concrete type and a permanently disqualified slot. Forwarding an observer
+call still works without the vector. Skip empty tag sets before boxing
+a slot for a membership test.
+
+The first vector prototype saved 427,016 constructions. Three alternating
+short runs gave 356.62 vs 360.72 ms. Skipping empty tag sets saved
+another 52,423 in isolation. The combined implementation executed
+11,521,403 constructions. Compared with the dispatch change, all 538
+diagnostic results and 84 successful binaries matched. The compiler and
+conformance tests passed on V8.

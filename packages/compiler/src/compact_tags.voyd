@@ -78,6 +78,11 @@ pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) ->
     functions.push(next)
   view.functions = functions
 
+// Most functions have no tag locals. Avoid boxing every slot for a
+// membership test when there is nothing to look up.
+fn tag_local(scope: Scope, slot: i32) -> bool
+  not scope.locals.is_empty() and scope.locals.contains(slot)
+
 // Only known operations can consume a tag. A scalar from a packed array
 // or a direct call flows straight through a match. A dynamic read can be
 // unpacked once, and an escaping result can be reified at that use.
@@ -103,7 +108,7 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
   let test = op == "is" and scope.tags.types.contains(args.at(0).ty) and tagged_members(scope.tags, node.labels)
   let equal = op == "equal" and not node.types.is_empty() and scope.tags.simple.contains(node.types.at(0))
   let branch = kind == InstructionKind::If {} or kind == InstructionKind::Block {}
-  let native = (kind == InstructionKind::Load {} and scope.locals.contains(node.slot)) or (branch and lane) or
+  let native = (kind == InstructionKind::Load {} and tag_local(scope, node.slot)) or (branch and lane) or
     (direct and scope.tags.types.contains(scope.functions.at(node.slot).result))
   let start = changes
   var items = args
@@ -111,7 +116,7 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
     let want = if
       direct: scope.tags.types.contains(scope.functions.at(node.slot).params.at(i))
       kind == InstructionKind::Return {}: scope.result
-      kind == InstructionKind::Store {}: scope.locals.contains(node.slot)
+      kind == InstructionKind::Store {}: tag_local(scope, node.slot)
       kind == InstructionKind::If {}: lane and i != 0
       kind == InstructionKind::Block {}: lane and i == args.len() - 1
       else: test or equal
