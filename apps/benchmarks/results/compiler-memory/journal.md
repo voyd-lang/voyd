@@ -370,3 +370,36 @@ Heap there was 499.75 MB after 15 edits, close to main's 499.21 MB.
 Allow about 0.4 MB for the extra slot buffer at 99,000 bodies. The
 large width-change probe matched fresh output with one body checked.
 Bootstrap and 18 focused cache and analysis tests passed.
+
+## Keep array capacity and writes on their storage paths
+
+Emit the existing capacity check at the call site and construct the
+packed or reference backing array directly in optimized code. Unsigned
+and boolean values use the reference helpers and retain their dynamic
+type tags on local and field writes. Checked source locations, array
+and record snapshots, and the tag and bits of a u32 across both zero
+and nonzero starting capacity.
+
+Three alternating short runs gave 362.63 vs 360.53 ms full builds,
+7.00 vs 7.15 ms edits and 1,016 vs 933 MiB peaks. Constructions fell
+from 11,520,840 to 11,370,128. Rebuilt both runtimes and bootstrap.
+All 1,294 focused tests passed. Among 538 diagnostic results and 84
+successful compilations, the only binary changes were three optimized
+runtime fixtures. Diagnostic output matched.
+
+## Evaluate more compact cold bodies
+
+Removing every cold checked body in a diagnostic build cut retained
+heap to about 71 MB on main but would break complete links and
+inspection. Tested lossless versions that keep children in preorder,
+include argument counts and reconstruct the program on demand. Keeping
+rare details in separate columns measured 79 MB. Keeping whole nodes
+for the rare case measured 84 MB. A width change forced a full link
+in about 141 and 130 ms respectively, up from about 117 ms. Local
+edits were still fast and the large probe produced fresh output.
+
+The first three rotating runs on main dropped the median peak from
+1,018 to 864 and 872 MiB. The frozen input went the other direction,
+from 710 to 807 and 814 MiB. Packing later, in smaller groups, or both
+still measured 780–786 MiB there. Defer a new representation while
+testing reductions in the working set for both inputs.

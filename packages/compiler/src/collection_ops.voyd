@@ -8,7 +8,7 @@ use src::runtime_symbols::{
   rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
   rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
 }
-use src::runtime_schema::{ packed_type, bytes_type, kind_array }
+use src::runtime_schema::{ packed_type, bytes_type, kind_array, vector_type }
 use src::byte_views::span_owner
 use src::binary::{ signed, unsigned }
 use src::emit::emit
@@ -25,8 +25,11 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   let ty = value.ty
   let args = value.args
   let rt = em.runtime
-  if op == "packed_capacity":
-    let width = value.types.at(0)
+  if op == "packed_capacity" or (op == "array_capacity_new" and em.meta.optimize):
+    // Match slots.forType without a boxed capacity or a temporary
+    // argument vector. A packed aggregate has its own flow-local lane.
+    let width = if op == "packed_capacity": value.types.at(0) else: em.meta.packed[ty] ?? ""
+    let heap = if width == "": vector_type() else: packed_type(width)
     let capacity = temporary(~em, "i32")
     emit(~em, ~out, value: args.at(0), depth: depth)
     opcode(~out, 34, operand: capacity)
@@ -37,7 +40,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     constant(~out, intern(~em.meta, ty))
     local(~out, capacity)
     out.push(251)
-    opcode(~out, 7, operand: rt.gc[packed_type(width)] ?? panic("Missing array heap type"))
+    opcode(~out, 7, operand: rt.gc[heap] ?? panic("Missing array heap type"))
     constant(~out, 0)
     helper(~out, rt, name: rt_ring_new())
     return true
@@ -130,18 +133,19 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     return true
   if op == "array_set_local":
     constant(~out, site(~em.meta, value))
-    for arg in args:
-      emit(~em, ~out, value: arg, depth: depth)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    array_item(~em, ~out, item: args.at(1), depth: depth)
+    emit(~em, ~out, value: args.at(2), depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let lane = args.at(1).ty
-    helper(~out, rt, name: if scalar(lane): rt_array_set_local(lane) else: rt_array_set_ref())
+    helper(~out, rt, name: if packed_number(lane): rt_array_set_local(lane) else: rt_array_set_ref())
     return true
   if op == "array_push_local":
     append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
     let lane = args.at(0).ty
-    helper(~out, rt, name: rt_array_append(if scalar(lane): lane else: "eqref"))
+    helper(~out, rt, name: rt_array_append(if packed_number(lane): lane else: "eqref"))
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
@@ -264,9 +268,9 @@ fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) 
     return false
   let set = value.name == "array_set"
   let item = value.args.at(value.args.len() - 1)
-  if not has_value(item.ty) or (scalar(item.ty) and not packed_number(item.ty)):
+  if not has_value(item.ty):
     return false
-  let lane = if scalar(item.ty): item.ty else: "eqref"
+  let lane = if packed_number(item.ty): item.ty else: "eqref"
   let name = if set: rt_array_set_field(lane) else: rt_array_append_field(lane)
   if not em.runtime.symbols.contains(name):
     return false
@@ -282,7 +286,7 @@ fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) 
   constant(~out, intern(~em.meta, key))
   if set:
     emit(~em, ~out, value: value.args.at(1), depth: depth)
-    emit(~em, ~out, value: item, depth: depth)
+    array_item(~em, ~out, item: item, depth: depth)
   else:
     append_item(~em, ~out, item: item, depth: depth)
   local(~out, parent)
@@ -292,8 +296,15 @@ fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) 
   helper(~out, em.runtime, name: name)
   true
 
-fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
+// Unsigned integers and booleans retain their dynamic type in boxed
+// array storage. Preserve it on the local and field write paths too.
+fn array_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   emit(~em, ~out, value: item, depth: depth)
+  if scalar(item.ty) and not packed_number(item.ty):
+    boxed(~out, em.runtime, ty: item.ty)
+
+fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
+  array_item(~em, ~out, item: item, depth: depth)
   if not scalar(item.ty) and not (em.storage.immutable[item.ty] ?? false):
     helper(~out, em.runtime, name: rt_copy())
 

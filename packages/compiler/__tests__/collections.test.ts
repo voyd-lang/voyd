@@ -194,6 +194,21 @@ pub fn checked_product(index: i32) -> i32
   let products = [Product { price: 42 }]
   products.at(index).price
 
+obj Flags { values: Array<bool> }
+
+pub fn boxed_values(n: i32) -> Array<u32>
+  var words = Array<u32>(capacity: n)
+  words.push(1u32)
+  let previous = words
+  words[0] = 4294967295u32
+  assert(previous.at(0) == 1u32)
+  var flags = Flags { values: [] }
+  flags.values.push(false)
+  let saved = flags
+  flags.values[0] = true
+  assert(flags.values.at(0) and not saved.values.at(0))
+  words
+
 obj Row { values: Array<i32> }
 obj Grid { rows: Array<Row> }
 
@@ -432,9 +447,26 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
   });
 
+  it("keeps dynamic scalar tags when updating boxed locals and fields", () => {
+    for (const n of [0, 4]) {
+      const word = w.$item(w.boxed_values(n), 0);
+      expect(artifact.strings[w.$type(word)]).toBe("u32");
+      expect(w["$unbox.i32"](word)).toBe(-1);
+    }
+    if (level === "voyd") {
+      const body = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::boxed_values "));
+      expect(body).toContain("(call $array.set.ref");
+      expect(body).toContain("(call $array.setField.eqref");
+      expect(body).not.toContain("(call $op.array_capacity_new");
+    }
+  });
+
   it("retains source locations on failed array and byte operations", () => {
     for (const [run, line] of [
       [() => w.prices(-1), "Array<Product>(capacity: n)"],
+      [() => w.boxed_values(-1), "Array<u32>(capacity: n)"],
       [() => w.checked(1), "values[index]"],
       [() => w.write_fields(2), "row.values[index]"],
       [() => w.checked_read(-1), "values.at(index)"],
