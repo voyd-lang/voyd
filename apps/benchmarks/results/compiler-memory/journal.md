@@ -4005,3 +4005,33 @@ went from 4.842 to 3.978 ms (p95 10.623 to 8.965). Peak process memory
 rose from 695,568 to 722,752 KiB in that run. Separate forced-collection
 samples stayed flat near 75.7 and 75.2 MB respectively. The unchanged
 compiler gate passed all 21 checks on its first round.
+
+## Reuse a stable bound after promoting a counter
+
+A second traversal of the pre-promotion tree added work for every
+potential loop. Wait for the existing promotion pass to rewrite the
+counter as a direct local. Check the immediately preceding initializer,
+the strict comparison with the intrinsic length and the final increment.
+Require a nonnegative i32 literal and a step of one. Reject other writes
+to either the index or the root of the field path. A captured counter
+cannot be promoted. Keep the snapshot decision made earlier.
+
+* Seven process rotations, five loops of 1,048,576 elements on V8.
+  Combined medians went from 4.282 to 4.106 ms and release from 3.971
+  to 3.340 ms. The parameter and local array loops before post-link
+  slowed from 0.606 to 0.697 and 0.624 to 0.689 ms. The field case
+  went from 1.371 to 1.123. All five improved in release. All ten
+  combinations on Wasmtime improved too. At 262,144 elements two
+  reads per step took 1.612 vs 1.214 ms and 1.112 vs 0.982 in release.
+* Three process pairs with the initial promoted version measured
+  161.79 vs 161.01 ms on frozen input, 250.48 vs 250.00 on main,
+  and 650.9 vs 651.6 on Wasmtime main. No reliable change to peak.
+  The preceding full regression missed both process margins at
+  575,408 and 793,440 KiB. All 30 other checks passed.
+* Extended the collection test for the accepted field read and four
+  rejected cases, including a call borrowing the index. The optimized
+  access tests failed before the change. All 54 passed after. Rebuilt
+  both stages and checked 1,418 tests, 538 diagnostics, 84 exact
+  binaries, inspections, editor requests and fresh versus reused
+  emission. Checked 2,860 range and counter cases per optimization
+  level on each engine, including nested arrays and records.

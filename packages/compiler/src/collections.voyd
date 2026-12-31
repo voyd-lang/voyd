@@ -282,15 +282,15 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
 fn prove_indices(~body: Array<IR>, s: Scope, { range: IR, slot: i32 }) -> void
   let start = range.args.at(0)
   let end = range.args.at(1)
-  if range.labels.at(0) != "exclusive" or not (start.kind is InstructionKind::Literal) or
-    start.data.bits < 0i64 or start.data.bits > 2147483647i64 or not intrinsic(end, "array_len"):
+  if range.labels.at(0) != "exclusive" or not nonnegative_start(start) or not intrinsic(end, "array_len"):
     return
   let bind = body.at(0)
   if not (bind.kind is InstructionKind::Store) or reads(s, bind.slot) < 1 or
     bind.args.at(0).ty != "i32" or not is_slot(bind.args.at(0), slot):
     return
   let receiver = end.args.at(0)
-  if not fixed_receiver(s, receiver):
+  let owner = root_slot(receiver)
+  if owner < 0 or (s.writes[owner] ?? -1) != (if owner < s.params: 0 else: 1):
     return
   var changes = 0
   for i in 1..<body.len():
@@ -299,13 +299,16 @@ fn prove_indices(~body: Array<IR>, s: Scope, { range: IR, slot: i32 }) -> void
     if changes != before:
       body[i] = value
 
-// Accept only a value parameter or a single-assignment value local
-// and direct fields reached from it. Mutable aliases go through places.
-fn fixed_receiver(s: Scope, value: IR) -> bool
+fn nonnegative_start(start: IR) -> bool
+  start.kind is InstructionKind::Literal and start.ty == "i32" and
+    start.data.bits >= 0i64 and start.data.bits <= 2147483647i64
+
+// Accept direct field paths from a value slot. The loop must prove the
+// slot stays fixed. Mutable aliases always go through a place.
+fn root_slot(value: IR) -> i32
   if intrinsic(value, "field") and value.labels.len() == 1:
-    return fixed_receiver(s, value.args.at(0))
-  value.kind is InstructionKind::Load and value.ty != "$place" and
-    (s.writes[value.slot] ?? -1) == (if value.slot < s.params: 0 else: 1)
+    return root_slot(value.args.at(0))
+  if value.kind is InstructionKind::Load and value.ty != "$place": value.slot else: -1
 
 fn same_receiver(original: IR, value: IR) -> bool
   if value.ty != original.ty:
@@ -323,6 +326,8 @@ fn bounded_reads(node: IR, ~changes: i32, { index: i32, receiver: IR }) -> IR
     // Only the bounds check is redundant. A retained element still
     // needs the same snapshot as an element produced by traversal.
     changes += 1
+    if node.data.borrowed:
+      return operation("array_item", node.span, ty: node.ty, args: node.args)
     return snapshot_item("array_item", node.span, element: node.ty, args: node.args)
   let before = changes
   var args = node.args
@@ -334,3 +339,48 @@ fn bounded_reads(node: IR, ~changes: i32, { index: i32, receiver: IR }) -> IR
       args[i] = next
     i += 1
   if changes == before: node else: with_args(node, args)
+
+// Promoting a cell to a local removes every possible alias. For a
+// nonnegative counter below len, a final unit step cannot overflow.
+// A continue can skip that step but leaves the bound intact.
+pub fn bounded_loop(init: IR, loop: IR) -> IR
+  if not (init.kind is InstructionKind::Store):
+    return loop
+  let slot = init.slot
+  if not nonnegative_start(init.args.at(0)):
+    return loop
+  let test = loop.args.at(0)
+  if not (test.kind is InstructionKind::Binary) or test.name != "<" or
+    not is_slot(test.args.at(0), slot) or not intrinsic(test.args.at(1), "array_len"):
+    return loop
+  let body = loop.args.at(1)
+  if not (body.kind is InstructionKind::Block) or body.args.len() < 2:
+    return loop
+  let last = body.args.len() - 1
+  let step = body.args.at(last)
+  if not (step.kind is InstructionKind::Store) or step.slot != slot:
+    return loop
+  let add = step.args.at(0)
+  if not (add.kind is InstructionKind::Binary) or add.name != "+" or not is_slot(add.args.at(0), slot):
+    return loop
+  let one = add.args.at(1)
+  if not (one.kind is InstructionKind::Literal) or one.ty != "i32" or one.data.bits != 1i64:
+    return loop
+  let receiver = test.args.at(1).args.at(0)
+  let owner = root_slot(receiver)
+  if owner < 0:
+    return loop
+  for i in 0..<last:
+    if writes_slot(body.args.at(i), slot, owner):
+      return loop
+  var changed = 0
+  let next = bounded_reads(body, ~changed, index: slot, receiver: receiver)
+  if changed == 0: loop else: with_args(loop, [test, next])
+
+fn writes_slot(node: IR, cursor: i32, owner: i32) -> bool
+  if node.kind is InstructionKind::Store and (node.slot == cursor or node.slot == owner):
+    return true
+  for item in node.args:
+    if writes_slot(item, cursor, owner):
+      return true
+  false

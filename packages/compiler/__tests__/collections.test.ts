@@ -325,7 +325,14 @@ pub fn indexed(items: Array<i32>) -> i32
     total += items.at(i)
   for j in 1..<row.values.len():
     total += row.values.at(j)
+  var pos = 1
+  while pos < row.values.len():
+    total += row.values.at(pos)
+    pos += 1
   total
+
+fn advance_past(~index: i32, size: i32) -> void
+  index = size
 
 pub fn unproven(mode: i32) -> i32
   let full = Row { values: [1, 2] }
@@ -344,6 +351,30 @@ pub fn unproven(mode: i32) -> i32
   if mode == 3:
     for x in -1..<full.values.len():
       full.values.at(x)
+  if mode == 5:
+    var a = 0
+    while a < shrinking.len():
+      shrinking = []
+      shrinking.at(a)
+      a += 1
+  if mode == 6:
+    var b = 0
+    while b < full.values.len():
+      if mode == 6:
+        b = -1
+      full.values.at(b)
+      b += 1
+  if mode == 7:
+    var c = 0
+    while c < full.values.len():
+      advance_past(~c, 2)
+      full.values.at(c)
+      c += 1
+  if mode == 8:
+    var d = -1
+    while d < full.values.len():
+      full.values.at(d)
+      d += 1
   for pos in 0..<full.values.len():
     full.values.at(pos + 1)
   0
@@ -674,19 +705,24 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
   });
 
-  it("uses an exclusive index range only for its original array", () => {
-    for (const expression of ["items.at(i)", "row.values.at(j)"]) {
+  it("reuses a stable array bound only for its original index", () => {
+    for (const expression of [
+      "items.at(i)",
+      "row.values.at(j)",
+      "row.values.at(pos)",
+    ]) {
       const sites = artifact.sites.filter(
         (s) =>
           (s.op === "array_at" || s.op === "array_item") &&
           source.slice(s.span.start, s.span.end) === expression,
       );
-      expect(sites.map((s) => s.op), expression).toEqual([
-        optimize ? "array_item" : "array_at",
-      ]);
+      expect(
+        sites.map((s) => s.op),
+        expression,
+      ).toEqual([optimize ? "array_item" : "array_at"]);
     }
-    expect(w.indexed(input())).toBe(11);
-    expect(w.indexed(input(0))).toBe(11);
+    expect(w.indexed(input())).toBe(16);
+    expect(w.indexed(input(0))).toBe(16);
   });
 
   it("checks and detaches array fields after evaluating the operands", () => {
@@ -786,6 +822,10 @@ describe.each(levels)("collection storage (%s)", (level) => {
       [() => w.unproven(2), "shrinking.at(k)"],
       [() => w.unproven(3), "full.values.at(x)"],
       [() => w.unproven(4), "full.values.at(pos + 1)"],
+      [() => w.unproven(5), "shrinking.at(a)"],
+      [() => w.unproven(6), "full.values.at(b)"],
+      [() => w.unproven(7), "full.values.at(c)"],
+      [() => w.unproven(8), "full.values.at(d)"],
       [() => w.borrowed_row(1), "rows.at(index)"],
       [() => w.checked_insert(-1), "values.insert(4, at: index)"],
       [() => w.checked_insert(2), "values.insert(4, at: index)"],
