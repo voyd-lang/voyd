@@ -206,7 +206,8 @@ pub fn potential(types: Types, declaration: DeclarationId, {
         return []
   var evidence = Array<Equation>()
   var keys = Array<String>()
-  if receiver.contains("#union") or receiver.contains("#intersection") or decl.owner.contains("#union"):
+  let has_arguments = decl.params.len() > 1 or (decl.params.len() == 1 and decl.params.at(0).name != "self")
+  if has_arguments and (receiver.contains("#union") or receiver.contains("#intersection") or decl.owner.contains("#union")):
     let owner = symbol.owner
     var i = -1
     for param in decl.params:

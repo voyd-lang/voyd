@@ -120,10 +120,13 @@ pub fn receivers(types: Types, declaration: DeclarationId, {
     equations.push(Equation { formal: symbol.trait_name, actual: required })
   let generics = d.generics.names
   var bounds = Array<Equation>()
-  if constrain and (owner.contains("#union") or owner.contains("#intersection")):
+  if constrain:
     var i = 0
     for raw in d.generics.bounds:
       if raw != "":
+        // Scan the owner once, only if there is a bound to apply.
+        if bounds.is_empty() and not (owner.contains("#union") or owner.contains("#intersection")):
+          break
         let bound = pattern(types.graph, d, raw: raw)
         bounds.push(Equation { formal: generics.at(i), actual: bound })
       i += 1

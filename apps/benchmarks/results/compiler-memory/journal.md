@@ -1047,3 +1047,25 @@ stage. Together with the name resolution changes, 84 binary
 comparisons matched exactly and all 538 diagnostic comparisons,
 311 inspection checks, 432 resized edits and 24 code-size boundary
 checks passed.
+
+## Avoid redundant work during name and overload resolution
+
+Reuse the overload list when publishing its next declaration.
+Each publication follows an append of a new index. Imports retain
+the separate duplicate check. Build the public key once and pass
+the already-checked spelling through resolution. Defer the search
+for union and intersection markers until there is an actual bound
+or an argument other than self. A custom byte scanner for the
+markers reduced the count another 32,442 but had no consistent
+timing benefit.
+
+On their own, the conditional, overload and public-key changes
+each stayed near 509,000–528,000 KiB in three frozen processes.
+Together the median rose to 710,048 KiB even as constructions fell.
+Traces showed a major collection ending with 111–112 MiB live
+instead of about 63 MiB, followed by a longer interval before
+the next collection. Separating the archive counters and reusing
+the row destination brought the median of two further frozen
+pairs to 549,128 then 531,608 KiB. The combined input on main now
+uses 9,064,772 constructions. The two versions of declaration
+publication produced identical bytes in all 84 program builds.
