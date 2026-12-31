@@ -77,7 +77,7 @@ export function createSelfHostedCore(
     : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
-  let lastImage: CachedImage | undefined;
+  let lastImage: LinkedImage | undefined;
   let generation = 0;
   async function project({
     entryName,
@@ -85,6 +85,7 @@ export function createSelfHostedCore(
     sources,
     namespace = "",
     explainCosts = false,
+    release = false,
   }: {
     entryName:
       | "compile_project"
@@ -95,6 +96,7 @@ export function createSelfHostedCore(
     sources: Record<string, string>;
     namespace?: string;
     explainCosts?: boolean;
+    release?: boolean;
   }) {
     if (explainCosts && !entries.compile_explained)
       throw new TypeError("This compiler does not support cost reports");
@@ -223,16 +225,23 @@ export function createSelfHostedCore(
         : undefined);
     const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
-    let linked: CachedImage | undefined;
+    let linked: LinkedImage | undefined;
     if (image && delta?.patched) {
-      for (const { offset, bytes } of delta.writes)
-        image.bytes.set(bytes, offset);
-      // Clients may mutate or transfer the result. Post-link may retain its
-      // input as the key for a cached output. Neither can share our buffer.
-      output.wasm = image.bytes.slice();
-      linked = delta.writes.length ? { bytes: image.bytes } : image;
-    } else if (canPatch && generation === current && output.success)
-      linked = { bytes: output.wasm.slice() };
+      linked = image;
+      if (delta.writes.length) {
+        // A release may still be waiting for Binaryen, or using these
+        // exact bytes as its cache key. Detach before the first write.
+        linked = { bytes: image.shared ? image.bytes.slice() : image.bytes };
+        for (const { offset, bytes } of delta.writes)
+          linked.bytes.set(bytes, offset);
+      }
+      // Only the post-link step can borrow a private buffer. Callers
+      // may mutate or transfer the result of a non-release compilation.
+      output.wasm = release ? linked.bytes : linked.bytes.slice();
+    } else if (canPatch && generation === current && output.success) {
+      linked = { bytes: release ? output.wasm : output.wasm.slice() };
+    }
+    if (release && linked) linked.shared = true;
     const analysis = analysisOf(
       project,
       output.diagnostics,
@@ -359,6 +368,7 @@ export function createSelfHostedCore(
       const sources: Record<string, string> = Object.create(null);
       try {
         const inputs = load(options);
+        const release = inputs.optimize && inputs.optimizeWasm !== false;
         const {
           output: result,
           api,
@@ -368,6 +378,7 @@ export function createSelfHostedCore(
         } = (await project({
           entryName: "compile_project",
           explainCosts: options.explainCosts,
+          release,
           inputs,
           sources,
         })) as Pick<Project, "output" | "api"> & {
@@ -377,7 +388,6 @@ export function createSelfHostedCore(
         };
         const { diagnostics } = result;
         if (!result.success) return { success: false, diagnostics, analysis };
-        const release = inputs.optimize && inputs.optimizeWasm !== false;
         const { wasm, wasmText } = release
           ? (await import("./selfhost/post-link.js")).postLink(
               result.wasm,
@@ -433,6 +443,10 @@ export function createSelfHostedCore(
     },
   };
 }
+
+/** Once offered to post-link a generation stays read-only, even if a
+ * following request asks for the original Wasm without post-link. */
+type LinkedImage = CachedImage & { shared?: boolean };
 
 type Graph = {
   sources: SourceFile[];

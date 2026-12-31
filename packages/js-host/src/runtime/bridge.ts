@@ -5,9 +5,9 @@ import {
   type Signature,
   type TypeInfo,
 } from "@voyd-lang/lib/abi.js";
+import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import type { Closure, Context, Place } from "../contract.js";
 import { prepareFields, projectOutput, toHost } from "../data/convert.js";
-import { sameBytes } from "../data/bytes.js";
 import type { RecordPlan } from "@voyd-lang/lib/data-plan.js";
 import { brand, record, tuple, typeOf } from "../values.js";
 import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";

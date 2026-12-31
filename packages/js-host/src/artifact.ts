@@ -1,6 +1,6 @@
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
+import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import type { Artifact } from "./contract.js";
-import { sameBytes } from "./data/bytes.js";
 
 export function readArtifact(module: WebAssembly.Module): Artifact {
   return read(module);

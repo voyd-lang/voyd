@@ -2085,3 +2085,30 @@ vs 281.75 ms on main, 2.87 vs 2.76 ms per edit. Peak varied between
 1,205 additional differential cases, 54 handler cases, 311 inspections
 and the regular bootstrap and 1,394 focused tests. All 84 comparison
 binaries matched byte for byte.
+
+## Share immutable input on unchanged release builds
+
+At 67d993d7 all 32 standard regression checks passed. Frozen full and
+edit measured 178.46 and 2.25 ms with peaks of 488,960 and 717,760 KiB.
+The construction count was 4,564,855. Unchanged release builds on
+the larger input still copied and compared a 2.57 MB buffer per hit.
+
+Mark an image read-only before publishing it to post-link, including
+while a dynamic import is pending. Detach it before any body write.
+The caller always gets independent bytes. An identical immutable input
+can now match by identity. Otherwise compare all bytes, including the
+last incomplete word, using the same helper as the JS host. Adopt the
+new input on an equal hit. Continue to rebuild for WAT requests.
+
+In 151 consecutive release builds, discarding the first four, median
+frozen time fell from 1.328 to 0.333 ms and p95 from 2.418 to 1.026.
+On main the median fell from 2.058 to 0.482 ms, p95 from 3.104 to
+1.220 ms. A separate 33-build diagnostic retained 19,445,540 vs
+22,018,935 bytes in ArrayBuffers. An edit immediately after a release
+may need an extra copy if the caller requests raw Wasm.
+
+The focused SDK and host suites passed. Tested 829 mixed requests with
+25 invalid results, 401 transferred outputs, 42 old modules used again
+after the final edit, and another 392 edits across optimization and
+instrumentation modes. Added the transition from release to raw to
+patched raw to release in the existing cache comparison.

@@ -2082,9 +2082,18 @@ async function incrementalBuilds(stage: string) {
   const raw = await compare({ ...release, optimizationLevel: "voyd" });
   if (!raw.success) throw new Error(JSON.stringify(raw.diagnostics));
   expect(await raw.run({ entryName: "main" })).toBe(42);
+  // An unchanged raw request must neither expose the release cache key
+  // nor make that key writable by the next in-place edit.
+  raw.wasm.fill(0);
+  const patched = await compare({ ...options(3), optimizationLevel: "voyd" });
+  if (!patched.success) throw new Error(JSON.stringify(patched.diagnostics));
+  structuredClone(patched.wasm, { transfer: [patched.wasm.buffer] });
   const edited = await compare({ ...release, ...options(3) });
   if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
   expect(await edited.run({ entryName: "main" })).toBe(43);
+  const restored = await compare(release);
+  if (!restored.success) throw new Error(JSON.stringify(restored.diagnostics));
+  expect(await restored.run({ entryName: "main" })).toBe(42);
 
   const closed = await compare({
     source,

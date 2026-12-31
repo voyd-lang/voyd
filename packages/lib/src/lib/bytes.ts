@@ -1,6 +1,7 @@
 // Match every byte, including subarrays and incomplete final words.
 // Compiler inputs and custom sections can each be several megabytes.
 export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a === b) return true;
   if (a.length !== b.length) return false;
   let i = 0;
   if ((a.byteOffset | b.byteOffset) % 4 === 0) {

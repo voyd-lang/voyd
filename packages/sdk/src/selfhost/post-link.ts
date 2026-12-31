@@ -1,4 +1,5 @@
 import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
+import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import binaryen from "binaryen";
 import { readLinkedModule } from "./link-map.js";
 
@@ -12,7 +13,10 @@ export function postLink(
   // Compare the entire freshly linked module, including the ABI and
   // debug sections. Avoid retaining WAT and never expose cached bytes.
   const last = cache?.last;
-  if (!emitWasmText && last && identical(wasm, last.input)) {
+  if (!emitWasmText && last && sameBytes(wasm, last.input)) {
+    // Adopt an equal fresh image too. The next unchanged request can
+    // use identity without keeping two copies of the same module.
+    last.input = wasm;
     return { wasm: last.bytes.slice(), wasmText: undefined };
   }
   const debug = binaryen.getDebugInfo();
@@ -67,9 +71,3 @@ export type CachedImage = {
 export type PostLinkCache = {
   last?: CachedImage & { input: Uint8Array };
 };
-
-function identical(a: Uint8Array, b: Uint8Array) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}

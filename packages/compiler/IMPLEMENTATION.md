@@ -123,7 +123,7 @@ The snapshot retains original bodies that may participate in replay or a local e
 
 #### Executable reuse
 
-The SDK can call `compile_delta` when it still owns a private copy of the last module from the same compiler instance, before post-link. When `patched` is true, the output byte array is empty. Apply each write at its absolute byte offset. No writes means the bytes are unchanged. Otherwise use the full compilation result. The SDK keeps the private copy separate from the bytes returned to callers and the input held by the post-link cache. Checks, inspections and overlapping calls clear eligibility. Older compilers continue to send complete modules.
+The SDK can call `compile_delta` when it still owns a private copy of the last module from the same compiler instance, before post-link. When `patched` is true, the output byte array is empty. Apply each write at its absolute byte offset. No writes means the bytes are unchanged. Otherwise use the full compilation result. Callers always receive separate bytes. The SDK can share its private bytes with post-link, then copies them before the next write. An unchanged input can reuse the release result by identity. Otherwise post-link checks every byte before reusing its result. Checks, inspections and overlapping calls clear eligibility. Older compilers continue to send complete modules.
 
 The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, source marks, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions and verifies the old relocated bytes against the module. Runtime references, marked spans, sites, locals and source line starts must still agree.
 
