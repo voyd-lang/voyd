@@ -12,7 +12,7 @@ use src::method_symbols::{ method, methods_for }
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
-use src::source::{ Span, has_name }
+use src::source::{ Span, decimal, has_name }
 use src::type_text::{ result_text, type_text }
 use src::types::{ assignable, describe, fail, put_type, type_at, type_count, type_for }
 use src::program::{ IR, dead, operation }
@@ -123,17 +123,45 @@ pub fn finish_tables(~w: World) -> void
         info.hash = register(~w, declaration_id(hash.value.index), bindings: hash.value.bindings).index
       if eq is Some or hash is Some:
         put_type(~w.types, info)
+  if w.dispatches.is_empty() or w.witnesses.is_empty():
+    return
+  // Keep a distinct site, span and public table index for every call.
+  // During this pass, equal requirements with the same checked prefix
+  // can share the witness search. Never skip a failing registration.
+  var resolved = Dict<Array<String>, i32>()
   var i = 0
   while i < w.dispatches.len():
     var site = w.dispatches.at(i)
+    if site.checked == w.witnesses.len():
+      i += 1
+      continue
+    let share = w.dispatches.len() > 1 and w.types.diagnostics.is_empty()
+    let key = if share: dispatch_key(site) else: []
+    if share:
+      let other = resolved[key] ?? -1
+      if other >= 0:
+        let prior = w.dispatches.at(other)
+        site.table = prior.table
+        site.checked = prior.checked
     while site.checked < w.witnesses.len():
       let receiver = w.witnesses.at(site.checked)
       site.checked += 1
       if not supported(w.types, receiver, required: site.trait_id):
         continue
       add_witness(~w, ~site, receiver: receiver)
+    if share and w.types.diagnostics.is_empty():
+      resolved[key] = i
     w.dispatches[i] = site
     i += 1
+
+fn dispatch_key(site: Dispatch) -> Array<String>
+  // Keep binding names and values separate, including method generics
+  // and any receiver substitution. A different order can only miss.
+  var key = [decimal(site.requirement_index), site.trait_id, decimal(site.checked)]
+  for entry in site.bindings:
+    key.push(entry.key)
+    key.push(entry.value)
+  key
 
 fn attach(~site: Dispatch, receiver: String, { target: FunctionId }) -> void
   site.table.witnesses.push(receiver)

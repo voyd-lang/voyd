@@ -2943,3 +2943,27 @@ by leaving leaf expressions or every record in a flat list. After
 collection the full retained session grew from 66.97 MB to 72.88 or
 75.67 MB. Native builds took 1,147.46, 1,147.59 and 1,241.70 ms.
 Kept the original archive.
+
+## Share dispatch searches within a witness pass
+
+Each dynamic call searched all available receivers independently.
+For an identical requirement, trait, checked prefix and sequence of
+binding names and values, reuse the already resolved table. Continue
+from its cursor if more witnesses appeared. The map is local to one
+pass, and diagnostics turn off sharing. Sites retain their original
+positions and indices in the public inspection.
+
+Generated 400 receivers each implementing two methods and used all
+400 in main. Four rotated samples with 400 different call sites for
+one method went from 73.49 to 20.14 ms to check and 131.91 to 83.88
+ms to compile. Alternating the methods took 74.50 vs 20.35 and
+140.50 vs 85.91 ms. One site with 400 receivers took 17.72 and
+17.69 ms to check. Verified identical bytes and execution at 80,
+240 and 400 receivers for all three shapes. The public artifact
+still lists the targets per site, so its size grows with both axes.
+
+Exercised generic methods in an existing fresh vs cached test.
+Changing the receiver set preserves distinct method specializations
+and repeated entries. Bootstrap, 1,320 compiler and conformance
+checks, 81 host and SDK checks, 538 diagnostic results, 84 binaries,
+311 inspections and 720 editor requests passed.

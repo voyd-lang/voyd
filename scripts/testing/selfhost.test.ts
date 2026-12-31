@@ -2034,6 +2034,39 @@ pub fn main(): () -> i32
   );
   await compare(readings(27));
 
+  // Keep one table per site across edits to the set of receivers.
+  // Two calls share an i32 specialization. The middle calls must use
+  // the String specialization and the other requirement respectively.
+  for (const receiver of ["First", "Second", "First"]) {
+    const { actual, inspected } = await compare({
+      source: `trait Project
+  fn echo<T>(self, x: T) -> T
+  fn mark(self) -> i32
+obj First {}
+obj Second {}
+impl Project for First
+  fn echo<U>(self, x: U) -> U = x
+  fn mark(self) -> i32 = 3
+impl Project for Second
+  fn echo<V>(self, x: V) -> V = x
+  fn mark(self) -> i32 = 5
+fn apply(p: Project, n: i32) -> i32
+  p.echo(n) + p.echo("ok").byte_len() + p.mark() + p.echo(1)
+pub fn main() -> i32 = apply(First {}, 9) + apply(${receiver} {}, 19)`,
+      optimizationLevel: "voyd",
+    });
+    const tables = inspected.view!.tables;
+    expect(tables).toHaveLength(4);
+    expect(tables[0].witnesses).toHaveLength(receiver === "First" ? 1 : 2);
+    expect(tables[0]).toEqual(tables[3]);
+    expect(tables[0].targets).not.toEqual(tables[1].targets);
+    expect(tables[0].targets).not.toEqual(tables[2].targets);
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(
+        receiver === "First" ? 40 : 42,
+      );
+  }
+
   // The most recent request owns the instance and index even across
   // mixed entry points. A compatible check can leave pending edits.
   await compare(local(0, 1));
