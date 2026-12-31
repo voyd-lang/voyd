@@ -178,8 +178,7 @@ export function createAnalysisSession(wasm: WebAssembly.Module) {
     const options = prepare({ ...request, wasm });
     const group = new TaskGroup(options);
     const task = new Task(group, group.cancellation, true);
-    active = true;
-    try {
+    const run = () => {
       const { ctx, signature, raw } = invoke(options, task, machine);
       if (raw instanceof Promise || group.spawnedTasks) {
         group.cancel();
@@ -187,6 +186,13 @@ export function createAnalysisSession(wasm: WebAssembly.Module) {
         throw new TypeError("Analysis requires synchronous source reads");
       }
       return machine.bridge.result(ctx, raw, signature);
+    };
+    active = true;
+    try {
+      // Statistics read the same instance without replacing its inputs.
+      return request.args?.length
+        ? machine.bridge.withCompilerInputs(run)
+        : run();
     } catch (error) {
       failed = true;
       throw located(error, artifact.exports[request.entryName]!.span);

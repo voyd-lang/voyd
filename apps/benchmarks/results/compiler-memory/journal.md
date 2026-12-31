@@ -4171,3 +4171,29 @@ This included returns and exits in the prefix and input lengths up
 to 31 tests. Rebuilt the independent stages and passed 1,418 tests,
 538 diagnostic comparisons, inspection and editor parity and all
 incremental stress comparisons. One of 84 comparison binaries changed.
+
+## Reuse guest source buffers in synchronous analysis
+
+The compiler host already keeps weak handles for one successful set of
+uploads. Use that path for an exclusive editor request too. Keep the
+return synchronous for the editor and commit asynchronous batches only
+after fulfillment. Clear the active batch on exceptions or rejection.
+A statistics read has no arguments and leaves the previous batch alone.
+As for builds, each hit requires a full match on checked source contents.
+Read failures, parse errors, restarts and reordered files were part of
+680 paired SDK operations against the previous host.
+
+Measured on the same analyzer with 1,100 leaves of 90 functions each.
+After a full analysis, edit one leaf per event loop turn, rotating
+through 51 equal-width replacements. Two process orders took 7.21 and
+6.54 ms per edit before, 3.84 and 3.98 ms after (medians). With a stats
+read after each request and collection every fourth edit in a separate
+28-edit diagnostic run, 9.05 and 8.41 became 5.55 and 5.43 ms. Heap
+after collection was 432 vs 428–430 MB. Changing widths in a smaller
+graph took about 14.6 vs 13.1 ms. Field-heavy edits stayed near 54 ms.
+The regular editor benchmark, including the server, took 19.89 ms
+after an edit with a 2,736 MiB process peak. The retained session used
+437 MB at 15 edits and 28 MB after close. No server code changed.
+
+Added synchronous and rejected upload cases to the existing isolation
+test and ran the host, SDK and bootstrap suites and inventory check.

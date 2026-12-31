@@ -292,6 +292,28 @@ describe("host isolation", () => {
         expect(first.unpack(library)).toBe(source);
       });
     expect(reads - before).toBe(1);
+
+    // Analysis reads must finish in the caller's turn. A failed request
+    // must neither replace the last good batch nor leave uploads enabled.
+    const query = () => first.withCompilerInputs(() => first.pack(source));
+    const stable = query();
+    expect(stable).not.toBeInstanceOf(Promise);
+    const fail = () => {
+      first.pack("partial");
+      throw new Error("interrupted");
+    };
+    expect(() => first.withCompilerInputs(fail)).toThrow("interrupted");
+    expect(first.pack(source)).not.toBe(stable);
+    expect(query()).toBe(stable);
+    await expect(
+      first.withCompilerInputs(async () => {
+        await Promise.resolve();
+        expect(first.pack(source)).toBe(stable);
+        fail();
+      }),
+    ).rejects.toThrow("interrupted");
+    expect(first.pack(source)).not.toBe(stable);
+    expect(query()).toBe(stable);
   });
 
   it("reuses only byte-identical, validated metadata within a compiler session", () => {

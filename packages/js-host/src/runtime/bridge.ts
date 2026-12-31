@@ -47,16 +47,29 @@ export class Bridge {
         : api;
   }
 
-  // Lease only to an exclusive compiler request. Keep weak references
-  // to one batch, so only inputs still held by the guest survive GC.
-  async withCompilerInputs<T>(run: () => Promise<T>): Promise<T> {
+  // The editor runs synchronously. A compiler request can also suspend
+  // for source reads. Both hold this machine exclusively until completion.
+  // Retain only weak references to the last successful batch.
+  withCompilerInputs<T>(run: () => Promise<T>): Promise<T>;
+  withCompilerInputs<T>(run: () => T): T;
+  withCompilerInputs<T>(run: () => T | Promise<T>) {
     this.#inputs = [];
-    try {
-      const result = await run();
+    const commit = (result: T) => {
       this.#last = this.#inputs;
-      return result;
-    } finally {
       this.#inputs = undefined;
+      return result;
+    };
+    const discard = (error: unknown): never => {
+      this.#inputs = undefined;
+      throw error;
+    };
+    try {
+      const result = run();
+      return result instanceof Promise
+        ? result.then(commit, discard)
+        : commit(result);
+    } catch (error) {
+      return discard(error);
     }
   }
 
