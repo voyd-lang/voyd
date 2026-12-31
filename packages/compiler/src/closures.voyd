@@ -5,7 +5,7 @@ use src::context::{
   snapshot
 }
 use src::diagnostics::DiagnosticCode
-use src::flow::{ changed_by, declared, empty_flow, invalidate }
+use src::flow::{ changed_by, empty_flow, invalidate }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::names::{ after, base_name, field_key, type_args }
 use src::observations::record_local
@@ -141,8 +141,8 @@ pub fn close(~w: World, ~b: Body, {
     let mutable = local.mutable and borrow
     let value = local_value(local, expr.span)
     var capture = if mutable: as_place(value) else: snapshot(value)
-    if mutable and local.ty != declared(b, local):
-      capture.types = [declared(b, local)]
+    if mutable and local.ty != local.declared:
+      capture.types = [local.declared]
     captures.push(capture)
     if b.flow.callables.contains(local.slot):
       flow.callables[types.len()] = b.flow.callables[local.slot] ?? -1
@@ -151,7 +151,7 @@ pub fn close(~w: World, ~b: Body, {
       if source.kind is InstructionKind::Runtime and source.name == "closure":
         // The target survives lifting. Its capture slots belong to the outer frame.
         flow.sources[types.len()] = operation("closure", source.span, ty: source.ty, target: source.slot)
-    let ty = if mutable: declared(b, local) else: local.ty
+    let ty = if mutable: local.declared else: local.ty
     if ty != local.ty and (delimited or not changed_by(expr, local.name)):
       var refined = local
       refined.slot = types.len()

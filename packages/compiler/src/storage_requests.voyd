@@ -44,7 +44,7 @@ fn replacements(w: World, b: Body, { choice: Clause, answer: String }) -> Array<
     let local = b.local_at(i)
     if not local.mutable or binding(b, local.name) != i:
       continue
-    if tracked(w.types, b, local: local) and references(expr, local.name):
+    if tracked(w.types, local) and references(expr, local.name):
       possible.push(local.span)
   if possible.is_empty() or b.flow.preview or choice.family:
     return possible

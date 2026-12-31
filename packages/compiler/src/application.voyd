@@ -5,14 +5,15 @@ use src::closures::lambda
 use src::codec::codec
 use src::construction::{ none_value, wrap_some }
 use src::context::{
-  Body, Local, World, as_place, binding, parameter_type, push_binding, register, save, snapshot, truncate_bindings
+  Body, World, as_place, binding, new_local, parameter_type, push_binding, register, save, snapshot,
+  truncate_bindings
 }
 use src::contracts::{ check_bounds, visibility }
 use src::data::{ check_data, is_codec }
 use src::declarations::abstract_scope
 use src::diagnostics::DiagnosticCode
 use src::dispatch::{ convert_value, dispatch }
-use src::flow::{ declared, forget }
+use src::flow::forget
 use src::function_values::{ function_value, result_type }
 use src::ids::{ declaration_id, function_id }
 use src::inference::{ has_unknown, infer_from }
@@ -175,7 +176,7 @@ pub fn apply(~w: World, ~b: Body, {
       if root.kind is ExprKind::Name:
         let slot = binding(b, root.name)
         if slot >= 0:
-          storage = declared(b, b.local_at(slot))
+          storage = b.local_at(slot).declared
           forget(~b, w.types, index: slot)
     // A single variant only constrains its own payload. Stage the value
     // or loan now, but check its conversion after later arguments contribute.
@@ -291,7 +292,7 @@ pub fn apply(~w: World, ~b: Body, {
         // Only a later default can reference a preceding parameter.
         if i < last_default:
           let ty = if param.mutable: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
-          push_binding(~b, Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
+          push_binding(~b, new_local(param.name, param.span, ty: ty, slot: value.slot, mutable: param.mutable))
         args.push(value)
         i += 1
     finally:

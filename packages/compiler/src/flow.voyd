@@ -2,7 +2,7 @@
 //! wider loan ends the refinement. An exiting arm cannot affect its siblings.
 use src::context::{ Body, Local, binding, push_binding }
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
-use src::source::{ Span, has_name }
+use src::source::{ Span, has_name, same_span }
 use src::tree::Expr
 use src::types::{ Types, compound, describe }
 use src::program::IR
@@ -27,11 +27,29 @@ let initial_flow = Flow { writes: [], observed: [], refined: [], sources: Dict<i
 
 pub fn empty_flow() -> Flow = initial_flow
 
+fn has_write(writes: Array<Span>, span: Span) -> bool
+  for write in writes:
+    if same_span(write, span):
+      return true
+  false
+
 pub fn changed(~out: Array<Span>, writes: Array<Span>, { after: i32 }) -> void
   var i = after
+  // Repeated writes to one binding stay cheap. Index only a long
+  // suffix that already has many distinct destinations.
   while i < writes.len():
+    if out.len() >= 256 and writes.len() - i > 256:
+      var seen = Set<Span>()
+      for prior in out:
+        seen.insert(prior)
+      for j in i..<writes.len():
+        let next = writes.at(j)
+        if not seen.contains(next):
+          seen.insert(next)
+          out.push(next)
+      return
     let span = writes.at(i)
-    if not out.contains(span):
+    if not has_write(out, span):
       out.push(span)
     i += 1
 
@@ -40,36 +58,34 @@ pub fn merge_paths(~b: Body, writes: Array<Span>) -> void
     invalidate(~b, span)
 
 pub fn invalidate(~b: Body, span: Span) -> void
-  b.flow.writes.push(span)
-  if not b.flow.observed.contains(span):
+  if b.record_writes:
+    b.flow.writes.push(span)
+  // Only borrowed handler bodies and clauses expose writes from
+  // paths that have already exited to an enclosing checker.
+  if b.boundary.borrowed and not has_write(b.flow.observed, span):
     b.flow.observed.push(span)
-  var first = ""
-  for i in 0..<b.local_count():
+  if b.first_refined < 0:
+    return
+  for i in b.first_refined..<b.local_count():
     let local = b.local_at(i)
-    if not local.mutable or local.span != span:
+    if not local.mutable or not same_span(local.span, span):
       continue
     b.flow.callables.remove(local.slot)
-    if first == "":
-      first = local.ty
-    if first != local.ty:
-      b.retype_local(i, first)
+    if local.ty != local.declared:
+      b.reset_local(i)
 
-pub fn declared(b: Body, local: Local) -> String
-  for i in 0..<b.local_count():
-    let source = b.local_at(i)
-    if source.slot == local.slot:
-      return source.ty
-  local.ty
-
-pub fn tracked(types: Types, b: Body, { local: Local }) -> bool
-  // Keep recording writes on a loop's second pass, even when a back
+pub fn tracked(types: Types, local: Local) -> bool
+  // Keep record_writes writes on a loop's second pass, even when a back
   // edge already erased the initial callback or variant.
-  let kind = describe(types, declared(b, local)).kind
+  let kind = describe(types, local.declared).kind
   kind is TypeKind::Function or kind is TypeKind::Union
 
 pub fn forget(~b: Body, types: Types, { index: i32 }) -> void
-  if index >= 0 and tracked(types, b, local: b.local_at(index)):
-    invalidate(~b, b.local_at(index).span)
+  if index < 0:
+    return
+  let local = b.local_at(index)
+  if tracked(types, local):
+    invalidate(~b, local.span)
 
 pub fn changed_by(e: Expr, name: String) -> bool
   if e.kind is ExprKind::Loan or e.kind is ExprKind::Assign:
@@ -82,25 +98,47 @@ pub fn changed_by(e: Expr, name: String) -> bool
   false
 
 pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: bool = true }) -> void
-  // Only the boolean operators handled by possible can carry a type test.
   if not (condition.kind is ExprKind::Is) and
     not (condition.kind is ExprKind::Unary and condition.name == "not") and
     not (condition.kind is ExprKind::Binary and (condition.name == "and" or condition.name == "or")):
     return
-  for index in 0..<b.local_count():
-    let local = b.local_at(index)
-    let info = describe(types, local.ty)
-    if not (info.kind is TypeKind::Union) or binding(b, local.name) != index:
-      continue
-    var remaining = Array<String>()
-    for id in info.variants:
-      if possible(condition, test, local: local, id: id, truth: truth, guards: b.flow.guards):
-        remaining.push(id)
-    if remaining.len() == 0 or remaining.len() == info.variants.len():
-      continue
-    var narrowed = local
-    narrowed.ty = if remaining.len() == 1: remaining.at(0) else: compound(~types, "#union", args: remaining)
-    push_binding(~b, narrowed)
+  // Only names tested by possible can narrow. Resolve each visible
+  // binding once and preserve the declaration order of refinements.
+  var indexes = Array<i32>()
+  subjects(~indexes, b, condition: condition)
+  if indexes.len() > 1:
+    indexes = indexes.sorted(by: (a, b) => a < b)
+  for index in indexes:
+    narrow(~types, ~b, index: index, condition: condition, test: test, truth: truth)
+
+fn subjects(~indexes: Array<i32>, b: Body, { condition: Expr }) -> void
+  if condition.kind is ExprKind::Is:
+    let value = condition.items.at(0)
+    if value.kind is ExprKind::Name:
+      let index = binding(b, value.name)
+      if index >= 0 and not indexes.contains(index):
+        indexes.push(index)
+    return
+  if condition.kind is ExprKind::Unary and condition.name == "not":
+    subjects(~indexes, b, condition: condition.items.at(0))
+  if condition.kind is ExprKind::Binary and (condition.name == "and" or condition.name == "or"):
+    subjects(~indexes, b, condition: condition.items.at(0))
+    subjects(~indexes, b, condition: condition.items.at(1))
+
+fn narrow(~types: Types, ~b: Body, { index: i32, condition: Expr, test: IR, truth: bool }) -> void
+  let local = b.local_at(index)
+  let info = describe(types, local.ty)
+  if not (info.kind is TypeKind::Union):
+    return
+  var remaining = Array<String>()
+  for id in info.variants:
+    if possible(condition, test, local: local, id: id, truth: truth, guards: b.flow.guards):
+      remaining.push(id)
+  if remaining.len() == 0 or remaining.len() == info.variants.len():
+    return
+  var narrowed = local
+  narrowed.ty = if remaining.len() == 1: remaining.at(0) else: compound(~types, "#union", args: remaining)
+  push_binding(~b, narrowed)
 
 fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, guards: Array<Guard> }) -> bool
   if condition.kind is ExprKind::Is and condition.items.at(0).kind is ExprKind::Name and condition.items.at(0).name == local.name:
@@ -111,7 +149,7 @@ fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, 
     let both = condition.name == "and"
     var left = possible(condition.items.at(0), test.args.at(0), local: local, id: id, truth: truth, guards: guards)
     for guard in guards:
-      if guard.span == condition.span and guard.replaced.contains(local.span):
+      if same_span(guard.span, condition.span) and has_write(guard.replaced, local.span):
         left = true
     let branch = test.args.at(if both: 1 else: 2)
     let right = possible(condition.items.at(1), branch, local: local, id: id, truth: truth, guards: guards)

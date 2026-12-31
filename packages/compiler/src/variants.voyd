@@ -4,7 +4,6 @@
 use src::context::{ Body, World, binding }
 use src::declarations::abstract_scope
 use src::diagnostics::DiagnosticCode
-use src::flow::declared
 use src::ids::{ ModuleId, declaration_id }
 use src::inference::infer
 use src::kinds::{ DeclKind, ExprKind, TypeKind }
@@ -27,7 +26,7 @@ pub fn type_test(~w: World, b: Body, { source: IR, expr: Expr }) -> IR
   let options = alternatives(w.types, input)
   let subject = expr.items.at(0)
   let index = if subject.kind is ExprKind::Name: binding(b, subject.name) else: -1
-  let original = if index < 0: input else: declared(b, b.local_at(index))
+  let original = if index < 0: input else: b.local_at(index).declared
   let names = if base_name(expr.name) == "#union": type_args(expr.name) else: [expr.name]
   var selected = Array<String>()
   for raw in names:

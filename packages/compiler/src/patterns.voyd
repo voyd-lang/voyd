@@ -2,7 +2,7 @@
 //! same tests used for execution, including tests below a tuple or object.
 use src::context::{ Body, World, binding, checkpoint, declare_local, push_binding, restore, save }
 use src::diagnostics::DiagnosticCode
-use src::flow::{ changed, declared, merge_paths }
+use src::flow::{ changed, merge_paths }
 use src::joins::join_values
 use src::literals::check_peer
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
@@ -129,12 +129,11 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
   let source = check(~w, ~b, e: subject)
   let info = describe(w.types, shape(w.types, source.ty))
   let subject_index = if subject.kind is ExprKind::Name: binding(b, subject.name) else: -1
-  let original = if subject_index < 0: source.ty else: declared(b, b.local_at(subject_index))
+  let original = if subject_index < 0: source.ty else: b.local_at(subject_index).declared
   var setup = Array<IR>()
   let stored = save(~b, ~setup, value: source)
   var tests = Array<IR>()
   var values = Array<IR>()
-  let before = checkpoint(b)
   var writes = Array<Span>()
   var rows = Array<Array<Tag>>()
   var ty = if discard: "void" else: want
@@ -143,6 +142,7 @@ pub fn match_cases(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }
     let pattern = e.items.at(i)
     let expr = e.items.at(i + 1)
     let start = b.local_count()
+    let before = checkpoint(~b)
     let outer = b.scope
     let scope = w.trace.scope
     try

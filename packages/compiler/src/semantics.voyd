@@ -26,7 +26,6 @@ use src::effect_values::Summary
 use src::elements::{ markup_call, returns_markup }
 use src::element_inference::{ diagnose_element, element_signatures, local_element_hint }
 use src::external::foreign
-use src::flow::declared
 use src::function_values::function_value
 use src::handlers::{ finish_installations, handle, install_targets }
 use src::inference::has_unknown
@@ -545,7 +544,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
           reference(~w.trace, span, name: e.name, target: local.span)
         let value = local_value(local, span)
         if local.mutable:
-          let storage_type = declared(b, local)
+          let storage_type = local.declared
           if storage_type != local.ty:
             var storage = value.args.at(0)
             storage.types = [storage_type]

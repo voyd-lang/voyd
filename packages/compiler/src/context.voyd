@@ -62,7 +62,12 @@ pub obj World {
   requests: Array<RequestSpec>, installations: Array<Installation>, prompts: Array<Prompt>
 }
 
-pub obj Local { name: String, ty: String, slot: i32, mutable: bool, span: Span }
+// Narrowing changes ty. The declared type belongs to the slot and
+// follows a borrowed capture when its slot number changes.
+pub obj Local { name: String, ty: String, declared: String, slot: i32, mutable: bool, span: Span }
+
+pub fn new_local(name: String, span: Span, { ty: String, slot: i32, mutable: bool }) -> Local
+  Local { name, span, ty, declared: ty, slot, mutable }
 
 // Paths snapshot the live bindings. Keep the newest ones in a short array
 // so a branch extending a large scope copies only the tail. Full pages
@@ -75,19 +80,32 @@ obj LocalPage { items: Array<Local>, names: Dict<String, i32> }
 
 pub obj Body {
   module: String, bindings: Dict<String, String>, boundary: Boundary,
-  priv recent: Array<Local>, priv pages: Array<LocalPage>,
+  priv recent: Array<Local>, priv pages: Array<LocalPage>, first_refined: i32, record_writes: bool,
   priv locals: Array<String>, priv chunks: Array<Array<String>>, params: i32, scope: i32, loops: i32,
   result: String, returned: Array<IR>, effects: Array<String>, flow: Flow
 }
 
-pub obj Path { priv recent: Array<Local>, priv pages: Array<LocalPage>, mark: i32, priv callables: Dict<i32, i32> }
+pub obj Path {
+  priv recent: Array<Local>, priv pages: Array<LocalPage>, priv first_refined: i32,
+  priv record_writes: bool, mark: i32, priv callables: Dict<i32, i32>
+}
 
-pub fn checkpoint(b: Body) -> Path
-  Path { recent: b.recent, pages: b.pages, mark: b.flow.writes.len(), callables: b.flow.callables }
+// An inner path needs only the writes since its mark. At the outermost
+// level the current bindings already reflect every write. Delimited
+// closures also report writes back to their parent.
+pub fn checkpoint(~b: Body) -> Path
+  let record_writes = b.record_writes
+  b.record_writes = true
+  Path {
+    record_writes, recent: b.recent, pages: b.pages, first_refined: b.first_refined,
+    mark: b.flow.writes.len(), callables: b.flow.callables
+  }
 
 pub fn restore(~b: Body, saved: Path) -> void
   b.recent = saved.recent
   b.pages = saved.pages
+  b.first_refined = saved.first_refined
+  b.record_writes = saved.record_writes
   b.flow.callables = saved.callables
   if b.flow.writes.len() > saved.mark:
     b.flow.writes.truncate(to: saved.mark)
@@ -95,13 +113,12 @@ pub fn restore(~b: Body, saved: Path) -> void
 pub fn body_for(target: Target) -> Body
   var body = Body {
     module: target.decl.module, boundary: target.boundary, bindings: target.bindings,
-    recent: [], pages: [], locals: [], chunks: [],
+    recent: [], pages: [], first_refined: -1, record_writes: target.boundary.active, locals: [], chunks: [],
     params: target.params.len(), scope: 0, loops: 0, result: target.result, returned: [], effects: [], flow: target.flow
   }
   var i = 0
   for param in target.decl.params:
-    let binding = Local { name: param.name, ty: target.params.at(i), slot: i, mutable: param.mutable, span: param.span }
-    push_binding(~body, binding)
+    push_binding(~body, new_local(param.name, param.span, ty: target.params.at(i), slot: i, mutable: param.mutable))
     i += 1
   for local in body.flow.refined:
     push_binding(~body, local)
@@ -121,9 +138,9 @@ impl Body
     let offset = index % page_size
     if p == self.pages.len(): self.recent.at(offset) else: self.pages.at(p).items.at(offset)
 
-  pub fn retype_local(~self, index: i32, ty: String) -> void
+  pub fn reset_local(~self, index: i32) -> void
     var value = self.local_at(index)
-    value.ty = ty
+    value.ty = value.declared
     let p = index / page_size
     let offset = index % page_size
     if p == self.pages.len():
@@ -136,6 +153,11 @@ impl Body
 pub fn push_binding(~body: Body, local: Local) -> void
   if body.recent.len() == page_size:
     seal(~body)
+  // The first mutable variant or known callable bounds later scans. A
+  // write may leave a conservative lower bound until the scope closes.
+  if body.first_refined < 0 and local.mutable and
+    (local.ty != local.declared or body.flow.callables.contains(local.slot)):
+    body.first_refined = body.local_count()
   body.recent.push(local)
 
 // Each index covers pages (previous_page(p), p] with one-based page
@@ -156,6 +178,8 @@ fn seal(~body: Body) -> void
   body.recent = []
 
 pub fn truncate_bindings(~body: Body, count: i32) -> void
+  if body.first_refined >= count:
+    body.first_refined = -1
   let page = count / page_size
   if page < body.pages.len():
     body.recent = body.pages.at(page).items
@@ -300,7 +324,7 @@ pub fn declare_local(~w: World, ~body: Body, {
     body.flow.sources[slot.index] = initial
   if w.trace.active:
     record_local(~w, name, ty: ty, span: span, mutable: mutable, parameter: false, source: value.span)
-  push_binding(~body, Local { name, ty, slot: slot.index, mutable, span })
+  push_binding(~body, new_local(name, span, ty: ty, slot: slot.index, mutable: mutable))
   set_slot(slot, initial)
 
 pub fn parameter_type(~types: Types, param: Parameter, {

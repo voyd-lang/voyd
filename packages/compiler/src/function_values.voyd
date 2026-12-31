@@ -6,7 +6,6 @@ use src::closures::parameter
 use src::context::{ Body, World, callable, register, save, truncate_bindings }
 use src::contracts::{ check_bounds, visibility }
 use src::diagnostics::DiagnosticCode
-use src::flow::declared
 use src::handlers::continue_call
 use src::ids::{ FunctionId, ModuleId, declaration_id }
 use src::inference::{ infer, infer_from }

@@ -3206,3 +3206,43 @@ and reused sessions, including scope exit, shadowing, errors, captures,
 loops and parameter lists. All 1,096 comparisons agreed. The separate
 1,001-parameter SDK failure also occurs on the merged baseline and is
 tracked in [V-546](https://linear.app/voyd-lang/issue/V-546).
+
+## Limit type refinements and write tracking to relevant bindings
+
+Store the declared type with the binding, including lifted captures.
+An earlier version walked the whole scope to find the original slot
+for each mutable local on each loop entry. For boolean tests, resolve
+only the names in `is` tests under conjunction, disjunction and
+negation. Visit the resulting indices in declaration order. The
+existing rules for short-circuiting and interfering writes still
+decide which variants survive.
+
+Track the first mutable refinement or known callable as a lower bound.
+Restore it with the path. Log writes during paths that need replay,
+including loop previews and delimited bodies. Only borrowed closures
+need to report writes from paths that have already returned. Compare
+spans directly in small logs and use a set for a large merge once
+many distinct writes have accumulated. A paged queue also limited
+copying but added 45,429 constructions on the merged input.
+
+| Body | Previous (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| 400 small loops each with a new mutable local | 207.68 | 11.53 |
+| 400 conditional assignments to distinct union locals | 36.19 | 10.69 |
+| 1,800 tests of one name | 70.77 | 21.08 |
+| 1,800 tests of two names in reverse declaration order | 109.58 | 33.69 |
+| 1,800 negated disjunctions of type tests | 105.10 | 29.27 |
+
+In isolation, 1,150 writes merged from a single branch took 56.93
+vs 12.50 ms. Restricting the lifetime of the write log took estimated
+allocation volume for 2,800 conditional assignments from 110.69 to
+30.41 MB. The merged compiler input went from 6,079,481 constructions
+and 241.10 MB to 6,050,352 and 239.53 MB. The write-log prototype
+took 1,156 vs 1,172 ms on Wasmtime for that input.
+
+Compared 994 conditions in each optimization mode, 274 scope programs
+and 60 large branch and loop merges using both cache modes. All 4,644
+comparisons agreed with the prior stage. The bootstrap, compiler,
+conformance, integration, inspection, editor and inventory checks
+passed. The SDK edit regression now tests a compound condition with
+the subjects in reverse declaration order.

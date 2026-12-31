@@ -1,7 +1,7 @@
 //! A write affects the next iteration only if its path can reach the
 //! loop head. Check those edges separately from exits and early returns.
 use src::context::{ Body, World, checkpoint, restore }
-use src::flow::{ Iteration, changed, declared, merge_paths, narrow_test }
+use src::flow::{ Iteration, changed, merge_paths, narrow_test }
 use src::kinds::{ ExprKind, InstructionKind }
 use src::semantics::check
 use src::source::Span
@@ -16,12 +16,13 @@ pub fn loop_body(~w: World, ~b: Body, { expr: Expr, condition?: Expr }) -> Check
     var trial = w
     var scope = b
     scope.flow.preview = true
+    scope.record_writes = true
     let probe = iteration(~trial, ~scope, expr: expr, condition: condition)
     if trial.types.diagnostics.len() > 0:
       w.types.diagnostics = trial.types.diagnostics
       return probe
     repeats = probe.edges.repeats
-  let entry = checkpoint(b)
+  let entry = checkpoint(~b)
   let result = try
     merge_paths(~b, repeats)
     iteration(~w, ~b, expr: expr, condition: condition)
@@ -44,9 +45,11 @@ pub fn loop_exit(~b: Body, kind: ExprKind) -> void
   b.flow.loops[pos] = state
 
 fn refined(b: Body) -> bool
-  for j in 0..<b.local_count():
+  if b.first_refined < 0:
+    return false
+  for j in b.first_refined..<b.local_count():
     let local = b.local_at(j)
-    if local.mutable and (declared(b, local) != local.ty or b.flow.callables.contains(local.slot)):
+    if local.mutable and (local.declared != local.ty or b.flow.callables.contains(local.slot)):
       return true
   false
 

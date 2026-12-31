@@ -5,7 +5,7 @@ use src::comparison::equality
 use src::context::{ Body, World, as_place, binding, checkpoint, restore, save, snapshot }
 use src::diagnostics::DiagnosticCode
 use src::dispatch::convert_value
-use src::flow::{ Guard, changed, declared, forget, merge_paths, narrow_test }
+use src::flow::{ Guard, changed, forget, merge_paths, narrow_test }
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::literals::{ literal_pair, pending_literal }
 use src::names::{ base_name, numeric, scalar }
@@ -37,7 +37,7 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
         fail(~w.types, dest.span, code: DiagnosticCode::Access {}, message: "Tuple assignment requires writable storage")
       let part = project(saved, field.name, ty: field.ty, span: e.span)
       let index = if dest.kind is ExprKind::Name: binding(b, dest.name) else: -1
-      let expected = if index >= 0: declared(b, b.local_at(index)) else: current.ty
+      let expected = if index >= 0: b.local_at(index).declared else: current.ty
       let assigned = convert_value(~w, ~b, value: part, expected: expected)
       forget(~b, w.types, index: index)
       steps.push(operation("write", dest.span, ty: "void", args: [place, snapshot(assigned)]))
@@ -59,7 +59,7 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   var expected = current.ty
   let index = if left.kind is ExprKind::Name and e.name == "=": binding(b, left.name) else: -1
   if index >= 0:
-    expected = declared(b, b.local_at(index))
+    expected = b.local_at(index).declared
   let value = if e.name == "=":
     check(~w, ~b, e: right, want: expected)
   else:
@@ -90,7 +90,7 @@ pub fn binary(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let c = e.items.at(1)
   if op == "and" or op == "or":
     let first = check(~w, ~b, e: a, want: "bool")
-    let prior = checkpoint(b)
+    let prior = checkpoint(~b)
     var writes = Array<Span>()
     let second = try
       narrow_test(~w.types, ~b, condition: a, test: first, truth: op == "and")

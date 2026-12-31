@@ -1834,8 +1834,8 @@ pub fn main() -> i32
     expect(await actual.run({ entryName: "main" })).toBe(332);
   }
 
-  // Both the original binding and its refinement are now in a full
-  // page. A write on an exiting arm must leave the other path intact.
+  // Refine two names in reverse declaration order and fill the page.
+  // A write on an exiting arm must leave the other path intact.
   const scoped = (exit: boolean) => ({
     source: [
       "obj A { priv a: i32 }",
@@ -1844,13 +1844,14 @@ pub fn main() -> i32
       "fn replace(~item: U) -> void",
       "  item = B { b: 4 }",
       "fn read(flag: bool) -> i32",
-      "  var item: U = A { a: 41 }",
-      "  if item is A:",
+      "  var item: U = A { a: 37 }",
+      "  let other: U = B { b: 4 }",
+      "  if other is B and item is A:",
       ...Array.from({ length: 130 }, (_, i) => `    let v${i} = ${i + 1}`),
       "    if flag:",
       "      replace(~item)",
       exit ? "      return 9" : "      let x = 9",
-      "    return item.a + v0",
+      "    return item.a + other.b + v0",
       "  0",
       "pub fn main() -> i32 = read(true) + read(false)",
     ].join("\n"),
