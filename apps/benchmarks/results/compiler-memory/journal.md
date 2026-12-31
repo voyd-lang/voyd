@@ -2698,3 +2698,42 @@ term and a separate change in evidence. Compared 762 ordinary and
 nested cases plus 520 wide receiver cases through 34 terms with the
 prior fresh compiler. All diagnostics, inspection and successful
 binaries matched with and without reuse.
+
+## Join only the slots written by a branch
+
+The effect checker read 394,502 slot values at branch joins on the
+merged project. It merged callable leaves into just 12. An index of
+all callable slots made the ordinary case cheap but kept revisiting
+unchanged callbacks. Tracking a set also cost 33,851 constructions.
+Instead log writes that add, replace or clear callable leaves in
+either arm, including nested branches. Save the incoming slots on
+the first write. An arm that only reads variables now leaves the slot
+array unshared. Keep access checks, pending loans and source order,
+including the zero-iteration alternative of a loop.
+
+Also share the initial empty local value, avoid detaching a slot
+table to store the same empty state, and project place and source
+fields independently. On main this removed 73,422 constructions,
+from 6,372,296 to 6,298,874, and about 2.4 MB of estimated payload.
+The two middle Wasmtime times in four rotations moved from
+1,344.68 / 1,346.72 to 1,299.01 / 1,302.96 ms.
+
+SDK check medians for functions with 1,450 operations, four warm
+samples after three warmups, in ms
+
+| Input | Before | After |
+| --- | ---: | ---: |
+| Bind one callback selected by each branch | 131.27 | 29.28 |
+| Bind an integer selected by each branch | 46.27 | 34.26 |
+| Write locals conditionally | 40.50 | 21.40 |
+| Bind callbacks without branches | 14.90 | 15.20 |
+| Write integer fields | 21.21 | 19.98 |
+| Write callback fields | 19.18 | 19.67 |
+
+At 1,700 conditional callbacks, deferring the snapshot took 35.06
+vs 43.76 ms with the write log alone. Checked 780 combinations of
+nested branches, loops, direct writes, mutable arguments, holder
+fields and handlers against the prior compiler. The 240 successful
+programs ran and their exact binaries agreed. The existing SDK test
+now edits the first write in a nested else arm, checking detection
+of an unhandled effect and recovery to both handled and pure code.

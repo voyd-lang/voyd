@@ -38,7 +38,7 @@ pub obj Summary {
 }
 pub obj Frame {
   slots: Array<Value>, result: Summary, pending: bool, checking: bool, prepared: Array<Place>,
-  inputs: i32, seen: Set<Access>
+  inputs: i32, seen: Set<Access>, joining: bool, saved: Optional<Array<Value>>, changed: Array<i32>
 }
 
 pub fn empty_summary() -> Summary
@@ -79,6 +79,16 @@ fn contains_origin(sources: Array<Origin>, item: Origin) -> bool
       return true
   false
 
+// Remember every slot whose callable leaves may change while either
+// arm is active, including clearing a slot and writes from nested arms.
+pub fn write_slot(~frame: Frame, index: i32, value: Value) -> void
+  if frame.joining:
+    if frame.saved is None:
+      frame.saved = Some { value: frame.slots }
+    if not value.sources.is_empty() or not frame.slots.at(index).sources.is_empty():
+      frame.changed.push(index)
+  frame.slots[index] = value
+
 // Array indices share one abstract element. Writing an element can add a
 // callable without replacing the callbacks stored at other indices.
 pub fn merge_sources(~frame: Frame, place: Place, { sources: Array<Origin>, at: String = "" }) -> void
@@ -86,7 +96,7 @@ pub fn merge_sources(~frame: Frame, place: Place, { sources: Array<Origin>, at: 
     return
   var local = frame.slots.at(place.slot)
   include(~local.sources, sources, at: place.field + at)
-  frame.slots[place.slot] = local
+  write_slot(~frame, place.slot, local)
 
 // Like .() for a returned callable, .~i identifies callbacks written
 // through parameter i. Neither path is an effect of creating the closure.

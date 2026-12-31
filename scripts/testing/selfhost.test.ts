@@ -1926,6 +1926,38 @@ pub fn main() -> i32
   await compare(cycle("42", true));
   await compare(cycle("Clock::now()", true), false);
 
+  // The first write in the outer arm is in the nested else. Changing it
+  // must update the indirect call even though the other arm clears it.
+  for (const job of ["tick", "ring", "idle", "tick"]) {
+    const callback = `trait Tick
+  fn now(self) -> i32
+trait Alarm
+  fn ring(self) -> i32
+fn tick() = Tick::now()
+fn ring() = Alarm::ring()
+fn idle(): () -> i32 = 3
+obj State { work: fn(): (open) -> i32 }
+pub fn main(): () -> i32
+  var s = State { work: idle }
+  if true:
+    if false:
+      void
+    else:
+      s.work = ${job}
+  else:
+    s.work = idle
+  try open
+    s.work()
+  Tick::now(tail):
+    tail(42)`;
+    const { actual } = await compare({ source: callback }, job !== "ring");
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(
+        job === "idle" ? 3 : 42,
+      );
+    else expect(actual.diagnostics[0]?.message).toContain("Alarm");
+  }
+
   // A pure concrete prefix still has to admit a new effect in a template
   // probe. A previous cycle check is valid only for the same checked bodies.
   const probes = (body: string, generic: string) => ({
