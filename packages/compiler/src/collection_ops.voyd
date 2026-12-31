@@ -13,7 +13,7 @@ use src::runtime_schema::{ packed_type, bytes_type, kind_array, vector_type }
 use src::byte_views::span_owner
 use src::binary::{ signed, unsigned }
 use src::emit::emit
-use src::metadata::{ packed_element, intern, literal_slot, site }
+use src::metadata::{ intern, literal_slot, site }
 use src::names::scalar
 use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
@@ -92,7 +92,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       out.push(71)
     return true
   if op == "array_item" or op == "array_take_last" or op == "array_at":
-    let packed = em.meta.optimize and packed_element(em.meta, ty)
+    let packed = em.meta.optimize and em.meta.packing.supports(ty)
     let vector = em.meta.optimize and not scalar(ty) and rt.symbols.contains(rt_vector_item())
     let inline_check = op == "array_at" and (vector or packed)
     if inline_check:
@@ -139,18 +139,18 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     emit(~em, ~out, value: args.at(2), depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let lane = args.at(1).ty
-    helper(~out, rt, name: if packed_element(em.meta, lane): rt_array_set_local(lane) else: rt_array_set_ref())
+    helper(~out, rt, name: if em.meta.packing.supports(lane): rt_array_set_local(lane) else: rt_array_set_ref())
     return true
   if op == "array_push_local":
     append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
     let lane = args.at(0).ty
-    helper(~out, rt, name: rt_array_append(if packed_element(em.meta, lane): lane else: "eqref"))
+    helper(~out, rt, name: rt_array_append(if em.meta.packing.supports(lane): lane else: "eqref"))
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
-    let native = op != "deque_push_back" and em.meta.optimize and packed_element(em.meta, item.ty)
+    let native = op != "deque_push_back" and em.meta.optimize and em.meta.packing.supports(item.ty)
     if op != "deque_push_back" and em.meta.optimize and write_array_field(~em, ~out, value: value, depth: depth):
       return true
     if op == "array_set":
@@ -279,7 +279,7 @@ fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) 
   let item = value.args.at(value.args.len() - 1)
   if not has_value(item.ty):
     return false
-  let lane = if packed_element(em.meta, item.ty): item.ty else: "eqref"
+  let lane = if em.meta.packing.supports(item.ty): item.ty else: "eqref"
   let name = if set: rt_array_set_field(lane) else: rt_array_append_field(lane)
   if not em.runtime.symbols.contains(name):
     return false
@@ -309,7 +309,7 @@ fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) 
 // arrays linked against a runtime without the byte storage helpers.
 fn array_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   emit(~em, ~out, value: item, depth: depth)
-  if scalar(item.ty) and not packed_element(em.meta, item.ty):
+  if scalar(item.ty) and not em.meta.packing.supports(item.ty):
     boxed(~out, em.runtime, ty: item.ty)
 
 fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void

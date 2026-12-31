@@ -83,13 +83,14 @@ pub fn generate(input: Generation) -> Emission
   if not variants.functions.is_empty():
     lowered.functions.extend(variants.functions)
   let count = lowered.functions.len()
+  let meta = metadata(runtime, view, optimize: optimize)
   var native = native_functions(lowered, opaque: graph.opaque, optimize: optimize,
-    instrument: runtime.instrument, first: runtime.type_count + count + 2)
+    instrument: runtime.instrument, packing: meta.packing, first: runtime.type_count + count + 2)
   for i in 0..<variants.results.len():
     native.results[view.functions.len() + i] = variants.results.at(i)
   lowered.functions = native.functions
   var em = Emitter {
-    runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(lowered, optimize: optimize),
+    runtime, meta, storage: storage(lowered, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
   match task.explanation

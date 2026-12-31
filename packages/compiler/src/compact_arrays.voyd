@@ -3,11 +3,13 @@
 use src::aggregate_flow::{ Flow, analyze, expanded, lowers }
 use src::aggregate_sources::Sources
 use src::kinds::{ InstructionKind, TypeKind }
-use src::names::packed_number
+use src::metadata::ArrayLanes
 use src::types::TypeDescriptor
 use src::program::{ FunctionView, IR, ProgramCodegenView, operation, project }
 
-pub fn pack_arrays(~view: ProgramCodegenView, input: Sources, { tags: Dict<String, TypeDescriptor> }) -> void
+pub fn pack_arrays(~view: ProgramCodegenView, input: Sources, {
+  tags: Dict<String, TypeDescriptor>, packing: ArrayLanes
+}) -> void
   var shapes = Dict<String, TypeDescriptor>()
   var parents = Set<String>()
   for info in view.types:
@@ -25,7 +27,7 @@ pub fn pack_arrays(~view: ProgramCodegenView, input: Sources, { tags: Dict<Strin
         // A subtype could carry extra fields or a distinct runtime type.
         if not (value.kind is TypeKind::Object) or parents.contains(value.id) or value.fields.len() != 1:
           continue
-        if packed_number(value.fields.at(0).ty) and value.representation == "" and value.canonical == "":
+        if packing.supports(value.fields.at(0).ty) and value.representation == "" and value.canonical == "":
           shapes[info.id] = value
   if shapes.is_empty():
     return

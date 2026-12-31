@@ -4,7 +4,7 @@ use src::kinds::{ ContinuationMode, TypeKind, type_category }
 use src::runtime_symbols::{ rt_array_lane, rt_item }
 use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
-use src::names::{ after, base_name, packed_number, scalar }
+use src::names::{ after, base_name, numeric, scalar, unsigned_type }
 use src::numbers::integer
 use src::source::{ Span, prefix }
 use src::types::TypeDescriptor
@@ -20,21 +20,25 @@ pub obj Metadata {
   strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>, site_base: i32,
   functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   tables: Array<DispatchTable>, operations: Array<Operation>,
-  header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packed_bool: bool
+  header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packing: ArrayLanes
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
     strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], site_base: 0, functions: [], first_function: 0, rows: ByteBuffer(),
     header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
-    packed_bool: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "bool")),
+    packing: ArrayLanes {
+      bools: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "bool")),
+      unsigned: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "u32")) and
+        runtime.symbols.contains(rt_array_lane(rt_item(), "u64"))
+    },
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
   if optimize:
     for t in view.types:
       if t.kind is TypeKind::Builtin and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
         let element = t.args.at(0)
-        if packed_element(m, element):
+        if m.packing.supports(element):
           m.packed[t.id] = element
   // Old objects have fixed token indices. With relocations we only need
   // to reserve token zero and can intern live runtime strings at link time.
@@ -303,5 +307,12 @@ pub fn data_segments(image: Image, { previous: Bytes, count: i32 }) -> Bytes
     n += 1
   payload.as_bytes()
 
-pub fn packed_element(m: Metadata, ty: String) -> bool
-  packed_number(ty) or (ty == "bool" and m.packed_bool)
+// Public scalar arrays and private single-field arrays both need
+// support in the selected runtime, including when bootstrapping.
+pub obj ArrayLanes { priv bools: bool, priv unsigned: bool }
+
+impl ArrayLanes
+  pub fn supports(self, ty: String) -> bool
+    if ty == "bool":
+      return self.bools
+    numeric(ty) and (self.unsigned or not unsigned_type(ty))

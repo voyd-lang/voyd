@@ -382,7 +382,7 @@ describe.each(levels)("raw ABI (%s)", (level) => {
   });
 
   it("stores native arguments in typed WasmGC collections without runtime imports", async () => {
-    const types = ["i32", "bool", "i64", "f32", "f64", "String"];
+    const types = ["i32", "bool", "i64", "f32", "f64", "String", "u32", "u64"];
     const result = await compile({
       level,
       entryPath: "src/push.voyd",
@@ -400,13 +400,14 @@ describe.each(levels)("raw ABI (%s)", (level) => {
       .forEach((b, i) => w.$storeByte(bytes, i, b));
     const tokens = result.artifact.strings;
     const text = w.$text(tokens.indexOf("String"), bytes, 0, 4);
-    const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, text];
+    const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, text, -1, -1n];
     for (const [i, type] of types.entries()) {
       const array = w["push_" + type](values[i]);
       expect(w.$size(array)).toBe(1);
       const item = w.$item(array, 0);
       expect(tokens[Number(w.$type(item))]).toBe(type);
-      expect(type === "String" ? item : w["$unbox." + type](item)).toBe(
+      const lane = type.replace(/^u/, "i");
+      expect(type === "String" ? item : w["$unbox." + lane](item)).toBe(
         values[i],
       );
     }

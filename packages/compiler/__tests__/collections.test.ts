@@ -142,6 +142,17 @@ pub fn append_products() -> i32
 
 fn price(item: Product) -> i32 = item.price
 
+obj Limit { value: u32 }
+obj Marker { flag: bool }
+
+pub fn limits() -> i32
+  var words = [Limit { value: 1u32 }]
+  let saved = words
+  words.push(Limit { value: 4294967295u32 })
+  var flags = Array<Marker>(capacity: 1)
+  flags.push(Marker { flag: words.at(1).value > saved.at(0).value })
+  if flags.at(0).flag: 42 else: 0
+
 fn products(n: i32) -> Array<Product>
   var items = Array<Product>(capacity: n)
   for i in 0..n:
@@ -248,6 +259,22 @@ pub fn boxed_values(n: i32) -> Array<u32>
   assert(words.at(0) == 2u32)
   box.values
 
+pub fn wide_words(items: Array<u64>) -> Array<u64>
+  let expected = [0u64, 0xffffffffffffffffu64]
+  var entries = Dict<Array<u64>, i32>()
+  entries[items] = 42
+  assert((entries[expected] ?? 0) == 42)
+  var changed = items
+  changed[0] = 0x8000000000000000u64
+  changed.push(7u64)
+  assert(items == expected and (changed.pop() ?? 0u64) == 7u64)
+  let fixed = changed.to_fixed_array()
+  assert((fixed[0] ?? 0u64) > 0x7fffffffffffffffu64)
+  var result = Array<u64>(capacity: 1)
+  result.extend(changed)
+  result.extend(items)
+  result
+
 obj Flags { values: Array<bool> }
 
 pub fn flags(items: Array<bool>) -> Array<bool>
@@ -282,6 +309,9 @@ pub fn write_fields(index: i32) -> i32
   var grid = Grid { rows: [before] }
   let saved = grid
   grid.rows[0] = row
+  var rows = grid.rows
+  rows[0] = before
+  assert(rows.at(0).values.at(0) == 1)
   row.values[0] = 7
   saved.rows.at(0).values.at(0) * 100 + grid.rows.at(0).values.at(0) * 10 + row.values.at(0)
 
@@ -485,6 +515,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
 
   it("packs private wrapper flows and restores nominal values at host boundaries", () => {
     expect(w.prices(100)).toBe(4960);
+    expect(w.limits()).toBe(42);
     expect(w.generic_cell(-0)).toBe(-0);
     const product = (item: unknown) =>
       expect(artifact.strings[w.$type(item)]).toMatch(/::Product$/);
@@ -500,6 +531,8 @@ describe.each(levels)("collection storage (%s)", (level) => {
       expect(body("products")).toContain("(call $array.append.i32");
       expect(body("products")).not.toMatch(/struct\.new|array\.append\.ref/);
       expect(body("prices")).toContain("(call $array.item.i32");
+      expect(body("limits")).toContain("(call $array.append.u32");
+      expect(body("limits")).toContain("(call $array.item.bool");
       expect(body("prices")).toContain("(call $array.setLocal.i32");
       expect(body("price")).toContain("(param $0 i32)");
       expect(body("generic_cell")).toContain("(call $array.item.f64");
@@ -529,6 +562,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
       );
       expect(body).toContain("(call $array.setField.i32");
       expect(body).toContain("(call $array.setField.eqref");
+      expect(body).toContain("(call $array.set.ref");
       for (const name of [
         "setField.i32",
         "setField.eqref",
@@ -541,19 +575,37 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
   });
 
-  it("keeps dynamic scalar tags when updating boxed locals and fields", () => {
+  it("preserves unsigned tags across packed and boxed storage and shared writes", () => {
     for (const n of [0, 4]) {
       const word = w.$item(w.boxed_values(n), 0);
       expect(artifact.strings[w.$type(word)]).toBe("u32");
       expect(w["$unbox.i32"](word)).toBe(-1);
     }
+    const words = artifact.strings.indexOf("Array<u64>");
+    expect(words).toBeGreaterThan(0);
+    for (const type of [words, 0]) {
+      const items = w.$vec(2);
+      w.$put(items, 0, w["$box.u64"](0n));
+      w.$put(items, 1, w["$box.u64"](-1n));
+      const result = w.wide_words(w.$array(type, items));
+      expect(w.$size(result)).toBe(4);
+      for (const [i, bits] of [-(1n << 63n), -1n, 0n, -1n].entries()) {
+        const word = w.$item(result, i);
+        expect(artifact.strings[w.$type(word)]).toBe("u64");
+        expect(w["$unbox.i64"](word)).toBe(bits);
+      }
+    }
     if (level === "voyd") {
       const body = wasmText
         .split("\n (func ")
         .find((fn) => fn.split("\n", 1)[0]!.includes("::boxed_values "));
-      expect(body).toContain("(call $array.set.ref");
-      expect(body).toContain("(call $array.setField.eqref");
+      expect(body).toContain("(call $array.setLocal.u32");
+      expect(body).toContain("(call $array.setField.u32");
       expect(body).not.toContain("(call $op.array_capacity_new");
+      const wide = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::wide_words "));
+      expect(wide).toContain("(call $array.take.u64");
     }
   });
 

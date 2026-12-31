@@ -22,9 +22,9 @@ pub fn slot(name: String, ty: String, { mutable: bool = false }) -> Slot
 pub fn structure(~m: Module, name: String, { fields: Array<Slot>, parent: String = "", open: bool = false }) -> void
   m.shapes.push(Shape { name, element: "", fields, parent, open, callable: false, inputs: [], results: [] })
 
-pub fn vector(~m: Module, name: String, { element: String }) -> void
+pub fn vector(~m: Module, name: String, { element: String, open: bool = false }) -> void
   m.shapes.push(Shape {
-    name, element, fields: [], parent: "", open: false, callable: false, inputs: [], results: []
+    name, element, fields: [], parent: "", open, callable: false, inputs: [], results: []
   })
 
 pub fn signature(~m: Module, name: String, { inputs: Array<String>, results: Array<String> }) -> void

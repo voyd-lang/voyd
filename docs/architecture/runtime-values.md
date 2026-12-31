@@ -31,6 +31,15 @@ lane. The public accessors still take and return boxed elements.
 An untyped vector supplied by the host may already use boxed storage,
 so reads, writes and copies handle either representation.
 
+Unsigned arrays use the same physical lanes as signed arrays. The
+[runtime declarations](../../packages/compiler/src/runtime/elements.voyd)
+distinguish them with open WasmGC array types for `u32` and `u64` and
+final array types for `i32` and `i64`. These types have no declared
+parent. Generic operations such as `$item` can recover the scalar tag
+from the backing array before boxing, including for high-bit values.
+The compiler checks for the packed helpers in the selected runtime
+and keeps reference storage for unsupported lanes.
+
 [Array edits](../../packages/compiler/src/runtime/edits.voyd) check bounds before making the receiver writable. A shift within one vector moves ownership. Copying a slice, extending from another array or detaching shared storage creates additional owners. The runtime marks reachable mutable children in the copied reference slots as shared. Packed numbers need no marking. A range expression can borrow its receiver only if evaluating both endpoints is safe.
 
 [Dictionary edits](../../packages/compiler/src/runtime/dictionaries.voyd) use the key hash and one lookup. The effectful insertion factory runs under an exclusive loan in Voyd. A private integer carries a hash and a vacant slot number across the call. Growth finds a new empty slot using the saved hash. No callback receives an address into resizable storage.

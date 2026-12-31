@@ -10,6 +10,10 @@ pub fn define_elements(~m: Module) -> void
   vector(~m, packed_type("i64"), element: "i64")
   vector(~m, packed_type("f32"), element: "f32")
   vector(~m, packed_type("f64"), element: "f64")
+  // Open array types are distinct from the final signed arrays with
+  // the same physical element lane. Generic loads must recover the tag.
+  vector(~m, packed_type("u32"), element: "i32", open: true)
+  vector(~m, packed_type("u64"), element: "i64", open: true)
 
   let element = assign("type", call("meta.element", [local("type")]))
   var adopt = [element]

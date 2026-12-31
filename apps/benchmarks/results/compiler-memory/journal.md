@@ -1388,3 +1388,43 @@ This alone reduced ray from 16,490 to 15,987 bytes and requests from
 diagnostics and all 84 public surfaces. Sixty binaries shrank by 500
 to 600 bytes each. All 50 emission checks passed, including a host
 vector round trip on the instrumented ABI with no packed entries.
+
+## Pack unsigned arrays and more private wrappers
+
+A second final array type with i32 elements would be indistinguishable
+from signed storage to WasmGC. Use an open type with no parent for
+unsigned lanes. The two heap types stay distinct without a per-array
+discriminator, and generic reads know how to rebox the high bit.
+Check for the helpers in the selected runtime before specializing
+either scalar storage or private one-field wrappers. The existing
+flow analysis keeps escaping wrappers boxed.
+
+Medians in ms for 262,144 items after warmup, 11 V8 and nine Wasmtime
+samples. The u32 loop pushes ascending words, snapshots, overwrites
+with their complements and verifies every pair. The u64 loop grows
+the array then pops high-bit values. The signed control uses the same
+snapshot pattern.
+
+| Engine | Mode | u32 before → after | u64 before → after | i32 control |
+| --- | --- | --- | --- | --- |
+| V8 | Voyd | 8.98 → 3.36 | 2.36 → 2.43 | 1.91 → 2.10 |
+| V8 | release | 8.07 → 2.52 | 2.59 → 2.18 | 1.83 → 1.64 |
+| Wasmtime | Voyd | 13.57 → 6.40 | 7.66 → 3.04 | 5.55 → 5.57 |
+| Wasmtime | release | 8.33 → 3.79 | 5.38 → 2.17 | 3.13 → 3.13 |
+
+For private bool, u32 and u64 wrappers the additional change took
+1.40 to 0.91, 8.93 to 2.93 and 6.19 to 2.92 ms on V8. Wasmtime took
+2.81 to 2.07, 10.91 to 6.67 and 11.09 to 6.76 ms. The word loops
+increment and compare against a snapshot. The boolean loop counts
+alternating flags.
+
+Across four process pairs the scalar change measured 192.46 to
+193.55 ms and 520,280 to 532,288 KiB on the frozen input, 312.69 to
+310.94 ms and 637,512 to 619,128 KiB on main. With both changes the
+release programs measured 48,357, 16,056 and 55,900 bytes. The main
+compiler workload added 359 constructions. Reproduced bootstrap,
+passed 1,312 compiler and conformance tests and 77 SDK and host
+tests. Matched 538 diagnostic cases, 84 public interfaces and 311
+inspections. Checked signed and unsigned tags on V8 and Wasmtime in
+all three modes with and without instrumentation. Also checked the
+fallback with three older runtime pairs on V8.
