@@ -62,7 +62,7 @@ pub fn world_for(graph: Graph) -> World
 
 fn empty_world(types: Types) -> World
   World {
-    trace: observations(), types, targets: work_queue<Target>(), pending_initializers: [],
+    trace: observations(), types, targets: work_queue<Target>(), pending_initializers: [], last_cleanup: -1,
     functions: work_queue<FunctionView>(),
     monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(), codec_indices: Dict<String, i32>(),
     current: -1, hinting: false, diagnostic_element: "", tests: [], witnesses: [], dispatches: [],
@@ -274,13 +274,8 @@ fn check_program(~w: World, verified: Array<Summary>, {
     // request, scope or cleanup can change an earlier body's effect inputs.
     if not prior.is_empty():
       if w.witnesses.len() != witnesses or w.requests.len() != requests or w.prompts.len() != prompts or
-        w.installations.len() != installations or w.dispatches.len() != dispatches:
+        w.installations.len() != installations or w.dispatches.len() != dispatches or w.last_cleanup >= prior.len():
         prior = []
-      else:
-        for j in prior.len()..<w.targets.len():
-          if w.targets.at(j).decl.name == "$finally":
-            prior = []
-            break
     if w.installations.len() > 0 or w.prompts.len() > 0:
       var index = prior.len()
       while index < w.functions.len():
@@ -316,9 +311,11 @@ fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [
   let g = w.types.graph
   // A successful check with targets returns one summary per target unless
   // the entire concrete program passed the fast purity check. A probe can
-  // add the first effect, in which case inference must include both parts.
+  // still introduce the first effect and need summaries for both parts.
   let pure = if verified.is_empty() and w.targets.len() > 0:
-    PurePrefix { targets: w.targets.len(), types: w.types.order.len() }
+    PurePrefix {
+      targets: w.targets.len(), types: w.types.order.len(), inactive: Ref<Optional<Array<Summary>>>(None {})
+    }
   else:
     PurePrefix { targets: 0, types: 0 }
   var issues = Array<Issue>()

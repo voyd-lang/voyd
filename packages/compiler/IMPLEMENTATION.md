@@ -214,7 +214,7 @@ The [identifier tables](src/unicode_ranges.voyd) and [wire path character classe
 
 ### Generic bodies and initializer checks
 
-A generic body is checked in a copy of the concrete program. The [effect checker](src/effects.voyd) can skip a prefix of targets and types already known to have no effects when testing whether analysis is needed. If a probe introduces the first effect, solve the whole program. A program with inferred summaries has a separate reuse check for changes to handlers and dispatch.
+A generic body is checked in a copy of the concrete program. The [effect checker](src/effects.voyd) can skip a prefix of targets and types already known to have no effects when testing whether analysis is needed. If a probe introduces the first effect, the compiler normally solves the whole program. A single new function with a declared row can reuse empty summaries if no earlier function could contribute an effect. This requires a separate graph check and excludes callbacks, cleanup, handlers, dispatch and editor queries. A program with inferred summaries has a separate reuse check for changes to handlers and dispatch.
 
 The [initializer check](src/constants.voyd) collects dependencies reachable from pending constants. Only roots on a cycle in the [call graph](src/call_graph.voyd) can fail. For indirect calls, follow concrete callback and witness values before reporting a cycle. Preserve declaration order for diagnostics. Keep the roots pending if new handlers, witnesses or type metadata could change the dependencies. A new check starts from the signature snapshot with its original roots.
 

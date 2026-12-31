@@ -40,6 +40,8 @@ pub fn has_body(vertex: VertexId, { functions: i32 }) -> bool
 
 pub obj Seeds { priv indices: Array<i32> }
 
+pub fn has_seeds(seeds: Seeds) -> bool = not seeds.indices.is_empty()
+
 pub fn empty_seeds() -> Seeds = Seeds { indices: [] }
 
 pub fn activate(~seeds: Seeds, vertex: VertexId) -> void

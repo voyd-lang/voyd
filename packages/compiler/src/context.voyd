@@ -53,7 +53,7 @@ pub obj Prompt {
 
 pub obj World {
   trace: Trace,
-  types: Types, targets: WorkQueue<Target>, pending_initializers: Array<i32>,
+  types: Types, targets: WorkQueue<Target>, pending_initializers: Array<i32>, last_cleanup: i32,
   monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
   current: i32, hinting: bool, diagnostic_element: String,
@@ -303,6 +303,8 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
     i += 1
   if d.kind is DeclKind::Constant:
     w.pending_initializers.push(index)
+  if d.name == "$finally":
+    w.last_cleanup = index
   w.targets.push(target)
   w.functions.push(FunctionView {
     id, name: debug_name(d, w.types.graph), exports: target.exports, span: d.span, params, locals: [],

@@ -1,7 +1,9 @@
 //! Solve the interprocedural effect and access equations before checking
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
-use src::call_graph::{ Adjacency, Edge, Seeds, activate, body, call_edge, direct_callers, empty_seeds, incoming, reachable_callers }
+use src::call_graph::{
+  Adjacency, Edge, Seeds, activate, body, call_edge, direct_callers, empty_seeds, has_seeds, incoming, reachable_callers
+}
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, ModuleId, function_id }
 use src::kinds::{ Directive, DeclKind, InstructionKind, TypeKind }
@@ -21,14 +23,15 @@ use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
 use src::types::{ Types, fail }
 
-// Limits for the cheap presence test only. No inferred events or access
-// paths are assumed when a template introduces the first effect.
-pub obj PurePrefix { targets: i32, types: i32 }
+// The pure prefix can skip the presence test, but still needs a separate
+// proof before reusing empty summaries. Share that proof only among probes
+// of the same checked program.
+pub obj PurePrefix { targets: i32, types: i32, inactive?: Ref<Optional<Array<Summary>>> }
 
-pub fn verify_effects(~w: World, verified: Array<Summary>, {
+pub fn verify_effects(~w: World, prior: Array<Summary>, {
   pure: PurePrefix = PurePrefix { targets: 0, types: 0 }
 }) -> Array<Summary>
-  if not needs_analysis(w, pure):
+  if prior.is_empty() and not needs_analysis(w, pure):
     return []
   let callbacks = callback_types(w.types)
   // The caller supplies a verified prefix only while its dispatch tables
@@ -37,6 +40,11 @@ pub fn verify_effects(~w: World, verified: Array<Summary>, {
   // Only handlers consume a callee's access paths. Dynamic calls still
   // contribute their own declared row and every possible target below.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0
+  var verified = prior
+  if pure.targets > 0 and not scoped and w.dispatches.is_empty() and callbacks.is_empty() and
+    not w.trace.enabled and w.last_cleanup < 0 and w.functions.len() == pure.targets + 1 and
+    not w.targets.at(pure.targets).decl.row.is_empty():
+    verified = inactive_prefix(w, pure, callbacks: callbacks)
   var dependencies: Optional<Adjacency> = None {}
   var active = Array<bool>()
   if verified.is_empty():
@@ -61,9 +69,13 @@ pub fn verify_effects(~w: World, verified: Array<Summary>, {
     for i in ids:
       if not study.summary(i).needs.is_empty():
         return verify_effects(~w, [])
-  var summaries = verified
-  for slot in study.current:
-    summaries.push(slot.get())
+  // A template suffix that reuses a verified prefix needs its diagnostics
+  // only. The editor and handler expansion also consume the full array.
+  var summaries = Array<Summary>()
+  if verified.is_empty() or w.trace.enabled or not w.prompts.is_empty():
+    summaries = verified
+    for slot in study.current:
+      summaries.push(slot.get())
   if not w.prompts.is_empty():
     // Expansion can reject a specialization without adding a callback.
     // Discard the provisional scope errors in either case.
@@ -72,7 +84,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>, {
   // Each round replaces its provisional diagnostics. Only publish
   // issues from the fixed point, in the original verification order.
   for i in ids:
-    let result = summaries.at(i)
+    let result = study.summary(i)
     w.types.diagnostics.extend(result.issues)
   if not w.types.diagnostics.is_empty():
     // A call can report a callee's row violation here, before checked_row.
@@ -83,7 +95,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>, {
   while cursor > 0:
     cursor -= 1
     let i = ids.at(cursor)
-    let result = summaries.at(i)
+    let result = study.summary(i)
     let target = w.targets.at(i)
     var fn_view = w.functions.at(i)
     // Private callback parameters become concrete at their callers.
@@ -112,8 +124,30 @@ pub fn verify_effects(~w: World, verified: Array<Summary>, {
 // source have empty observable summaries, even in a recursive component.
 obj Sources { edges: Array<Edge>, seeds: Seeds }
 
-fn contributors(w: World, callbacks: Set<String>) -> Sources
-  let n = w.functions.len()
+// A single new function with a declared row is a seed. If the old
+// program had no seeds, all old summaries are empty. With no callbacks,
+// prompts or dispatch its graph is unchanged across probes.
+fn inactive_prefix(w: World, pure: PurePrefix, { callbacks: Set<String> }) -> Array<Summary>
+  let memo = match pure.inactive
+    Some { value }: value
+    None: return []
+  match memo.get()
+    Some { value }: return value
+    None: void
+  var result = Array<Summary>()
+  if not has_seeds(contributors(w, callbacks, limit: pure.targets).seeds):
+    result = Array<Summary>(capacity: pure.targets)
+    let empty = empty_summary()
+    for i in 0..<pure.targets:
+      result.push(empty)
+  // An empty array records a failed proof. Other probes must use the
+  // complete solver too, without walking the prefix to ask again.
+  memo.update() do(~cell):
+    cell = Some { value: result }
+  result
+
+fn contributors(w: World, callbacks: Set<String>, { limit: i32 = -1 }) -> Sources
+  let n = if limit < 0: w.functions.len() else: limit
   var graph = Sources { edges: [], seeds: empty_seeds() }
   for i in 0..<n:
     let target = w.targets.at(i)
@@ -158,13 +192,7 @@ fn infer(w: World, ids: Array<i32>, {
   callbacks: Set<String>, prior: Array<Summary> = [], dependencies?: Adjacency,
   complete: bool = false, scoped: bool = true
 }) -> Optional<Study>
-  var cleanup = false
-  if complete:
-    for slot in 0..<w.targets.len():
-      let target = w.targets.at(slot)
-      if target.decl.name == "$finally":
-        cleanup = true
-        break
+  let cleanup = complete and w.last_cleanup >= 0
   // Passing the study through evaluation shares its arrays. Updating an
   // array slot after each visit would copy the whole table every time.
   // Only this solve owns the cells. Publish immutable values at convergence.
@@ -217,12 +245,10 @@ fn resolve_inputs(~study: Study) -> bool
   study.resolved.len() > before
 
 fn needs_analysis(w: World, pure: PurePrefix) -> bool
-  if w.requests.len() > 0 or w.prompts.len() > 0:
+  if w.requests.len() > 0 or w.prompts.len() > 0 or w.last_cleanup >= 0:
     return true
   for slot in pure.targets..<w.targets.len():
     let target = w.targets.at(slot)
-    if target.decl.name == "$finally":
-      return true
     let row = target.decl.row
     if not row.is_empty() and row.at(0) != "#open":
       return true

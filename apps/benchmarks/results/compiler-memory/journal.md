@@ -1923,3 +1923,27 @@ On main the comparison went from 284.20 to 285.13 ms on V8 and
 vs 179.48 ms, edits 2.52 vs 2.21 ms and peak 526,352 vs 506,160 KiB.
 The main workload paid 9,312 extra constructions for callbacks.
 The benefit is on larger modules.
+
+## Reuse effect proofs across template checks
+
+Track the last cleanup target at enqueue time. A suffix that adds one
+invalidates prior summaries. A probe that needs diagnostics only can read
+the converged summaries directly, avoiding a copy of the entire array.
+On 1,800 declarations with a row, checking took 58.96 ms originally,
+42.34 ms with cleanup tracking, 51.09 ms with direct reads and 33.50 ms
+with both changes.
+
+If a single probe adds the first declared row to an otherwise pure program,
+prove once per batch of probes that there are no effect sources in the old
+graph. Both successful and failed proofs are local to that program. Keep
+the full path with handlers, dispatch, cleanup, callbacks or editor tracing.
+A pure declaration alone is insufficient evidence for this shortcut.
+
+On 4,000 generic declarations introducing an effect, checking went from
+800.11 to 701.08 ms with the first two changes and to 96.61 ms with
+the additional proof. Existing rows went from 207.11 to 64.32 ms.
+Tested 495 extra differential cases including repeated invalid edits,
+with 132 valid results. Ran handler, bootstrap, conformance, byte and
+diagnostic comparisons as well. Including the preceding exports change,
+main took 282.26 vs 283.06 ms on V8, 1,392.04 vs 1,394.42 ms on
+Wasmtime. Frozen peak was 504,240 vs 514,416 KiB in three rotated runs.
