@@ -16,9 +16,16 @@ use src::types::{ Types, describe }
 use src::program::IR
 
 pub obj Study {
-  world: World, summaries: Array<Summary>, callbacks: Set<String>, paths: Dict<String, Array<String>>, scoped: bool,
+  world: World, verified: Array<Summary>, current: Array<Ref<Summary>>,
+  callbacks: Set<String>, paths: Dict<String, Array<String>>, scoped: bool,
   cleanup: bool, resolved: Array<Need>
 }
+
+impl Study
+  fn summary(self, index: i32) -> Summary
+    if index < self.verified.len():
+      return self.verified.at(index)
+    self.current.at(index - self.verified.len()).get()
 
 // Only an executed call can update the caller's slots. Capturing a
 // function value defers its writes until the function is invoked.
@@ -69,7 +76,7 @@ pub fn call_target(~frame: Frame, study: Study, {
   id: i32, span: Span, inputs: Array<Value>, held: Array<Place>
 }) -> Value
   let target = study.world.targets.at(id)
-  let callee = study.summaries.at(id)
+  let callee = study.summary(id)
   // Only callbacks and scopes substitute the callee's private accesses.
   if target.decl.row.is_empty() and callee.events.is_empty() and callee.needs.is_empty() and
     callee.outputs.is_empty() and callee.writes.is_empty() and callee.edits.is_empty():
@@ -91,7 +98,7 @@ pub fn call_target(~frame: Frame, study: Study, {
   result
 
 pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }) -> Value
-  let callee = study.summaries.at(value.slot)
+  let callee = study.summary(value.slot)
   var summary = instantiated(~frame, callee, inputs: inputs)
   // Specialization retains explicit bounds. Open parameters also need
   // their cleanup obligations when the target becomes opaque.
@@ -249,7 +256,7 @@ pub fn dispatch_call(~frame: Frame, study: Study, {
     let target = call_target(~frame, study, id: id, span: value.span, inputs: inputs, held: held)
     include(~result.sources, target.sources)
     if not row.is_empty():
-      events.extend(study.summaries.at(id).events)
+      events.extend(study.summary(id).events)
   require_declared(~frame, row, span: value.span, held: held, events: events)
   result
 

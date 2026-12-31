@@ -11,6 +11,9 @@ import type {
 export type Index = {
   delta: boolean;
   reuse: boolean;
+  // A browser may supply an older analyzer that always sends full lists.
+  retained?: string[];
+  retained_references?: string[];
   diagnostics: Diagnostic[];
   files: Sheet[];
   markup: { scope: string; name: string; definition: Span }[];
@@ -38,6 +41,8 @@ export type Index = {
   })[];
   inferred: Inferred[];
   rows: (InferredEffects | EffectAddition)[];
+  row_prefix?: number;
+  row_suffix?: number;
   choices: {
     matched: boolean;
     members: {

@@ -1,7 +1,7 @@
 import path from "node:path";
 import {
-  analyze,
   bundledSources,
+  createAnalysisSession,
   type Analysis,
   type AnalysisOptions,
   type AnalysisSession,
@@ -69,16 +69,44 @@ export type Cursor = {
 /** Capture the files the compiler actually read. Converting every offset against
  * this snapshot keeps locations correct after an unsaved edit in another file. */
 export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
+  const openDocuments = new Map<string, string>();
+  for (const [file, text] of options.openDocuments ?? [])
+    openDocuments.set(normalize(file), text);
+  return analyzeEntry({ ...options, openDocuments }, {});
+}
+
+type Probe =
+  | { file: string; source: string | undefined }
+  | { name: string; directory: string | undefined };
+
+type Snapshot = {
+  probes: Probe[];
+  memberAt?: ProjectOptions["memberAt"];
+  analysis: Analysis;
+  documents: ProjectAnalysis["documents"];
+  diagnosticsByUri: ProjectAnalysis["diagnosticsByUri"];
+};
+
+/** One cache per entry, with a fixed source root and package search path.
+ * Speculative edits can prime the next check but never replace the live view. */
+export type EntryCache = {
+  current?: Snapshot;
+  preview?: Snapshot;
+  session?: () => AnalysisSession;
+};
+
+export function analyzeEntry(
+  options: ProjectOptions & { openDocuments: ReadonlyMap<string, string> },
+  cache: EntryCache,
+): ProjectAnalysis {
   const entryPath = normalize(options.entryPath);
   const sourceRoot = normalize(
     options.roots?.src ?? detectSrcRootForPath(entryPath),
   );
-  const openDocuments = new Map(
-    Array.from(options.openDocuments ?? [], ([file, text]) => [
-      normalize(file),
-      text,
-    ]),
-  );
+  const { openDocuments } = options;
+  let session = options.session;
+  const acquire =
+    cache.session ?? (() => (session ??= createAnalysisSession()));
   const packages: string[] = [];
   const resolvePackage = createPackageResolver({
     sourceRoot,
@@ -89,12 +117,74 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     packages.find((dir) => file.startsWith(dir + "/"));
   const readSource = (file: string) =>
     openDocuments.get(file) ?? read(file, packageRoot(file));
-  const sources = new Map<string, string>();
-  const readFile = (file: string) => {
-    const source = readSource(file);
-    if (source !== undefined) sources.set(file, source);
-    return source;
+  const directory = (name: string) => {
+    const dir = resolvePackage(name);
+    if (dir) packages.push(dir);
+    return dir;
   };
+  // Replay positive and negative probes in order. Stop at the first changed
+  // input, before following any of the old graph's downstream imports.
+  function matches(snapshot?: Snapshot): snapshot is Snapshot {
+    if (
+      !snapshot ||
+      snapshot.memberAt?.file !== options.memberAt?.file ||
+      snapshot.memberAt?.start !== options.memberAt?.start
+    )
+      return false;
+    // A changed overlay is enough to reject this snapshot. Avoid rereading
+    // all preceding files from disk just to find the unsaved edit.
+    for (const probe of snapshot.probes)
+      if (
+        "file" in probe &&
+        openDocuments.has(probe.file) &&
+        openDocuments.get(probe.file) !== probe.source
+      )
+        return false;
+    packages.length = 0;
+    return snapshot.probes.every((probe) =>
+      "file" in probe
+        ? readSource(probe.file) === probe.source
+        : directory(probe.name) === probe.directory,
+    );
+  }
+  function check(): Snapshot {
+    packages.length = 0;
+    const probes: Probe[] = [];
+    const sources = new Map<string, string>();
+    const analysis = acquire().analyze({
+      entryPath,
+      sourceRoot,
+      readFile(file) {
+        const source = readSource(file);
+        probes.push({ file, source });
+        if (source !== undefined) sources.set(file, source);
+        return source;
+      },
+      resolvePackage(name) {
+        const dir = directory(name);
+        probes.push({ name, directory: dir });
+        return dir;
+      },
+      memberAt: options.memberAt,
+      includeTests: true,
+    });
+    const documents = projectDocuments(analysis.modules, sources);
+    return {
+      probes,
+      memberAt: options.memberAt && { ...options.memberAt },
+      analysis,
+      documents,
+      diagnosticsByUri: projectDiagnostics(analysis.diagnostics, documents),
+    };
+  }
+  const snapshot = matches(cache.current)
+    ? cache.current
+    : matches(cache.preview)
+      ? cache.preview
+      : check();
+  cache.current = snapshot;
+  cache.preview = undefined;
+  const { documents, diagnosticsByUri } = snapshot;
   const {
     definitions,
     references,
@@ -106,19 +196,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     exports,
     modules,
     diagnostics,
-  } = (options.session?.analyze ?? analyze)({
-    entryPath,
-    sourceRoot,
-    readFile,
-    resolvePackage(name) {
-      const dir = resolvePackage(name);
-      if (dir) packages.push(dir);
-      return dir;
-    },
-    memberAt: options.memberAt,
-    includeTests: true,
-  });
-  const documents = projectDocuments(modules, sources);
+  } = snapshot.analysis;
   let byDeclaration: ReadonlyMap<string, Definition> | undefined;
   return {
     entryPath,
@@ -141,17 +219,27 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     get byDeclaration() {
       return (byDeclaration ??= declarationIndex(modules));
     },
-    diagnosticsByUri: projectDiagnostics(diagnostics, documents),
+    diagnosticsByUri,
     isEditable: (file) =>
       file.startsWith(sourceRoot + "/") && !packageRoot(file),
-    withSources: (updates, memberAt) =>
-      analyzeProject({
-        ...options,
-        // Recovery and rename are isolated from the live workspace.
-        session: undefined,
-        memberAt,
-        openDocuments: new Map([...openDocuments, ...updates]),
-      }),
+    withSources: (updates, memberAt) => {
+      const preview: EntryCache = {
+        current: cache.preview,
+        session: acquire,
+      };
+      const next = analyzeEntry(
+        {
+          ...options,
+          memberAt,
+          openDocuments: updates.size
+            ? new Map([...openDocuments, ...updates])
+            : openDocuments,
+        },
+        preview,
+      );
+      cache.preview = preview.current;
+      return next;
+    },
   };
 }
 

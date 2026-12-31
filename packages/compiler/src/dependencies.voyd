@@ -4,26 +4,26 @@
 use src::call_graph::{ Edge, activate, body, call_edge, empty_seeds, solve }
 use src::context::{ Target, World }
 use src::ids::{ FunctionId, ModuleId, function_id }
-use src::kinds::{ DeclKind, ExprKind, InstructionKind }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
 use src::modules::{ declarations, resolve, type_index }
 use src::names::primitive
 use src::program::{ FunctionView, IR, ProgramCodegenView }
-use src::revisions::DeclarationKey
 use src::tree::{ Decl, Expr }
+use src::types::describe
 
 pub obj Dependencies {
   origins: Array<i32>, edges: Array<Edge>, live: Array<i32>,
-  reusable: Array<bool>, functions: Array<FunctionView>, independent: Dict<DeclarationKey, i32>
+  reusable: Array<bool>, functions: Array<FunctionView>, independent: Array<bool>,
+  sheets: Dict<String, i32>
 }
 
-pub fn dependencies(w: World, view: ProgramCodegenView, {
-  fixed: i32, keys: Array<DeclarationKey>
-}) -> Dependencies
+pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Dependencies
   var origins = Array<i32>(capacity: w.targets.len())
   var edges = Array<Edge>()
   var live = Array<i32>(capacity: w.targets.len())
   var reusable = Array<bool>(capacity: fixed)
-  var independent = Dict<DeclarationKey, i32>()
+  var independent = Array<bool>(capacity: fixed)
+  var sheets = Dict<String, i32>()
   var visible = 0
   var i = -1
   for f in w.functions:
@@ -40,13 +40,40 @@ pub fn dependencies(w: World, view: ProgramCodegenView, {
       edges.push(call_edge(caller, function_id(w.parents.at(i))))
     let pure = collect(~edges, f.body, caller: caller, w: w, fixed: fixed)
     if i < fixed:
-      let eligible = pure and f.effects.is_empty() and simple(target) and
+      let clean = pure and f.effects.is_empty()
+      let plain = clean and simple(target)
+      let eligible = (plain or (clean and w.trace.enabled and reader(w, target))) and
         closed_body(~edges, target.decl.body, caller: caller, owner: target.decl, w: w)
       reusable.push(eligible)
-      if eligible and independent_body(target.decl.body):
-        independent[keys.at(target.origin)] = i
+      independent.push(eligible and plain and no_calls(target.decl.body))
+      if eligible and w.trace.enabled:
+        count_replay(~sheets, target.decl)
   assert(visible == view.functions.len())
-  Dependencies { origins, edges, live, reusable, functions: w.functions, independent }
+  Dependencies { origins, edges, live, reusable, functions: w.functions, independent, sheets }
+
+// A named argument in another file can point at a parameter token in
+// this one. Keep those declarations in the editor's token pass.
+pub fn count_replay(~counts: Dict<String, i32>, d: Decl, { amount: i32 = 1 }) -> void
+  if positional(d):
+    counts[d.module] = (counts[d.module] ?? 0) + amount
+
+fn positional(d: Decl) -> bool
+  not d.params.any((p) => p.label != "" or not p.metadata.is_empty())
+
+// The editor can replace a self-contained body in place if the signature
+// pass preserved its callable name and only local parameter tokens moved.
+// Check both syntax and IR, just as for ordinary dependency replay.
+pub fn isolated(w: World, slot: i32, { prior: Decl }) -> bool
+  let target = w.targets.at(slot)
+  let next = target.decl
+  if prior.name_span != next.name_span or not positional(next) or not no_calls(prior.body) or not no_calls(next.body):
+    return false
+  let f = w.functions.at(slot)
+  let caller = function_id(slot)
+  var edges = Array<Edge>()
+  (simple(target) or reader(w, target)) and f.effects.is_empty() and
+    collect(~edges, f.body, caller: caller, w: w, fixed: 0) and
+    closed_body(~edges, next.body, caller: caller, owner: next, w: w)
 
 pub fn invalidated(deps: Dependencies, declarations: Set<i32>) -> Array<bool>
   var seeds = empty_seeds()
@@ -61,14 +88,27 @@ pub fn invalidated(deps: Dependencies, declarations: Set<i32>) -> Array<bool>
 // A new nominal, inferred result, handler, closure, witness or specialized
 // callee may allocate a queue slot as a side effect of checking a body.
 // Recheck those bodies in order so their IDs always match a fresh build.
-fn simple(target: Target) -> bool
+fn simple(target: Target, { fields: bool = false }) -> bool
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or d.owner != "" or
     not d.generics.names.is_empty() or not d.attributes.is_empty() or not d.metadata.is_empty() or not d.row.is_empty() or
     not primitive(d.result) or d.result != target.result:
     return false
   for param in d.params:
-    if param.optional or param.mutable or not primitive(param.ty) or not (param.initial.kind is ExprKind::Missing):
+    if param.optional or param.mutable or not (param.initial.kind is ExprKind::Missing):
+      return false
+    if not primitive(param.ty) and (not fields or param.ty.starts_with("#") or param.ty.contains("<")):
+      return false
+  true
+
+// A read of a primitive field on a parameter needs no type or function
+// slots beyond those from the signature pass. Its declaration and field
+// positions must stay fixed, so never replay it across a binding change.
+fn reader(w: World, target: Target) -> bool
+  if not simple(target, fields: true) or not no_calls(target.decl.body):
+    return false
+  for ty in target.params:
+    if not primitive(ty) and not (describe(w.types, ty).kind is TypeKind::Object):
       return false
   true
 
@@ -78,11 +118,11 @@ fn literal(value: Expr) -> bool
 // For a closed body the only free names are the calls checked below.
 // A primitive expression over its parameters can even cross a change
 // of binding environment when its exact syntax and signature survive.
-fn independent_body(value: Expr) -> bool
+fn no_calls(value: Expr) -> bool
   if value.kind is ExprKind::Call:
     return false
   for child in value.items:
-    if not independent_body(child):
+    if not no_calls(child):
       return false
   true
 
@@ -95,7 +135,8 @@ fn closed_body(~edges: Array<Edge>, value: Expr, { caller: FunctionId, owner: De
       if value.name == param.name:
         return true
     return false
-  if not (kind is ExprKind::Call | ExprKind::Block | ExprKind::If | ExprKind::Unary | ExprKind::Binary | ExprKind::Return):
+  let field = w.trace.enabled and kind is ExprKind::Field and value.items.at(0).kind is ExprKind::Name
+  if not field and not (kind is ExprKind::Call | ExprKind::Block | ExprKind::If | ExprKind::Unary | ExprKind::Binary | ExprKind::Return):
     return false
   var start = 0
   if kind is ExprKind::Call:
@@ -127,6 +168,8 @@ fn closed_body(~edges: Array<Edge>, value: Expr, { caller: FunctionId, owner: De
 fn collect(~edges: Array<Edge>, value: IR, { caller: FunctionId, w: World, fixed: i32 }) -> bool
   let kind = value.kind
   var pure = primitive(value.ty)
+  if not pure and w.trace.enabled and kind is InstructionKind::Load and w.targets.at(caller.index).params.contains(value.ty):
+    pure = true
   if kind is InstructionKind::Call:
     edges.push(call_edge(caller, function_id(value.slot)))
     pure = pure and value.slot < fixed and simple(w.targets.at(value.slot))
@@ -137,7 +180,7 @@ fn collect(~edges: Array<Edge>, value: IR, { caller: FunctionId, w: World, fixed
       if value.name == "dispatch":
         for id in w.dispatches.at(value.slot).table.targets:
           edges.push(call_edge(caller, function_id(id)))
-      pure = pure and value.name == "copy"
+      pure = pure and (value.name == "copy" or (w.trace.enabled and value.name == "field" and value.args.at(0).kind is InstructionKind::Load))
     else:
       pure = pure and (kind is InstructionKind::Literal | InstructionKind::Block | InstructionKind::Load |
         InstructionKind::Unary | InstructionKind::Binary | InstructionKind::Return | InstructionKind::If)

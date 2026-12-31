@@ -39,6 +39,13 @@ pub obj Graph {
 pub fn has_errors(g: Graph) -> bool
   not g.diagnostics.is_empty() or not g.deferred_errors.is_empty()
 
+// Only physical files are keys in trusted. An inline module (for example
+// std::vx::markup) also belongs to that file. This decides which bodies
+// to visit on demand, not which declarations can use raw intrinsics.
+pub fn bundled_body(g: Graph, d: Decl) -> bool
+  g.trusted.contains(d.module) or
+    (g.trusted.contains(d.span.file) and prefix(d.module, d.span.file + "::"))
+
 pub obj Resolver {
   graph: Graph, cache: ParseCache, files: Dict<String, SourceFile>, conflicts: Dict<String, bool>,
   facades: Array<String>, queue: Array<String>, pending: Array<Reference>, entry_file: String

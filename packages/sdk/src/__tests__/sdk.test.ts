@@ -144,6 +144,194 @@ pub fn main() -> String = Event::saved()`;
     expect(session.analyze(options)).toEqual(outer);
   });
 
+  it("reuses closed modules across positional renames and transient errors", () => {
+    const session = createAnalysisSession();
+    const helper = "/src/helper.voyd";
+    const profiles = "/src/profiles.voyd";
+    const caller = [
+      "use src::profiles::{ find, last }",
+      "use src::helper::twice",
+      "pub fn main() -> i32 = twice(find(3, 4) + last())",
+    ].join("\n");
+    const before = [
+      "pub fn find(user: i32, offset: i32) -> i32 = user + offset",
+      "pub fn last() -> i32 = 3",
+    ].join("\n");
+    const after = before.replaceAll("user", "user_id");
+    const twice = "pub fn twice(n: i32) -> i32 = n * 2";
+    const check = (text: string, other = twice) => {
+      const options = {
+        entryPath,
+        files: { [entryPath]: caller, [profiles]: text, [helper]: other },
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const first = check(before);
+    expect(first.diagnostics).toEqual([]);
+    const renamed = check(after);
+    expect(session.stats()).toMatchObject({ reusedSignatures: 4 });
+    expect(renamed.modules[helper]).toBe(first.modules[helper]);
+    // A failed edit can move the next function and its callers' targets.
+    // The parser can advance beyond the last successful semantic snapshot.
+    for (const value of ["false", "missing", "missing_again"]) {
+      const broken = check(after.replace("+ offset", "+ " + value));
+      expect(broken.diagnostics.length).toBeGreaterThan(0);
+      expect(broken.modules[helper]).toBe(first.modules[helper]);
+    }
+    const partial = check(after.replace("user_id + offset", "user_id."));
+    expect(partial.diagnostics[0]?.phase).toBe("parse");
+    expect(partial.modules[profiles]?.declarations.map((d) => d.name)).toEqual([
+      "find",
+      "last",
+    ]);
+    expect(session.stats()?.reusedSignatures).toBe(4);
+    expect(check(after).diagnostics).toEqual([]);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 0,
+      reusedBodies: 4,
+    });
+    // A local delta in the previously retained file must keep its parameter.
+    check(after, twice.replace("* 2", "* 3"));
+    const duplicate = check(before.replaceAll("user", "offset"));
+    expect(duplicate.diagnostics[0]?.message).toContain("Duplicate parameter");
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    check(before.replace("user: i32", "{ user: i32 }"));
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    check(before);
+    // The final declaration can stretch without moving any call target.
+    // Replace its local frame, then force replay with a different use count.
+    const longer = twice.replaceAll(/\bn\b/g, "number");
+    const local = check(before, longer);
+    expect(local.diagnostics).toEqual([]);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+    });
+    check(before, longer.replace("number * 2", "number + number"));
+    check(before, longer.replace("number * 2", "missing(number)"));
+    check(before, longer);
+    expect(first.sources[profiles]).toBe(before);
+  });
+
+  it("refreshes shifted targets while retaining unrelated checked references", () => {
+    const session = createAnalysisSession();
+    const profiles = "/src/profiles.voyd";
+    const prices = "/src/prices.voyd";
+    const original = [
+      "pub obj User { score: i32 }",
+      "fn find(user: User) -> i32 = user.score",
+      "pub obj Saved { amount: i32 }",
+      "pub fn read() -> Saved = Saved { amount: find(User { score: 3 }) }",
+    ].join("\n");
+    const check = (source: string) => {
+      const options = {
+        entryPath,
+        files: {
+          [entryPath]: [
+            "use src::profiles::read as fetch",
+            "use src::prices::{ Item, price }",
+            "pub fn main() -> i32 = price(Item { amount: fetch().amount })",
+          ].join("\n"),
+          [prices]: [
+            "pub obj Item { amount: i32 }",
+            "pub fn price(item: Item) -> i32 = item.amount",
+          ].join("\n"),
+          [profiles]: source,
+        },
+      };
+      const result = session.analyze(options);
+      expect(result.diagnostics).toEqual([]);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const before = check(original);
+    const renamed = check(original.replaceAll("user", "user_id"));
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    expect(renamed.modules[prices]).toBe(before.modules[prices]);
+    const use = renamed.references.find((r) => r.span.file === prices)!;
+    expect(before.references).toContain(use);
+    expect(Object.isFrozen(use.definition)).toBe(true);
+    const edited = renamed.definitions.find((d) => d.name === "user_id")!;
+    expect(Object.isFrozen(edited.span)).toBe(true);
+    // The alias, call and field in the unchanged importer all move back.
+    check(original);
+  });
+
+  it("checks header changes before reading a previous layer of imports", () => {
+    const session = createAnalysisSession();
+    const prices = "/src/prices.voyd";
+    const sizes = "/src/sizes.voyd";
+    const items = "/src/items.voyd";
+    const price = "use src::items::Item\npub fn price(n: Item) -> i32 = n.cost";
+    const size = "use src::items::Item\npub fn size(n: Item) -> i32 = n.size";
+    const files: Record<string, string> = {
+      [entryPath]: "use src::prices::price\nuse src::sizes::size",
+      [items]: "pub obj Item { cost: i32, size: i32 }",
+      [prices]: price,
+      [sizes]: size,
+    };
+    const reads: string[] = [];
+    const check = () => {
+      reads.length = 0;
+      const options = {
+        entryPath,
+        sourceRoot: "/src",
+        readFile(file: string) {
+          reads.push(file);
+          return files[file];
+        },
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(
+        analyze({ ...options, readFile: (file) => files[file] }),
+      );
+      return result;
+    };
+    const first = check();
+    expect(first.diagnostics).toEqual([]);
+    files[prices] = price.replaceAll(/\bn\b/g, "item");
+    expect(check().modules[sizes]).toBe(first.modules[sizes]);
+    expect(reads.filter((path) => path === prices)).toHaveLength(1);
+    expect(session.stats()).toMatchObject({
+      parsed: 1,
+      reusedSignatures: 2,
+      checkedBodies: 1,
+      reusedBodies: 1,
+    });
+    files[items] = files[items]!.replace("size: i32", "size: String");
+    expect(check().diagnostics[0]?.span.file).toBe(sizes);
+    files["/src/catalog.voyd"] = "pub obj Item { size: i32, cost: i32 }";
+    files[prices] = price.replace("items", "catalog");
+    files[sizes] = size.replace("items", "catalog");
+    expect(check().diagnostics).toEqual([]);
+    expect(reads).not.toContain(items);
+  });
+
+  it("refreshes receiver observations when just the cursor moves", () => {
+    const session = createAnalysisSession();
+    const source = [
+      "obj Item { price: i32 }",
+      "obj Cart { total: i32 }",
+      "fn add(item: Item, cart: Cart) -> i32 = item.price + cart.total",
+    ].join("\n");
+    for (const field of ["price", "total", undefined, "price"]) {
+      const options = {
+        entryPath,
+        source,
+        memberAt: field
+          ? { file: entryPath, start: source.indexOf("." + field) + 1 }
+          : undefined,
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      expect(result.members?.map((m) => m.name)).toEqual(
+        field ? [field] : undefined,
+      );
+    }
+  });
+
   it("agrees with async SDK parsing and checking across edits inside UTF-16 spans", async () => {
     const sdk = createSdk();
     const session = createAnalysisSession();

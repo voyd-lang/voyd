@@ -9,7 +9,7 @@ use src::kinds::DeclKind
 use src::lexer::{ Token, TokenKind }
 use src::modules::{ Graph, declarations, resolve, type_index }
 use src::names::{ base_name, leaf, parent, primitive }
-use src::source::{ Span, has_name, origin, prefix }
+use src::source::{ Span, has_name, origin, prefix, same_span }
 use src::tree::Decl
 
 pub obj Binding {
@@ -89,19 +89,24 @@ pub fn declared_type(g: Graph, d: Decl, { name: String }) -> Span
 
 pub obj Reference { span: Span, definition: Span, generated: String, alias?: Span }
 
-pub obj References { items: Array<Reference>, seen: Set<Span> }
+pub obj FileReferences { items: Array<Reference>, seen: Set<i64> }
+pub obj References { files: Dict<String, FileReferences> }
 
 pub fn link(~refs: References, span: Span, { definition: Span, generated: String = "", alias?: Span }) -> void
-  if definition.file == "" or span.file == "" or span == definition or refs.seen.contains(span):
+  if definition.file == "" or span.file == "" or same_span(span, definition):
     return
-  refs.seen.insert(span)
-  refs.items.push(Reference { span, definition, generated, alias })
+  // Within a file the pair of UTF-16 offsets identifies a site. Avoid
+  // hashing the full source path and span again for each token.
+  let range = shift_left(to_i64(span.start), 32) + to_i64(span.end)
+  refs.files.update_or_insert(span.file, default: () => FileReferences { items: [], seen: Set<i64>() }) do(~file):
+    if file.seen.insert(range):
+      file.items.push(Reference { span, definition, generated, alias })
 
 // The last segment of a call comes from overload selection. The path
 // leading up to it and written types can use the declaration environment.
 // No body identifiers are looked up as unqualified values here.
 pub fn paths(~refs: References, links: Links, {
-  tokens: Array<Token>, d: Decl, span: Span, parameters: Set<Span>
+  tokens: Array<Token>, d: Decl, span: Span, parameters: Set<i32>
 }) -> void
   if d.kind is DeclKind::Module:
     return
@@ -117,8 +122,8 @@ pub fn paths(~refs: References, links: Links, {
       break
     let first = i
     i += 1
-    if not spelled(token) or token.kind is TokenKind::Number or parameters.contains(token.span) or
-      (token.span == d.name_span and not (d.kind is DeclKind::Implementation)):
+    if not spelled(token) or token.kind is TokenKind::Number or parameters.contains(token.span.start) or
+      (same_span(token.span, d.name_span) and not (d.kind is DeclKind::Implementation)):
       continue
     if first > 0 and has_name([".", "?.", "::"], tokens.at(first - 1).text):
       continue

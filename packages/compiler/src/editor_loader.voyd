@@ -1,11 +1,10 @@
 //! Validate the last traversal against this invocation's source reader.
-//! Walk breadth-first, including negative lookups and package roots. If
-//! any earlier layer changes, stop before requesting its old dependencies.
-//! Only the final layer can change source text without a new traversal.
-use src::loader::{ Batch, LoadedGraph, Sources, load_workspace, probe, reopen }
+//! Walk breadth-first, including negative lookups and package roots.
+//! Check changed layers before requesting any of their old dependencies.
+use src::loader::{ Batch, LoadedGraph, Sources, load_workspace, prior_syntax, probe, reopen }
 use src::modules::{ Request, has_errors }
 use src::source::SourceFile
-use src::workspace::{ clear, remember }
+use src::workspace::{ clear, remember, replacement }
 
 obj Traversal { entry: String, root: String, batches: Array<Batch> }
 let previous = Ref<Optional<Traversal>>(None {})
@@ -55,6 +54,7 @@ pub fn editor_project(request: Request, library: Array<SourceFile>, { workspace:
 fn refresh(request: Request, saved: Traversal, { library: Array<SourceFile> }): Sources -> Optional<LoadedGraph>
   var inputs = request
   inputs.files = []
+  var cache = prior_syntax(editor: true)
   var n = 0
   for batch in saved.batches:
     let found = Sources::read(batch.queries)
@@ -64,9 +64,11 @@ fn refresh(request: Request, saved: Traversal, { library: Array<SourceFile> }): 
     var i = 0
     for input in found:
       let prior = batch.files.at(i)
-      if input.module != prior.module or input.file != prior.file or
-        (n < saved.batches.len() and input.source != prior.source):
+      if input.module != prior.module or input.file != prior.file:
         return None {}
-      inputs.files.push(SourceFile { file: input.file, source: input.source })
+      let file = SourceFile { file: input.file, source: input.source }
+      if n < saved.batches.len() and input.source != prior.source and replacement(~cache, file, module: input.module) is None:
+        return None {}
+      inputs.files.push(file)
       i += 1
-  reopen(inputs, library)
+  reopen(inputs, library, cache: cache)

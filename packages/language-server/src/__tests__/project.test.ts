@@ -1350,11 +1350,16 @@ pub fn main() -> String = Msg::saved()`;
     };
     const sibling = "fn write() = 1";
     workspace.update(toFileUri(model), "pub " + sibling);
+    const first = workspace.project(uri);
     expect(imports().sort()).toEqual([
       "use std::fs::write\n",
       "use super::model::write\n",
     ]);
     workspace.update(toFileUri(model), sibling);
+    const next = workspace.project(uri);
+    expect(next.modules).toBe(first.modules);
+    expect(next.readSource(model)).toBe(sibling);
+    expect(first.readSource(model)).toBe("pub " + sibling);
     expect(imports()).toEqual(["use std::fs::write\n"]);
   });
 
@@ -1498,6 +1503,86 @@ pub fn main() -> String = Msg::saved()`;
     ).toBe(true);
   });
 
+  it("releases a disk root when its last requesting buffer closes", () => {
+    const workspace = new Workspace();
+    const dir = root + "/shared/src";
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      dir + "/main.voyd",
+      "use src::a::one\nuse src::b::two\nfn add() = one() + two()",
+    );
+    const a = toFileUri(dir + "/a.voyd");
+    const b = toFileUri(dir + "/b.voyd");
+    const one = "pub fn one() -> i32 = 1";
+    const two = "pub fn two() -> i32 = 2";
+    writeFileSync(dir + "/a.voyd", one);
+    workspace.update(uri, "fn other() = 1");
+    workspace.update(a, one);
+    workspace.update(b, two);
+    const first = workspace.project(a);
+    expect(first.diagnostics).toEqual([]);
+    expect(workspace.project(b)).toBe(first);
+    workspace.close(a);
+    expect(workspace.project(b).modules).toBe(first.modules);
+    workspace.close(b);
+    workspace.update(b, two);
+    expect(workspace.project(b).modules).not.toBe(first.modules);
+  });
+
+  it("adopts only an exact preview and revalidates missing sources", () => {
+    const workspace = new Workspace();
+    const file = root + "/preview/src/user.voyd";
+    const main = toFileUri(file);
+    const helper = toFileUri(root + "/preview/src/util.voyd");
+    const source =
+      "use src::util::key\nfn find(user: String) -> String = key(user)";
+    const dependency = "pub fn key(id: String) -> String = id";
+    workspace.update(main, source);
+    expect(workspace.project(main).diagnostics.length).toBeGreaterThan(0);
+    workspace.update(helper, dependency);
+    const first = workspace.project(main);
+    expect(first.diagnostics).toEqual([]);
+    const renamed = source.replaceAll("user", "user_id");
+    const preview = first.withSources(new Map([[file, renamed]]));
+    expect(workspace.project(main)).toBe(first);
+    workspace.update(main, renamed);
+    const accepted = workspace.project(main);
+    expect(accepted.modules).toBe(preview.modules);
+    expect(first.documents.get(file)?.getText()).toBe(source);
+    accepted.withSources(new Map([[file, source]]));
+    workspace.update(main, source);
+    workspace.update(helper, dependency.replace("= id", "= false"));
+    expect(workspace.project(main).diagnosticsByUri.has(helper)).toBe(true);
+    workspace.close(helper);
+    expect(workspace.project(main).diagnosticsByUri.has(main)).toBe(true);
+  });
+
+  it("rechecks package roots before reusing an unchanged importer", () => {
+    const dir = root + "/relocated";
+    const main = toFileUri(dir + "/src/main.voyd");
+    const workspace = new Workspace();
+    workspace.update(
+      main,
+      "use pkg::counter::count\nfn read() -> i32 = count()",
+    );
+    expect(workspace.project(main).diagnostics.length).toBeGreaterThan(0);
+    for (const name of ["one", "two"]) {
+      const folder = dir + "/" + name + "/counter";
+      mkdirSync(folder, { recursive: true });
+      const path = folder + "/pkg.voyd";
+      writeFileSync(path, "pub fn count() -> i32 = 42");
+      writeFileSync(
+        dir + "/package.json",
+        JSON.stringify({ voyd: { packageDirectories: [name] } }),
+      );
+      workspace.invalidate();
+      const current = workspace.project(main);
+      expect(current.diagnostics).toEqual([]);
+      expect(current.documents.has(path)).toBe(true);
+      expect(current.isEditable(path)).toBe(false);
+    }
+  });
+
   it("recomputes navigation, rename and completion on Unicode edits and incomplete calls", () => {
     const workspace = new Workspace();
     workspace.update(toFileUri(model), library);
@@ -1587,6 +1672,25 @@ pub fn main() -> String = Msg::saved()`;
       value: expect.stringContaining("bytes: i32"),
     });
     expect(prepareRenameAtPosition(label)).toBeNull();
+    for (const value of ["1", "missing", "2"]) {
+      const code =
+        source.replaceAll("count", "counter") + "\nfn size() -> i32 = " + value;
+      const next = analysis.withSources(new Map([[entryPath, code]]));
+      expect(next.diagnostics.length > 0).toBe(value === "missing");
+      const cursor = {
+        analysis: next,
+        uri,
+        position: next.documents
+          .get(entryPath)!
+          .positionAt(code.indexOf("bytes:")),
+      };
+      expect(definitionsAtPosition(cursor)).toEqual(
+        definitionsAtPosition(label),
+      );
+      expect(hoverAtPosition(cursor)?.contents).toMatchObject({
+        value: expect.stringContaining("bytes: i32"),
+      });
+    }
   });
 
   it("limits pattern bindings to one branch and resolves short variants and explicit labels", () => {

@@ -17,7 +17,7 @@ use src::program::IR
 pub fn scoped(~frame: Frame, study: Study, {
   value: IR, captures: Array<Array<Value>>
 }) -> Value
-  let body = enter(~frame, study.summaries.at(value.args.at(0).slot), inputs: captures.at(0))
+  let body = enter(~frame, study.summary(value.args.at(0).slot), inputs: captures.at(0))
   let open = has_name(value.types, "open")
   let install = value.name == "with"
   var result = temporary(value.span)
@@ -32,7 +32,7 @@ pub fn scoped(~frame: Frame, study: Study, {
       forward(~frame, event, span: event.span)
     let clause = value.args.at(1)
     let inputs = captured(frame, clause, values: captures.at(1))
-    let cleanup = enter(~frame, study.summaries.at(clause.slot), inputs: inputs)
+    let cleanup = enter(~frame, study.summary(clause.slot), inputs: inputs)
     for access in cleanup.accesses:
       observe(~frame, access.place, write: access.write)
     for need in cleanup.needs:
@@ -105,7 +105,7 @@ pub fn scoped(~frame: Frame, study: Study, {
       arg.sources = select_field(event.sent, "." + decimal(j))
       inputs.push(arg)
       j += 1
-    let handler = enter(~frame, study.summaries.at(callback.slot), inputs: inputs)
+    let handler = enter(~frame, study.summary(callback.slot), inputs: inputs)
     for need in handler.needs:
       record_need(~frame, need)
     if target.decl.name == "$resume":
