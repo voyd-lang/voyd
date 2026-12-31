@@ -1,0 +1,120 @@
+//! Lower comparisons after semantics has selected built-in equality.
+//! Byte spans compare by content. Only String can have literal operands.
+use src::emit::emit
+use src::kinds::InstructionKind
+use src::metadata::intern
+use src::program::IR
+use src::runtime_symbols::{ rt_byte_len, rt_key_same_literal, rt_key_same_text, rt_key_short, rt_key_word }
+use src::wasm::{ Emitter, constant, helper, local, opcode, store, temporary }
+
+pub fn compare_text(~em: Emitter, ~out: ByteBuffer, { args: Array<IR>, depth: i32 }) -> void
+  let rt = em.runtime
+  let left = args.at(0)
+  let right = args.at(1)
+  if em.meta.optimize and left.ty == "String" and (left.kind is InstructionKind::Literal or
+    right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
+    if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
+      constant(~out, if left.name == right.name: 1 else: 0)
+      return
+    let text = if right.kind is InstructionKind::Literal: right.name else: left.name
+    emit(~em, ~out, value: if right.kind is InstructionKind::Literal: left else: right, depth: depth)
+    let width = text.byte_len()
+    if width == 0:
+      helper(~out, rt, name: rt_byte_len())
+      out.push(69)
+      return
+    // The helper checks the span length before reading a byte. Keep
+    // every UTF-8 bit, including embedded zeros and the high sign bit.
+    if width <= 4 and rt.symbols.contains(rt_key_short(width)):
+      constant(~out, packed_word(text))
+      helper(~out, rt, name: rt_key_short(width))
+      return
+    let id = intern(~em.meta, text)
+    constant(~out, em.meta.offsets.at(id))
+    constant(~out, width)
+    helper(~out, rt, name: rt_key_same_literal())
+    return
+  emit(~em, ~out, value: left, depth: depth)
+  emit(~em, ~out, value: right, depth: depth)
+  helper(~out, rt, name: rt_key_same_text())
+
+fn packed_word(text: String) -> i32
+  let bytes = text.to_bytes()
+  var word = 0
+  for offset in 0..<bytes.len():
+    word = bit_or(word, shift_left(bytes.at(offset), offset * 8))
+  word
+
+// Collect the pure suffix of a left-associated 'or'. Each test reads
+// the same local and compares a literal with the same encoded width.
+// Execute any earlier conditions before reading the shared operand.
+pub fn literal_choices(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
+  var rest = value
+  var slot = -1
+  var width = 0
+  var literals = Array<String>()
+  var prefix_test = true
+  while true:
+    let more = rest.kind is InstructionKind::If and rest.ty == "bool"
+    if more:
+      let result = rest.args.at(1)
+      if not (result.kind is InstructionKind::Literal) or result.ty != "bool" or result.name != "true":
+        break
+    let test = if more: rest.args.at(2) else: rest
+    if not (test.kind is InstructionKind::Runtime) or test.name != "equal":
+      break
+    let left = test.args.at(0)
+    let right = test.args.at(1)
+    if left.ty != "String" or right.ty != "String":
+      break
+    let reversed = left.kind is InstructionKind::Literal
+    let source = if reversed: right else: left
+    let other = if reversed: left else: right
+    if not (source.kind is InstructionKind::Load) or not (other.kind is InstructionKind::Literal):
+      break
+    let size = other.name.byte_len()
+    if slot < 0:
+      if size == 0 or size > 4 or not em.runtime.symbols.contains(rt_key_word(size)):
+        break
+      width = size
+      slot = source.slot
+    else:
+      if size != width or source.slot != slot:
+        break
+    literals.push(other.name)
+    if not more:
+      prefix_test = false
+      break
+    rest = rest.args.at(0)
+  if literals.len() < 2:
+    return false
+
+  // Two comparisons can share a load and a single i32.or. Larger
+  // groups should still take the first match without testing the rest.
+  let branch = prefix_test or literals.len() > 2
+  if branch:
+    out.push(2) // block (result i32)
+    out.push(127)
+    constant(~out, 1)
+    if prefix_test:
+      emit(~em, ~out, value: rest, depth: depth + 1)
+      opcode(~out, 13, operand: 0)
+  let key = temporary(~em, "i32")
+  local(~out, slot)
+  helper(~out, em.runtime, name: rt_key_word(width))
+  store(~out, key)
+  var i = literals.len()
+  while i > 0:
+    i -= 1
+    local(~out, key)
+    constant(~out, packed_word(literals.at(i)))
+    out.push(70)
+    if branch:
+      opcode(~out, 13, operand: 0) // br_if with true still on the stack
+  if branch:
+    out.push(26)
+    constant(~out, 0)
+    out.push(11)
+  else:
+    out.push(114)
+  true

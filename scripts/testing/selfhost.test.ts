@@ -1361,8 +1361,18 @@ pub fn check(s: String) -> bool
 pub fn short(s: String) -> bool
   s == "?" or "é" == s or s == "a\\0b" or s == "🍏"
 
+fn seen(~calls: i32, s: String) -> bool
+  calls += 1
+  s == "!"
+
+pub fn choices(s: String, other: String) -> i32
+  var calls = 0
+  let hit = seen(~calls, s) or other == "zz" or "é" == s or s == "a\\0" or s == "no"
+  if hit: calls else: -calls
+
 pub fn offset(s: String) -> bool
-  s.slice(bytes: 1, len: 4).to_string() == "🍏"`;
+  let fruit = s.slice(bytes: 1, len: 4).to_string()
+  fruit == "🍏" or "🍊" == fruit`;
   for (const runtime of [fixed, normal]) {
     const sdk = createSelfHostedCompiler({ compiler, runtime });
     const build = await sdk.compile({ source, optimizationLevel: "voyd" });
@@ -1381,9 +1391,22 @@ pub fn offset(s: String) -> bool
         build.run({ entryName: "short", args: [text] }),
       ).resolves.toBe(["?", "é", "a\0b", "🍏"].includes(text));
     }
-    await expect(
-      build.run({ entryName: "offset", args: ["-🍏+"] }),
-    ).resolves.toBe(true);
+    const bytes = Buffer.from(build.wasm);
+    expect(bytes.includes("key.word2")).toBe(true);
+    expect(bytes.includes("key.word4")).toBe(true);
+    for (const s of ["!", "é", "a\0", "no", "", "a", "a\0b", "zz", "ø"]) {
+      for (const other of ["zz", "no"]) {
+        const hit = other === "zz" || ["!", "é", "a\0", "no"].includes(s);
+        await expect(
+          build.run({ entryName: "choices", args: [s, other] }),
+        ).resolves.toBe(hit ? 1 : -1);
+      }
+    }
+    for (const fruit of ["🍏", "🍊"]) {
+      await expect(
+        build.run({ entryName: "offset", args: ["-" + fruit + "+"] }),
+      ).resolves.toBe(true);
+    }
     await expect(
       build.run({ entryName: "offset", args: ["-🍎+"] }),
     ).resolves.toBe(false);

@@ -4130,3 +4130,44 @@ from changed bodies and callbacks. In a first comparison native builds
 took 666, 664 and 668 ms. V8 gave 257, 258 and 254 ms and both
 prototypes had higher median process peaks. Neither justifies another
 invalidation path for closure order and retired arms.
+
+## Read equal-width string alternatives once
+
+A left-associated `or` can end with several tests of one local against
+short literals of the same byte width. Run the prefix first, preserving
+its control flow. When that fails, read the word once. The helper
+returns -1 on a length mismatch. Even four-byte UTF-8 strings cannot
+contain 0xff. Use two integer comparisons and an or for a pair, and
+branch on each hit for longer sequences. Keep ordinary comparisons
+for nonlocals, other lengths and runtimes without this helper.
+
+An eager chain hurt first-choice hits on V8, up to 0.49 vs 0.26 ms.
+Replacing the single-comparison helper too took the release cost of
+an unequal length from 0.16 to 0.21 ms for three-byte literals. Leaving
+it separate keeps its immediate false result. For a pair of tests the
+extra branch added about 0.05 ms on unequal lengths. Use both results
+directly there. The table covers 262,144 iterations in ms. Unless noted
+the last choice matched half of the inputs and the other half missed.
+
+| Test | V8 | V8 release | Wasmtime | Wasmtime release |
+| --- | ---: | ---: | ---: | ---: |
+| Two two-byte strings | 0.474 → 0.300 | 0.478 → 0.304 | 1.408 → 1.028 | 1.172 → 0.759 |
+| Nine single bytes, first hit | 0.366 → 0.285 | 0.313 → 0.256 | 1.252 → 0.968 | 0.912 → 0.712 |
+| Seven three-byte strings | 1.618 → 0.458 | 2.243 → 0.469 | 3.889 → 1.314 | 3.728 → 1.002 |
+| Eight four-byte strings | 1.171 → 0.442 | 2.195 → 0.436 | 3.553 → 1.303 | 3.277 → 0.914 |
+| The original mixed chain | 1.609 → 0.735 | 2.811 → 0.706 | 4.276 → 1.987 | 4.031 → 1.628 |
+
+Main output grew by 356 bytes. Four process pairs took 252.21 vs
+249.84 ms on main and 162.20 vs 163.16 frozen. Native main took
+652.89 vs 649.56 ms. V8 peaks were 631,584 vs 580,608 KiB on main
+and 491,576 vs 481,608 frozen. Treat this as an improvement to the
+comparison itself. Other prototypes gave higher main peaks.
+
+Extended the existing token relocation case for a different local,
+a prefix with side effects, reversed operands, an embedded zero and
+a multibyte string slice. Tested 8,262 combinations per level, per
+engine and per pairing of both compilers with both runtime objects.
+This included returns and exits in the prefix and input lengths up
+to 31 tests. Rebuilt the independent stages and passed 1,418 tests,
+538 diagnostic comparisons, inspection and editor parity and all
+incremental stress comparisons. One of 84 comparison binaries changed.

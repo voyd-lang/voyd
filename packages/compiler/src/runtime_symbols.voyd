@@ -82,6 +82,13 @@ pub fn rt_key_short(width: i32) -> String
     width == 3: "key.byte3"
     else: "key.byte4"
 
+pub fn rt_key_word(width: i32) -> String
+  if
+    width == 1: "key.word1"
+    width == 2: "key.word2"
+    width == 3: "key.word3"
+    else: "key.word4"
+
 pub fn rt_key_walk(extra: String) -> String
   if extra == "": "key.walk" else: "key.walk." + extra
 

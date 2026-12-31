@@ -2,9 +2,9 @@
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
-  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
+  rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
   rt_bytes_view, rt_cell_i32, rt_constant_read, rt_enter, rt_empty_variant, rt_field, rt_field_lens,
-  rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text, rt_key_short,
+  rt_guard_finally, rt_is_type,
   rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
   rt_update_local, rt_unique_record, rt_write_field, rt_write_i32
 }
@@ -17,6 +17,7 @@ use src::record_code::{ construct, header }
 use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
+use src::text_equality::{ compare_text, literal_choices }
 use src::names::{ integer_type, text_span }
 use src::source_map::{ WasmOffset, mark }
 use src::program::{ FunctionView, IR }
@@ -290,8 +291,11 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
 fn conditional(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool, lanes: bool }) -> void
   let ty = value.ty
   let args = value.args
-  if not lanes and em.meta.optimize and tag_chain(~em, ~out, value: value, depth: depth, tail: tail):
-    return
+  if not lanes and em.meta.optimize:
+    if ty == "bool" and literal_choices(~em, ~out, value: value, depth: depth):
+      return
+    if tag_chain(~em, ~out, value: value, depth: depth, tail: tail):
+      return
   emit(~em, ~out, value: args.at(0), depth: depth)
   out.push(4)
   if lanes and value.types.len() > 1:
@@ -375,38 +379,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   if op == "equal" and args.at(0).ty == args.at(1).ty and
     (args.at(0).ty == "String" or (em.meta.optimize and text_span(args.at(0).ty))):
-    let left = args.at(0)
-    let right = args.at(1)
-    if em.meta.optimize and left.ty == "String" and (left.kind is InstructionKind::Literal or
-      right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
-      if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
-        constant(~out, if left.name == right.name: 1 else: 0)
-        return
-      let text = if right.kind is InstructionKind::Literal: right.name else: left.name
-      emit(~em, ~out, value: if right.kind is InstructionKind::Literal: left else: right, depth: depth)
-      let width = text.byte_len()
-      if width == 0:
-        helper(~out, rt, name: rt_byte_len())
-        out.push(69)
-        return
-      // The helper checks the span length before reading a byte. Keep
-      // every UTF-8 bit, including embedded zeros and the high sign bit.
-      if width <= 4 and rt.symbols.contains(rt_key_short(width)):
-        let bytes = text.to_bytes()
-        var word = 0
-        for offset in 0..<width:
-          word = bit_or(word, shift_left(bytes.at(offset), offset * 8))
-        constant(~out, word)
-        helper(~out, rt, name: rt_key_short(width))
-        return
-      let id = intern(~em.meta, text)
-      constant(~out, em.meta.offsets.at(id))
-      constant(~out, width)
-      helper(~out, rt, name: rt_key_same_literal())
-      return
-    emit(~em, ~out, value: left, depth: depth)
-    emit(~em, ~out, value: right, depth: depth)
-    helper(~out, rt, name: rt_key_same_text())
+    compare_text(~em, ~out, args: args, depth: depth)
     return
   if op == "trait_receiver":
     constant(~out, site(~em.meta, value))
