@@ -2850,3 +2850,26 @@ element update on each iteration V8 took 1.65 vs 1.44 ms, Wasmtime
 checks the helper on an escaping capture. Repeated the alias suite
 and buffer comparisons through 4 MiB on both engines. Each older
 runtime produced byte-identical output from both compilers.
+
+## Read table data and cached string hashes at the probe
+
+Use the same table payload expression in the general accessor and
+direct integer and string probes. After the dynamic key type and
+empty table checks, an existing string hash needs only a field read.
+Retain the original byte walk on a miss and the zero hash remapping.
+Test the full key on every hash match. Checking reference identity
+again at the probe or comparing underlying byte offsets separately
+added work. Inlining the hash mixer too made little difference.
+
+On Wasmtime, 262,144 successful and unsuccessful string queries took
+8.85 vs 7.79 ms, integers 2.42 vs 2.07 and empty misses 1.66 vs 1.36.
+V8 took 2.63 vs 2.65, 0.89 vs 0.91 and 0.34 vs 0.34. Release results
+were close on both hosts. Seven rotated native builds of the merged
+compiler with the direct probe took 1,147 vs 1,149 ms. Kept this
+for the repeated lookup case. A separate sequence of 262,144 mixed
+insertions, reads, deletes and snapshots included empty, non-ASCII,
+combining and long common-prefix strings as well as signed integers.
+Both engines with and without post-link matched the 214,548 hits
+computed independently. Ordinary builds took 13.49 vs 12.87 ms on V8
+and 57.94 vs 55.59 on Wasmtime. Repeated the compiler, editor and
+older-runtime comparisons and the alias stress tests.

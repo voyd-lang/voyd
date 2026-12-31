@@ -22,7 +22,7 @@ pub fn define_tables(~m: Module) -> void
   define(~m, "table",
     params: [slot("v", "eqref")],
     results: ["Table"],
-    body: [cast("Table", call("data", [local("v")]))]
+    body: [table_payload(local("v"))]
   )
 
   define(~m, "table.capacity",
@@ -456,6 +456,9 @@ fn probe(equal: Inst, { rehash: bool = false }) -> Array<Inst>
     trap()
   ]
 
+fn table_payload(value: Inst) -> Inst
+  cast("Table", field("Payload", "data", of: cast("Payload", value)))
+
 // The expression can have a more specific type than the table key.
 // Check the table before bypassing dynamic hash and equality dispatch.
 fn define_lookup(~m: Module, ty: String) -> void
@@ -466,14 +469,19 @@ fn define_lookup(~m: Module, ty: String) -> void
   let equal = if integer:
     i32_eq(item("Ints", cast("Ints", keys), index: local("i")), key)
   else:
-    call(rt_key_same_text(), [call(rt_at(), [keys, local("i")]), key])
+    call(rt_key_same_text(), [item(vector_type(), cast(vector_type(), keys), index: local("i")), key])
   var body = [
-    assign("t", call("table", [local("source")])),
+    assign("t", table_payload(local("source"))),
     when_true(i32_ne(field("Table", "keyType", of: local("t")), token(ty)),
       [give(call("table.find", [local("t"), boxed]))]),
     when_true(i32_eqz(field("Table", "count", of: local("t"))), [give(num(-1))]),
-    assign("hash", call(if integer: "key.integer" else: "key.hashText", [key])),
-    when_true(i32_eqz(local("hash")), [assign("hash", num(1))])
+    // Only a cache miss needs the byte walk. A zero result still
+    // maps to one because zero marks a vacant slot in the table.
+    assign("hash", if integer: call("key.integer", [key]) else: field("TextSpan", "hash", of: cast("TextSpan", key))),
+    when_true(i32_eqz(local("hash")), if integer: [assign("hash", num(1))] else: [
+      assign("hash", call("key.hashText", [key])),
+      when_true(i32_eqz(local("hash")), [assign("hash", num(1))])
+    ])
   ]
   body.extend(probe(equal))
   var locals = [slot("t", "Table"), slot("hash", "i32")]
