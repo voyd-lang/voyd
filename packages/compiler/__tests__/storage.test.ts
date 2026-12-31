@@ -144,6 +144,12 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const alias = source.indexOf("let view = d", reader) + "let view = ".length;
     expect(copySites.includes(alias)).toBe(!optimize);
     expect(copySites).toContain(source.indexOf("view[0]", reader));
+    if (level === "voyd") {
+      const capture = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::save_reader "));
+      expect(capture).toMatch(/\(call \$copy\.leaf\s/);
+    }
   });
 
   it("reuses the tail frame and snapshots a returned table at its destination", () => {

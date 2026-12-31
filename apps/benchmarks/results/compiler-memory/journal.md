@@ -2820,3 +2820,33 @@ through the immediate copy on already stable values saved 25,611
 more copy calls than rejecting every copied array. Classifying
 computed indices separately saved only another 2,508, so retained
 the simpler conservative rule.
+
+## Mark known collection snapshots directly
+
+The record projection already knew which concrete types own storage
+that detaches on a write. Reuse the same classification for explicit
+copies of that exact type. A new private runtime helper marks an
+unshared object and returns it. An already marked byte buffer keeps
+its tail state. Earlier runtime objects, unoptimized functions and
+unknown or converted types still use the general copy path. Kept
+the count and span of each instrumented snapshot.
+
+3,428,272 calls on the merged project now skip the generic helper.
+In five rotated native samples the ordinary build improved from
+1,178 to 1,148 ms. Extending this to implicit copies on insertion
+and extraction gave 1,150 ms and more emission paths. Testing for
+arrays in the general helper instead cost 1,190 ms vs 1,179.
+In five V8 rotations frozen and merged builds were 171.56 vs 171.39
+and 266.09 vs 264.92 ms. Edit medians were 2.20 vs 2.29 and
+2.70 vs 2.86 ms. Peaks were 488,704 vs 492,832 and 695,728 vs
+751,424 KiB. The emitted compiler shrank 1,258 bytes. A change in
+growth points for the final binary added about 1.31 MB of temporary
+bytes on the merged project.
+
+For 262,144 snapshots of an array, a table and a buffer, V8 took
+1.78 vs 1.39 ms, Wasmtime 23.20 vs 20.48. With an intervening
+element update on each iteration V8 took 1.65 vs 1.44 ms, Wasmtime
+9.72 vs 7.64. Both improved with post-link as well. The storage test
+checks the helper on an escaping capture. Repeated the alias suite
+and buffer comparisons through 4 MiB on both engines. Each older
+runtime produced byte-identical output from both compilers.
