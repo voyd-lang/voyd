@@ -221,7 +221,7 @@ pub fn define_text(~m: Module) -> void
   define(~m, "text.extend",
     params: [slot("type", "i32"), slot("v", "TextSpan"), slot("n", "i32")],
     results: ["TextSpan"],
-    locals: [slot("bytes", "Bytes"), slot("used", "i32"), slot("cap", "i32")],
+    locals: [slot("bytes", "Bytes"), slot("used", "i32"), slot("cap", "i32"), slot("room", "i32")],
     body: [
       assign("bytes", field("TextSpan", "bytes", of: local("v"))),
       when_true(
@@ -234,7 +234,23 @@ pub fn define_text(~m: Module) -> void
           assign("used", field("TextSpan", "length", of: local("v"))),
           assign("cap", i32_mul(local("used"), num(2))),
           when_true(i32_lt_u(local("cap"), num(16)), [assign("cap", num(16))]),
-          when_true(i32_lt_s(local("cap"), local("n")), [assign("cap", local("n"))]),
+          // A bulk append larger than the whole existing prefix can
+          // otherwise leave no room even for one more byte. Keep the
+          // reserve within the prefix length, an eighth of the new size,
+          // and 512 KiB. Leave strings and requests of 256 MiB or more
+          // at the exact size, including near the signed length limit.
+          when_true(i32_lt_s(local("cap"), local("n")), [
+            assign("cap", local("n")),
+            when_true(
+              i32_and(i32_ne(local("type"), token("String")), i32_lt_u(local("n"), num(268435456))),
+              [
+                assign("room", i32_shr_u(local("n"), num(3))),
+                when_true(i32_gt_u(local("room"), local("used")), [assign("room", local("used"))]),
+                when_true(i32_gt_u(local("room"), num(524288)), [assign("room", num(524288))]),
+                assign("cap", i32_add(local("n"), local("room")))
+              ]
+            )
+          ]),
           assign("bytes", allocate(bytes_type(), local("cap"))),
           call("copyBytes", [local("bytes"), num(0), local("v"), num(0), local("used")])
         ]

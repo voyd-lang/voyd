@@ -2022,3 +2022,33 @@ relocation fixture to include all four widths. The bootstrap, 1,394
 tests, 311 inspection cases and 54 handler cases passed. On the
 comparison corpus four of 84 binaries changed. Public interfaces
 and all 538 diagnostic results matched.
+
+## Leave bounded room after large byte appends
+
+Revisited oversized appends with explicit limits. A bulk append larger
+than the current doubling policy would allocate the exact byte length.
+In the main compiler link, writing the next section ID then copied
+the entire 2.31 MB prefix into a 4.62 MB array. For a builder only,
+reserve the smallest of the old length, one eighth of the required
+length and 512 KiB. Leave requests from 256 MiB up at the exact size.
+An empty prefix still gets zero reserve. If the caller stops writing
+this can retain up to 512 KiB of spare space. A quarter-size limit
+held about 230 KB more in the main build. A 128 KiB absolute limit
+still needed the extra copy.
+
+A 256 KiB prefix followed by 1 MiB, a snapshot and 80 KiB more
+measured 1.47 to 0.91 ms on V8 and 0.135 to 0.095 ms on Wasmtime.
+Estimated construction volume dropped 4.3 MB. After 11 calls in a
+separate forced-collection diagnostic, live heap was 66.19 vs 64.18 MB.
+In four rotated processes the frozen peak median was 562,456 vs
+492,344 KiB, main 722,040 vs 797,752 KiB. Main peaks still spanned
+both collection schedules. The frozen full build took 177.59 vs
+177.84 ms, main 280.20 vs 281.45 ms and native main 1,389.01 vs
+1,385.52 ms. Keep this for the measured copy and retention savings.
+
+Added a second writer to the standard library snapshot test. Checked
+44 widths from empty to 4 MiB at three optimization levels on both
+hosts, including equality, hashing and sliced self-append. The library
+suite, bootstrap, 1,394 focused tests and 311 inspection comparisons
+passed. The helper changed 62 of 84 binaries without changing public
+interfaces or diagnostics.

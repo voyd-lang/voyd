@@ -447,6 +447,18 @@ test "Bulk byte append accepts an earlier prefix and its slices across growth"
   assert(prefix == "0123456789abcdef".to_bytes())
   assert(doubled == "0123456789abcdef0123456789abcdef".to_bytes())
   assert(buffer.as_bytes() == "0123456789abcdef0123456789abcdefef012".to_bytes())
+  // A bulk append larger than the existing prefix can leave a writable
+  // tail. Two copies cannot both take that tail after the snapshot.
+  var a = ByteBuffer()
+  a.extend(prefix)
+  a.extend(doubled)
+  let shared = a.as_bytes()
+  var b = a
+  a.push(255)
+  b.extend(shared.slice(from: 0, len: 2))
+  assert(shared.len() == 48 and shared.at(47) == 102)
+  assert(a.len() == 49 and a.as_bytes().at(48) == 255)
+  assert(b.len() == 50 and b.as_bytes().slice(from: 48, len: 2) == "01".to_bytes())
 
 test "ASCII accepts seven bits and locates the first invalid byte"
   var buffer = ByteBuffer()
