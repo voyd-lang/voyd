@@ -150,3 +150,18 @@ historical project. It needed 228.70 ms per full build and 7.50 ms per
 edit. Peaks before post-link were 842,960, 814,144 and 839,008 KiB.
 This is the smaller of the two frozen projects, with 8,997,077
 constructions in the starting compiler.
+
+## Mark reachability in the dense function table
+
+Use an integer array indexed by the existing function slots. Mark entries
+on insertion so a high fan-in graph cannot enqueue the same body many
+times. Clear only the visited slots between capability scopes. Preserve
+breadth-first order and the separate resolution of indirect routes.
+
+This removed 184,054 constructions and gave a short median full build
+of 326.13 ms vs 329.45 ms in three rotating processes. It preserved all
+compared fixture bytes and the project digest. Stages, runtime objects
+and analyzer reproduced. Clearing syntax at the end of a disposable
+uncached producer reduced the median process peak in the same short test
+from 1,049 to 948 MiB with wide variation. Investigate earlier release
+of the syntax graph.

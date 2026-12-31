@@ -18,7 +18,8 @@ obj Edges {
 }
 
 pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_literals: bool }) -> void
-  var edges = Edges { links: [], ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
+  let size = view.functions.len()
+  var edges = Edges { links: Array<Links>(capacity: size), ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
   var pending = Array<i32>()
   var i = 0
   for f in view.functions:
@@ -37,20 +38,26 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     for id in [info.reader, info.writer, info.equality, info.hash]:
       if id >= 0:
         pending.push(id)
+  // Function slots are dense. A live slot is zero between traversals.
+  // A positive mark means the function is already in this entry's queue.
+  var live = Array<i32>(capacity: size)
+  var count = 0
   var fold = false
   for f in view.functions:
+    live.push(-1)
     var links = Links { calls: [], routes: [], indirect: [], requests: [], services: [], closures: [], fold: false }
     trace(~links, f.body, edges: edges)
     fold = fold or links.fold
     edges.links.push(links)
-  var live = Dict<i32, bool>()
   var callbacks = Dict<String, Array<i32>>()
   i = 0
   while i < pending.len():
     let target = pending.at(i)
     i += 1
-    if not live.try_insert(target, true):
+    if live.at(target) >= 0:
       continue
+    live[target] = 0
+    count += 1
     let links = edges.links.at(target)
     pending.extend(links.calls)
     pending.extend(links.routes)
@@ -62,12 +69,12 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
   i = 0
   for f in view.functions:
     if f.exports.len() > 0:
-      let row = entry(view, edges, root: i, callbacks: callbacks)
+      let row = entry(~live, view, edges: edges, root: i, callbacks: callbacks)
       if not empty(row.run) or not row.requests.is_empty():
         entries.push(row)
     i += 1
   view.requirements = entries
-  if fold or live.len() < view.functions.len():
+  if fold or count < size:
     compact(~view, live, edges: edges)
 
 // Reading a constant calls its initializer without arguments. Only
@@ -122,8 +129,8 @@ fn include(~items: Array<String>, name: String) -> void
 fn requirements() -> Requirements
   Requirements { capabilities: [], operations: [], externals: [], services: [] }
 
-fn entry(view: ProgramCodegenView, edges: Edges, {
-  root: i32, callbacks: Dict<String, Array<i32>>
+fn entry(~live: Array<i32>, view: ProgramCodegenView, {
+  edges: Edges, root: i32, callbacks: Dict<String, Array<i32>>
 }) -> EntryRequirements
   var run = requirements()
   var request = requirements()
@@ -139,14 +146,12 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
     let effects = view.functions.at(id).effects
     for effect in effects:
       include(~row.capabilities, effect)
-    var seen = Dict<i32, bool>()
     var pending = [id]
+    live[id] = 1
     var j = 0
     while j < pending.len():
       let target = pending.at(j)
       j += 1
-      if not seen.try_insert(target, true):
-        continue
       let links = edges.links.at(target)
       for index in links.requests:
         let op = view.operations.at(index)
@@ -157,10 +162,17 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
             include(~row.operations, op.id)
       for service in links.services:
         include(~row.services, service)
-      pending.extend(links.calls)
+      for callee in links.calls:
+        if live.at(callee) == 0:
+          live[callee] = 1
+          pending.push(callee)
       roots.extend(links.routes)
       for ty in links.indirect:
         roots.extend(callbacks[ty] ?? Array<i32>())
+    // Each route has distinct declared effects, even when it shares
+    // callees with the registering function or another route.
+    for target in pending:
+      live[target] = 0
     if i == 1:
       run = row
     else:
@@ -176,11 +188,11 @@ fn moved(targets: Array<i32>, map: Array<i32>) -> bool
       return true
   false
 
-fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -> void
-  var map = Array<i32>()
+fn compact(~view: ProgramCodegenView, live: Array<i32>, { edges: Edges }) -> void
+  var map = Array<i32>(capacity: live.len())
   var count = 0
   for i in 0..view.functions.len():
-    if live.contains(i):
+    if live.at(i) >= 0:
       map.push(count)
       count += 1
     else:
