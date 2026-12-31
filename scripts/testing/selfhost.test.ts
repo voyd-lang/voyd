@@ -342,7 +342,8 @@ function functionBody(wat: string, name: string) {
 
 it("interns recursive types and ordered specializations within one analysis", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
-  const source = String.raw`use src::callback_types::{ CallbackPrefix, callback_index }
+  const source = String.raw`use src::alternatives::{ Choice, can_cover, choice_group }
+use src::callback_types::{ CallbackPrefix, callback_index }
 use src::context::register
 use src::ids::{ FunctionId, TypeId, declaration_id, function_id, type_id }
 use src::kinds::TypeKind
@@ -355,6 +356,16 @@ use src::types::{ Field, Types, describe, descriptor, for_probe, put_type, type_
 use src::unification::{ Equation, Search, solutions }
 
 fn constraints(types: Types) -> void
+  // The last term can only fit by displacing one of the first two.
+  let a = Choice { formal: "T", possible: [0, 1], priority: 0 }
+  let b = Choice { formal: "U", possible: [1, 2], priority: 0 }
+  assert(can_cover([a, b, a], 3))
+  assert(not can_cover([a, a, a], 3))
+  assert(can_cover([a, a, a, b], 3))
+  let closed = choice_group([a, b, a], ["A", "B", "C"])
+  let flexible = choice_group([a, b, a], ["A", "B", "C"], concrete: false)
+  assert(not closed.advance(0).available(0) and closed.available(0))
+  assert(flexible.advance(0).available(0))
   let search = Search { generics: ["T", "U"], bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
   let fixed = Equation { formal: "Box<T>", actual: "Box<i32>" }
   let alternatives = Equation {

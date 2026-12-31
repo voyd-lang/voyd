@@ -1,7 +1,7 @@
 //! Match a generic pattern to fixed types. Positional constraints are
 //! solved before unordered alternatives. Matching an alternative can add
 //! new constraints, but never changes a sibling's substitution.
-use src::alternatives::{ Choice, can_cover, insert_choice }
+use src::alternatives::{ Choice, Group, can_cover, choice_group, insert_choice }
 use src::kinds::TypeKind
 use src::names::{
   after, base_name, decode_label, field_key, includes_type, row_spec, substitute, type_args
@@ -40,9 +40,6 @@ pub fn solutions(types: Types, search: Search, {
 
 obj Solutions { rows: Array<Bindings>, counts: Dict<String, i32> }
 
-obj Group {
-  terms: Array<Choice>, values: Array<String>, covered: Array<i32>, index: i32
-}
 obj State { bindings: Bindings, equations: Array<Equation>, groups: Array<Group> }
 
 fn constrain(~state: State, types: Types, { pair: Equation, search: Search }) -> bool
@@ -68,21 +65,15 @@ fn solve(~result: Solutions, types: Types, { search: Search, state: State }) -> 
   if group.index == 0 and not restrict(~group, types, search: search, bindings: current.bindings):
     return
   let choice = group.terms.at(group.index)
-  let needed = group.values.len() - group.covered.len()
   for index in choice.possible:
     if full(result, search, key: key):
       return
-    let seen = group.covered.contains(index)
-    if seen and needed == group.terms.len() - group.index:
+    if not group.available(index):
       continue
     var next = current
     let pair = Equation { formal: choice.formal, actual: group.values.at(index) }
     if group.index + 1 < group.terms.len():
-      var rest = group
-      rest.index += 1
-      if not seen:
-        rest.covered.push(index)
-      next.groups.push(rest)
+      next.groups.push(group.advance(index))
     if constrain(~next, types, pair: pair, search: search):
       solve(~result, types, search: search, state: next)
 
@@ -176,7 +167,7 @@ fn match_set(~current: State, types: Types, { name: String, actual: String, form
   var terms = Array<Choice>(capacity: formals.len())
   for formal in formals:
     terms.push(Choice { formal, possible: [], priority: 0 })
-  current.groups.push(Group { terms, values, covered: [], index: 0 })
+  current.groups.push(choice_group(terms, values))
   true
 
 pub fn settled(term: String, generics: Array<String>, { bindings: Bindings }) -> bool

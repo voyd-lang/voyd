@@ -18,27 +18,67 @@ pub fn insert_choice(~terms: Array<Choice>, choice: Choice) -> void
 // Each distinct concrete alternative needs its own supporting term.
 // Find augmenting paths in the bipartite graph before any backtracking.
 pub fn can_cover(terms: Array<Choice>, count: i32) -> bool
-  var owners = Array<i32>()
-  var visited = Array<i32>()
-  for i in 0..terms.len():
+  if count == 0:
+    return true
+  var owners = Array<i32>(capacity: count)
+  var visited = Array<i32>(capacity: count)
+  for i in 0..count:
     owners.push(-1)
     visited.push(-1)
-  for value in 0..count:
-    if not augment(~owners, ~visited, terms: terms, value: value, round: value):
+  var needed = count
+  for i in 0..terms.len():
+    if terms.len() - i < needed:
       return false
-  true
+    if augment(~owners, ~visited, terms: terms, index: i, round: i):
+      needed -= 1
+      if needed == 0:
+        return true
+  false
 
 fn augment(~owners: Array<i32>, ~visited: Array<i32>, {
-  terms: Array<Choice>, value: i32, round: i32
+  terms: Array<Choice>, index: i32, round: i32
 }) -> bool
-  var i = -1
-  for term in terms:
-    i += 1
-    if visited.at(i) == round or not term.possible.contains(value):
+  let possible = terms.at(index).possible
+  // Take a free choice before displacing another term. Only the
+  // existence of a matching matters here, never its witness order.
+  for value in possible:
+    if owners.at(value) < 0:
+      owners[value] = index
+      return true
+  for value in possible:
+    if visited.at(value) == round:
       continue
-    visited[i] = round
-    let previous = owners.at(i)
-    if previous < 0 or augment(~owners, ~visited, terms: terms, value: previous, round: round):
-      owners[i] = value
+    visited[value] = round
+    let prior = owners.at(value)
+    if augment(~owners, ~visited, terms: terms, index: prior, round: round):
+      owners[value] = index
       return true
   false
+
+// Each search branch has its own position and coverage. A match
+// between two open sets can collapse on either side, so only fixed
+// alternatives require distinct witnesses.
+pub obj Group {
+  terms: Array<Choice>, values: Array<String>, index: i32,
+  priv covered: Array<bool>, priv needed: i32
+}
+
+pub fn choice_group(terms: Array<Choice>, values: Array<String>, { concrete: bool = true }) -> Group
+  let needed = if concrete: values.len() else: 0
+  var covered = Array<bool>(capacity: needed)
+  for i in 0..needed:
+    covered.push(false)
+  Group { terms, values, index: 0, covered, needed }
+
+impl Group
+  pub fn available(self, value: i32) -> bool
+    // If every remaining term must cover a new value, skip repeats.
+    self.needed < self.terms.len() - self.index or not self.covered.at(value)
+
+  pub fn advance(self, value: i32) -> Group
+    var next = self
+    next.index += 1
+    if self.needed > 0 and not self.covered.at(value):
+      next.covered[value] = true
+      next.needed -= 1
+    next

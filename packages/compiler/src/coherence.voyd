@@ -1,7 +1,7 @@
 //! Coherence asks whether *one* substitution can make both the receiver
 //! and the trait equal. Neither declaration is privileged. Open their
 //! parameters in separate namespaces before unification.
-use src::alternatives::{ Choice, can_cover, insert_choice }
+use src::alternatives::{ Choice, Group, can_cover, choice_group, insert_choice }
 use src::ids::{ DeclarationId, SymbolId }
 use src::method_symbols::method
 use src::kinds::DeclKind
@@ -15,9 +15,6 @@ obj Pair { left: String, right: String }
 obj Proof {
   equations: Array<Pair>, constraints: Array<Pair>, bindings: Bindings,
   sets: Array<Pair>, groups: Array<Group>
-}
-obj Group {
-  terms: Array<Choice>, choices: Array<String>, covered: Array<i32>, index: i32, concrete: bool
 }
 
 pub fn overlap(types: Types, a: DeclarationId, { other: DeclarationId }) -> bool
@@ -117,17 +114,12 @@ fn solve(types: Types, state: Proof) -> bool
   let group = proof.groups.pop() ?? panic("Expected alternatives")
   let term = group.terms.at(group.index)
   for index in term.possible:
-    let seen = group.covered.contains(index)
-    if group.concrete and seen and group.choices.len() - group.covered.len() == group.terms.len() - group.index:
+    if not group.available(index):
       continue
     var trial = proof
-    trial.equations.push(Pair { left: term.formal, right: group.choices.at(index) })
+    trial.equations.push(Pair { left: term.formal, right: group.values.at(index) })
     if group.index + 1 < group.terms.len():
-      var rest = group
-      rest.index += 1
-      if group.concrete and not seen:
-        rest.covered.push(index)
-      trial.groups.push(rest)
+      trial.groups.push(group.advance(index))
     if solve(types, trial):
       return true
   false
@@ -185,7 +177,7 @@ fn cover(~proof: Proof, types: Types, {
   if concrete and not can_cover(terms, choices.len()):
     return false
   if not terms.is_empty():
-    proof.groups.push(Group { terms, choices, covered: [], index: 0, concrete })
+    proof.groups.push(choice_group(terms, choices, concrete: concrete))
   true
 
 fn consistent(types: Types, proof: Proof) -> bool

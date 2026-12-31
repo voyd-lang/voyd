@@ -2625,3 +2625,38 @@ it after a diagnostic. Compared 576 more module combinations to
 the earlier fresh compiler including check, inspection, diagnostics,
 exact output and 284 successful program results. The 168 qualified
 name cases, compiler fixtures and editor comparisons also agreed.
+
+## Follow the candidate edges when covering alternatives
+
+Type inference and the implementation overlap check both require
+a distinct supporting term for every fixed alternative. Instead of
+searching every term's list for each value, follow the existing
+term-to-value edges. Prefer a free choice, then try to move earlier
+matches along an augmenting path. This step checks feasibility only.
+The solver still tries candidates in its original order. Share its
+coverage bookkeeping between both checks and keep a boolean per
+fixed value, so a branch can recognize repeats in constant time.
+Two open sets can still collapse on either side.
+
+Wall times in ms for a 330-member receiver with one method, four
+rotated checks after three warmups, were
+
+| Query | Before | After |
+| --- | ---: | ---: |
+| Ambiguous generic substitutions | 217.28 | 182.04 |
+| Generic bound, first witness | 119.09 | 101.71 |
+| Overlapping generic implementation | 74.08 | 52.74 |
+| Overlap with one variable | 39.04 | 39.46 |
+| Single variable with distinct item types | 15.63 | 15.56 |
+
+Batches of 400 calls with nine choices ranged from 19 to 29 ms,
+changing by at most 0.35 ms. A diagnostic compared the two matching
+algorithms on every graph up to four terms by four values against
+an independent exhaustive search, then on 16,000 larger random
+graphs. All 90,963 results agreed at each of three optimization
+levels. Another 600 implementation pairs covered fixed and open
+sets with bounds, tuples, records and repeated terms. Fresh and
+incremental inspection, diagnostics and emitted binaries agreed
+including 257 overlaps. The reused compiler test exercises a
+required displacement, missing support, extra terms and independent
+branches.
