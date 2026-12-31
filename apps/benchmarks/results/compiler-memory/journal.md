@@ -4095,3 +4095,38 @@ comparison in `before` at the end of the file as described by
 effect on the three frozen inputs. Both bootstrap stages reproduced,
 the construction count remained 5,869,662 and all the same checks
 and incremental stress cases passed again.
+
+## Check post-link inlining against both execution engines
+
+Lowering the linked Binaryen limit from 22 to 18, 14 or 10 took the
+merged input's post-link from 1,804 to 1,639, 1,521 or 1,000 ms.
+The smallest file was 2,805,315 bytes against 3,206,913. Running the
+resulting compiler on the same project produced identical bytes but
+took 332, 343, 354 or 368 ms on V8 and 1,130, 1,138, 1,251 or 1,169
+on Wasmtime. The bytecode interpreter on Wasmtime took 1.96, 2.06,
+2.11 and 2.25 ms. The ray tracer there rose from 7.56 to 11.46 ms
+at 10. Changing only the flexible limit to 10 did not change the
+output. A smaller single-caller limit did little for time.
+
+Checked individual exclusions under the original limits too.
+
+- Keeping the general read helper out of line saved 133 ms but
+  compiler execution rose from 340 to 358 ms on V8 and from 1,131
+  to 1,156 on Wasmtime. Skipping the private scalar variants cost
+  the ray tracer over 50% on V8 and more than doubled Wasmtime time.
+- Keeping generated record snapshots separate saved 117 of 1,810 ms.
+  A loop with a detached field then took 1.72 vs 1.44 ms on V8 and
+  6.59 vs 6.04 on Wasmtime. Separate array wrapping, record writes,
+  type tests and literal tests each saved at most 46 ms. The first
+  two regressed field writes and element updates. A tag loop went
+  from 0.79 to 0.99 ms on V8 when skipping type tests. Mismatched
+  lengths and longer literal comparisons suffered with the last
+  option. Keep the original inlining settings.
+
+Revisited the second suspension analysis after cleanup lowering.
+Two prototypes saved about 16,700 constructions, one by retaining
+contiguous edge ranges and another by filtering out contributions
+from changed bodies and callbacks. In a first comparison native builds
+took 666, 664 and 668 ms. V8 gave 257, 258 and 254 ms and both
+prototypes had higher median process peaks. Neither justifies another
+invalidation path for closure order and retired arms.
