@@ -1321,3 +1321,21 @@ serialization instead would give 5.46 ms. Both are below the original
 budget. The unmodified older stages never enter the split timer and
 measured 8.02 ms for serialization on the historical compiler and
 8.23 ms on merged main.
+
+## Write detached array fields through the parent
+
+On a shared write or growth, the array helper already has the parent
+location and field key. Allow the repack to return a replacement and
+call the existing field writer directly before storing the item. This
+removes one short-lived field location per slow write. Receiver and
+argument evaluation, copy-on-write and bounds checks stay in order.
+
+The merged build removed 81,352 constructions. A loop of 262,144
+integer field writes after saving a snapshot took 2.86 to 2.54 ms on
+V8 and 15.84 to 14.86 ms on Wasmtime. Growing string array fields with
+a snapshot between appends took 9.94 to 8.50 ms and 31.45 to 30.25 ms.
+Release timings improved on both hosts. Eleven full builds measured
+314.08 vs 313.06 ms. Checks of 45 collection cases include the concrete
+write and append helpers, replacement during argument evaluation,
+nested rows, saved snapshots and traps. Matched 538 diagnostics and
+the surface of all 84 binaries. Four binaries gained 4 to 8 bytes.

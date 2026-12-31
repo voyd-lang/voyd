@@ -523,11 +523,21 @@ describe.each(levels)("collection storage (%s)", (level) => {
   it("checks and detaches array fields after evaluating the operands", () => {
     expect(w.write_fields(0)).toBe(147);
     if (level === "voyd") {
-      const body = wasmText
-        .split("\n (func ")
-        .find((fn) => fn.split("\n", 1)[0]!.includes("::write_fields "));
+      const functions = wasmText.split("\n (func ");
+      const body = functions.find((fn) =>
+        fn.split("\n", 1)[0]!.includes("::write_fields "),
+      );
       expect(body).toContain("(call $array.setField.i32");
       expect(body).toContain("(call $array.setField.eqref");
+      for (const name of [
+        "setField.i32",
+        "setField.eqref",
+        "appendField.i32",
+      ]) {
+        const helper = functions.find((fn) => fn.startsWith(`$array.${name} `));
+        expect(helper).toContain("(call $write.field");
+        expect(helper).not.toContain("(call $fieldLens");
+      }
     }
   });
 
