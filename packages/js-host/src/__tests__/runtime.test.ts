@@ -1,5 +1,6 @@
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import { describe, expect, it } from "vitest";
+import { createArtifactReader } from "../artifact.js";
 import {
   CancelledRunError,
   createDeterministicRuntime,
@@ -215,22 +216,43 @@ describe("host isolation", () => {
     expect(() => readArtifact(module)).toThrow(/metadata/);
   });
 
-  it("rejects malformed metadata before creating a host instance", () => {
+  it("reuses only byte-identical, validated metadata within a compiler session", () => {
     const encoder = new TextEncoder();
     const name = encoder.encode(ABI_SECTION);
-    const module = (text: string) => {
-      const body = [name.length, ...name, ...encoder.encode(text)];
-      // Each fixture's custom section fits in a one-byte unsigned LEB.
+    const module = (...texts: string[]) => {
+      const sections = texts.flatMap((text) => {
+        const body = [name.length, ...name, ...encoder.encode(text)];
+        // Each fixture's custom section fits in a one-byte unsigned LEB.
+        expect(body.length).toBeLessThan(128);
+        return [0, body.length, ...body];
+      });
       return new WebAssembly.Module(
-        Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, 0, body.length, ...body),
+        Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, ...sections),
       );
     };
+    const read = createArtifactReader();
+    const text = JSON.stringify({ ...artifact, strings: ["", "x"] });
+    const first = read(module(text));
+    const second = module(text);
+    expect(read(second)).toBe(first);
+    expect(readArtifact(second)).toBe(first);
+    expect(Object.isFrozen(first.strings)).toBe(true);
+    expect(createArtifactReader()(module(text))).not.toBe(first);
+    expect(() => read(module(text, text))).toThrow(WebAssembly.LinkError);
+    expect(read(module(text.replace('"x"', '"y"'))).strings).toEqual(["", "y"]);
+    const padded = text.padEnd(Math.ceil(text.length / 4) * 4, " ");
+    for (let bytes = 1; bytes <= 3; bytes++) {
+      const prefix = padded + " ".repeat(bytes - 1);
+      read(module(prefix + " "));
+      expect(() => read(module(prefix + "!"))).toThrow(WebAssembly.LinkError);
+    }
     for (const text of [
       "{",
       JSON.stringify({ ...artifact, strings: [] }),
       JSON.stringify({ ...artifact, sites: [{}] }),
     ]) {
       const malformed = module(text);
+      expect(() => read(malformed)).toThrow(WebAssembly.LinkError);
       expect(() => readArtifact(malformed)).toThrow(WebAssembly.LinkError);
     }
     expect(readArtifact(module(JSON.stringify(artifact)))).toEqual(artifact);

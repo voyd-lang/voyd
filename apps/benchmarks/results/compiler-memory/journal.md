@@ -165,3 +165,22 @@ and analyzer reproduced. Clearing syntax at the end of a disposable
 uncached producer reduced the median process peak in the same short test
 from 1,049 to 948 MiB with wide variation. Investigate earlier release
 of the syntax graph.
+
+## Reuse verified metadata for unchanged custom sections
+
+A one-body edit frequently changes code alone. The SDK spent about half
+its edit time decoding and freezing the same 1,209,624-byte metadata
+section again. Keep a weak reference to just the last module per memory
+session. When both modules have exactly one ABI section, compare all the
+bytes before sharing the deeply frozen result. A miss, including GC of
+the old module, follows the original validation path. The ordinary
+host reader still keys by module.
+
+Three alternating processes of 50 edits with the same producer measured
+10.33, 10.36 and 10.43 ms per edit before reuse, then 5.76, 5.72 and
+5.77 ms with byte comparison. Comparing whole words followed by the last
+zero to three bytes gave 5.40, 5.39 and 5.38 ms. Every timed edit reused
+the metadata and checked the output digest. After 100 edits the retained
+heap was 99,615,720 bytes. Tests cover malformed trailing bytes, duplicate
+sections, a same-length change, freezing and distinct sessions. Host, SDK
+and bootstrap integration suites passed.

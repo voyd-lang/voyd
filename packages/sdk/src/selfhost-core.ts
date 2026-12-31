@@ -9,6 +9,7 @@ import {
   readArtifact,
   runWasm,
 } from "@voyd-lang/js-host";
+import { createArtifactReader } from "@voyd-lang/js-host/artifact.js";
 import {
   bindCapabilities,
   selectExternals,
@@ -63,6 +64,7 @@ export function createSelfHostedCore(
   const session = useParseCache(inputs)
     ? createCompilerSession(wasm)
     : undefined;
+  const artifactFor = session ? createArtifactReader() : readArtifact;
   const entries = readArtifact(wasm).exports;
   const incremental =
     session && (entries.compile_edits || entries.compile_changes);
@@ -348,7 +350,7 @@ export function createSelfHostedCore(
         const module = await WebAssembly.compile(
           wasm as Uint8Array<ArrayBuffer>,
         );
-        const artifact = readArtifact(module);
+        const artifact = artifactFor(module);
         return {
           success: true,
           wasm,

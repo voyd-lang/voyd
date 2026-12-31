@@ -12,8 +12,8 @@ export { approvals as approvedCapabilities } from "./grants/adapters.js";
 export { operationContract } from "./grants/contracts.js";
 export * from "./grants/index.js";
 import { compilerModule } from "@voyd-lang/lib/compiler-assets.js";
-import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
-import type { Artifact, Metrics } from "./contract.js";
+import { readArtifact } from "./artifact.js";
+import type { Metrics } from "./contract.js";
 import { fromHost, prepareJsonDecoder, toHost } from "./data.js";
 import { located } from "./runtime/errors.js";
 import { Invocation, Machine } from "./runtime/machine.js";
@@ -22,6 +22,7 @@ import type { ManagedRun, WasmRunOptions } from "./runtime/options.js";
 import { checkCancelled } from "./runtime/cancellation.js";
 import { Task, TaskGroup } from "./runtime/task.js";
 
+export { readArtifact } from "./artifact.js";
 export { RequestLifetime, type RequestScope } from "./request-scope.js";
 export type {
   ArraySlot,
@@ -203,70 +204,6 @@ export async function measureWasm(
   if (!metrics.peakLiveFrames)
     throw new Error("Missing live frame observations");
   return { ...metrics, value };
-}
-
-// A module can run many times. Only its immutable metadata is reusable.
-const artifacts = new WeakMap<WebAssembly.Module, Artifact>();
-
-export function readArtifact(module: WebAssembly.Module): Artifact {
-  const cached = artifacts.get(module);
-  if (cached) return cached;
-  const sections = WebAssembly.Module.customSections(module, ABI_SECTION);
-  if (sections.length !== 1)
-    throw new WebAssembly.LinkError(
-      `Expected one ${ABI_SECTION} metadata section`,
-    );
-  const artifact = decodeArtifact(sections[0]);
-  artifacts.set(module, artifact);
-  return artifact;
-}
-
-function decodeArtifact(section: ArrayBuffer): Artifact {
-  try {
-    const text = new TextDecoder("utf-8", { fatal: true }).decode(section);
-    const data: unknown = JSON.parse(text);
-    if (!hasHeader(data)) throw new TypeError("Invalid Voyd artifact header");
-    // A reviver visits every number and string in the source map. JSON
-    // cannot contain cycles, so a stack of just the containers suffices.
-    const pending: object[] = [data];
-    while (pending.length) {
-      const item = pending.pop()!;
-      Object.freeze(item);
-      for (const child of Array.isArray(item) ? item : Object.values(item)) {
-        if (typeof child === "object" && child !== null) pending.push(child);
-      }
-    }
-    return data;
-  } catch (cause) {
-    const error = new WebAssembly.LinkError(
-      `Malformed ${ABI_SECTION} metadata`,
-    );
-    error.cause = cause;
-    throw error;
-  }
-}
-
-const record = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-function hasHeader(data: unknown): data is Artifact {
-  if (!record(data)) return false;
-  const { strings, sites, types, functions, exports, tests, instrument } = data;
-  return (
-    Array.isArray(strings) &&
-    strings[0] === "" &&
-    strings.every((token) => typeof token === "string") &&
-    Array.isArray(sites) &&
-    sites.every(
-      (site) =>
-        record(site) && typeof site.op === "string" && site.op.length > 0,
-    ) &&
-    record(types) &&
-    record(functions) &&
-    record(exports) &&
-    Array.isArray(tests) &&
-    typeof instrument === "boolean"
-  );
 }
 
 async function instantiate(wasm: WasmRunOptions["wasm"], signal: AbortSignal) {
