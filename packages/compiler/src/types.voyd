@@ -3,12 +3,12 @@
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::ids::{ DeclarationId, ModuleId, SymbolId, TypeId, declaration_id, type_id }
 use src::keys::validate_key
-use src::kinds::{ DeclKind, TypeKind, type_category }
+use src::kinds::{ Directive, DeclKind, TypeKind, type_category }
 use src::method_symbols::{ MethodSymbols, method_symbols }
 use src::modules::{ Graph, home, resolve, type_index }
 use src::names::{
   after, applied, base_name, bind_names, decode_label, encode_label, field_key, has_base, leaf,
-  parent, primitive, row_spec, substitute, type_args
+  intersection_members, parent, primitive, row_members, row_spec, substitute, type_args
 }
 use src::relations::{ pattern, supported }
 use src::source::{ Span, decimal, has_name, part, prefix }
@@ -248,7 +248,8 @@ fn record_fields(~types: Types, raw: String, {
     let ty = type_for(~types, item, module: module, span: span, bindings: bindings)
     if label == "...":
       spread = true
-      for part in spread_sources(ty):
+      // Check visibility against the declaring module of each operand.
+      for part in intersection_members(ty):
         let source = describe(types, part)
         if not (source.kind is TypeKind::Object | TypeKind::Record | TypeKind::Parameter):
           fail(~types, span, message: "Type spread requires an object or structural type, found " + type_text(part))
@@ -268,16 +269,6 @@ fn record_fields(~types: Types, raw: String, {
       fields.push(record_field(label, ty, doc: doc))
       named += 1
   if spread: last_fields(fields) else: fields
-
-// Check visibility against the declaring module of each operand, even
-// when an intersection groups fields from multiple modules.
-pub fn spread_sources(ty: String) -> Array<String>
-  if base_name(ty) != "#intersection":
-    return [ty]
-  var sources = Array<String>()
-  for member in type_args(ty):
-    sources.extend(spread_sources(member))
-  sources
 
 pub fn record_field(label: String, ty: String, { doc: String = "" }) -> Field
   let optional = label.ends_with("?")
@@ -323,11 +314,12 @@ pub fn resolve_row(~types: Types, names: Array<String>, {
   var effects = Array<String>()
   for raw in names:
     let ty = if raw == "#open": "open" else: type_for(~types, raw, module: module, span: span, bindings: bindings)
-    if raw != "#open" and (not (describe(types, ty).kind is TypeKind::Trait) or base_name(ty) == "#intersection"):
+    effects.push(ty)
+  let members = row_members(effects)
+  for member in members:
+    if member != "open" and not (describe(types, member).kind is TypeKind::Trait):
       fail(~types, span, code: DiagnosticCode::Effect {}, message: "Effect row requires traits")
-    if not has_name(effects, ty):
-      effects.push(ty)
-  applied("#row", effects)
+  applied("#row", members)
 
 // A function value gets the concrete effects of this specialization.
 // An explicit closed row stays fixed even when the body uses fewer effects.
@@ -461,7 +453,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
   let kind: TypeKind = if
     d.kind is DeclKind::Union or family: TypeKind::Union {}
     d.kind is DeclKind::Trait: TypeKind::Trait {}
-    has_attribute(d, "intrinsic"): TypeKind::Builtin {}
+    has_attribute(d, Directive::Intrinsic {}): TypeKind::Builtin {}
     else: TypeKind::Object {}
   var info = descriptor(id, kind: kind, name: d.name, args: args, origin: index)
   info.doc = d.doc
@@ -497,11 +489,20 @@ pub fn field_index(info: TypeDescriptor, name: String) -> i32
     i += 1
   -1
 
-pub fn library_type(~types: Types, name: String, { args: Array<String>, span: Span }) -> String
+pub fn library_type(~types: Types, name: String, {
+  args: Array<String>, span: Span, module: String = "std::prelude"
+}) -> String
   let key = applied(name, args)
   if types.table.contains(key):
     return key
-  type_for(~types, key, module: "std::prelude", span: span)
+  // These arguments are resolved type IDs. Parsing them again as source
+  // would treat the canonical open-row marker as a trait named open.
+  let path = resolve(types.graph, ModuleId { path: module }, name: name)
+  let index = type_index(types.graph, path)
+  if index < 0:
+    fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
+    return "never"
+  instantiate(~types, declaration_id(index), args: args, span: span)
 
 pub fn assignable(types: Types, actual: String, { expected: String }) -> bool
   if expected == "" or actual == expected or actual == "never":

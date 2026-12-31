@@ -1,37 +1,37 @@
 //! Build a VX forest with no event handlers.
 
-use std::vx::{ Html, VxAttrs, fragment, vx_text }
+use std::vx::{ Html, fragment, markup }
 use super::external::{ StaticAttrs, StaticHtml, StaticHtmlNode, to_static }
 
 /// Use <Markdown source={source} /> inside a typed view.
-pub fn Markdown<Msg>({ source: String }) -> Html<Msg>
-  from_static<Msg>(to_static(source))
+pub fn Markdown({ source: String }) -> Html
+  from_static(to_static(source))
 
 /// Render Markdown with an ordinary function call.
-pub fn markdown<Msg>({ source: String }) -> Html<Msg>
-  Markdown<Msg>(source: source)
+pub fn markdown({ source: String }) -> Html
+  Markdown(source: source)
 
-/// Render a slice with the same message type as its enclosing view.
-pub fn markdown<Msg>({ source: StringSlice }) -> Html<Msg>
-  markdown<Msg>(source: source.to_string())
+/// Render a slice in the enclosing view.
+pub fn markdown({ source: StringSlice }) -> Html
+  markdown(source: source.to_string())
 
 /// Reuse parsed Markdown in one or more views.
 /// Check every subtree count before taking children off the stack.
-pub fn from_static<Msg>(nodes: StaticHtml) -> Html<Msg>
-  var stack = Array<Html<Msg>>()
+pub fn from_static(nodes: StaticHtml) -> Html
+  var stack = Array<Html>()
   for node in nodes:
     match node
-      StaticHtmlNode::Text { value }: stack.push(vx_text<Msg>(value))
+      StaticHtmlNode::Text { value }: stack.push(markup::child(value))
       StaticHtmlNode::Element { tag, attrs, child_count }:
         assert(child_count >= 0 and child_count <= stack.len(), "Invalid Markdown child count")
         let children = stack.split_off(at: stack.len() - child_count)
-        stack.push(Html::Element<Msg> { tag, attrs: attributes(attrs), children, events: [] })
-  fragment<Msg>(stack)
+        stack.push(Html::Element { tag, attrs: attributes(attrs), children, events: [] })
+  fragment(stack)
 
-fn attributes(attrs: StaticAttrs) -> VxAttrs
+fn attributes(attrs: StaticAttrs) -> markup::Attrs
   if attrs.checked is Some:
-    return VxAttrs { type: "checkbox", checked: attrs.checked, disabled: true }
-  VxAttrs {
+    return markup::Attrs { type: "checkbox", checked: attrs.checked, disabled: true }
+  markup::Attrs {
     title: attrs.title, href: attrs.href, class: attrs.class,
     start: attrs.start, align: attrs.align
   }

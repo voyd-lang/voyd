@@ -1,4 +1,4 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -289,18 +289,18 @@ pub fn carry(packet: Packet) -> Packet = packet
     const wasm = join(cwd, "static-files.wasm");
     cli(["build", example, "--out", wasm]);
     const run = ["run", wasm];
-    expect(cli(run, 1).stderr).toContain(
-      "--grant fs.read_dir:<relative-directory>",
-    );
+    expect(cli(run, 1).stderr).toContain("--grant fs.read_dir:<relative-path>");
     const grants = [
       "--grant",
-      "fs.read_dir:content",
+      "fs.read_dir:public",
+      "--grant",
+      "fs.read_file:dist/*",
       "--grant",
       "fs.read:content",
       "--grant",
       "fs.create_dir:dist",
       "--grant",
-      "fs.write:dist",
+      "fs.write_file:dist/*.html",
     ];
     const inspection = cli([
       "inspect",
@@ -313,6 +313,16 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(JSON.parse(inspection.stdout).missing).toEqual([
       { kind: "operation", id: "voyd.std.fs.write", reason: "missing" },
     ]);
+    const hints = cli([
+      "inspect",
+      wasm,
+      "--entry",
+      "main",
+      ...grants.slice(0, -2),
+    ]).stdout;
+    expect(hints).toContain("--grant fs.write_file:<relative-path>");
+    expect(hints).toContain("Also included in fs.write, fs");
+    expect(hints).toContain("Paths  dist/*");
     const build = () => JSON.parse(cli([...run, ...grants]).stdout);
     expect(build()).toMatchObject({
       $variant: "Err",
@@ -342,6 +352,96 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(readFileSync(join(content, "index.md"), "utf8")).toBe("Hello");
   });
 
+  it("inspects and enforces file changes independently of ordinary writes", () => {
+    const input = join(cwd, "changes.voyd");
+    const wasm = join(cwd, "changes.wasm");
+    writeFileSync(
+      input,
+      `use std::fs
+pub fn main(): fs::Write -> Result<Unit, fs::IoError>
+  fs::rename("site/new", to: "site/page")?
+  fs::remove_file("site/old")?
+  fs::remove_dir("site/empty")`,
+    );
+    cli(["build", input, "-o", "--out", wasm]);
+    const flags = [
+      "--grant",
+      "fs.write_file:site/*",
+      "--grant",
+      "fs.remove_file:site/*",
+    ];
+    const inspected = cli([
+      "inspect",
+      wasm,
+      "--entry",
+      "main",
+      "--json",
+      ...flags,
+    ]);
+    expect(
+      JSON.parse(inspected.stdout)
+        .missing.map(({ id }: { id: string }) => id)
+        .sort(),
+    ).toEqual(["voyd.std.fs.remove_dir", "voyd.std.fs.rename"]);
+    const run = ["run", wasm, ...flags];
+    expect(cli(run, 1).stderr).toContain("--grant fs.rename:<relative-path>");
+    expect(readdirSync(cwd)).not.toContain("site");
+    const folder = join(cwd, "site");
+    mkdirSync(join(folder, "empty"), { recursive: true });
+    writeFileSync(join(folder, "old"), "old");
+    writeFileSync(join(folder, "new"), "fresh");
+    const allowed = [
+      ...run,
+      "--grant",
+      "fs.rename:site/*",
+      "--grant",
+      "fs.remove_dir:site/*",
+    ];
+    expect(JSON.parse(cli(allowed).stdout)).toEqual({
+      $variant: "Ok",
+      value: {},
+    });
+    expect(readdirSync(folder)).toEqual(["page"]);
+    expect(readFileSync(join(folder, "page"), "utf8")).toBe("fresh");
+  });
+
+  it("keeps text, structured logs and explicit process status independent", () => {
+    const file = join(repo, "examples/diagnostics.voyd");
+    const wasm = cli(["build", file]).stdout.trim();
+    const output = ["run", wasm, "--grant", "output"];
+    expect(cli(output, 1).stderr).toContain("--grant log");
+    const logs = [...output, "--grant", "log"];
+    expect(cli(logs)).toMatchObject({
+      stdout: "Ready\n",
+      stderr: "[info] Server started\n",
+    });
+    const invalid = [...logs, "--entry", "invalid"];
+    expect(cli(invalid, 1).stderr).toContain("--grant stderr");
+    const streams = [...invalid, "--grant", "stderr"];
+    expect(cli(streams, 1).stderr).toContain("--grant process.exit");
+    const allowed = [...streams, "--grant", "exit"];
+    const limited = cli(
+      [...allowed, "--log-level", "error", "--max-output-bytes", "20"],
+      1,
+    );
+    expect(limited.stderr).toContain("maxOutputBytes");
+    expect(limited.stderr).not.toContain("Invalid argument\n");
+    expect(cli([...allowed, "--log-level", "warn"], 2)).toMatchObject({
+      stdout: "",
+      stderr:
+        "[warn] Using defaults\nInvalid argument\n[error] Invalid configuration\n",
+    });
+    expect(
+      cli([...allowed, "--log-level", "error", "--timeout-ms", "5000"], 2),
+    ).toMatchObject({
+      stdout: "",
+      stderr: "Invalid argument\n[error] Invalid configuration\n",
+    });
+    expect(cli([...logs, "--log-level", "debug"]).stderr).toBe(
+      "[debug] Reading configuration\n[info] Server started\n",
+    );
+  });
+
   it("separates granted line I/O from machine-readable measurement output", () => {
     const file = join(cwd, "lines.voyd");
     writeFileSync(
@@ -349,7 +449,7 @@ pub fn carry(packet: Packet) -> Packet = packet
       `use std::input
 use std::time
 
-pub fn main(): (input::Input, output::Output, time::Time) -> void
+pub fn main(): (input::Input, output::Output, time::Sleep) -> void
   let first = input::read_line() ?? "missing"
   let second = input::read_line() ?? "missing"
   let third = input::read_line() ?? "missing"
@@ -408,16 +508,16 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
     const { devDependencies, scripts } = JSON.parse(
       readFileSync(join(app, "package.json"), "utf8"),
     );
-    for (const name of [
-      "@voyd-lang/cli",
-      "@voyd-lang/sdk",
-      "@voyd-lang/vx-dom",
-    ]) {
-      expect(devDependencies[name]).toMatch(dist ? /^\^/ : /^file:/);
+    expect(devDependencies["@voyd-lang/cli"]).toMatch(dist ? /^\^/ : /^file:/);
+    for (const name of ["@voyd-lang/sdk", "@voyd-lang/vx-dom", "tsx"]) {
+      expect(devDependencies).not.toHaveProperty(name);
     }
     expect(scripts.compile).toMatch(dist ? /^voyd / : /^vt /);
-    expect(Boolean(devDependencies.tsx)).toBe(!dist);
-    expect(scripts.build.includes("voyd-source")).toBe(!dist);
+    expect(scripts.pages).toContain("--grants grants.json#dev");
+    expect(scripts.build).toContain("--grants grants.json#build");
+    expect(scripts.test).toContain("--grants grants.json#test");
+    expect(readdirSync(app)).not.toContain("render.mjs");
+    expect(readdirSync(app)).not.toContain("index.html");
 
     // Run the starter's own build offline against this checkout's installed packages.
     symlinkSync(
@@ -426,16 +526,20 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
       "junction",
     );
     const npm = process.env.npm_execpath;
-    execFileSync(
-      npm ? process.execPath : "npm",
-      [...(npm ? [npm] : []), "run", "build"],
-      {
-        cwd: app,
-        timeout: 45_000,
-      },
-    );
+    const script = (name: string, expected = 0) => {
+      const { status, stderr } = spawnSync(
+        npm ? process.execPath : "npm",
+        [...(npm ? [npm] : []), "run", name],
+        { cwd: app, timeout: 45_000, encoding: "utf8" },
+      );
+      expect(status, stderr).toBe(expected);
+      return stderr;
+    };
+    script("test");
+    script("build");
     const output = join(app, "dist");
     expect(readdirSync(output).sort()).toEqual([
+      ".voyd-pages",
       "driftwood.html",
       "first-ferry.html",
       "index.html",
@@ -451,6 +555,45 @@ pub fn main(): (input::Input, output::Output, time::Time) -> void
     const post = readFileSync(join(output, "first-ferry.html"), "utf8");
     expect(post).toContain("<h1>The first ferry</h1>");
     expect(post).toContain('href="index.html"');
+    expect(index.startsWith('<!doctype html><html lang="en">')).toBe(true);
+    const source = join(app, "src/journal.voyd");
+    const original = readFileSync(source, "utf8");
+    // A failed render must leave even obsolete routes from the good build live.
+    const dev = join(app, ".voyd-dev");
+    script("pages");
+    const home = () => readFileSync(join(dev, "index.html"), "utf8");
+    expect(home()).toBe(index);
+    const edited = original.replace('"driftwood"', '"tideline"');
+    writeFileSync(
+      source,
+      edited.replace('href="style.css"', 'href="javascript:bad"'),
+    );
+    expect(script("pages", 1)).toContain("unsupported link protocol");
+    expect(home()).toBe(index);
+    expect(readdirSync(dev)).toContain("driftwood.html");
+    writeFileSync(source, edited);
+    writeFileSync(join(dev, "tideline.html"), "private");
+    expect(script("pages", 1)).toContain("Refusing to overwrite");
+    expect(readFileSync(join(dev, "tideline.html"), "utf8")).toBe("private");
+    expect(home()).toBe(index);
+    const assets = join(app, "public");
+    mkdirSync(assets);
+    writeFileSync(join(assets, "Index.HTML"), "conflict");
+    expect(script("build", 1)).toContain("Reserved output name in public/");
+    expect(readFileSync(join(output, "index.html"), "utf8")).toBe(index);
+    rmSync(join(assets, "Index.HTML"));
+    writeFileSync(join(assets, "icon.svg"), "<svg/>");
+    writeFileSync(join(output, "unrelated.html"), "keep");
+    writeFileSync(join(output, "image.png"), "asset");
+    script("build");
+    expect(readdirSync(output)).not.toContain("driftwood.html");
+    expect(readdirSync(output)).toContain("tideline.html");
+    expect(readFileSync(join(output, "icon.svg"), "utf8")).toBe("<svg/>");
+    expect(readFileSync(join(output, "image.png"), "utf8")).toBe("asset");
+    expect(readFileSync(join(output, "unrelated.html"), "utf8")).toBe("keep");
+    expect(readFileSync(join(output, ".voyd-pages"), "utf8")).not.toContain(
+      "driftwood.html",
+    );
   });
 
   it("runs a fresh starter with an explicit stdout grant and displays source diagnostics", () => {

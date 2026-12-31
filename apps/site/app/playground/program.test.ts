@@ -4,7 +4,6 @@ import { createSdk } from "@voyd-lang/sdk/browser";
 import { createSelfHostedCompiler } from "@voyd-lang/sdk/selfhost/browser";
 import { expect, it } from "vitest";
 import clock from "../../examples/clock.voyd?raw";
-import counter from "../../../../packages/reference/examples/counter.voyd?raw";
 import labels from "../../examples/labels.voyd?raw";
 import server from "../../examples/server.voyd?raw";
 import values from "../../../../packages/reference/examples/values.voyd?raw";
@@ -46,7 +45,7 @@ it("displays values and captured output from the bundled examples", async () => 
 it("denies ambient clock access and identifies the attempted operation", async () => {
   const send = worker();
   const source =
-    "use std::time::Time\npub fn main(): Time -> i64\n  Time::system_now()";
+    "use std::time::Clock\npub fn main(): Clock -> i64\n  Clock::system_now()";
   expect(await send(run(source))).toMatchObject({
     kind: "failure",
     problems: [
@@ -69,54 +68,59 @@ it("links compile errors and native test failures to their editor lines", async 
   });
 });
 
-it("runs a typed counter and clears the preview after a failed rebuild", async () => {
+it("supports a portable preview and clears it after a failed rebuild", async () => {
   const send = worker();
-  expect(await send(run(counter))).toEqual({
+  const portable = `
+use std::vx::all
+pub fn init() -> String = ""
+pub fn view(query: String) -> portable::Html<String>
+  portable::on<String>(<input value={query} />, event: "input", message: "search")
+pub fn update(query: String, msg: String, input: portable::Input) -> String
+  if msg == "search": input.value else: query
+`;
+  expect(await send(run(portable))).toEqual({
     kind: "view",
-    initialModel: 0,
-    withEvent: false,
+    initialModel: "",
+    withEvent: true,
     output: "",
   });
-  const add: Request = {
+  const search: Request = {
     action: "call",
     entryName: "update",
-    args: [0, { $variant: "Add" }],
+    args: ["", "search", { event: "input", value: "F", checked: false }],
   };
-  expect(await send(add)).toMatchObject({ kind: "value", value: 1 });
+  expect(await send(search)).toMatchObject({ kind: "value", value: "F" });
   expect(
-    await send({ action: "call", entryName: "view", args: [1] }),
+    await send({ action: "call", entryName: "view", args: ["F"] }),
   ).toMatchObject({
     kind: "value",
-    value: { $variant: "Element", tag: "section" },
+    value: { $variant: "Element", tag: "input" },
   });
   expect(await send(run("pub fn"))).toMatchObject({ kind: "failure" });
-  expect(await send(add)).toMatchObject({ kind: "failure" });
+  expect(await send(search)).toMatchObject({ kind: "failure" });
 });
 
-it("round-trips the wiki model and typed input through the preview protocol", async () => {
+it("passes only compiled instructions for the managed wiki and keeps the worker available", async () => {
   const send = worker();
   const response = await send(run(wiki));
-  expect(response).toMatchObject({ kind: "view", withEvent: true });
-  if (response.kind !== "view") throw Error("Expected a wiki preview.");
-  const result = await send({
-    action: "call",
-    entryName: "update",
-    args: [
-      response.initialModel,
-      { $variant: "EditTitle" },
-      { event: "input", value: "First draft", checked: false },
-    ],
-  });
-  expect(result).toMatchObject({
-    kind: "value",
-    value: { draft: { title: "First draft" } },
-  });
-  if (result.kind !== "value") throw Error("Expected a changed model.");
+  expect(response).toMatchObject({ kind: "view", output: "" });
+  if (response.kind !== "view" || !("module" in response))
+    throw Error("Expected a managed wiki.");
   expect(
-    await send({ action: "call", entryName: "view", args: [result.value] }),
-  ).toMatchObject({
-    kind: "value",
-    value: { $variant: "Element", tag: "section" },
+    WebAssembly.Module.exports(response.module).some(
+      (item) => item.name === "main",
+    ),
+  ).toBe(true);
+  expect(response).not.toHaveProperty("initialModel");
+  expect(await send(run(values))).toMatchObject({ kind: "value", value: 42 });
+  expect(await send({ ...run(wiki), action: "test" })).toMatchObject({
+    kind: "tests",
+    cases: [
+      {
+        failure: undefined,
+        title: expect.stringContaining("save applies changes"),
+      },
+    ],
   });
 });
 

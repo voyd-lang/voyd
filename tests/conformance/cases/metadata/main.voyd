@@ -1,0 +1,142 @@
+use src::library::Pages
+use src::api::{ endpoint as page, child, rename, skip, Describe }
+
+pub obj ProfileTab { title: String }
+
+// This spelling must not capture the library's requirement.
+attribute route() on variant
+
+@voyd::derive(Pages)
+pub union Route
+  @page("/")
+  Home
+
+  @route()
+  @page("/search", query: ["q"])
+  Search { q?: String }
+
+  @src::library::route("/:handle")
+  Profile {
+    handle: String,
+    @child()
+    tab: ProfileTab
+  }
+
+pub fn pages() -> bool
+  let rows = Route::pages()
+  let home = rows.at(0)
+  let search = rows.at(1)
+  let profile = rows.at(2)
+  rows.len() == 3 and
+    home.name == "Home" and home.path == "/" and home.query.is_empty() and home.children.is_empty() and
+    search.name == "Search" and search.path == "/search" and search.query == ["q"] and search.children.is_empty() and
+    profile.name == "Profile" and profile.path == "/:handle" and profile.query.is_empty() and profile.children == ["tab"]
+
+obj Secret {}
+
+@derive(Describe)
+pub obj Account<A, B> {
+  @rename("user_id")
+  id: A,
+  name: String,
+  @skip()
+  internal: B,
+  @skip()
+  token: Secret,
+  priv password: Secret
+}
+
+pub fn describe() -> bool
+  let account = Account<i32, Secret> {
+    id: 42, name: "Ada", internal: Secret {}, token: Secret {}, password: Secret {}
+  }
+  account.describe() == "user_id: 42, name: \"Ada\""
+
+pub fn main() -> bool = pages() and describe() and literals() and filtered() and combined()
+
+use src::literals::all
+
+@options("\"\${src::absent::run()} @voyd::intrinsic(id: \"x\")")
+@derive(Read)
+obj Defaults {}
+
+@derive(Read)
+@options("title", flags: [false, true], ids: [-2147483648, 2147483647], active: true)
+obj Supplied {}
+
+// A valid unused application has no runtime interpretation.
+@options("unused", size: 1)
+obj Unused {}
+
+pub fn literals() -> bool
+  var ids = Defaults::ids()
+  ids.push(42)
+  Defaults::valid() and Defaults::ids().is_empty() and Supplied::valid() and
+    Supplied::ids() == [-2147483648, 2147483647] and
+    Defaults::title() == "\"\${src::absent::run()} @voyd::intrinsic(id: \"x\")"
+
+attribute selected() on variant
+attribute family({ code: i32 = 42 }) on union
+attribute marked() on variant
+
+derive Tags for union T
+  requires Debug
+  requires V in T.variants: @marked
+  impl T
+    each V in T.variants where V.has(selected):
+      fn $snake_case(V.name)() -> i32 = $T.attr(family).code
+
+    fn show(self) -> String
+      match self
+        each V in T.variants where V.has(selected):
+          $V:
+            var parts = Array<String>()
+            each f in V.fields where not f.has(skip):
+              if $T.has(family) and $V.has(marked) and not $f.has(skip):
+                parts.push(self.$f.Debug::debug())
+            parts.join(separator: ",")
+        else: "other"
+
+use std::debug::Debug
+
+@family()
+@derive(Tags)
+union Message<A, B>
+  @marked()
+  @selected()
+  Saved { values: Array<A>, @skip() opaque: B }
+  @marked()
+  Hidden { secret: B }
+
+pub fn filtered() -> bool
+  let a: Message<i32, Secret> = Message::Saved<i32, Secret> { values: [1], opaque: Secret {} }
+  let b: Message<i32, Secret> = Message::Hidden<i32, Secret> { secret: Secret {} }
+  Message<i32, Secret>::saved() == 42 and a.show() == "[1]" and b.show() == "other"
+
+// An explicit import takes priority over the implicit prelude.
+use src::library::child as print
+
+derive Both for obj T
+  requires Debug
+  impl T
+    fn both(self) -> String
+      var parts = Array<String>()
+      each f in T.exposed_fields where f.has(print):
+        parts.push(self.$f.Debug::debug())
+      each f in T.exposed_fields where f.has(rename):
+        parts.push(self.$f.Debug::debug())
+      parts.join(separator: ",")
+
+@derive(Both)
+obj Pair<A, B, C> {
+  @rename("second") second: B,
+  @print() first: Array<A>,
+  unused: C,
+  @print() priv hidden: C
+}
+
+pub fn combined() -> bool
+  let value = Pair<i32, i32, Secret> {
+    second: 2, first: [1], unused: Secret {}, hidden: Secret {}
+  }
+  value.both() == "[1],2"

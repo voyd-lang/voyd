@@ -87,3 +87,16 @@ test "the installed clock supplies the time"
 test "inferred clock"
   assert(sample() == 42i64)
   assert(constant() == 42i64)
+
+// #region groups
+use std::fs
+
+type BuildEffects = fs::Fs & output::Stderr
+
+pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+  fs::create_dir("dist")?
+  let title = fs::read_string("title.txt")?
+  fs::write("dist/page.txt", title + text)?
+  print("Published", to: stderr)
+  Ok { value: Unit {} }
+// #endregion

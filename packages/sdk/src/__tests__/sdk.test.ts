@@ -1,5 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -12,12 +19,12 @@ import {
   ExecutionLimitError,
   CancelledRunError,
   Output,
-  Time,
   UnhandledCapabilityError,
   type CompileSuccessResult,
   type Grant,
   formatVoydStack,
   type CompileResult,
+  type SourcePolicy,
   type TestEvent,
 } from "@voyd-lang/sdk";
 import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
@@ -135,6 +142,194 @@ pub fn main() -> String = Event::saved()`;
     ).toThrow("closed overlay");
     expect(session.stats()).toBeUndefined();
     expect(session.analyze(options)).toEqual(outer);
+  });
+
+  it("reuses closed modules across positional renames and transient errors", () => {
+    const session = createAnalysisSession();
+    const helper = "/src/helper.voyd";
+    const profiles = "/src/profiles.voyd";
+    const caller = [
+      "use src::profiles::{ find, last }",
+      "use src::helper::twice",
+      "pub fn main() -> i32 = twice(find(3, 4) + last())",
+    ].join("\n");
+    const before = [
+      "pub fn find(user: i32, offset: i32) -> i32 = user + offset",
+      "pub fn last() -> i32 = 3",
+    ].join("\n");
+    const after = before.replaceAll("user", "user_id");
+    const twice = "pub fn twice(n: i32) -> i32 = n * 2";
+    const check = (text: string, other = twice) => {
+      const options = {
+        entryPath,
+        files: { [entryPath]: caller, [profiles]: text, [helper]: other },
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const first = check(before);
+    expect(first.diagnostics).toEqual([]);
+    const renamed = check(after);
+    expect(session.stats()).toMatchObject({ reusedSignatures: 4 });
+    expect(renamed.modules[helper]).toBe(first.modules[helper]);
+    // A failed edit can move the next function and its callers' targets.
+    // The parser can advance beyond the last successful semantic snapshot.
+    for (const value of ["false", "missing", "missing_again"]) {
+      const broken = check(after.replace("+ offset", "+ " + value));
+      expect(broken.diagnostics.length).toBeGreaterThan(0);
+      expect(broken.modules[helper]).toBe(first.modules[helper]);
+    }
+    const partial = check(after.replace("user_id + offset", "user_id."));
+    expect(partial.diagnostics[0]?.phase).toBe("parse");
+    expect(partial.modules[profiles]?.declarations.map((d) => d.name)).toEqual([
+      "find",
+      "last",
+    ]);
+    expect(session.stats()?.reusedSignatures).toBe(4);
+    expect(check(after).diagnostics).toEqual([]);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 0,
+      reusedBodies: 4,
+    });
+    // A local delta in the previously retained file must keep its parameter.
+    check(after, twice.replace("* 2", "* 3"));
+    const duplicate = check(before.replaceAll("user", "offset"));
+    expect(duplicate.diagnostics[0]?.message).toContain("Duplicate parameter");
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    check(before.replace("user: i32", "{ user: i32 }"));
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    check(before);
+    // The final declaration can stretch without moving any call target.
+    // Replace its local frame, then force replay with a different use count.
+    const longer = twice.replaceAll(/\bn\b/g, "number");
+    const local = check(before, longer);
+    expect(local.diagnostics).toEqual([]);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+    });
+    check(before, longer.replace("number * 2", "number + number"));
+    check(before, longer.replace("number * 2", "missing(number)"));
+    check(before, longer);
+    expect(first.sources[profiles]).toBe(before);
+  });
+
+  it("refreshes shifted targets while retaining unrelated checked references", () => {
+    const session = createAnalysisSession();
+    const profiles = "/src/profiles.voyd";
+    const prices = "/src/prices.voyd";
+    const original = [
+      "pub obj User { score: i32 }",
+      "fn find(user: User) -> i32 = user.score",
+      "pub obj Saved { amount: i32 }",
+      "pub fn read() -> Saved = Saved { amount: find(User { score: 3 }) }",
+    ].join("\n");
+    const check = (source: string) => {
+      const options = {
+        entryPath,
+        files: {
+          [entryPath]: [
+            "use src::profiles::read as fetch",
+            "use src::prices::{ Item, price }",
+            "pub fn main() -> i32 = price(Item { amount: fetch().amount })",
+          ].join("\n"),
+          [prices]: [
+            "pub obj Item { amount: i32 }",
+            "pub fn price(item: Item) -> i32 = item.amount",
+          ].join("\n"),
+          [profiles]: source,
+        },
+      };
+      const result = session.analyze(options);
+      expect(result.diagnostics).toEqual([]);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const before = check(original);
+    const renamed = check(original.replaceAll("user", "user_id"));
+    expect(session.stats()?.reusedSignatures).toBe(0);
+    expect(renamed.modules[prices]).toBe(before.modules[prices]);
+    const use = renamed.references.find((r) => r.span.file === prices)!;
+    expect(before.references).toContain(use);
+    expect(Object.isFrozen(use.definition)).toBe(true);
+    const edited = renamed.definitions.find((d) => d.name === "user_id")!;
+    expect(Object.isFrozen(edited.span)).toBe(true);
+    // The alias, call and field in the unchanged importer all move back.
+    check(original);
+  });
+
+  it("checks header changes before reading a previous layer of imports", () => {
+    const session = createAnalysisSession();
+    const prices = "/src/prices.voyd";
+    const sizes = "/src/sizes.voyd";
+    const items = "/src/items.voyd";
+    const price = "use src::items::Item\npub fn price(n: Item) -> i32 = n.cost";
+    const size = "use src::items::Item\npub fn size(n: Item) -> i32 = n.size";
+    const files: Record<string, string> = {
+      [entryPath]: "use src::prices::price\nuse src::sizes::size",
+      [items]: "pub obj Item { cost: i32, size: i32 }",
+      [prices]: price,
+      [sizes]: size,
+    };
+    const reads: string[] = [];
+    const check = () => {
+      reads.length = 0;
+      const options = {
+        entryPath,
+        sourceRoot: "/src",
+        readFile(file: string) {
+          reads.push(file);
+          return files[file];
+        },
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(
+        analyze({ ...options, readFile: (file) => files[file] }),
+      );
+      return result;
+    };
+    const first = check();
+    expect(first.diagnostics).toEqual([]);
+    files[prices] = price.replaceAll(/\bn\b/g, "item");
+    expect(check().modules[sizes]).toBe(first.modules[sizes]);
+    expect(reads.filter((path) => path === prices)).toHaveLength(1);
+    expect(session.stats()).toMatchObject({
+      parsed: 1,
+      reusedSignatures: 2,
+      checkedBodies: 1,
+      reusedBodies: 1,
+    });
+    files[items] = files[items]!.replace("size: i32", "size: String");
+    expect(check().diagnostics[0]?.span.file).toBe(sizes);
+    files["/src/catalog.voyd"] = "pub obj Item { size: i32, cost: i32 }";
+    files[prices] = price.replace("items", "catalog");
+    files[sizes] = size.replace("items", "catalog");
+    expect(check().diagnostics).toEqual([]);
+    expect(reads).not.toContain(items);
+  });
+
+  it("refreshes receiver observations when just the cursor moves", () => {
+    const session = createAnalysisSession();
+    const source = [
+      "obj Item { price: i32 }",
+      "obj Cart { total: i32 }",
+      "fn add(item: Item, cart: Cart) -> i32 = item.price + cart.total",
+    ].join("\n");
+    for (const field of ["price", "total", undefined, "price"]) {
+      const options = {
+        entryPath,
+        source,
+        memberAt: field
+          ? { file: entryPath, start: source.indexOf("." + field) + 1 }
+          : undefined,
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      expect(result.members?.map((m) => m.name)).toEqual(
+        field ? [field] : undefined,
+      );
+    }
   });
 
   it("agrees with async SDK parsing and checking across edits inside UTF-16 spans", async () => {
@@ -515,6 +710,136 @@ test "selected child"
   ]);
 });
 
+it("relinks attribute definitions, filters, requirements and bound edits in cached projects", async () => {
+  const sdk = await loadSelfHostedCompiler();
+  const clean = await loadSelfHostedCompiler(undefined, {
+    compilerCache: "none",
+  });
+  const session = createAnalysisSession();
+  const schema = "pub attribute mark(n: i32 = 1) on field";
+  const facade = "pub use src::schema::mark as keep";
+  const library = `use src::api::keep
+use std::debug::Debug
+pub derive Names for obj T
+  requires Debug
+  impl T
+    each f in T.fields where f.has(keep):
+      fn $f() -> i32 = $f.attr(keep).n`;
+  const source = `use src::library::Names
+use src::api::keep as tag
+@derive(Names)
+obj Item<A, B> { @tag() x: A, y: B }`;
+  for (const [lib, application, attribute, api, expected] of [
+    [library, source, schema, facade, "impl<A: Debug, B>"],
+    [library, source, schema.replace("1)", "2)"), facade, "2"],
+    [library, source.replace("@tag()", "@tag(-7)"), schema, facade, "-7"],
+    [library, source, schema.replace("field", "variant"), facade, null],
+    [library, source, schema.replace("i32", "bool"), facade, null],
+    [library, source, schema, facade.replace("keep", "other"), null],
+    [library.replace("attr(keep)", "attr(gone)"), source, schema, facade, null],
+    [
+      library.replace("  impl", "  requires f in T.fields: @keep\n  impl"),
+      source,
+      schema,
+      facade,
+      null,
+    ],
+    [
+      library.replace("where f", "where not f").replace(".n", "?.n ?? 0"),
+      source,
+      schema,
+      facade,
+      "impl<A, B: Debug>",
+    ],
+    [library, source.replace("@tag()", "      "), schema, facade, "impl<A, B>"],
+    [library, source, schema, facade, "fn x()"],
+  ] as const) {
+    const options = {
+      entryPath: "/src/main.voyd",
+      files: {
+        "/src/main.voyd": application,
+        "/src/library.voyd": lib,
+        "/src/schema.voyd": attribute,
+        "/src/api.voyd": api,
+      },
+    };
+    const warm = await sdk.analyze(options);
+    const cold = await clean.analyze(options);
+    expect(warm.expansions).toEqual(cold.expansions);
+    expect(warm.diagnostics).toEqual(cold.diagnostics);
+    expect(warm.modules).toEqual(cold.modules);
+    expect(session.analyze(options)).toEqual(analyze(options));
+    if (expected === null) expect(warm.diagnostics.length).toBeGreaterThan(0);
+    else {
+      expect(warm.diagnostics).toEqual([]);
+      expect(warm.expansions).toContain(expected);
+    }
+  }
+});
+
+it("bounds adversarial metadata in a session and never returns a staged prefix", async () => {
+  const sdk = await loadSelfHostedCompiler();
+  const first = `derive First for obj T
+  impl T
+    fn generated() -> i32 = 1
+@derive(First)
+obj FirstItem {}`;
+  const repeat = (n: number) => Array.from({ length: n }, (_, i) => "x" + i);
+  const large = "x".repeat(16_384);
+  const shared = `attribute value(data: String = "${large}") on field
+obj Many { ${repeat(512)
+    .map((n) => "@value() " + n + ": i32")
+    .join(", ")} }`;
+  expect((await sdk.check({ source: shared })).diagnostics).toEqual([]);
+  const budget = `${first}
+attribute note(data: String) on obj
+derive Repeat for obj T
+  impl T
+    fn all() -> void
+      each f in T.fields:
+        let data = $T.attr(note).data
+@derive(Repeat)
+@note("${large}")
+obj Second { ${repeat(8)
+    .map((n) => n + ": i32")
+    .join(", ")} }`;
+  for (const [source, reason] of [
+    [budget, "budget"],
+    [
+      "attribute a(x: i32) on obj\n@a(" +
+        repeat(65)
+          .map(() => "1")
+          .join(",") +
+        ")\nobj X {}",
+      "64 arguments",
+    ],
+    [
+      "attribute a(x: Array<i32>) on obj\n@a([" +
+        "0,".repeat(4097) +
+        "])\nobj X {}",
+      "4096",
+    ],
+    ["attribute a(x: Array<i32>) on obj\n@a(" + "[".repeat(5000), "literal"],
+    [
+      "attribute a(x: String) on obj\nderive D for obj T\n  impl T\n    fn m() -> i32 = $T.attr(a).x" +
+        ".x".repeat(30_000),
+      "nesting exceeds",
+    ],
+  ]) {
+    const rejected = await sdk.analyze({ source });
+    expect(rejected.diagnostics[0]?.message).toContain(reason);
+    expect(rejected.expansions).toBe("");
+    expect(
+      Object.values(rejected.modules)
+        .flatMap((m) => m.declarations)
+        .some((d) => d.name === "generated"),
+    ).toBe(false);
+  }
+  expect((await sdk.analyze({ source: first })).expansions).toContain(
+    "fn generated()",
+  );
+});
+
 it("drops generated declarations when the last derivation is removed", async () => {
   const sdk = createSdk();
   const source = `derive Answer for obj T
@@ -534,6 +859,111 @@ pub fn main() -> i32 = 0`;
   const result = success(await sdk.compile({ source: edited }));
   const fresh = success(await createSdk().compile({ source: edited }));
   expect(result.analysis.modules[file]).toEqual(fresh.analysis.modules[file]);
+});
+
+describe("source policy", () => {
+  const sourcePolicy: SourcePolicy = ({ file }) =>
+    file.includes("/archive/") ? "Archive reads disabled" : undefined;
+  const source = "use src::catalog::price\npub fn main() -> i32 = price()";
+  const files = {
+    catalog: "// 🪐\npub use src::archive::prices::price",
+    "archive\\prices": "pub fn price() -> i32 = 42",
+  };
+
+  it("checks only probed files, including warm virtual imports and the entry itself", async () => {
+    for (const sdk of [createSdk(), createBrowserSdk()]) {
+      expect((await sdk.compile({ source, files })).success).toBe(true);
+      const denied = await sdk.compile({ source, files, sourcePolicy });
+      expect(denied.success).toBe(false);
+      expect(denied.diagnostics).toMatchObject([
+        {
+          phase: "resolve",
+          message: expect.stringContaining(
+            "archive/prices.voyd: Archive reads disabled",
+          ),
+          span: {
+            file: expect.stringMatching(/catalog\.voyd$/),
+            start: files.catalog.indexOf("pub use"),
+            end: files.catalog.length,
+          },
+        },
+      ]);
+      expect(Object.values(denied.analysis.sources)).not.toContain(
+        files["archive\\prices"],
+      );
+      expect(
+        (await sdk.check({ source: "pub fn main() = 1", files, sourcePolicy }))
+          .diagnostics,
+      ).toEqual([]);
+      const entry = await sdk.check({
+        entryPath: "archive/prices",
+        files,
+        sourcePolicy,
+      });
+      expect(entry.diagnostics[0].message).toContain("Archive reads disabled");
+      expect(entry.sources).toEqual({});
+      expect((await sdk.compile({ source, files })).success).toBe(true);
+    }
+    expect(
+      analyze({ source, files, sourcePolicy }).diagnostics[0].message,
+    ).toContain("Archive reads disabled");
+  });
+
+  it("checks normalized package candidates without falling back to a second root", async () => {
+    const sdk = createBrowserSdk();
+    const options = {
+      source: "use pkg::prices::price\npub fn main() -> i32 = price()",
+      files: {
+        "archive/@voyd-lang/prices/src/pkg": "pub use self::values::price",
+        "archive/@voyd-lang/prices/src/values": "pub fn price() -> i32 = 1",
+        "public/prices/pkg": "pub fn price() -> i32 = 2",
+      },
+      pkgDirs: ["vendor\\..\\archive", "public"],
+    };
+    expect(
+      await success(await sdk.compile(options)).run({ entryName: "main" }),
+    ).toBe(1);
+    const denied = await sdk.check({ ...options, sourcePolicy });
+    expect(denied.diagnostics[0].message).toContain(
+      "/archive/@voyd-lang/prices/src/pkg.voyd",
+    );
+    const explicit = await sdk.check({
+      ...options,
+      packages: { prices: "public/../archive/@voyd-lang/prices/src" },
+      sourcePolicy: ({ packageName, module }) =>
+        packageName === "prices" && module === "pkg::prices::values"
+          ? "Private table"
+          : undefined,
+    });
+    expect(explicit.diagnostics[0].message).toContain(
+      "src::main -> pkg::prices -> pkg::prices::values",
+    );
+  });
+
+  it("checks real paths behind discovered package aliases", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voyd-policy-"));
+    try {
+      const archive = path.join(dir, "archive");
+      const modules = path.join(dir, "node_modules");
+      await mkdir(archive);
+      await mkdir(modules);
+      await writeFile(
+        path.join(archive, "pkg.voyd"),
+        "pub fn price() -> i32 = 1",
+      );
+      await symlink(archive, path.join(modules, "prices"), "junction");
+      const options = {
+        roots: { src: dir },
+        source: "pub fn main() -> i32 = pkg::prices::price()",
+      };
+      const sdk = createSdk();
+      expect((await sdk.check(options)).diagnostics).toEqual([]);
+      const result = await sdk.check({ ...options, sourcePolicy });
+      expect(result.diagnostics[0].message).toContain("archive/pkg.voyd");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 it("invalidates a warm module when a file appears, changes, or disappears", async () => {
@@ -653,9 +1083,9 @@ describe("the SDK capability boundary", () => {
 use std::task
 use std::input
 
-@capability(id: "demo.database")
+@voyd::capability(id: "demo.database")
 pub trait Database
-  @operation(id: ".by_key")
+  @voyd::operation(id: ".by_key")
   fn lookup(self, key: String) -> String
   @operation(id: ".by_id")
   fn lookup(self, id: i64) -> String
@@ -680,8 +1110,8 @@ pub fn handled() -> String
   Database::remove(tail, id):
     tail()
 
-pub fn current(): time::Time -> i64
-  time::Time::system_now()
+pub fn current(): time::Clock -> i64
+  time::Clock::system_now()
 
 pub fn line(): input::Input -> String
   input::read_line() ?? "eof"
@@ -915,7 +1345,7 @@ test "lookup"
   it("provides input and time explicitly, including partial clocks", async () => {
     const clock = createDeterministicRuntime({ startSystemMs: 123 });
     const sandbox = sdk.sandbox({
-      grants: [grant.input(async () => "value"), grant.capability(Time, clock)],
+      grants: [grant.input(async () => "value"), ...grant.time(clock)],
     });
     await expect(sandbox.run(program, { entryName: "line" })).resolves.toBe(
       "value",
@@ -929,7 +1359,7 @@ test "lookup"
     await expect(
       program.run({
         entryName: "current",
-        grants: [grant.time({ sleepMillis: async () => {} })],
+        grants: grant.time({ sleepMillis: async () => {} }),
       }),
     ).rejects.toBeInstanceOf(UnhandledCapabilityError);
   });
@@ -1001,7 +1431,7 @@ test "lookup"
         program.measure({
           entryName: "yield_once",
           isolation,
-          grants: [clock],
+          grants: clock,
         }),
       ).rejects.toThrow("custom scheduler failed");
   });

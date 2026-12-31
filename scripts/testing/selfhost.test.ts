@@ -9,10 +9,15 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { readArtifact } from "@voyd-lang/js-host";
+import { Read, readArtifact } from "@voyd-lang/js-host";
 import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
-import { concat, wasmSections } from "@voyd-lang/lib/wasm-sections.js";
+import {
+  concat,
+  customSection,
+  utf8,
+  wasmSections,
+} from "@voyd-lang/lib/wasm-sections.js";
 import { captureWasmFailure } from "./wasm-stack.js";
 import { formatVoydStack } from "@voyd-lang/sdk";
 import {
@@ -148,6 +153,56 @@ it("forwards scalar callbacks through eligible helpers", () =>
 
 it("links runtime strings with and without token relocations", () =>
   runtimeStrings(stage.module, stage.normal));
+
+it("keeps same-named std records distinct across import and specialization order", async () => {
+  // Collide with both the host's EntryInfo and the public DirEntry that
+  // fs::read_dir constructs after adding the parent directory.
+  const archive = utf8(`\0std::archive\0pub obj EntryInfo { offset: i32 }
+pub obj DirEntry { info: EntryInfo }`);
+  const runtime = concat([
+    stage.normal.subarray(0, 8),
+    ...wasmSections(stage.normal).map(({ name, bytes, payload }) =>
+      name === "voyd.library"
+        ? customSection(name, concat([payload, archive]))
+        : bytes,
+    ),
+  ]);
+  const sdk = createSelfHostedCompiler({ compiler: stage.module, runtime });
+  const saved =
+    "pub fn saved(entry: archive::DirEntry) -> archive::DirEntry = entry";
+  const list = `pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
+  fs::read_dir("content")`;
+  const child = { name: "item", is_file: true, is_dir: false };
+  const reply = { $variant: "Ok", value: [child] } as const;
+  const archived = { info: { offset: 42 } };
+  for (const optimizationLevel of ["none", "voyd", "release"] as const) {
+    for (const source of [
+      ["use std::archive", "use std::fs", saved, list],
+      ["use std::fs", "use std::archive", list, saved],
+    ]) {
+      const build = await sdk.compile({
+        source: source.join("\n"),
+        optimizationLevel,
+      });
+      if (!build.success) throw new Error(JSON.stringify(build.diagnostics));
+      expect(build.artifact.exports.list.result).toBe(
+        "Result<Array<DirEntry>,IoError>",
+      );
+      expect(build.artifact.exports.saved.result).toBe(
+        "std::archive::DirEntry",
+      );
+      await expect(
+        build.run({ entryName: "list", grants: [Read.readDir(() => reply)] }),
+      ).resolves.toEqual({
+        $variant: "Ok",
+        value: [{ parent: "content", ...child }],
+      });
+      await expect(
+        build.run({ entryName: "saved", args: [archived] }),
+      ).resolves.toEqual(archived);
+    }
+  }
+});
 
 function compilerFiles(...names: string[]): Record<string, string> {
   return Object.fromEntries(

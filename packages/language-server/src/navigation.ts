@@ -17,8 +17,8 @@ import {
   type ProjectAnalysis,
 } from "./project.js";
 
-type Occurrence = { span: Span; definition: Definition };
-type Site = { span: Span; definition: Span };
+type Occurrence = { span: Span; definition: Definition; alias?: Span };
+type Site = { span: Span; definition: Span; alias?: Span };
 
 export function definitionsAtPosition(request: Cursor): Location[] {
   const cursor = readableCursor(request);
@@ -61,12 +61,12 @@ export function referencesAtPosition(
 ): Location[] {
   const symbol = symbolAt(cursor);
   if (!symbol) return [];
-  const spans = occurrences(cursor.analysis, symbol.definition);
-  return spans
+  return occurrences(cursor.analysis, symbol.definition)
     .filter(
-      (span) => cursor.includeDeclaration || span !== symbol.definition.span,
+      ({ span }) =>
+        cursor.includeDeclaration || span !== symbol.definition.span,
     )
-    .map((span) => location(cursor.analysis, span));
+    .map(({ span }) => location(cursor.analysis, span));
 }
 
 export function prepareRenameAtPosition(cursor: Cursor): Range | null {
@@ -82,31 +82,31 @@ export function renameAtPosition(
 ): WorkspaceEdit | null {
   const symbol = renameTarget(cursor);
   const { analysis, newName } = cursor;
-  if (!symbol || !isName(newName) || newName === symbol.definition.name)
-    return null;
+  if (!symbol || !isName(newName)) return null;
+  const oldName = spelling(analysis, symbol.alias ?? symbol.definition.span)!;
+  if (newName === oldName) return null;
+  const group = symbol.alias && spanKey(symbol.alias);
   const declaration = symbol.definition.span;
-  const spans = occurrences(analysis, symbol.definition);
+  const sites = occurrences(analysis, symbol.definition);
   const changes: Record<string, TextEdit[]> = {};
   const updates = new Map<string, string>();
-  const shifted = new Map<string, string>();
+  const shifted = new Map<string, Span>();
   const deltas = new Map<string, number>();
-  for (const span of spans.sort((a, b) => a.start - b.start)) {
+  for (const { span, alias } of sites.sort(
+    (a, b) => a.span.start - b.span.start,
+  )) {
     const delta = deltas.get(span.file) ?? 0;
     const start = span.start + delta;
-    const rename = spelling(analysis, span) === symbol.definition.name;
+    const rename =
+      spelling(analysis, span) === oldName &&
+      (alias && spanKey(alias)) === group;
     const length = rename ? newName.length : span.end - span.start;
-    shifted.set(
-      spanKey(span),
-      spanKey({ file: span.file, start, end: start + length }),
-    );
+    shifted.set(spanKey(span), { file: span.file, start, end: start + length });
     if (!rename) continue;
     if (!analysis.isEditable(span.file)) return null;
     const { uri, range } = location(analysis, span);
     (changes[uri] ??= []).push({ range, newText: newName });
-    deltas.set(
-      span.file,
-      delta + newName.length - symbol.definition.name.length,
-    );
+    deltas.set(span.file, delta + newName.length - oldName.length);
   }
   for (const [uri, edits] of Object.entries(changes)) {
     const file = toFilePath(uri);
@@ -117,11 +117,13 @@ export function renameAtPosition(
   }
   const next = analysis.withSources(updates);
   if (next.diagnostics.some((item) => item.severity === "error")) return null;
-  const target = next.byDeclaration.get(shifted.get(spanKey(declaration))!);
+  const target = definitionFor(next, shifted.get(spanKey(declaration))!);
   if (!target) return null;
-  const after = new Set(occurrences(next, target).map(spanKey));
-  if (after.size !== spans.length) return null;
-  return [...shifted.values()].every((key) => after.has(key))
+  const after = new Set(
+    occurrences(next, target).map(({ span }) => spanKey(span)),
+  );
+  if (after.size !== sites.length) return null;
+  return [...shifted.values()].every((span) => after.has(spanKey(span)))
     ? { changes }
     : null;
 }
@@ -140,8 +142,13 @@ function renameTarget(cursor: Cursor): Occurrence | undefined {
     definition.kind === "module"
   )
     return;
-  if (!cursor.analysis.isEditable(definition.span.file)) return;
-  if (spelling(cursor.analysis, span) !== definition.name) return;
+  if (!cursor.analysis.isEditable((symbol.alias ?? definition.span).file))
+    return;
+  if (
+    spelling(cursor.analysis, span) !==
+    spelling(cursor.analysis, symbol.alias ?? definition.span)
+  )
+    return;
   if (spelling(cursor.analysis, definition.span) !== definition.name) return;
   return symbol;
 }
@@ -168,7 +175,7 @@ function symbolAt({ analysis, position, uri }: Cursor): Occurrence | undefined {
   );
   if (!site) return;
   const definition = definitionFor(analysis, site.definition);
-  return definition && { span: site.span, definition };
+  return definition && { span: site.span, definition, alias: site.alias };
 }
 
 // While a member name is missing the parser cannot return this file's tree.
@@ -220,17 +227,19 @@ function sites(analysis: ProjectAnalysis, file: string) {
 function occurrences(
   analysis: ProjectAnalysis,
   definition: Definition,
-): Span[] {
+): Site[] {
   const token = definition.span;
-  const result = [token];
-  for (const { span, definition: target } of analysis.references)
+  const result: Site[] = [{ span: token, definition: token }];
+  for (const reference of analysis.references) {
+    const target = reference.definition;
     if (
       target.file === token.file &&
       target.start === token.start &&
       target.end === token.end &&
       target.generated === token.generated &&
-      analysis.documents.has(span.file)
+      analysis.documents.has(reference.span.file)
     )
-      result.push(span);
+      result.push(reference);
+  }
   return result;
 }

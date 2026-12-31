@@ -1,17 +1,17 @@
 //! Solve the interprocedural effect and access equations before checking
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
-use src::call_graph::{ Edge, Seeds, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
+use src::call_graph::{ Adjacency, Edge, Seeds, activate, body, call_edge, direct_callers, empty_seeds, incoming, reachable_callers }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, ModuleId, function_id }
-use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::kinds::{ Directive, DeclKind, InstructionKind, TypeKind }
 use src::program::IR
 use src::context::{ Target, World }
 use src::contracts::requirement_scope
 use src::effect_calls::Study
 use src::effect_flow::summarize
 use src::effect_scopes::unsafe_cleanup
-use src::effect_values::{ Summary, callback_types, empty_summary }
+use src::effect_values::{ Summary, callback_types, empty_summary, recursive_paths }
 use src::handlers::expand_handlers
 use src::modules::{ home, Graph, resolve, type_index }
 use src::names::{ base_name, row_spec, type_args }
@@ -25,47 +25,57 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   if not needs_analysis(w):
     return []
   let callbacks = callback_types(w.types)
-  // A template trial appends bodies to the already verified world. Direct
-  // targets in the prefix are fixed. New witnesses or expanded handlers can
-  // change previous calls, so recompute the full program in those cases.
+  // The caller supplies a verified prefix only while its dispatch tables
+  // and handlers remain fixed. New callers can still specialize a symbolic
+  // request in an existing handler (checked below).
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
-  let prior = if scoped: Array<Summary>() else: verified
-  var sources = Sources { edges: [], seeds: empty_seeds() }
+  var dependencies: Optional<Adjacency> = None {}
   var active = Array<bool>()
-  if not scoped and prior.is_empty():
-    sources = contributors(w, callbacks)
-    let n = w.functions.len()
-    active = solve(sources.edges, sources.seeds, functions: n, size: n)
+  if verified.is_empty():
+    let sources = contributors(w, callbacks)
+    let reverse = incoming(sources.edges, size: w.functions.len())
+    dependencies = Some { value: reverse }
+    if not scoped:
+      active = reachable_callers(reverse, sources.seeds)
   var ids = Array<i32>()
   var index = w.functions.len() - 1
-  while index >= prior.len():
+  while index >= verified.len():
     if active.is_empty() or active.at(index):
       ids.push(index)
     index -= 1
-  let solved = infer(w, ids, callbacks: callbacks, prior: prior, dependencies: sources.edges, complete: true, scoped: scoped)
+  let solved = infer(w, ids, callbacks: callbacks, prior: verified, dependencies: dependencies, complete: true, scoped: scoped)
   if solved is None:
     let span = w.functions.at(ids.at(0)).span
     fail(~w.types, span, code: DiagnosticCode::Effect {}, message: "Recursive effect inference did not converge")
     return []
   let study = solved ?? panic("Expected solved effects")
+  if scoped and not verified.is_empty():
+    for i in ids:
+      if not study.summary(i).needs.is_empty():
+        return verify_effects(~w, [])
+  var summaries = verified
+  for slot in study.current:
+    summaries.push(slot.get())
   if not w.prompts.is_empty():
     // Expansion can reject a specialization without adding a callback.
     // Discard the provisional scope errors in either case.
-    if expand_handlers(~w, study.summaries) or not w.types.diagnostics.is_empty():
+    if expand_handlers(~w, summaries) or not w.types.diagnostics.is_empty():
       return []
   // Each round replaces its provisional diagnostics. Only publish
   // issues from the fixed point, in the original verification order.
   for i in ids:
-    let result = study.summaries.at(i)
+    let result = summaries.at(i)
     w.types.diagnostics.extend(result.issues)
   if not w.types.diagnostics.is_empty():
-    return []
+    // A call can report a callee's row violation here, before checked_row.
+    // The editor still needs the converged events to repair the declaration.
+    return if w.trace.enabled: summaries else: []
   var cursor = ids.len()
   var issues = Array<Issue>()
   while cursor > 0:
     cursor -= 1
     let i = ids.at(cursor)
-    let result = study.summaries.at(i)
+    let result = summaries.at(i)
     let target = w.targets.at(i)
     var fn_view = w.functions.at(i)
     // Private callback parameters become concrete at their callers.
@@ -85,7 +95,7 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
       issues.extend(w.types.diagnostics)
       w.types.diagnostics = []
   w.types.diagnostics = issues
-  study.summaries
+  summaries
 
 // A direct call imports events, requirements and callable results. Its
 // callee's private access paths are only observed through closures or by
@@ -105,10 +115,10 @@ fn contributors(w: World, callbacks: Set<String>) -> Sources
       if callbacks.contains(ty):
         activate(~graph.seeds, body(function_id(i)))
         break
-    visit(~graph, w.functions.at(i).body, caller: function_id(i))
+    visit(~graph, w.functions.at(i).body, caller: function_id(i), w: w)
   graph
 
-fn visit(~graph: Sources, value: IR, { caller: FunctionId }) -> void
+fn visit(~graph: Sources, value: IR, { caller: FunctionId, w: World }) -> void
   let runtime = value.kind is InstructionKind::Runtime
   let op = value.name
   if value.kind is InstructionKind::Call or (runtime and (op == "constant" or op == "closure")):
@@ -116,13 +126,16 @@ fn visit(~graph: Sources, value: IR, { caller: FunctionId }) -> void
   if value.row.len() > 0 or value.limit != "":
     activate(~graph.seeds, body(caller))
   if runtime:
+    if op == "dispatch":
+      for target in w.dispatches.at(value.slot).table.targets:
+        graph.edges.push(call_edge(caller, function_id(target)))
     if op == "closure":
       activate(~graph.seeds, body(function_id(value.slot)))
       activate(~graph.seeds, body(caller))
     if op == "invoke" or op == "perform" or op == "resume":
       activate(~graph.seeds, body(caller))
   for arg in value.args:
-    visit(~graph, arg, caller: caller)
+    visit(~graph, arg, caller: caller, w: w)
 
 // A lexical scope with a mutable union can need the requests of a call
 // before the surrounding function is complete. Solve the same equations
@@ -131,7 +144,7 @@ pub fn solve_reachable(w: World, ids: Array<i32>) -> Optional<Study>
   infer(w, ids, callbacks: callback_types(w.types))
 
 fn infer(w: World, ids: Array<i32>, {
-  callbacks: Set<String>, prior: Array<Summary> = [], dependencies: Array<Edge> = [],
+  callbacks: Set<String>, prior: Array<Summary> = [], dependencies?: Adjacency,
   complete: bool = false, scoped: bool = true
 }) -> Optional<Study>
   var cleanup = false
@@ -140,18 +153,25 @@ fn infer(w: World, ids: Array<i32>, {
       if target.decl.name == "$finally":
         cleanup = true
         break
-  var study = Study { world: w, summaries: prior, callbacks, scoped, cleanup, resolved: [] }
-  while study.summaries.len() < w.functions.len():
-    study.summaries.push(empty_summary())
+  // Passing the study through evaluation shares its arrays. Updating an
+  // array slot after each visit would copy the whole table every time.
+  // Only this solve owns the cells. Publish immutable values at convergence.
+  var current = Array<Ref<Summary>>(capacity: w.functions.len() - prior.len())
+  let empty = empty_summary()
+  for i in prior.len()..<w.functions.len():
+    current.push(Ref(empty))
+  var study = Study { world: w, verified: prior, current, callbacks, paths: recursive_paths(w.types, callbacks), scoped, cleanup, resolved: [] }
   var pass = 0
   var pending = ids
   while true:
-    var changed = Set<i32>()
+    var changed = Array<i32>()
     for i in pending:
       let summary = summarize(study, i, checking: complete)
-      if summary != study.summaries.at(i):
-        study.summaries[i] = summary
-        changed.insert(i)
+      let cell = current.at(i - prior.len())
+      if summary != cell.get():
+        cell.update() do(~value):
+          value = summary
+        changed.push(i)
     if changed.is_empty():
       // A callback may reach a handler through another function. Resolve
       // its operation at the caller, then follow the supplying clause at
@@ -160,27 +180,21 @@ fn infer(w: World, ids: Array<i32>, {
       if not cleanup or not scoped or not resolve_inputs(~study):
         return Some { value: study }
       pending = ids
-    // In a closed direct graph, calls, constants and closure creation
-    // are the only consumers of another summary. Keep the original order
-    // within a round. Partial graphs and handler scopes use full rounds.
-    if not dependencies.is_empty():
-      var callers = Set<i32>()
-      for edge in dependencies:
-        if changed.contains(target_vertex(edge).index):
-          callers.insert(source_vertex(edge).index)
-      pending = []
-      for id in ids:
-        if callers.contains(id):
-          pending.push(id)
+    else:
+      // Handler bodies and clauses are closure arguments. Follow the
+      // changed targets back to their callers in the original visit order.
+      // A partial query or template suffix has no complete reverse index.
+      match dependencies
+        Some { value }: pending = direct_callers(value, changed).sorted(by: (a, b) => a > b)
+        None: void
     pass += 1
     if pass > ids.len() * 3 + 16:
       return None {}
 
 fn resolve_inputs(~study: Study) -> bool
   let before = study.resolved.len()
-  var i = -1
-  for summary in study.summaries:
-    i += 1
+  for i in 0..<study.world.functions.len():
+    let summary = study.summary(i)
     for item in summary.needs:
       if item.original.input < 0:
         continue
@@ -211,7 +225,7 @@ fn needs_analysis(w: World) -> bool
       return true
     if info.kind is TypeKind::Trait and info.origin >= 0:
       let d = w.types.graph.declarations.at(info.origin)
-      if has_attribute(d, "capability") or has_attribute(d, "effect"):
+      if has_attribute(d, Directive::Capability {}) or has_attribute(d, Directive::Effect {}):
         return true
   false
 
@@ -243,7 +257,7 @@ fn checked_row(~types: Types, target: Target, { summary: Summary }) -> Array<Str
       return result
   result
 
-fn trait_row(types: Types, target: Target) -> Array<String>
+pub fn trait_row(types: Types, target: Target) -> Array<String>
   let index = types.requirements[target.origin] ?? -1
   if index < 0:
     return ["open"]

@@ -8,12 +8,13 @@ export async function compileGrantDeclarations() {
   const program = await createSdk().compile({
     files: {
       "main.voyd": `pub use std::input::Input
-pub use std::output::Output
-pub use std::time::Time
+pub use std::output::{ Output, Stderr }
+pub use std::process::Exit
+pub use std::time::{ Clock, Sleep }
 pub use std::log::Log
 pub use std::env::Env
-pub use std::fs::{ Fs, Directories }
-pub use std::vx::VxRenderer
+pub use std::fs::{ Read, Write }
+pub use std::vx::portable::VxRenderer
 pub use src::policy::policy_definition`,
       "policy.voyd": await readFile(policy, "utf8"),
     },
@@ -83,10 +84,11 @@ function limitRules(limits, rules) {
 // gaining a member must never silently broaden a grant or HTTP access.
 function operationsFor(grants, capabilities) {
   const selected = new Map(grants.map((grant) => [grant.id, grant]));
+  const grouped = new Set(grants.flatMap((grant) => grant.capabilities));
   const operations = capabilities
     .filter(
       ({ id, operations }) =>
-        selected.has(id) ||
+        grouped.has(id) ||
         operations.some(({ contract }) => selected.has(contract.id)),
     )
     .flatMap(({ operations }) => operations.map(({ contract }) => contract));
@@ -104,8 +106,15 @@ function operationsFor(grants, capabilities) {
       ok(!aliases.has(name), "Duplicate grant alias " + name);
       aliases.add(name);
     }
+    for (const id of grant.capabilities)
+      ok(
+        capabilities.some((cap) => cap.id === id),
+        "Unknown capability " + id,
+      );
     const members = operations
-      .filter((op) => op.id === grant.id || op.effect === grant.id)
+      .filter(
+        (op) => op.id === grant.id || grant.capabilities.includes(op.effect),
+      )
       .map((op) => op.id);
     ok(members.length, "Unknown host grant " + grant.id);
     deepStrictEqual(

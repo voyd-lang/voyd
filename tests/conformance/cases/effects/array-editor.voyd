@@ -1,0 +1,14 @@
+trait Source
+  fn read(self) -> i32
+
+type Job = fn(): (open) -> i32
+
+fn change(~jobs: Array<Job>, edit: fn(~Job): () -> void): () -> void
+  jobs.update(0, edit)
+
+pub fn main(): () -> void
+  var jobs = Array<Job>()
+  jobs.push(() => Source::read())
+  change(~jobs) do(~item):
+    item()
+    void

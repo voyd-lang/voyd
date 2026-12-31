@@ -5,6 +5,7 @@ import {
 import { loadMemorySources } from "../sources.js";
 import type { CreateSdkOptions } from "../shared.js";
 import { isolate } from "../worker/browser.js";
+import { program } from "../program.js";
 
 export type * from "../selfhost-core.js";
 
@@ -12,6 +13,13 @@ export type * from "../selfhost-core.js";
 export function createSelfHostedCompiler(inputs: SelfHostedInputs) {
   return createSelfHostedCore(inputs, loadMemorySources, isolate);
 }
+
+/** Bind browser execution to already compiled instructions, for example
+ * a Voyd module transferred from a compiler worker. No compiler is loaded. */
+export function programFromModule(module: WebAssembly.Module) {
+  return program(module, isolate);
+}
+
 /** Load trusted compiler assets from a browser or worker. The URLs can
  * come from a bundler, including deployments under a path prefix. */
 export async function loadSelfHostedCompiler({

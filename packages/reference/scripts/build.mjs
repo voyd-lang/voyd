@@ -6,7 +6,8 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve } from "node:path";
-import { directory, files, loadExamples, renderExamples } from "./examples.mjs";
+import { exampleSources, loadExamples, renderExamples } from "./examples.mjs";
+import { renderVxPolicy } from "./vx-policy.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const overview = resolve(root, "docs/language.md");
@@ -19,7 +20,7 @@ function build() {
   const examples = loadExamples();
   const chapters = referenceChapters((file) => {
     const markdown = read(file);
-    const rendered = renderExamples(markdown, examples, file);
+    const rendered = renderVxPolicy(renderExamples(markdown, examples, file));
     if (rendered !== markdown) {
       if (process.argv.includes("--generate")) writeFileSync(file, rendered);
       else if (
@@ -33,7 +34,7 @@ function build() {
         );
       }
     }
-    return rendered.replace(/^<!-- example: .* -->\n/gm, "");
+    return rendered.replace(/^<!-- (?:example: .*|vx: .*|\/vx) -->\n/gm, "");
   });
   validateLinks(chapters);
   const docs = chapters.map(({ slug, body }, order) => ({
@@ -168,7 +169,7 @@ function write(name, value) {
 build();
 if (process.argv.includes("--watch")) {
   const snapshot = () =>
-    [...sources, ...files().map((name) => resolve(directory, name))]
+    [...sources, ...exampleSources().values()]
       .map((path) => path + ":" + statSync(path).mtimeMs)
       .join(",");
   let last = snapshot();

@@ -1,0 +1,236 @@
+[
+  {
+    "pages": 3,
+    "project": "c6c2a73ce7e0c5ec5ec40599eccaf0c7764bf64c",
+    "old": true,
+    "samples": 5,
+    "sha256": "c6364cca5e1f300babd4bb9c672fe7f57977c6c29b8b22cc92816b110ce8e520",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 78128,
+        "p95": 78240
+      },
+      "build/npm": {
+        "p50": 78208,
+        "p95": 78368
+      },
+      "build/vt": {
+        "p50": 57296,
+        "p95": 57328
+      },
+      "build/cli.ts": {
+        "p50": 3802368,
+        "p95": 3804176
+      },
+      "build/render.mjs": {
+        "p50": 355808,
+        "p95": 356016
+      }
+    }
+  },
+  {
+    "pages": 3,
+    "project": "08bf8f562a2db9d6f8de43f3d1cafb5426c55cbc",
+    "old": false,
+    "samples": 5,
+    "sha256": "c6364cca5e1f300babd4bb9c672fe7f57977c6c29b8b22cc92816b110ce8e520",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 78048,
+        "p95": 78112
+      },
+      "build/vt": {
+        "p50": 57840,
+        "p95": 57872
+      },
+      "build/cli.ts": {
+        "p50": 209168,
+        "p95": 227696
+      },
+      "build/filesystem-worker.ts": {
+        "p50": 77232,
+        "p95": 77328
+      },
+      "build/vite": {
+        "p50": 137648,
+        "p95": 137904
+      },
+      "releaseBuild/npm-cli.js": {
+        "p50": 78032,
+        "p95": 78112
+      },
+      "releaseBuild/vt": {
+        "p50": 57936,
+        "p95": 57968
+      },
+      "releaseBuild/cli.ts": {
+        "p50": 3791792,
+        "p95": 3811904
+      },
+      "releaseBuild/filesystem-worker.ts": {
+        "p50": 77312,
+        "p95": 77376
+      },
+      "releaseBuild/vite": {
+        "p50": 138592,
+        "p95": 142896
+      }
+    }
+  },
+  {
+    "pages": 100,
+    "project": "c6c2a73ce7e0c5ec5ec40599eccaf0c7764bf64c",
+    "old": true,
+    "samples": 5,
+    "sha256": "ca1595b46fce5373e01fd3e554343fd9274314d6c27719e4b18ae131c2953c2a",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 78096,
+        "p95": 78240
+      },
+      "build/npm": {
+        "p50": 78144,
+        "p95": 78240
+      },
+      "build/vt": {
+        "p50": 57232,
+        "p95": 57344
+      },
+      "build/cli.ts": {
+        "p50": 3796848,
+        "p95": 3802496
+      },
+      "build/render.mjs": {
+        "p50": 360928,
+        "p95": 361104
+      }
+    }
+  },
+  {
+    "pages": 100,
+    "project": "08bf8f562a2db9d6f8de43f3d1cafb5426c55cbc",
+    "old": false,
+    "samples": 5,
+    "sha256": "ca1595b46fce5373e01fd3e554343fd9274314d6c27719e4b18ae131c2953c2a",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 78112,
+        "p95": 78192
+      },
+      "build/vt": {
+        "p50": 57840,
+        "p95": 57936
+      },
+      "build/cli.ts": {
+        "p50": 210464,
+        "p95": 228080
+      },
+      "build/filesystem-worker.ts": {
+        "p50": 83232,
+        "p95": 83296
+      },
+      "build/vite": {
+        "p50": 137968,
+        "p95": 142720
+      },
+      "releaseBuild/npm-cli.js": {
+        "p50": 77968,
+        "p95": 78144
+      },
+      "releaseBuild/vt": {
+        "p50": 57888,
+        "p95": 57920
+      },
+      "releaseBuild/cli.ts": {
+        "p50": 3799888,
+        "p95": 3808240
+      },
+      "releaseBuild/filesystem-worker.ts": {
+        "p50": 83040,
+        "p95": 83104
+      },
+      "releaseBuild/vite": {
+        "p50": 137280,
+        "p95": 137696
+      }
+    }
+  },
+  {
+    "pages": 1000,
+    "project": "c6c2a73ce7e0c5ec5ec40599eccaf0c7764bf64c",
+    "old": true,
+    "samples": 5,
+    "sha256": "18c43a84e7ec9855e62bc514b809b30c15429beb2203f5324f0935664caa749b",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 78080,
+        "p95": 78304
+      },
+      "build/npm": {
+        "p50": 78176,
+        "p95": 78352
+      },
+      "build/vt": {
+        "p50": 57280,
+        "p95": 57296
+      },
+      "build/cli.ts": {
+        "p50": 3801536,
+        "p95": 3803216
+      },
+      "build/render.mjs": {
+        "p50": 433984,
+        "p95": 436576
+      }
+    }
+  },
+  {
+    "pages": 1000,
+    "project": "08bf8f562a2db9d6f8de43f3d1cafb5426c55cbc",
+    "old": false,
+    "samples": 5,
+    "sha256": "18c43a84e7ec9855e62bc514b809b30c15429beb2203f5324f0935664caa749b",
+    "peakRssKiB": {
+      "build/npm-cli.js": {
+        "p50": 77936,
+        "p95": 78288
+      },
+      "build/vt": {
+        "p50": 57840,
+        "p95": 57920
+      },
+      "build/cli.ts": {
+        "p50": 277360,
+        "p95": 289072
+      },
+      "build/filesystem-worker.ts": {
+        "p50": 85008,
+        "p95": 85456
+      },
+      "build/vite": {
+        "p50": 137936,
+        "p95": 142880
+      },
+      "releaseBuild/npm-cli.js": {
+        "p50": 78064,
+        "p95": 78080
+      },
+      "releaseBuild/vt": {
+        "p50": 57872,
+        "p95": 57984
+      },
+      "releaseBuild/cli.ts": {
+        "p50": 3791968,
+        "p95": 3810704
+      },
+      "releaseBuild/filesystem-worker.ts": {
+        "p50": 84944,
+        "p95": 85024
+      },
+      "releaseBuild/vite": {
+        "p50": 138080,
+        "p95": 142784
+      }
+    }
+  }
+]

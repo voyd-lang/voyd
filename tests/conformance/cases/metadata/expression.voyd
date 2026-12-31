@@ -1,0 +1,3 @@
+attribute size(n: i32) on obj
+@size(1 + 2)
+obj Item {}

@@ -1,0 +1,7 @@
+use std::fs
+use std::time
+
+type Inspect = fs::Read & time::Clock
+
+pub fn main(): Inspect -> void
+  time::sleep(1i64)

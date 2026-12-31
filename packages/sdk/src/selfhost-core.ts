@@ -39,6 +39,7 @@ import {
   type SourceLoader,
 } from "./sources.js";
 import { reader, workspaceFiles } from "./project-sources.js";
+import { checkSource, DeniedDependency } from "./source-policy.js";
 import type { RunIsolated } from "./sandbox.js";
 
 export type SelfHostedInputs = CreateSdkOptions & {
@@ -99,6 +100,7 @@ export function createSelfHostedCore(
         "Instrumentation requires an instrumented runtime object",
       );
     const entry = inputs.entryPath;
+    checkSource(inputs, entry);
     const root = inputs.sourceRoot!;
     sources[entry] = inputs.source!;
     const checkOnly = entryName === "check_project";
@@ -176,9 +178,25 @@ export function createSelfHostedCore(
               ],
               grants: [reader(inputs, sources)],
             };
-    const raw = session
-      ? await session(invocation)
-      : await runWasm({ ...invocation, wasm });
+    let raw: unknown;
+    try {
+      raw = session
+        ? await session(invocation)
+        : await runWasm({ ...invocation, wasm });
+    } catch (error) {
+      if (!(error instanceof DeniedDependency) || !entries.parse_file)
+        throw error;
+      const parse = createCompilerSession(wasm);
+      throw await error.explain(
+        inputs,
+        sources,
+        (file) =>
+          parse({
+            entryName: "parse_file",
+            args: [file],
+          }) as Promise<SelfHostedSyntax>,
+      );
+    }
     if (!compile) return raw;
     if (checkOnly && !cachedEntry) {
       const inspected = raw as Checked;

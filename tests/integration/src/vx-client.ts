@@ -2,8 +2,11 @@ import { runWasm } from "@voyd-lang/sdk/js-host";
 import {
   createVoydVxAppRuntime,
   hydrateVxApp,
+  mountVxProgram,
   readVoydHydrationRoot,
   type MountedVxApp,
+  type MountedVxProgram,
+  type VxService,
   type VoydVxAppHost,
 } from "@voyd-lang/vx-dom/browser";
 
@@ -43,4 +46,31 @@ export async function start({
 export async function observe() {
   await mounted.idle();
   return { model: mounted.getSnapshot(), messages };
+}
+
+let managed: MountedVxProgram;
+
+export async function mount({
+  code,
+  services,
+}: {
+  code: string;
+  services: VxService[];
+}) {
+  managed = mountVxProgram({
+    container: document.querySelector("#root")!,
+    program: Uint8Array.from(atob(code), (c) => c.charCodeAt(0)),
+    services,
+  });
+  await managed.ready;
+}
+
+export async function inspect() {
+  await managed.idle();
+  return managed.stats();
+}
+
+export async function dispose() {
+  await managed.dispose();
+  return managed.stats();
 }

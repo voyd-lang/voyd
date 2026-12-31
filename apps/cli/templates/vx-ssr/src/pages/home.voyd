@@ -1,0 +1,80 @@
+use std::vx::all
+use src::routes::Route
+
+pub obj Data { headline: String, intro: String }
+pub obj Tip { text: String, saved: bool }
+pub obj Save { saved: bool }
+
+// Keep the last confirmed value while showing a proposed change.
+obj Model { tip?: Tip, checking: bool, saving?: bool, problem?: String }
+
+@derive(Messages)
+union Msg
+  Ask
+  Toggle
+  Answer { result: Result<Tip, String> }
+
+pub fn page() -> ssr::Page<Route::Home, Data, Model, Msg>
+  ssr::simple(init: (data) => Model { checking: false }, update: update, view: view)
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Ask:
+      if model.saving is Some:
+        return model
+      ssr::revalidate<Tip, Msg>("/api/tips/1", key: "tip",
+        reply: (result) => Msg::Answer { result })
+      Model { tip: model.tip, checking: true }
+    Toggle:
+      // Serialize writes, including clicks queued from the same frame. A
+      // pending GET shares this key so its old answer cannot undo the save.
+      if model.saving is Some:
+        return model
+      match model.tip
+        None: model
+        Some { value }:
+          let saved = not value.saved
+          perform_latest<Msg>("tip") do:
+            let result = ssr::post<Save, Tip>("/api/tips/1", Save { saved })
+            Msg::Answer { result }
+          Model { tip: model.tip, saving: saved, checking: false }
+    Answer { result }:
+      match result
+        Ok { value }: Model { tip: value, checking: false }
+        Err { error }: Model { tip: model.tip, checking: false, problem: error }
+
+fn view(data: Data, model: Model) -> Html
+  let saving = model.saving is Some
+  let label = if
+    model.checking: "Loading…"
+    model.tip is Some: "Recheck tip"
+    else: "Get a tip"
+  let request = if model.checking and model.tip is None:
+    <p role="status">Loading…</p>
+  else:
+    <button class="mt-4 rounded-full bg-teal-800 px-5 py-2 font-medium text-white hover:bg-teal-950 disabled:opacity-60"
+      disabled={model.checking or saving} on_click={() => Msg::ask()}>{label}</button>
+  let toggle = match model.tip
+    None: fragment([])
+    Some { value }:
+      let saved = model.saving ?? value.saved
+      <button class="ml-4 font-semibold text-teal-800" id="save"
+        aria_pressed={if saved: "true" else: "false"} disabled={saving} on_click={() => Msg::toggle()}>
+        {if saved: "Saved" else: "Save tip"}
+      </button>
+  let feedback = match model.problem
+    Some { value }: <p role="alert">{value} Check the tip again.</p>
+    None: <p role="status">{if saving: "Saving…" else: ""}</p>
+  <section>
+    <article class="prose prose-slate">
+      <h1>{data.headline}</h1>
+      <p>{data.intro}</p>
+    </article>
+    <div class="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <p class="text-sm font-semibold text-teal-800">From the server</p>
+      <p class="mt-2 min-h-12" id="tip">{model.tip?.text ?? "Request a tip from the Voyd API."}</p>
+      {request}
+      {toggle}
+      {feedback}
+    </div>
+  </section>

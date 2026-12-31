@@ -1,0 +1,3 @@
+attribute label(name: String) on obj
+@label("${42}")
+obj Item {}

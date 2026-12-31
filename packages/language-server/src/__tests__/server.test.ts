@@ -99,7 +99,7 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     ).toMatchObject([{ label: "now" }]);
     const view = [
       "use std::vx::all",
-      "fn card() -> Html<void>",
+      "fn card() -> Html",
       "  <main><button dis",
     ];
     await client.sendNotification("textDocument/didChange", {
@@ -219,10 +219,13 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   }
 });
 
-it("checks mutable arrays in the vx-static starter on open and after edits", async () => {
+it("checks the mutable Site in the vx-static journal on open and after edits", async () => {
   const { child, client } = launch();
-  const uri = "file:///voyd-editor-smoke/src/main.voyd";
-  const text = staticFiles["src/main.voyd"];
+  const uri = new URL(
+    "../../../../apps/cli/templates/vx-static/src/journal.voyd",
+    import.meta.url,
+  ).href;
+  const text = staticFiles["src/journal.voyd"];
   const doc = TextDocument.create(uri, "voyd", 1, text);
   const token = (needle: string, length: number) => {
     const offset = text.indexOf(needle);
@@ -232,8 +235,8 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       end: doc.positionAt(offset + length),
     };
   };
-  const receiver = token("links.push", "links".length);
-  const binding = token("var links", "var".length);
+  const receiver = token("site.add", "site".length);
+  const binding = token("var site", "var".length);
   try {
     const { first } = await openDocument(client, uri, text);
     expect(first).toMatchObject({ uri, version: 1, diagnostics: [] });
@@ -244,7 +247,7 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       }),
     ).toMatchObject({
       contents: {
-        value: expect.stringContaining("links: Array<Html<String>>"),
+        value: expect.stringContaining("site: Site"),
       },
     });
 
@@ -258,9 +261,65 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
     };
     expect(await edit(2, "let")).toMatchObject({
       version: 2,
-      diagnostics: [{ code: "access", range: receiver }],
+      diagnostics: [
+        { code: "access", range: receiver },
+        { code: "access", range: token("site.add(post.file()", "site".length) },
+      ],
     });
     expect(await edit(3, "var")).toMatchObject({ version: 3, diagnostics: [] });
+  } finally {
+    client.dispose();
+    child.kill();
+  }
+});
+
+it("merges overlapping projects and clears diagnostics on close and reopen", async () => {
+  const { child, client } = launch();
+  const root = "file:///voyd-diagnostic-smoke/src/";
+  const uri = root + "shared.voyd";
+  const consumer = root + "consumer.voyd";
+  const caller = "use src::shared::value\nfn read() -> i32 = value()";
+  const valid = "pub fn value() -> i32 = 42";
+  const open = (uri: string, text: string) =>
+    client.sendNotification("textDocument/didOpen", {
+      textDocument: { uri, languageId: "voyd", version: 1, text },
+    });
+  const close = () =>
+    client.sendNotification("textDocument/didClose", { textDocument: { uri } });
+  try {
+    const { first } = await openDocument(client, consumer, caller);
+    expect(first.diagnostics.length).toBeGreaterThan(0);
+    const resolved = diagnostics(client, consumer);
+    await open(uri, valid);
+    // The importing document's version did not change.
+    expect(await resolved).toMatchObject({ version: 1, diagnostics: [] });
+    const next = diagnostics(client, root + "other.voyd");
+    await open(root + "other.voyd", caller);
+    expect((await next).diagnostics).toEqual([]);
+
+    const update = diagnostics(client, uri, 3);
+    for (const [version, value] of [
+      [2, "unknown"],
+      [3, "false"],
+    ] as const)
+      await client.sendNotification("textDocument/didChange", {
+        textDocument: { uri, version },
+        contentChanges: [{ text: valid.replace("42", value) }],
+      });
+    expect(await update).toMatchObject({
+      version: 3,
+      diagnostics: [{ code: "type", message: expect.stringContaining("bool") }],
+    });
+    const cleared = diagnostics(client, uri);
+    await close();
+    expect((await cleared).diagnostics).toEqual([]);
+    const opened = diagnostics(client, uri);
+    await open(uri, valid);
+    expect(await opened).toMatchObject({ version: 1, diagnostics: [] });
+    const reopened = diagnostics(client, uri, 1);
+    await close();
+    await open(uri, valid);
+    expect(await reopened).toMatchObject({ version: 1, diagnostics: [] });
   } finally {
     client.dispose();
     child.kill();
@@ -312,11 +371,17 @@ function launch() {
   return { child, client };
 }
 
-function diagnostics(client: ProtocolConnection) {
+function diagnostics(
+  client: ProtocolConnection,
+  uri?: string,
+  version?: number,
+) {
   return new Promise<PublishDiagnosticsParams>((resolve, reject) => {
     const listener = client.onNotification(
       "textDocument/publishDiagnostics",
       (params: PublishDiagnosticsParams) => {
+        if (uri && params.uri !== uri) return;
+        if (version !== undefined && params.version !== version) return;
         listener.dispose();
         closed.dispose();
         resolve(params);

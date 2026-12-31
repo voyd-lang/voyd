@@ -16,6 +16,8 @@ The JS and Rust hosts consume the same application module. A provider has its ow
 
 The [policy module](../../../apps/cli/policy.voyd) owns the JSON file shapes, standard grant aliases and groups, request eligibility and execution limits. The [generator](../../../scripts/standard-grants.mjs) calls its pure `policy_definition` entry with no grants at build time. Both emitters read `shape_of` metadata from the same compilation. Group membership must match the public standard operations exactly. A new operation requires an explicit review of the group and its request access.
 
+A policy file contains a single policy or a `profiles` map selected explicitly by `file#name`. Both hosts select one complete policy before binding providers. The CLI normalizes filesystem groups to per-operation path patterns before forwarding them. The standalone runner performs the same expansion on direct input. Hosts check scope at call time, including both rename operands, before resolving directory components.
+
 The file format uses camelCase keys. A grant is either a bare selector string or a selection tagged with `kind`. The readers reject explicit nulls, unknown keys and duplicate keys. An omitted function list permits the methods covered by the approvals, so an empty or malformed list must fail. The hosts validate both scopes before binding providers and enforce each approved operation at runtime. Policy files are data and never run as Voyd programs. See [regeneration and shared cases](../../testing/README.md#policy-bindings).
 
 ## Provider selection

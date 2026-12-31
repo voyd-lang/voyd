@@ -2,35 +2,59 @@
 //! An overload's ordinal is local to its qualified group. The entire group
 //! has to match before a cached binding can be carried to another revision.
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::{ Graph, has_errors }
+use src::diagnostics::DiagnosticCode
+use src::modules::Graph
 use src::names::primitive
+use src::source::{ has_name, prefix, same_span }
 use src::tree::Decl
 
-pub obj ScopeName {
-  module: String, kind: DeclKind, owner: String, trait_name: String, name: String
-}
-pub obj DeclarationKey { symbol: ScopeName, ordinal: i32 }
-
-fn symbol(d: Decl) -> ScopeName
-  ScopeName { module: d.module, kind: d.kind, owner: d.owner, trait_name: d.trait_name, name: d.name }
-
-pub fn declaration_keys(graph: Graph) -> Array<DeclarationKey>
-  var keys = Array<DeclarationKey>(capacity: graph.declarations.len())
-  var counts = Dict<ScopeName, i32>()
-  for d in graph.declarations:
-    let name = symbol(d)
-    let ordinal = counts[name] ?? 0
-    keys.push(DeclarationKey { symbol: name, ordinal })
-    counts[name] = ordinal + 1
-  keys
+// Only lookup-free, explicitly typed free functions may survive a new
+// binding environment. The binder already indexes their qualified names
+// in overload order. Match the original group, never an imported alias.
+pub fn matching_functions(previous: Graph, current: Graph) -> Array<i32>
+  var sources = Dict<String, String>()
+  for file in previous.sources:
+    sources[file.file] = file.source
+  var unchanged = Set<String>()
+  for file in current.sources:
+    if sources[file.file] == Some { value: file.source }:
+      unchanged.insert(file.file)
+  var matches = Array<i32>(capacity: current.declarations.len())
+  while matches.len() < current.declarations.len():
+    matches.push(-1)
+  for group in current.symbols:
+    if group.value.is_empty() or prefix(group.key, "$"):
+      continue
+    let first = current.declarations.at(group.value.at(0))
+    if not (first.kind is DeclKind::Function) or first.owner != "" or group.key != first.module + "::" + first.name:
+      continue
+    let prior = previous.symbols[group.key] ?? Array<i32>()
+    var i = -1
+    for index in group.value:
+      i += 1
+      if i >= prior.len():
+        break
+      let d = current.declarations.at(index)
+      let old = previous.declarations.at(prior.at(i))
+      if d.module != first.module or d.name != first.name or old.module != d.module or old.name != d.name or
+        not same_span(old.span, d.span) or not (old.kind is DeclKind::Function) or old.owner != "":
+        continue
+      if unchanged.contains(d.span.file) or d == old:
+        matches[index] = prior.at(i)
+  matches
 
 // Every body depends on its resolution environment, including *absence*
 // from import, overload and implementation sets. Compare every declaration
 // that can change such a set, including unused and private declarations.
 // Slots can only cross the revision boundary if their names, order and
 // complete headers (including defaults and bounds) all survive together.
-pub fn same_header(a: Decl, b: Decl) -> bool
-  if not (a.kind is DeclKind::Function) or not (b.kind is DeclKind::Function):
+pub fn same_header(a: Decl, b: Decl, { editor: bool = false }) -> bool
+  compare_header(a, b, editor: editor, outline: false)
+
+fn compare_header(a: Decl, b: Decl, { editor: bool, outline: bool }) -> bool
+  let object = outline and a.kind is DeclKind::Object and b.kind is DeclKind::Object and
+    a.body.kind is ExprKind::Missing and b.body.kind is ExprKind::Missing
+  if not object and (not (a.kind is DeclKind::Function) or not (b.kind is DeclKind::Function)):
     return a == b
   if (a.body.kind is ExprKind::Missing) != (b.body.kind is ExprKind::Missing):
     return false
@@ -40,18 +64,38 @@ pub fn same_header(a: Decl, b: Decl) -> bool
   // A preceding edit may only move this function. Primitive signatures
   // without attributes or defaults leave no source positions in the
   // type table. The queue refreshes their declaration and body spans.
-  if a.span.start != b.span.start:
+  if a.span.start != b.span.start or (editor and a.params != b.params):
     if a.owner != "" or a.trait_name != "" or not a.generics.names.is_empty() or
-      not a.attributes.is_empty() or not a.row.is_empty() or not primitive(a.result) or a.params.len() != b.params.len():
+      not a.attributes.is_empty() or not a.metadata.is_empty() or a.params.len() != b.params.len():
       return false
+    // An outline comparison follows a fresh check. No type-table slots
+    // are transferred, so a nominal type or effect can also move.
+    if not outline and (not a.row.is_empty() or not primitive(a.result)):
+      return false
+    var names = Array<String>()
     var i = 0
     for param in a.params:
       let next = b.params.at(i)
-      if not primitive(param.ty) or not (param.initial.kind is ExprKind::Missing) or not (next.initial.kind is ExprKind::Missing):
+      // A plain nominal input already has its identity in the signature
+      // table. The editor can refresh its parameter site in a fixed slot.
+      let fixed_input = editor and a.span.start == b.span.start and not param.ty.starts_with("#") and not param.ty.contains("<")
+      if (not outline and not primitive(param.ty) and not fixed_input) or
+        not (param.initial.kind is ExprKind::Missing) or not (next.initial.kind is ExprKind::Missing):
         return false
       var p = param
       p.span = next.span
       p.initial = next.initial
+      // For a free function a positional name is local to the body.
+      // Only the editor can discard its old spelling. Keep labels and
+      // special parameters exact and let validation diagnose collisions.
+      if editor and not object and p.name != next.name:
+        if p.label != "" or p.mutable or p.optional or not p.metadata.is_empty() or
+          p.name == "self" or next.name == "self" or p.name == "_" or next.name == "_":
+          return false
+        p.name = next.name
+      if next.name != "_" and has_name(names, next.name):
+        return false
+      names.push(next.name)
       if p != next:
         return false
       i += 1
@@ -59,6 +103,7 @@ pub fn same_header(a: Decl, b: Decl) -> bool
     header.name_span = b.name_span
     header.params = b.params
     header.params_end = b.params_end
+    header.row_site = b.row_site
   header.span = b.span
   header.body = b.body
   header.doc = b.doc
@@ -68,12 +113,25 @@ pub obj Revision { compatible: bool, changed: Array<i32> }
 
 fn rebuild() -> Revision = Revision { compatible: false, changed: [] }
 
-pub fn changes(previous: Graph, current: Graph, { keys: Array<DeclarationKey> }) -> Revision
-  if has_errors(current) or current.entry != previous.entry or
-    current.sources.len() != previous.sources.len() or current.declarations.len() != keys.len() or
+pub fn changes(previous: Graph, current: Graph, { editor: bool = false }) -> Revision
+  compare(previous, current, editor: editor, outline: false)
+
+// The editor can use this weaker comparison only after rechecking. It
+// deliberately cannot provide a Revision to the semantic cache.
+pub fn same_outline(previous: Graph, current: Graph) -> bool
+  compare(previous, current, editor: true, outline: true).compatible
+
+fn compare(previous: Graph, current: Graph, { editor: bool, outline: bool }) -> Revision
+  if not current.diagnostics.is_empty() or current.entry != previous.entry or
+    current.sources.len() != previous.sources.len() or current.declarations.len() != previous.declarations.len() or
     current.roots != previous.roots or current.no_prelude != previous.no_prelude or
     current.trusted != previous.trusted or current.modules != previous.modules:
     return rebuild()
+  // Statement recovery can preserve a complete binding environment.
+  // Still compare every affected header and publish the parse issues.
+  for issue in current.deferred_errors:
+    if not editor or not (issue.code is DiagnosticCode::Parse | DiagnosticCode::ParseDepth):
+      return rebuild()
   var dirty = Set<String>()
   var i = 0
   for source in current.sources:
@@ -90,8 +148,8 @@ pub fn changes(previous: Graph, current: Graph, { keys: Array<DeclarationKey> })
     let old = previous.declarations.at(i)
     if not dirty.contains(d.span.file) and d.span.file == old.span.file and d.module == old.module:
       continue
-    if keys.at(i).symbol != symbol(d) or not same_header(old, d):
+    if not compare_header(old, d, editor: editor, outline: outline):
       return rebuild()
-    if d.span != old.span or d.body != old.body or d.doc != old.doc:
+    if not same_span(d.span, old.span) or d.body != old.body or d.doc != old.doc or d.params != old.params:
       changed.push(i)
   Revision { compatible: true, changed }

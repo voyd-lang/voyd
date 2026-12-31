@@ -48,19 +48,11 @@ pub fn activate(~seeds: Seeds, vertex: VertexId) -> void
 // Indices below functions refer to bodies. The remaining vertices each
 // represent a synthetic family or a vertex in a dataflow graph.
 pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) -> Array<bool>
-  var reverse = adjacency(size, capacity: edges.len())
+  let reverse = incoming(edges, size: size)
   var pending = seeds.indices
-  var transfers = Array<bool>(capacity: size)
-  while transfers.len() < size:
-    transfers.push(false)
-  var indirect = false
-  for edge in edges:
-    connect(~reverse, target_vertex(edge), to: source_vertex(edge))
-    if edge.indirect:
-      indirect = true
   // Direct reachability only walks callers. Keep the second adjacency
   // list for the component analysis needed by indirect calls.
-  if indirect:
+  if edges.any((item) => item.indirect):
     var forward = adjacency(size, capacity: edges.len())
     for edge in edges:
       connect(~forward, source_vertex(edge), to: target_vertex(edge))
@@ -72,6 +64,32 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
       let unknown = not has_body(target, functions: functions) and forward.head.at(target.index) == no_link
       if unknown or group.at(target.index) == group.at(source_vertex(edge).index):
         pending.push(target.index)
+  reachable_callers(reverse, Seeds { indices: pending })
+
+pub fn incoming(edges: Array<Edge>, { size: i32 }) -> Adjacency
+  var reverse = adjacency(size, capacity: edges.len())
+  for edge in edges:
+    connect(~reverse, target_vertex(edge), to: source_vertex(edge))
+  reverse
+
+// A fixed-point pass only needs one step, even through recursive groups.
+pub fn direct_callers(reverse: Adjacency, changed: Array<i32>) -> Array<i32>
+  var seen = Set<i32>()
+  var result = Array<i32>()
+  for id in changed:
+    var cursor = reverse.head.at(id)
+    while cursor >= 0:
+      let caller = reverse.vertices.at(cursor)
+      if seen.insert(caller):
+        result.push(caller)
+      cursor = reverse.next.at(cursor)
+  result
+
+pub fn reachable_callers(reverse: Adjacency, seeds: Seeds) -> Array<bool>
+  var pending = seeds.indices
+  var transfers = Array<bool>(capacity: reverse.head.len())
+  while transfers.len() < reverse.head.len():
+    transfers.push(false)
   // Every caller may need to preserve locals when a callee suspends.
   while not pending.is_empty():
     let id = pending.pop() ?? panic("Missing transfer")
@@ -87,7 +105,7 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
 // Each insertion adds a single link, even for high fan-in targets.
 // The missing link belongs to the list representation, never a VertexId.
 let no_link = -1
-obj Adjacency { head: Array<i32>, vertices: Array<i32>, next: Array<i32> }
+pub obj Adjacency { priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32> }
 
 fn adjacency(size: i32, { capacity: i32 }) -> Adjacency
   var head = Array<i32>(capacity: size)

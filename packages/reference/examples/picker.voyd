@@ -1,0 +1,49 @@
+// #region picker
+use std::vx::all
+
+obj Model { query: String, selected: String }
+
+@derive(Messages)
+union Msg
+  Search { text: String }
+  Pick { title: String }
+
+fn init() -> Model
+  Model { query: "", selected: "None" }
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Search { text }: Model { query: text, selected: model.selected }
+    Pick { title }: Model { query: model.query, selected: title }
+// #endregion
+
+// #region list
+fn Choice({ on_choose: fn(): (open) -> void, children: Array<Html> }) -> Html
+  <button on_click={() => on_choose()}>{children}</button>
+
+fn view(model: Model) -> Html
+  var rows = Array<Html>()
+  for title in ["Ferry", "Forest", "Harbor"]:
+    if title.starts_with(model.query):
+      let row: Html = <li key={title}>
+        <Choice on_choose={() => Msg::pick(title: title)}>{title}</Choice>
+      </li>
+      rows.push(row)
+  <section>
+    <label>Find a note
+      <input value={model.query} on_input={(e) => Msg::search(text: e.value)} />
+    </label>
+    <ul>{rows}</ul>
+    <p>Selected: {model.selected}</p>
+  </section>
+// #endregion
+
+// #region start
+pub fn main(): AppRuntime -> void
+  run(init: init, update: update, view: view)
+// #endregion
+
+test "search keeps the selection"
+  let picked = update(init(), Msg::Pick { title: "Harbor" })
+  let filtered = update(picked, Msg::Search { text: "F" })
+  assert(filtered.query == "F" and filtered.selected == "Harbor")

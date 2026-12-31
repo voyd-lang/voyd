@@ -75,6 +75,17 @@ describe("VX data at the renderer boundary", () => {
     element("div", { attrs: { onclick: "alert(1)" } }),
     element("p", { attrs: { id: "invalid\0html" } }),
     element("div", { attrs: { style: "background:url(/track)" } }),
+    element("span", { attrs: { style: "color:red;position:fixed" } }),
+    element("div", { attrs: { style: "width:var(--hidden)" } }),
+    element("img", { attrs: { src: "data:image/svg+xml,invalid" } }),
+    element("img", { attrs: { src: "mailto:hello@example.org" } }),
+    element("img", { attrs: { loading: "early" } }),
+    element("form", {
+      children: [element("select", { attrs: { name: "addEventListener" } })],
+    }),
+    element("form", {
+      children: [element("fieldset", { attrs: { id: "removeEventListener" } })],
+    }),
     element("input", { attrs: { type: "image" } }),
     element("button", { attrs: { type: "checkbox" } }),
     element("ol", { attrs: { start: 2147483648 } }),

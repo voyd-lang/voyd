@@ -7,15 +7,45 @@ export const files = () =>
     .map((file) => file.replaceAll("\\", "/"))
     .sort();
 
+// The CLI exercises this whole project, including the generated npm scripts.
+// Read the shipped source for the tutorial without running its files in isolation.
+export function exampleSources() {
+  const paths = new Map(
+    files().map((file) => [file, resolve(directory, file)]),
+  );
+  const starter = resolve(
+    import.meta.dirname,
+    "../../../apps/cli/templates/vx-static/src",
+  );
+  for (const file of ["main.voyd", "journal.voyd"])
+    paths.set("vx-static/" + file, resolve(starter, file));
+  const pages = resolve(starter, "../../vx-ssr/src");
+  for (const file of [
+    "routes.voyd",
+    "site.voyd",
+    "server.voyd",
+    "pages/profile.voyd",
+    "pages/posts.voyd",
+    "pages/posts/server/load.voyd",
+    "pages/profile/server/load.voyd",
+    "server/api.voyd",
+    "browser.voyd",
+  ])
+    paths.set("vx-ssr/" + file, resolve(pages, file));
+  // The CLI and native suites run this program with scoped file grants.
+  paths.set(
+    "static-files/main.voyd",
+    resolve(import.meta.dirname, "../../../examples/static-files/main.voyd"),
+  );
+  return paths;
+}
+
 // Only publish regions from real source files. Test setup, checks and helper
 // declarations can surround a region without becoming part of the lesson.
 export function loadExamples() {
   const examples = new Map();
-  for (const file of files()) {
-    const source = readFileSync(resolve(directory, file), "utf8").replaceAll(
-      "\r\n",
-      "\n",
-    );
+  for (const [file, path] of exampleSources()) {
+    const source = readFileSync(path, "utf8").replaceAll("\r\n", "\n");
     const lines = source.split("\n");
     let start;
     for (const [index, line] of lines.entries()) {

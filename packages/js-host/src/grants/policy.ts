@@ -8,6 +8,7 @@ import {
 import { isVerifiedAdapter } from "@voyd-lang/package-adapter/runtime";
 import type { Clock } from "../runtime/clock.js";
 import { approvals, select } from "./adapters.js";
+import { Sleep } from "./standard.generated.js";
 import { executionLimitRules } from "./limits.generated.js";
 import type {
   CapabilityGrant,
@@ -136,7 +137,7 @@ function operationsFor(entries: readonly (OperationGrant | CapabilityGrant)[]) {
     capabilities.add(item.id);
     item.operations.forEach((op) => add(op, item.id));
     if (item.scheduleTask) {
-      if (scheduleTask || item.id !== "voyd.std.time")
+      if (scheduleTask || item.id !== Sleep.id)
         throw new TypeError("Invalid task scheduler");
       scheduleTask = item.scheduleTask;
     }

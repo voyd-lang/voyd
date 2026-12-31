@@ -49,9 +49,13 @@ diagnostic. Undo the edit to clear it.
 Remove `: (Clock)` from `tick` and choose **Refactor… → Make inferred effects
 explicit** anywhere in the function. The server inserts the inferred row
 after the parameter list. It writes `: ()` for a pure function and keeps
-`open` for forwarded callback effects. It leaves existing annotations alone.
-For an exported function missing a required row, use the same action from
-**Quick Fix…** on the function name.
+`open` for forwarded callback effects. For an exported function missing a
+required row, use the same action from **Quick Fix…** on the function name.
+
+Now change `: (Clock)` to `: ()`. Choose **Quick Fix… → Add missing effects
+to declaration** on the underlined call or on `tick`. The action adds all
+missing effects in one edit, preserving existing entries and keeping `open`
+last. You can also choose it from **Refactor…** in the function.
 
 In a return type such as `Result<Array<i32>, IoError>`, type `IoE` and select
 `IoError` from `std::fs` to insert `use std::fs::IoError`. If you've already
@@ -85,6 +89,8 @@ fn first_title(items: Array<Ticket>) -> Optional<String>
 ## Derivations
 
 Complete imported or local templates in `@derive(...)`. Follow a name in the attribute to its definition. Generated members appear in instance and associated function completions. A generated call's hover identifies the template, and Go to Definition points to the application, field or variant that supplied the method. Find References distinguishes generated symbols anchored on the same token. Rename is disabled on generated calls. Change the template or declaration instead. Use `voyd expand src/main.voyd` to see [all generated implementations](../packages/reference/docs/language.md#inspecting-and-troubleshooting).
+
+For [library attributes](../packages/reference/docs/language.md#library-attributes), complete names after `@` or inside `has(...)` and `attr(...)`. Projected arguments come from the declared parameters. Hover and Go to Definition follow the original declaration through imports. Rename on an alias updates the local spelling and its uses. Rename on the declaration leaves independent aliases intact.
 
 ## Decisions and limits
 
@@ -123,8 +129,9 @@ Complete imported or local templates in `@derive(...)`. Follow a name in the att
 - After a syntax error, the editor keeps the original diagnostic and tries
   to resume at the next statement or declaration. It can still report type
   errors in the same function and in other declarations. A broken declaration
-  header can prevent the editor from checking its body. The next edit starts
-  from the last valid parse.
+  header can prevent the editor from checking its body. For a short `=` body
+  with an explicit result, the editor can keep the header while you finish
+  the expression. Recovery never replaces the last successful check.
 - A member request asks for the checked receiver at one token. It sees narrowed
   types, instantiated fields, visible implementations and trait dependencies.
   When the call is still incomplete, several overloads can contribute possible
@@ -135,15 +142,19 @@ Complete imported or local templates in `@derive(...)`. Follow a name in the att
   block when finding names. With a dangling member operator, hover and definition
   can use a copy in which spaces replace that operator. These edits never
   enter the diagnostic stream or a rename.
-- An editor change, close or file watcher event invalidates project results.
-  Each query after a change validates source reads, including missing files.
-  The [incremental checker](../packages/compiler/IMPLEMENTATION.md#semantic-dependencies)
-  reuses compatible signatures and independent bodies. An edit that moves a
-  token requires new locations. Inferred signatures use the declaration's own
-  generic parameters. Closing the last document releases the analysis session.
-  When a type, signature or body fails to check, hover and definition can
-  still work in independent functions that check successfully. Semantic
-  checking is synchronous, so a large edit can delay the next query.
+- After a change, close or file watcher event, the server validates the
+  inputs of each requested project, including missing files and package
+  roots. It can reuse the result of checking a proposed rename when the
+  applied text and all other inputs match. It keeps up to three analysis
+  sessions warm across entry files. Closing the last document releases them.
+- Diagnostics wait 20 ms after the most recent edit. The server checks the
+  edited document first, merges diagnostics across open projects and clears
+  stale errors. A new edit cancels unfinished work between projects. Each
+  individual check is synchronous, so a large change to imports, types or
+  call relationships can still delay a request. The
+  [incremental checker](../packages/compiler/IMPLEMENTATION.md#semantic-dependencies)
+  reuses compatible signatures and independent bodies. Hover and definition
+  can still work in independent functions after an error.
 
 ## Verify
 
@@ -200,6 +211,20 @@ Measure the retained project separately, with no simultaneous clean analysis.
 
 ```sh
 VOYD_LS_PERF_LEAF_COUNT=1100 VOYD_LS_PERF_FUNCTIONS=90 VOYD_LS_PERF_EDIT_RUNS=15 node --expose-gc --conditions=voyd-source --import tsx tests/performance/scripts/language-server.mjs --retained
+```
+
+To measure a positional parameter rename, applying its edits, introducing an
+unknown name and repairing it, run the interactive benchmark. Use `--fields`
+to give each leaf an import of a shared object and read its fields. The last
+command adds a chain of calls that propagate an inferred effect. All three
+check the edits, diagnostics and final effect row. They time the in-memory workspace
+API, excluding client transport, the diagnostic timer and disk access for
+project sources.
+
+```sh
+VOYD_LS_PERF_LEAF_COUNT=1100 VOYD_LS_PERF_FUNCTIONS=90 npm run bench:editor --workspace @voyd-lang/performance-tests -- --interactive
+VOYD_LS_PERF_LEAF_COUNT=500 VOYD_LS_PERF_FUNCTIONS=85 npm run bench:editor --workspace @voyd-lang/performance-tests -- --interactive --fields
+VOYD_LS_PERF_LEAF_COUNT=1 VOYD_LS_PERF_EFFECT_DEPTH=10000 npm run bench:editor --workspace @voyd-lang/performance-tests -- --interactive
 ```
 
 The [editor comparison](../apps/benchmarks/results/editor-analysis/README.md)

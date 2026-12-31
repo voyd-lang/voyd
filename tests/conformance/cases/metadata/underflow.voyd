@@ -1,0 +1,1 @@
+attribute size(n: i32 = -2147483649) on obj

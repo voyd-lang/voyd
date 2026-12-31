@@ -1,0 +1,86 @@
+// #region model
+use std::vx::all
+use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+  StorageRead, StorageWrite, Storage, Area, Status, element_ref }
+
+obj Model { path: String, filter: String, status: String }
+
+@derive(Messages)
+union Msg
+  Visit { path: String }
+  Arrived { location: browser::Location }
+  Choose { filter: String }
+  Save { filter: String }
+  Key { key: String }
+  Done { status: String }
+
+fn complete(result: Status) -> Msg
+  match result
+    Ok: Msg::Done { status: "Saved" }
+    Err { error }: Msg::Done { status: error }
+// #endregion
+
+// #region route
+fn init() -> Model
+  let path = LocationRead::location().path
+  let saved = StorageRead::read(Area::Local {}, "notes.filter")
+  match saved
+    Ok { value }: Model { path, filter: value ?? "all", status: "" }
+    Err { error }: Model { path, filter: "all", status: error }
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  sub::batch([
+    sub::location_changes("url", (location) => Msg::Arrived { location }),
+    sub::key_down("shortcuts", (event) => Msg::Key { key: event.key })
+  ])
+
+fn link(path: String, title: String) -> Html
+  <a href={path} internal={true} on_click={() => Msg::visit(path: path)}>{title}</a>
+// #endregion
+
+// #region update
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Visit { path }:
+      match Navigation::push(path)
+        Ok: void
+        Err { error }: next.status = error
+    Arrived { location }:
+      next.path = location.path
+      after_render() do:
+        Document::title(location.path)
+        Document::focus(element_ref("heading"))
+        void
+    Choose { filter }: next.filter = filter
+    Save { filter }:
+      perform<Msg>() do:
+        complete(StorageWrite::write(Area::Local {}, "notes.filter", filter))
+    Key { key }:
+      if key == "Escape":
+        next.filter = "all"
+    Done { status }: next.status = status
+  next
+// #endregion
+
+// #region form
+fn view(model: Model) -> Html
+  <main>
+    <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
+    <h1 id="heading" tabindex={-1}>{model.path}</h1>
+    <form on_submit={(form) => Msg::save(filter: form.get("filter") ?? "all")}
+      submit_options={event::options(prevent_default: true)}>
+      <label html_for="filter">Show</label>
+      <select id="filter" name="filter" value={model.filter}
+        on_change={(e) => Msg::choose(filter: e.value)}>
+        <option value="all">All notes</option>
+        <option value="starred">Starred notes</option>
+      </select>
+      <button type="submit">Save filter</button>
+    </form>
+    <output aria_live="polite">{model.status}</output>
+  </main>
+
+pub fn main(): (AppRuntime, Routing, Storage, Document) -> void
+  run(init: init, update: update, view: view, subscriptions: subscriptions)
+// #endregion

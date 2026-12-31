@@ -1,0 +1,8 @@
+mod one
+  pub attribute item() on obj
+mod two
+  pub attribute item() on obj
+use self::one::all
+use self::two::all
+@item()
+obj Value {}

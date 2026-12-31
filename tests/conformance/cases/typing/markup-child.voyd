@@ -1,0 +1,4 @@
+@markup()
+mod symbols
+  pub fn child(value: String) -> String = value
+  pub fn child(n: i32) -> i32 = n

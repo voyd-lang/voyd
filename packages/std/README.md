@@ -6,6 +6,25 @@ root](src/pkg.voyd) indexes the specialized modules.
 All implementations use the same compiler as application code. Only the
 bundled sources can declare runtime primitives.
 
+For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
+Import `std::vx::all` for [static pages](src/vx.voyd) and [managed applications](src/vx/app.voyd).
+Use `@derive(Messages)` on the message union to generate senders such as `Msg::save()`.
+The [VX reference](../reference/docs/language.md#vx-reference) lists the names in scope.
+Use `sub::every` for timers, `event::options` for listener behavior and `css::classes` for conditional styles.
+Use the optional [browser](src/vx/browser.voyd)
+and [canvas](src/vx/canvas.voyd) modules for host services.
+Declare `AppRuntime` on a managed entry. Add the narrowest effect for each
+[service](../reference/docs/language.md#mount-an-application), such as
+`browser::StorageRead` to load preferences or `canvas::CanvasDraw` to paint.
+`render_static(tree)` escapes an HTML fragment. Use
+`render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
+Both return `Result<String, String>` without a host grant.
+
+[Result](src/result.voyd) and [Optional](src/optional.voyd) expose `map`, `then`
+and `else` directly. Use `map_error` on a result and `filter` on an optional.
+See [transforming results and optionals](../reference/docs/language.md#transforming-results-and-optionals)
+for the callback signatures and examples.
+
 ## Try the library
 
 ```voyd
@@ -242,31 +261,85 @@ their corresponding values. Values must support equality.
   row and an additional synchronous execution guard. A conflicting
   `try_update` returns `Err<RefConflict>` before running its callback.
 - [Task](src/task.voyd) belongs to one run. Awaiting a
-  successful `Task<void>` returns `Ok<Unit>`. [Time](src/time.voyd)
-  is a trait. A local implementation can control elapsed time without a
-  real wait. A granted host clock supplies monotonic and wall time in
-  milliseconds and can suspend the current task.
+  successful `Task<void>` returns `Ok<Unit>`. [Clock readings](src/time.voyd)
+  require `time::Clock`. Suspending the current task for a delay requires
+  `time::Sleep`. Use `time::Time` for both. A test can install the same
+  virtual clock for both traits to control elapsed time without waiting.
+
+## Writing text
+
+`print(text)` and `print(text, to: stdout)` write one complete line to
+standard output. Use `print(text, to: stderr)` for a separate diagnostic.
+Both accept `String` and `StringSlice`. Call `writer.write(text)` to leave
+off the line feed. These names and `StringBuffer` are in the prelude.
+
+```voyd
+pub fn main(): () -> String
+  let buffer = StringBuffer()
+  print("Hello", to: buffer)
+  assert(buffer.to_string() == "Hello\n")
+  buffer.write(" world ".trimmed())
+  buffer.to_string()
+```
+
+A buffer owns a shared `Ref<ByteBuffer>`. Copies append to the same storage,
+and each `to_string()` returns a stable snapshot. The buffer needs no grants.
+
+Implement [`Writer<R>`](src/output.voyd) by defining `write(self, text: String)`.
+The default slice method forwards to it. The open effect row lets each concrete
+writer supply its own requirements. Keep the concrete type in generic helpers
+with a bound like `W: Writer<R>`. A formatter can write a chunk to any such
+destination. `print` adds one line feed and returns the result of that single
+write. The built-ins return `void` and host I/O failures fail the invocation.
+A fallible writer can choose `Result<Unit, E>` and let callers propagate
+errors with `print(text, to: file)?`.
+
+## Logging and exit
+
+Import `use std::log` to send `log::debug`, `log::info`, `log::warn` or
+`log::error` through `log::Log`. Each request carries a level and the original
+message. A handler decides which records to keep, how to format them and
+where to send them. The [diagnostics example](../../examples/diagnostics.voyd)
+uses the CLI handler.
+
+Declare `process::Exit` to call `exit(code)` from a public entry. Its return
+type is `never`. With the standard grant, a request from any task ends the
+whole invocation. The host cancels pending work, including detached tasks,
+and waits for `finally` blocks to unwind from the inside out on each stack.
+Cleanup may suspend. A failure in the root finalizer can still fail the run.
+Hard deadlines or process termination can interrupt cleanup. Use `panic`
+for unexpected failures. Returning an integer from `main` still produces an
+ordinary value for the host to display.
 
 ## Explicit capabilities
 
 | Module | Trait | Operation IDs |
 | --- | --- | --- |
 | `std::output` | `Output` | `voyd.std.output.write` |
+| `std::output` | `Stderr` | `voyd.std.stderr.write` |
+| `std::process` | `Exit` | `voyd.std.process.exit` |
 | `std::input` | `Input` | `voyd.std.input.read_line` |
-| `std::time` | `Time` | `voyd.std.time.sleep`, `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
-| `std::fs` | `Fs` | `voyd.std.fs.read`, `voyd.std.fs.write` |
-| `std::fs` | `Directories` | `voyd.std.fs.read_dir`, `voyd.std.fs.create_dir` |
+| `std::time` | `Clock` | `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
+| `std::time` | `Sleep` | `voyd.std.time.sleep` |
+| `std::fs` | `Read` | `voyd.std.fs.read`, `voyd.std.fs.read_dir` |
+| `std::fs` | `Write` | `voyd.std.fs.write`, `voyd.std.fs.create_dir`, `voyd.std.fs.remove_file`, `voyd.std.fs.remove_dir`, `voyd.std.fs.rename` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
+| `std::vx` | `VxRenderer` | `voyd.std.vx.render` |
+| `std::task` | `TaskRuntime` | Supplied by the runtime through [task intrinsics](src/task.voyd) |
 
-`print` appends a line feed before calling `Output::write`. The host should
-write that exact text. An input line without content is `Some { value: "" }`.
+An input line without content is `Some { value: "" }`.
 End of input is `None {}`. Environment, file and logging capabilities can
 be installed locally or granted individually through SDK handlers. A grant
 defines its own namespace and access limits. Importing a module grants no
 filesystem or environment access. See [the host representation](../../docs/architecture/data-interop.md)
 for typed arguments and outcomes and [runtime values](../../docs/architecture/runtime-values.md) for
 primitive storage and counters.
+
+The [CLI file grants](../../apps/cli/README.md#scoped-file-access) let the host
+scope the operations independently. `fs.read_dir:content` lists entries.
+`fs.read_file:content/*.md` reads matching files. Use `fs.read:content` for
+listing and reading all immediate files, or `fs.read:content/**` for the tree.
 
 ### Reading a directory
 
@@ -276,10 +349,56 @@ If a failed read should count as an empty directory, write
 element type from the result. Use `fs::read_dir("content")?` to pass the
 error to the caller instead.
 
-Each entry carries a base `name`, `is_file` and `is_dir`. The CLI hosts list
+Each entry carries a normalized `parent`, a base `name`, `is_file` and `is_dir`. The CLI hosts list
 immediate children in ascending UTF-8 byte order, including hidden names
 and excluding `.` and `..`. Links and special files have both flags false.
-Join the directory and name to call `fs::read_string("content/" + entry.name)`.
-`fs::create_dir("dist")` returns `Ok` for an existing directory. Both directory
-calls use `fs::Directories`, leaving file-only `fs::Fs` implementations unchanged.
+Use `entry.path()` for the joined path and `entry.read_string()` or
+`entry.read_bytes()` to read it with `fs::Read`. The host checks the read grant
+separately. A custom `fs::Read::read_dir` implementation supplies `fs::EntryInfo`
+with just `name`, `is_file` and `is_dir`. The library adds the parent.
+
+`entry.stem()` and `entry.extension()` follow [`std::path`](../reference/docs/language.md#working-with-file-paths).
+For `content/notes.en.md` they return `"notes.en"` and `".md"`. To change
+only the suffix, use `path::with_extension(entry.path(), ".html")`.
+
+`fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
+`fs::Read` for listing and reading, `fs::Write` for creating, writing, renaming and removing,
+or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
+`fs::Fs` for both.
+
+### Changing directory entries
+
+Each `fs::Write` operation returns `Result<Unit, fs::IoError>`.
+A failure includes a stable `code` and explanatory `message`.
+
+| Call | CLI behavior |
+| --- | --- |
+| `fs::rename("dist/index.tmp", to: "dist/index.html")` | Publish a regular file under a new name, replacing an existing regular file in the same directory. |
+| `fs::remove_file("dist/obsolete.html")` | Remove a regular file. A missing file returns `ENOENT`. |
+| `fs::remove_dir("dist/empty-folder")` | Remove one empty subdirectory. A nonempty directory returns `ENOTEMPTY`. |
+
 See [scoped file access](../../apps/cli/README.md#scoped-file-access) for a runnable example and errors.
+
+### Designing public effects
+
+**Group operations by what callers need to do.** Name each capability so a
+reader can tell what an exported function may do from its signature alone.
+One host can implement several capabilities.
+
+Before adding an operation or changing a group, write down two example
+signatures for review.
+
+1. **A narrow use.** Can a caller declare just the behavior it needs? Split
+   a group if a routine read-only task, such as listing a directory and
+   reading files, would also declare writes. Check for other independent
+   actions too, such as reading a clock and sleeping.
+2. **A common combination.** Can a caller describe a routine task without
+   listing the host's implementation details? Keep operations that serve one
+   purpose together. For example, all log levels use `log::Log`. Compose
+   independent capabilities when a task needs both, as with `output::Output`
+   and `output::Stderr`. Name recurring combinations with a type alias.
+
+An effect row bounds what a function may request. A host grant controls
+which requests the host will honor. Review grants separately and preserve
+[published capability and operation IDs](../../docs/architecture/wasm-abi.md)
+when regrouping effects.

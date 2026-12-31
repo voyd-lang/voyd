@@ -167,20 +167,21 @@ function libraryExports() {
   const index = analyze({
     source: paths.map((path) => "use " + path).join("\n"),
   });
-  return paths.flatMap((path) => moduleExports(index, path, path));
+  return paths.flatMap((path) => moduleExports(index, path, { path }));
 }
 
 function moduleExports(
   index: Pick<Analysis, "exports" | "modules">,
   module: string,
-  path: string,
+  { path, prefix = "" }: { path: string; prefix?: string },
 ): Candidate[] {
   const items: Candidate[] = [
     { name: path.split("::").at(-1)!, path, kind: "module" },
   ];
   for (const { name, definition } of index.exports[module] ?? []) {
+    if (!name.startsWith(prefix)) continue;
     const kind = definitionFor(index, definition)?.kind;
-    if (isName(name) && kind !== "derive")
+    if (isName(name) && kind !== "derive" && kind !== "attribute")
       items.push({ name, path: path + "::" + name, kind });
   }
   return items;
@@ -198,7 +199,7 @@ function* candidates(
     const pathName = root + "::" + sibling.name;
     const module = analysis.modules[sibling.file];
     if (module) {
-      yield* moduleExports(analysis, module.name, pathName);
+      yield* moduleExports(analysis, module.name, { path: pathName, prefix });
       continue;
     }
     const exports = siblingExports(analysis, sibling, prefix);

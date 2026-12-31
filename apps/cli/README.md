@@ -24,7 +24,7 @@ A bare path checks the source. By default Voyd code has no access to host operat
 | `doc [path]` | Generate HTML or JSON API documentation. |
 | `generate <kind> [path]` | Generate `bindings`, an `adapter` or a browser `registry`. Use `--check` to verify existing output. |
 | `build adapter <module>` | Build a portable component and its JS bindings. |
-| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-spa` or `vx-static` project with `--template`. |
+| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-ssr`, `vx-spa` or `vx-static` project with `--template`. |
 
 Use `--runtime node` (the default) or `--runtime native` with run, serve, test and inspection. Select the entry and pass a JSON array with `--entry plus --args '[8]'`. Encode i64 values as decimal strings and bytes as base64. Use `--opt` or `-o` for release optimization when compiling source. A Wasm file already has its compilation settings. For counters, use `run --measure` on source or on a module built with `--instrument`. Program writes go to stderr when stdout carries a measurement or JSON test report.
 
@@ -59,11 +59,13 @@ Source commands use the self-hosted Voyd compiler. In a checkout, `node apps/cli
 
 After `npm run install:global`, use `voyd` for the installed snapshot and `vt` to test local edits. With Git on your PATH, `vt` selects the checkout or linked worktree containing your working directory, even if the source file you pass is elsewhere. Run `npm ci` in each new worktree first. Outside the installing repository, both commands use the snapshot. To switch to a separate clone, rerun the installer there.
 
+VX starters created by a private `install:global` snapshot link to that installation's CLI, SDK and DOM adapter. This keeps the compiler and browser protocol in sync while testing unpublished changes. Reinstalling the snapshot updates the linked packages. Use `--published` for a project that should install registry releases on other machines. The published CLI uses registry dependencies by default.
+
 Use `--compiler build/selfhost/stage3.wasm` to select a trusted compiler with its matching `runtime.wasm` and `runtime-instrumented.wasm` in the same directory. The former `--compiler bootstrap` option has been retired. To test the pinned seed in a checkout, use `--compiler packages/compiler/seed/v1/compiler.wasm`. `doc` also uses the selected compiler for public signatures and comments.
 
 ## Build a static site
 
-The `vx-static` starter generates a journal with an index and two posts. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
+The `vx-static` starter generates a journal with an index and two posts. Follow the [walkthrough](../../packages/reference/docs/language.md#build-a-static-blog) to build the two modules from scratch. Run the following from a checkout after `npm ci`. With an installed CLI, replace `node apps/cli/bin/vt.js` with `voyd`.
 
 ```sh
 node apps/cli/bin/vt.js bootstrap journal --template vx-static
@@ -72,7 +74,7 @@ npm --prefix journal test
 npm --prefix journal run dev -- --port 4100 --strictPort
 ```
 
-Open http://127.0.0.1:4100/ and follow a post link. Change the post title in `journal/src/main.voyd` and save. The dev server recompiles the program, runs `pages()` and reloads the current page. Generated development pages live in `.voyd-dev/`.
+Open http://127.0.0.1:4100/ and follow a post link. Change the post title in `journal/src/journal.voyd` and save. The dev server runs the Voyd `dev` entry and reloads the current page. Generated development pages live in `.voyd-dev/`. A duplicate route or a failed render leaves the previous pages in place.
 
 To preview the production build, stop the dev server and run these commands.
 
@@ -81,11 +83,33 @@ npm --prefix journal run build
 npm --prefix journal run preview
 ```
 
-The build compiles the program to Wasm, calls `pages()` once and renders each VX tree into the `index.html` shell. Vite builds `style.css` and copies assets from `public/` if present. Each build replaces `dist/`, so keep source files outside it. Open `dist/index.html` directly or publish the contents of `dist/` on a static host. Readers need no JavaScript or Wasm.
+The [entry points](templates/vx-static/src/main.voyd) call `generate_site()` in the [journal](templates/vx-static/src/journal.voyd). The journal registers each filename and complete document with `site.add(file, document)`. Customize the routes and layout there. The [publisher](templates/vx-static/src/lib/site.voyd) ships as project source. Use `site.render()` in tests to inspect the HTML by filename without filesystem access. Production and development builds validate all pages before publishing changes with same-directory renames.
+
+The scripts select `dev`, `build` and `test` [profiles](#named-profiles) in `grants.json`. Each publishing profile can write only its staging file and rename it to a page or the manifest. Tests start with no grants. Production also lists `public/` to check for conflicts. Rendering itself takes no grants. `npm run build` uses `--opt-level voyd` for a one-time run. Use `npm run compile` to keep a release-optimized generator in `app.wasm`.
+
+Vite builds `style.css` and copies `public/` assets without emptying `dist/`. Keep the `.voyd-pages` manifest between builds. It records which pages can be replaced or removed. Other files stay in place. Reserve `.voyd-next` for temporary writes and use one writer per directory. Open `dist/index.html` directly or deploy the HTML, CSS and public assets to a static host. Readers need no JavaScript or Wasm.
+
+To [migrate a previous starter](../../packages/reference/docs/language.md#migrate-an-earlier-static-starter), bootstrap a sibling directory and port your content and shell into `src/journal.voyd`. Build to a fresh directory before switching over. The generator refuses to overwrite HTML files left by `render.mjs` without an ownership record.
+
+## Serve interactive pages
+
+Use `vx-ssr` for pages that need HTML on the first request and interactive navigation afterwards. For an HTTP API or a server that returns its own responses without a VX client, choose `web-ssr`.
+
+```sh
+voyd bootstrap pages --template vx-ssr
+cd pages
+npm install
+npm test
+npm run dev
+```
+
+Open the page source for `/people/ada/posts?sort=oldest` and find the profile and posts. Edit a draft and change the sort order. The parent keeps the draft while the server loads the new order. Follow Home and choose **Get a tip**, **Save tip** and **Recheck tip**. The [page](templates/vx-ssr/src/pages/home.voyd) shows the change immediately and confirms it with a [JSON endpoint](templates/vx-ssr/src/server/api.voyd) independently of navigation. The [walkthrough](../../packages/reference/docs/language.md#serve-interactive-pages) explains how to add another route.
+
+Use `npm run check` for both entry points. Run `npm run build` to enforce the browser import policy and produce optimized Wasm, then `npm run preview` to exercise that build locally. Only `dist/client/` contains public assets. The server also needs `dist/server.wasm` and a host for page requests and the API. See the [SDK plugin](../../packages/sdk/README.md#serve-vx-pages-with-vite).
 
 ## Style and reload VX projects
 
-Both `vx-static` and `vx-spa` include Tailwind CSS and its Typography plugin. To try the interactive counter alongside the journal, run these commands from the checkout.
+All three VX starters include Tailwind CSS and its Typography plugin. To try the interactive counter alongside the journal, run these commands from the checkout.
 
 ```sh
 node apps/cli/bin/vt.js bootstrap counter --template vx-spa
@@ -93,16 +117,18 @@ npm --prefix counter install
 npm --prefix counter run dev -- --host 127.0.0.1 --port 4101 --strictPort
 ```
 
+The starter runs [a managed VX application](../../packages/reference/docs/language.md#start-a-browser-project). Edit `src/main.voyd` to change the model, messages and view. The starter applies `@derive(Messages)` to `Msg`. Its [event handler](../../packages/reference/docs/language.md#handle-events) `on_click={() => Msg::reset()}` sends `Msg::Reset {}` to `update`. The browser entry `client.js` mounts the compiled program. Add `services: ["time.sleep"]` to its mount options for [debounced search](../../packages/reference/docs/language.md#debounced-search).
+
 Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` and save. Vite updates the style in place and keeps the count. Now change the heading in `counter/src/main.voyd` to `<h1 class="text-teal-700">Clicks</h1>`. Saving a Voyd file rebuilds Wasm and reloads the page, resetting the count. A compile error appears in the browser until you fix it and save again.
 
 The default address is `127.0.0.1:5173`. Set persistent defaults in the `server` section of `vite.config.js`. The `--strictPort` flag makes a busy port an error. Use `npm run dev` for live edits and `npm run preview` to serve the last production build.
 
-In each project, `style.css` explicitly scans `src/**/*.voyd` and `index.html`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
+In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA and SSR starters also scan their HTML entry points. The SSR stylesheet lives in `client/`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
 
 ```voyd
 use std::vx::all
 
-pub fn story(title: String, text: String) -> Html<i32>
+pub fn story(title: String, text: String) -> Html
   <article class="prose prose-lg mx-auto px-6">
     <h1>{title}</h1>
     <p>{text}</p>
@@ -113,23 +139,48 @@ pub fn story(title: String, text: String) -> Html<i32>
 
 Start with `voyd inspect app.wasm --entry main`. The report separates startup from request handlers and compares possible calls to the supplied grants. It includes conditional paths that may never run. Inspection reads metadata without instantiating the guest, importing JS providers or building native providers. The host checks actual calls and provider contracts at runtime. Use `--abi` to inspect the Wasm interface, or `--ast`, `--ir` and `--wat` on source to inspect the compiler.
 
-Repeat `--grant` once per selection. Each selector corresponds to an SDK grant.
+Repeat `--grant` once per selection. For a missing standard operation, text inspection suggests a narrow selector and lists the groups that include it. For a granted file operation, it shows the allowed paths.
 
 | Selector | Access |
 | --- | --- |
 | `output` | Write to standard output. |
-| `vx` | Render a VX tree as a validated static HTML fragment with `std::vx::render_static`. |
+| `stderr` | Write text directly to standard error. |
+| `log` | Send structured application logs to standard error. |
+| `process.exit` | End this program with a status code. Unavailable in HTTP requests. |
+| `vx.render` | Legacy `voyd.std.vx.render` requests from previously compiled programs. Pure `render_static` and `render_document` need no grants. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
-| `time` | All three operations in the host clock descriptor. |
-| `fs.read_dir:content` | List the names and kinds of immediate children of `content`. |
-| `fs.read:content` | Read regular files directly inside `content`. |
+| `time.clock` | Read the monotonic and system clocks. |
+| `time` | Both clock readings and sleep. |
+| `fs.read_dir:content` | List names and entry kinds in `content`. |
+| `fs.read_file:config.json` | Read this file in the working directory. |
+| `fs.read:content` | List `content` and read its immediate files. |
 | `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
-| `fs.write:dist` | Create or overwrite regular files directly inside `dist`. |
+| `fs.write_file:dist/*.html` | Create or overwrite matching files. |
+| `fs.remove_file:dist/*.html` | Remove matching regular files. |
+| `fs.remove_dir:dist/cache` | Remove this directory if empty. |
+| `fs.rename:dist/*` | Move or replace regular files between matching names in the same directory. |
+| `fs.write:dist` | Create `dist` and write, rename or remove direct children. Includes empty child directory removal. |
+| `fs:dist` | Both `fs.read:dist` and `fs.write:dist`. |
 | `external:example:catalog/items@1::count` | One method with an empty capability row. |
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
 
 A custom operation needs a host implementation. Use the [SDK](https://github.com/voyd-lang/voyd/blob/main/packages/sdk/README.md) and generated bindings to supply it. Granting a method never gives the program independent permission to use that method's capabilities.
+
+### Streams, logging and exit status
+
+Run the [diagnostics example](../../examples/diagnostics.voyd) from a checkout.
+
+```sh
+node apps/cli/bin/vt.js run examples/diagnostics.voyd --grant output --grant log --log-level debug
+node apps/cli/bin/vt.js run examples/diagnostics.voyd --entry invalid --grant stderr --grant log --grant process.exit
+```
+
+The first call prints `Ready` on stdout and two log records on stderr. The second writes diagnostics only to stderr and exits with status 2. Add `--runtime native` to run either command with Wasmtime.
+
+`--log-level` selects the minimum severity in ascending order of `debug`, `info` (default), `warn` and `error`. It works with inline grants or a grants file. Filtering applies only to logs. Each retained record is one write like `[warn] Using defaults` followed by a line feed. Granting `log` gives no direct stream access.
+
+`exit(code)` requests cooperative shutdown. The CLI waits for cleanup, prints no return value or panic for the exit, and uses the low eight bits as the process status. Use 0–255 for portable statuses. An ordinary integer returned by `main` is still printed with a successful status. In a test, even `exit(0)` fails the case because the test body did not finish.
 
 ### Scoped file access
 
@@ -138,21 +189,66 @@ The [static files example](../../examples/static-files/main.voyd) turns `content
 ```sh
 cd examples/static-files
 node ../../apps/cli/bin/vt.js run main.voyd \
-  --grant fs.read_dir:content --grant fs.read:content \
-  --grant fs.create_dir:dist --grant fs.write:dist
+  --grant fs.read_dir:content --grant 'fs.read_file:content/*.md' \
+  --grant fs.create_dir:dist --grant 'fs.write_file:dist/*.html'
 ```
 
 Expect `{"$variant":"Ok","value":2}` and open `dist/index.html` and `dist/about.html`. The placeholder renderer counts the UTF-8 bytes of each Markdown file, including frontmatter. Rerunning overwrites matching pages and leaves other files alone. Add `--runtime native` on Unix to run with Wasmtime.
 
-Use one working-directory-relative directory per operation, including in a JSON grants file. Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. Each grant covers exactly the named directory or its direct files. These grants cannot be delegated to an adapter or used as HTTP request grants.
+The example uses `entry.read_string()` to read `entry.path()` and `entry.stem()` to name each page. See [directory entries](../../packages/reference/docs/language.md#directory-entries) for the complete API.
+
+The part after `:` restricts where the operation can run. Paths start in the process working directory, even when the policy lives elsewhere. The host matches the requested path at call time. A pattern can cover files created later. Quote patterns in shell commands so the shell leaves them intact.
+
+| Selector | Matches | Outside its scope |
+| --- | --- | --- |
+| `fs.read_file:articles/*.md` | `articles/a.md`, `articles/.draft.md` | `articles/2026/a.md`, listing `articles` |
+| `fs.read_file:articles/**/p?.md` | `articles/p1.md`, `articles/2026/pé.md` | `articles/p10.md` |
+| `fs.read:articles/**` | Listings and regular files at every depth in `articles` | Files in `articles-old` |
+| `fs:dist/**` | Create, list and manage the output tree | Removing `dist` itself |
+
+Individual selectors match the operation’s path. `*` consumes zero or more characters within one component, `?` consumes one Unicode scalar and `**` occupies a complete component and matches zero or more directory levels. Matching is case-sensitive and includes dotfiles. A final `/**` on a file operation or directory removal selects descendants. Groups accept a literal directory with an optional `/**`. `fs.write:dist/**` allows creating directories one level at a time. Directory removal always requires an empty target.
+
+Repeat an operation for multiple paths. A repeated operation and identical pattern after group expansion is an error. The published ID `voyd.std.fs.read` means the individual `fs.read_file` operation. Likewise `voyd.std.fs.write` means `fs.write_file`. Use the short `fs.read` and `fs.write` for the groups.
+
+Use slash-separated components like `site/content`. Omit the trailing slash in grants. Directory calls accept either `content` or `content/`. Absolute paths, empty components, `.`, `..`, backslashes, colons and NUL are rejected. These grants cannot be delegated to an adapter or used as HTTP request grants.
 
 A missing grant stops the program at the operation. With a grant, the call returns a Voyd `Result`. An out-of-scope path, a symlink in the path or a file with multiple hard links returns `EACCES`. Other errors include `ENOENT` for missing paths, `ENOTDIR` for a non-directory and `UTF8` for invalid text or entry names. Inspection checks the operation grant. The path is checked when the call runs.
 
-Use directories whose parents you trust. Node checks each component by path, so another process able to replace a directory during an operation could race that check. The Unix native host opens each component relative to an open parent directory with symlink following disabled.
+File changes are independently grantable. `fs::rename("dist/index.tmp", to: "dist/index.html")` can use `--grant fs.rename:dist/index.tmp --grant fs.rename:dist/index.html`. This permits replacement, so grant it only when overwriting is acceptable. Both names must be in scope, even if the destination does not exist. A successful same-directory rename publishes one file in a single OS operation. Moving directories, copying between roots and following links are unsupported. `fs::remove_dir("dist/empty")` accepts an optional trailing slash and returns `ENOTEMPTY` when children remain. It never recurses. Missing entries return `ENOENT`.
+
+The native Unix host opens each component relative to an open parent and uses `renameat` and `unlinkat`. Node starts one helper process on the first file operation of a run. It checks each directory's device and inode after changing its own working directory, then works on individual entry names. The CLI's working directory stays fixed. Both implementations reject links, multiply linked files and special files when checking file operands. Operations on directory entries never follow a substituted leaf symlink to its target. Use an output directory with a single writer. Checking an entry's kind and changing its name are separate system calls. A concurrent writer can replace an entry before the change, and publishing several files is not transactional.
 
 ## Grants files
 
 Use `--grants policy.json` for a reusable policy, a provider pin or an effectful method. Files are read only when explicitly selected. Keep grants and limits together in the file. The CLI rejects combinations with inline grants or limits, unknown fields and duplicate keys.
+
+### Named profiles
+
+For several entry points, give each a complete policy in `grants.json`.
+
+```json
+{
+  "profiles": {
+    "test": { "grants": [] },
+    "dev": { "grants": ["fs.read_dir:articles", "fs.read_file:articles/*.md", "fs:.voyd-dev"] },
+    "build": {
+      "grants": ["fs.read:articles", "fs.read_dir:public", "fs:dist"],
+      "limits": { "maxTasks": 20 }
+    }
+  }
+}
+```
+
+```sh
+voyd inspect src --entry dev --grants grants.json#dev
+voyd run src --entry dev --grants grants.json#dev
+voyd test src --grants grants.json#test
+voyd run src --grants grants.json#build
+```
+
+The file contains either one policy or a single `profiles` object. Select exactly one profile by name. Names use ASCII letters, digits, underscores and hyphens. No default profile is chosen, no permissions are inherited, and an unknown name fails before execution. Each profile can include its own `limits` and HTTP `request` policy. To use one policy without profiles, omit the `#name` suffix.
+
+### Policy format
 
 Node and standalone native programs use the same file format. Write limits as unsigned decimal integers without fractions or exponents. Task and output budgets range from 0 to 9007199254740991. A deadline ranges from 1 to 2147483647 milliseconds and applies only to a single invocation. An omitted `functions` list allows all methods covered by your approvals. An empty list or `null` is an error.
 
@@ -206,7 +302,7 @@ The listener defaults to loopback and the application's port. Use `--port 0` for
 
 Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limits. Neither scope inherits authority from the other. Unhandled requests return a generic 500 and the host reports the cause locally.
 
-- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes sent to standard output. Each test has its own budget.
+- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. Host-added log labels and line feeds are excluded. Each test has its own budget.
 - Use `--request-max-tasks` and `--request-max-output-bytes` for individual requests.
 - `--timeout-ms` sets a deadline per run or test, including synchronous guest loops. Node uses a worker. The native runner terminates the invocation process. HTTP listeners and callbacks do not support deadlines.
 

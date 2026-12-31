@@ -6,7 +6,7 @@ import {
   type TypeInfo,
 } from "@voyd-lang/lib/abi.js";
 import type { Closure, Context, Place } from "../contract.js";
-import { projectOutput, toHost } from "../data/convert.js";
+import { prepareFields, projectOutput, toHost } from "../data/convert.js";
 import type { RecordPlan } from "@voyd-lang/lib/data-plan.js";
 import { brand, record, tuple, typeOf } from "../values.js";
 import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
@@ -24,7 +24,10 @@ export class Bridge {
   >();
   readonly #handles = new WeakMap<object, unknown>();
   readonly #components = new WeakMap<Operation, ComponentCall | null>();
-  readonly #fieldTokens = new WeakMap<RecordPlan, Record<string, number>>();
+  readonly #layouts = new WeakMap<
+    RecordPlan,
+    ReturnType<typeof prepareFields>
+  >();
 
   constructor(
     readonly artifact: Artifact,
@@ -68,7 +71,21 @@ export class Bridge {
       if (type === "u64") return BigInt.asUintN(64, value as bigint);
       if (numeric.has(type)) return toHost(ctx, type, value);
     }
+    return this.#project(ctx, type, value);
+  }
+
+  /** Lift ordinary grant arguments directly into their checked public shape.
+   * Internal operations that exchange closures and places use readArgs. */
+  projectArguments(ctx: Context, types: readonly string[], vector: unknown) {
     const w = this.#wasm;
+    if (w.$len(vector) !== types.length)
+      throw new TypeError("Invalid operation arity");
+    return types.map((type, i) => this.#project(ctx, type, w.$at(vector, i)));
+  }
+
+  #project(ctx: Context, type: string, value: unknown) {
+    const w = this.#wasm;
+    const field = w.$recordField;
     return projectOutput(ctx, type, {
       root: value,
       unpack: this.#unpacker(),
@@ -79,29 +96,30 @@ export class Bridge {
         for (let i = 0; i < n; i++) items[i] = w.$item(ref, i);
         return items;
       },
-      record: (ref, plan) => {
-        if (
-          !w.$recordField ||
-          ref == null ||
-          w.$kind(ref) !== Kind.Record ||
-          this.#name(w.$type(ref)) !== plan.id
-        )
-          return;
-        let tokens = this.#fieldTokens.get(plan);
-        if (!tokens) {
-          tokens = Object.fromEntries(
-            plan.fields.map(({ name }) => [name, this.token(name)]),
-          );
-          this.#fieldTokens.set(plan, tokens);
-        }
-        // Spread defines own data properties in declaration order, including
-        // "__proto__". Token numbers belong to this artifact alone.
-        const fields: Record<string, unknown> = { ...tokens };
-        for (const { name } of plan.fields)
-          fields[name] = w.$recordField(ref, tokens[name]);
-        return fields;
+      // Earlier modules may lack the optional accessor. Their records
+      // still go through the complete graph reader.
+      records: field && {
+        type: (ref) =>
+          ref != null && w.$kind(ref) === Kind.Record
+            ? this.#name(w.$type(ref))
+            : undefined,
+        someValue: (ref) => field(ref, this.token("value")),
+        layout: (plan) => this.#layout(plan, field),
       },
     });
+  }
+
+  // Accessors and token numbers belong to this Wasm instance.
+  #layout(plan: RecordPlan, field: NonNullable<ValueExports["$recordField"]>) {
+    let layout = this.#layouts.get(plan);
+    if (!layout) {
+      layout = prepareFields(plan, (name) => {
+        const token = this.token(name);
+        return (ref) => field(ref, token);
+      });
+      this.#layouts.set(plan, layout);
+    }
+    return layout;
   }
 
   args(values: readonly unknown[], types: readonly string[]): unknown {
@@ -117,8 +135,8 @@ export class Bridge {
   }
 
   /** Only canonical Wasm scalars have an unambiguous host representation.
-   * Bind their checked unbox exports once. Records and user conversions
-   * continue through the graph reader. */
+   * Bind their checked unbox exports once. Other signatures use the
+   * operation's data plan. */
   readScalarArguments(types: readonly string[], vector: unknown) {
     let read = this.#readers.get(types);
     if (read === undefined) {

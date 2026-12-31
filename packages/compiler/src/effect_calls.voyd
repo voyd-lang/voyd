@@ -3,11 +3,10 @@
 //! the operation resumes, even if the callee never reads those slots again.
 use src::context::World
 use src::effect_values::{
-  Access, Event, Frame, Need, Summary, Value, add_place, concrete, demand, erase_target, include,
-  issue, mapped, observe, pack, record_need, select_field, specialize, substitute_sources,
-  temporary
+  Access, Edit, Event, Frame, Need, Origin, Summary, Value, add_place, apply_writes, array_type,
+  blocked, call_path, concrete, demand, erase_target, include, issue, mapped, merge_sources,
+  observe, pack, record_need, return_path, select_field, specialize, substitute_sources, temporary, through, write_path
 }
-use src::kinds::TypeKind
 use src::names::{ after, base_name, field_key, row_spec, type_args }
 use src::operations::declared_row
 use src::places::Place
@@ -17,13 +16,32 @@ use src::types::{ Types, describe }
 use src::program::IR
 
 pub obj Study {
-  world: World, summaries: Array<Summary>, callbacks: Set<String>, scoped: bool,
+  world: World, verified: Array<Summary>, current: Array<Ref<Summary>>,
+  callbacks: Set<String>, paths: Dict<String, Array<String>>, scoped: bool,
   cleanup: bool, resolved: Array<Need>
 }
 
-pub fn instantiated(summary: Summary, inputs: Array<Value>) -> Summary
+impl Study
+  fn summary(self, index: i32) -> Summary
+    if index < self.verified.len():
+      return self.verified.at(index)
+    self.current.at(index - self.verified.len()).get()
+
+// Only an executed call can update the caller's slots. Capturing a
+// function value defers its writes until the function is invoked.
+pub fn enter(~frame: Frame, summary: Summary, { inputs: Array<Value> }) -> Summary
+  let result = instantiated(~frame, summary, inputs: inputs)
+  apply_writes(~frame, result.writes, inputs: inputs)
+  result
+
+fn instantiated(~frame: Frame, summary: Summary, { inputs: Array<Value> }) -> Summary
   var result = summary
   result.outputs = substitute_sources(summary.outputs, inputs)
+  result.writes = substitute_sources(summary.writes, inputs)
+  for edit in summary.edits:
+    for call in specialize(edit.call, inputs):
+      for item in specialize(edit.item, inputs):
+        check_edit(~frame, call, item: item, span: edit.span)
   result.needs = []
   for item in summary.needs:
     if item.effect.input >= 0:
@@ -58,11 +76,12 @@ pub fn call_target(~frame: Frame, study: Study, {
   id: i32, span: Span, inputs: Array<Value>, held: Array<Place>
 }) -> Value
   let target = study.world.targets.at(id)
-  let callee = study.summaries.at(id)
+  let callee = study.summary(id)
   // Only callbacks and scopes substitute the callee's private accesses.
-  if target.decl.row.is_empty() and callee.events.is_empty() and callee.needs.is_empty() and callee.outputs.is_empty():
+  if target.decl.row.is_empty() and callee.events.is_empty() and callee.needs.is_empty() and
+    callee.outputs.is_empty() and callee.writes.is_empty() and callee.edits.is_empty():
     return temporary(span)
-  let summary = instantiated(callee, inputs)
+  let summary = enter(~frame, callee, inputs: inputs)
   for need in summary.needs:
     record_need(~frame, need)
   let row = declared_row(study.world.types.graph, target.decl, bindings: target.bindings)
@@ -79,18 +98,18 @@ pub fn call_target(~frame: Frame, study: Study, {
   result
 
 pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }) -> Value
-  let callee = study.summaries.at(value.slot)
-  var summary = instantiated(callee, inputs)
-  // Explicit parameters of a first-class function are not captures.
-  // Keep their cleanup obligations when the target becomes opaque.
+  let callee = study.summary(value.slot)
+  var summary = instantiated(~frame, callee, inputs: inputs)
+  // Specialization retains explicit bounds. Open parameters also need
+  // their cleanup obligations when the target becomes opaque.
   if study.cleanup:
     for event in callee.events:
-      if event.effect.cleanup != "" and event.effect.input >= inputs.len():
+      if event.effect.cleanup != "" and event.effect.trait_id == "" and event.effect.input >= inputs.len():
         var unknown = event
         unknown.effect.input = -1
         summary.events.push(unknown)
     for need in callee.needs:
-      if need.effect.input >= inputs.len():
+      if need.effect.trait_id == "" and need.effect.input >= inputs.len():
         var unknown = need
         unknown.effect.input = -1
         summary.needs.push(unknown)
@@ -113,23 +132,68 @@ pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }
   for event in summary.events:
     include(~result.sources, [event.effect])
   include(~result.sources, summary.outputs, at: ".()")
+  // Captures precede explicit parameters in the lifted target.
+  for item in callee.outputs:
+    if item.input >= inputs.len() and item.trait_id == "":
+      var flow = item
+      flow.field = return_path(item.input - inputs.len(), item.member) + item.field
+      flow.input = -1
+      flow.member = ""
+      include(~result.sources, specialize(flow, inputs))
+  for event in callee.events:
+    var call = event.effect
+    if call.input >= inputs.len() and (call.trait_id == "" or target.decl.params.at(call.input).mutable):
+      call.field = call_path(call.input - inputs.len()) + call.member
+      call.input = -1
+      call.member = ""
+      include(~result.sources, specialize(call, inputs))
+  if not summary.writes.is_empty():
+    for i in inputs.len()..<target.params.len():
+      let written = select_field(summary.writes, write_path(i))
+      include(~result.sources, written, at: write_path(i - inputs.len()))
   for access in summary.accesses:
     observe(~frame, access.place, write: false)
   result
 
-pub fn invoke(~frame: Frame, fn_value: Value, { span: Span, held: Array<Place> }) -> Value
+pub fn edit_element(~frame: Frame, array: Value, { editor: Value, span: Span }) -> void
+  for call in select_field(editor.sources, call_path(0)):
+    for item in select_field(array.sources, ".value"):
+      if call.field == item.field:
+        check_edit(~frame, call, item: item, span: span)
+  let written = select_field(editor.sources, write_path(0))
+  merge_sources(~frame, array.place, sources: written, at: ".value")
+
+fn check_edit(~frame: Frame, call: Origin, { item: Origin, span: Span }) -> void
+  if blocked(call.mask, item):
+    return
+  if call.input >= 0 or item.input >= 0:
+    let edit = Edit { call, item, span }
+    if not frame.result.edits.contains(edit):
+      frame.result.edits.push(edit)
+    return
+  if item.trait_id != "":
+    issue(~frame, span, message: "Synchronous array edit cannot perform " + type_text(item.trait_id))
+
+pub fn invoke(~frame: Frame, fn_value: Value, { span: Span, held: Array<Place>, inputs: Array<Value> = [] }) -> Value
   for source in fn_value.sources:
     if source.field == "":
       demand(~frame, source, span: span, loans: held)
   var result = temporary(span)
   result.sources = select_field(fn_value.sources, ".()")
+  // Keep a returned field lazy. Only invoking the result can demand it.
+  for i in 1..<inputs.len():
+    for source in inputs.at(i).sources:
+      for flow in select_field(fn_value.sources, return_path(i - 1, source.field)):
+        var leaf = source
+        leaf.field = flow.field
+        through(~result.sources, leaf, target: flow)
   result
 
 // A dynamic target can forward any callback accepted by an open
-// parameter, independently of the target's own row. Follow labeled,
-// optional, record and tuple inputs down to their callable leaves.
+// parameter, independently of the target's own row. Follow the supplied
+// projection through the formal type, including untagged variant paths.
 pub fn forward_inputs(~frame: Frame, study: Study, {
-  formal: Array<String>, inputs: Array<Value>, start: i32, span: Span, held: Array<Place>
+  formal: Array<String>, inputs: Array<Value>, start: i32, span: Span, held: Array<Place>, indirect: bool = false
 }) -> void
   var i = start
   while i < inputs.len() and i - start < formal.len():
@@ -140,7 +204,16 @@ pub fn forward_inputs(~frame: Frame, study: Study, {
       if open_input(study.world.types, ty, field: source.field):
         var effect = source
         effect.field = ""
-        demand(~frame, effect, span: span, loans: held)
+        if indirect and source.field != "":
+          let path = call_path(i - start) + source.field
+          var forwarded = Array<Origin>()
+          for call in inputs.at(0).sources:
+            if call.field == path:
+              through(~forwarded, effect, target: call)
+          for leaf in forwarded:
+            demand(~frame, leaf, span: span, loans: held)
+        else:
+          demand(~frame, effect, span: span, loans: held)
     i += 1
 
 fn open_input(types: Types, ty: String, { field: String }) -> bool
@@ -150,8 +223,11 @@ fn open_input(types: Types, ty: String, { field: String }) -> bool
     let row = row_spec(ty)
     return row == "" or has_name(type_args(row), "open")
   let info = describe(types, ty)
-  if not (info.kind is TypeKind::Record) and not (info.kind is TypeKind::Tuple):
-    return false
+  if array_type(info) and prefix(field, ".value"):
+    return open_input(types, info.args.at(0), field: after(field, 6))
+  for variant in info.variants:
+    if open_input(types, variant, field: field):
+      return true
   for member in info.fields:
     let path = "." + member.name + (if member.optional: ".value" else: "")
     if field == path or prefix(field, path + "."):
@@ -180,7 +256,7 @@ pub fn dispatch_call(~frame: Frame, study: Study, {
     let target = call_target(~frame, study, id: id, span: value.span, inputs: inputs, held: held)
     include(~result.sources, target.sources)
     if not row.is_empty():
-      events.extend(study.summaries.at(id).events)
+      events.extend(study.summary(id).events)
   require_declared(~frame, row, span: value.span, held: held, events: events)
   result
 

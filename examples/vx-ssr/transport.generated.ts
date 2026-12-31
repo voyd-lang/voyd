@@ -1,0 +1,7 @@
+// Generated from Voyd declarations. Do not edit.
+import { defineCapability, defineOperation, type CapabilityImplementation } from "@voyd-lang/sdk/grants";
+
+export const Transport = defineCapability("example.social", {
+  ["fetch"]: defineOperation<[path: string], { "location": { "path": string; "query": string; "params": ReadonlyArray<{ "name": string; "value": string }> }; "entries": ReadonlyArray<{ $variant: "src::pages::feed::Data"; "headline": string } | { $variant: "src::pages::profile::Data"; "name": string; "bio": string } | { $variant: "src::pages::media::Data"; "caption": string }> }>({"id":"example.social.fetch","effect":"example.social","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"record","fields":[{"name":"location","schema":{"kind":"record","fields":[{"name":"path","schema":{"kind":"string"}},{"name":"query","schema":{"kind":"string"}},{"name":"params","schema":{"kind":"array","element":{"kind":"record","fields":[{"name":"name","schema":{"kind":"string"}},{"name":"value","schema":{"kind":"string"}}]}}}]}},{"name":"entries","schema":{"kind":"array","element":{"kind":"union","variants":[{"name":"src::pages::feed::Data","fields":[{"name":"headline","schema":{"kind":"string"}}]},{"name":"src::pages::profile::Data","fields":[{"name":"name","schema":{"kind":"string"}},{"name":"bio","schema":{"kind":"string"}}]},{"name":"src::pages::media::Data","fields":[{"name":"caption","schema":{"kind":"string"}}]}]}}}]}}),
+});
+export type TransportHandlers = CapabilityImplementation<typeof Transport.operations>;

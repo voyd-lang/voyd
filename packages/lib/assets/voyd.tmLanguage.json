@@ -9,7 +9,11 @@
         { "name": "meta.preprocessor.voyd", "match": "^#!no_prelude\\b" },
         { "name": "comment.line.documentation.voyd", "match": "//[/!].*$" },
         { "name": "comment.line.double-slash.voyd", "match": "//.*$" },
-        { "name": "entity.other.attribute-name.voyd", "match": "@[[:alpha:]_]\\w*" },
+        { "name": "entity.other.attribute-name.voyd", "match": "@[[:alpha:]_]\\w*(?:::[[:alpha:]_]\\w*)*" },
+        {
+          "match": "\\.(?:has|attr)\\(\\s*([[:alpha:]_]\\w*(?:::[[:alpha:]_]\\w*)*)",
+          "captures": { "1": { "name": "entity.other.attribute-name.voyd" } }
+        },
         { "include": "#string" },
         { "name": "variable.language.voyd", "match": "\\$[[:alpha:]_]\\w*" },
         { "include": "#function" },
@@ -33,7 +37,7 @@
     "declaration": {
       "patterns": [
         {
-          "match": "\\b(obj|trait|type|union|derive)\\s+([[:alpha:]_]\\w*)",
+          "match": "\\b(obj|trait|type|union|derive|attribute)\\s+([[:alpha:]_]\\w*)",
           "captures": {
             "1": { "name": "storage.type.voyd" },
             "2": { "name": "entity.name.type.voyd" }
@@ -50,11 +54,11 @@
     },
     "keywords": {
       "patterns": [
-        { "name": "keyword.control.voyd", "match": "\\b(?:if|else|match|while|for|break|continue|return|do|try|finally|with|resume|tail)\\b" },
+        { "name": "keyword.control.voyd", "match": "\\b(?:if|(?<!\\.)else|match|while|for|break|continue|return|do|try|finally|with|resume|tail)\\b" },
         { "name": "keyword.control.voyd", "match": "\\beach(?=\\s+[[:alpha:]_]\\w*\\s+in\\b)" },
         { "name": "keyword.other.effect-row.voyd", "match": "(?<=try )open\\b|\\bopen\\b(?=\\s*\\)\\s*->)" },
         { "name": "keyword.operator.word.voyd", "match": "\\b(?:and|or|not|as|is|in)\\b" },
-        { "name": "storage.modifier.voyd", "match": "\\b(?:pub|priv|use|impl|requires)\\b" },
+        { "name": "storage.modifier.voyd", "match": "\\b(?:pub|priv|use|impl|requires|where|on)\\b" },
         { "name": "storage.type.voyd", "match": "\\b(?:fn|obj|type|union|trait|mod|let|var|test)\\b" },
         { "name": "support.type.primitive.voyd", "match": "\\b(?:i32|i64|u32|u64|f32|f64|bool|void)\\b" },
         { "name": "constant.language.boolean.voyd", "match": "\\b(?:true|false)\\b" },

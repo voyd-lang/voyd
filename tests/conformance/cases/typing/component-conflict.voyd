@@ -1,0 +1,14 @@
+use std::vx::all
+
+fn Toolbar()
+  <section>
+    <p>Choose an action</p>
+    <button on_click={() => messages::post<bool>(true)}>Sort</button>
+    <button on_click={() => messages::post<String>("new")}>Create</button>
+  </section>
+
+fn view(count: i32) -> Html
+  map_view<bool, i32>(<Toolbar />, (flag) => 1)
+
+pub fn main(): AppRuntime -> void
+  run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)

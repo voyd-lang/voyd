@@ -128,6 +128,8 @@ export function serve(port: Port) {
               signal,
             );
             const value = unwrap(answer);
+            if ("exitCode" in answer && answer.exitCode !== undefined)
+              return control.exit(answer.exitCode);
             return "ending" in answer && answer.ending
               ? control.end(value)
               : control.resume(value);

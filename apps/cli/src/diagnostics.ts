@@ -119,10 +119,12 @@ function describeDenial(
       lines.push(
         request || via
           ? "Filesystem grants are only available directly to the program."
-          : `To grant this operation, use ${prefix} ${grant.names[0]}:<relative-directory>`,
+          : `To grant this operation, use ${prefix} ${grant.names[0]}:<relative-path>`,
       );
     else if (request && grant && !grant.request)
-      lines.push("HTTP requests cannot read process stdin.");
+      lines.push(
+        "HTTP requests cannot read process stdin or exit the program.",
+      );
     else if (via && grant)
       lines.push(`Delegate ${grant.names[0]} only to ${via} in --grants.`);
     else if (grant)

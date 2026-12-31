@@ -17,25 +17,25 @@ pub union Selection
   London
   Paris
 
-pub fn view(selection: Selection) -> Html<Selection>
+pub fn view(selection: Selection) -> portable::Html<Selection>
   let paris = selection is Selection::Paris
   match preview(branch(paris), 1)
-    Err: <p>Book unavailable</p>
+    Err: portable::plain<Selection>(<p>Book unavailable</p>)
     Ok { value: book }:
-      <main>
-        <header>Reading Room</header>
-        <section>
+      portable::node<Selection>(<main />, [
+        portable::plain<Selection>(<header>Reading Room</header>),
+        portable::plain<Selection>(<section>
           <small>Loan preview · 01</small>
           <h1>{book.title}</h1>
           <p>Available now <strong>{"${book.available}"}</strong></p>
           <p>After one loan <strong>{"${book.remaining}"}</strong></p>
-        </section>
-        <nav aria-label="Library">
-          <button disabled={not paris} on_click={Selection::London {}}>London</button>
-          <button disabled={paris} on_click={Selection::Paris {}}>Paris</button>
-        </nav>
-        <footer><a href="/openapi.json">OpenAPI</a></footer>
-      </main>
+        </section>),
+        portable::node<Selection>(<nav aria-label="Library" />, [
+          portable::on<Selection>(<button disabled={not paris}>London</button>, event: "click", message: Selection::London {}),
+          portable::on<Selection>(<button disabled={paris}>Paris</button>, event: "click", message: Selection::Paris {})
+        ]),
+        portable::plain<Selection>(<footer><a href="/openapi.json">OpenAPI</a></footer>)
+      ])
 
 pub fn main(): HttpServer -> void
   serve(port: 3000) do:

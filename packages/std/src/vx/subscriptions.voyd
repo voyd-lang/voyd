@@ -1,0 +1,89 @@
+//! Describe the sources needed by the current model. Stable keys keep resources alive.
+
+use std::vx::events::{ Snapshot, KeyEvent, Location, StorageChange, WindowSize, child_path }
+
+/// Resource identity is the combination of scope and key.
+pub obj Source<Msg> {
+  key: String, scope: String, kind: String, config: String, millis: i32,
+  decode: fn(Snapshot): () -> Msg
+}
+
+pub obj Sub<Msg> { items: Array<Source<Msg>>, scopes: Array<String> }
+
+pub fn no_subscriptions<M>() -> Sub<M>
+  Sub<M> { items: [], scopes: [] }
+
+/// Keep a keyed child alive even while it has no listeners or subscriptions.
+pub fn keep_alive<M>(key: String) -> Sub<M>
+  Sub<M> { items: [], scopes: [child_path(key)] }
+
+/// Combine independent sources. Duplicate keys within a scope are invalid.
+pub fn batch<M>(groups: Array<Sub<M>>) -> Sub<M>
+  var items = Array<Source<M>>()
+  var scopes = Array<String>()
+  for group in groups:
+    for scope in group.scopes:
+      scopes.push(scope)
+    for item in group.items:
+      items.push(item)
+  Sub<M> { items, scopes }
+
+/// Preserve source identity and configuration while adapting child messages.
+pub fn map_sub<A, B>(sub: Sub<A>, wrap: fn(A): () -> B, { scope?: String }) -> Sub<B>
+  let prefix = match scope
+    Some { value }: child_path(value)
+    None: ""
+  var items = Array<Source<B>>()
+  for item in sub.items:
+    items.push(Source<B> {
+      key: item.key, scope: prefix + item.scope,
+      kind: item.kind, config: item.config, millis: item.millis,
+      decode: (event) => wrap(item.decode(event))
+    })
+  var paths = sub.scopes.map<String>((path) => prefix + path)
+  if not prefix.is_empty():
+    paths.push(prefix)
+  Sub<B> { items, scopes: paths }
+
+fn source<M>(key: String, kind: String, {
+  config: String = "", millis: i32 = 0, decode: fn(Snapshot): () -> M
+}) -> Sub<M>
+  Sub<M> { scopes: [], items: [Source<M> { key, scope: "", kind, config, millis, decode }] }
+
+/// Emit the same message at the requested interval, in milliseconds.
+pub fn every<M>({ key: String, millis: i32, value: M }) -> Sub<M>
+  source<M>(key, "interval", millis: millis, decode: (event) => value)
+
+/// Animation timestamps are high-resolution milliseconds.
+pub fn animation_frames<M>(key: String, decode: fn(f64): () -> M) -> Sub<M>
+  source<M>(key, "animation", decode: (event) => decode(event.timestamp ?? panic("Missing timestamp")))
+
+pub fn key_down<M>(key: String, decode: fn(KeyEvent): () -> M) -> Sub<M>
+  source<M>(key, "keydown", decode: (event) => decode(event.keyboard ?? panic("Missing key")))
+
+pub fn key_up<M>(key: String, decode: fn(KeyEvent): () -> M) -> Sub<M>
+  source<M>(key, "keyup", decode: (event) => decode(event.keyboard ?? panic("Missing key")))
+
+pub fn visibility<M>(key: String, decode: fn(bool): () -> M) -> Sub<M>
+  source<M>(key, "visibility", decode: (event) => decode(event.flag ?? false))
+
+pub fn connectivity<M>(key: String, decode: fn(bool): () -> M) -> Sub<M>
+  source<M>(key, "online", decode: (event) => decode(event.flag ?? false))
+
+pub fn window_focus<M>(key: String, decode: fn(bool): () -> M) -> Sub<M>
+  source<M>(key, "focus", decode: (event) => decode(event.flag ?? false))
+
+pub fn resize<M>(key: String, decode: fn(WindowSize): () -> M) -> Sub<M>
+  source<M>(key, "resize", decode: (event) => decode(event.size ?? panic("Missing window size")))
+
+pub fn media_query<M>(key: String, query: String, decode: fn(bool): () -> M) -> Sub<M>
+  source<M>(key, "media", config: query, decode: (event) => decode(event.flag ?? false))
+
+pub fn location_changes<M>(key: String, decode: fn(Location): () -> M) -> Sub<M>
+  source<M>(key, "location", decode: (event) => decode(event.location ?? panic("Missing location")))
+
+pub fn storage_changes<M>(key: String, decode: fn(StorageChange): () -> M) -> Sub<M>
+  source<M>(key, "storage", decode: (event) => decode(event.storage ?? panic("Missing storage change")))
+
+pub fn broadcasts<M>(key: String, channel: String, decode: fn(String): () -> M) -> Sub<M>
+  source<M>(key, "broadcast", config: channel, decode: (event) => decode(event.text ?? ""))

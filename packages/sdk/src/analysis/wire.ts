@@ -1,13 +1,22 @@
 import type { Diagnostic, SourceFile, Span } from "../diagnostics.js";
-import type { Declaration, InferredEffects, Reference } from "./model.js";
+import type {
+  Declaration,
+  EffectAddition,
+  InferredEffects,
+  Reference,
+} from "./model.js";
 
 // Private ABI of src/editor_index.voyd. Compiled code and callers use
 // the stable source model instead of depending on the wire format.
 export type Index = {
   delta: boolean;
   reuse: boolean;
+  // A browser may supply an older analyzer that always sends full lists.
+  retained?: string[];
+  retained_references?: string[];
   diagnostics: Diagnostic[];
   files: Sheet[];
+  markup: { scope: string; name: string; definition: Span }[];
   bindings: {
     scope: string;
     name: string;
@@ -31,7 +40,9 @@ export type Index = {
     mutable: boolean;
   })[];
   inferred: Inferred[];
-  rows: InferredEffects[];
+  rows: (InferredEffects | EffectAddition)[];
+  row_prefix?: number;
+  row_suffix?: number;
   choices: {
     matched: boolean;
     members: {

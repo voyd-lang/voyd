@@ -1,0 +1,3 @@
+use src::api::child as first
+use src::library::child as second
+obj Item { @first() @second() id: i32 }

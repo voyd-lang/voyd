@@ -2,11 +2,11 @@
 use src::stories::{ Story, stories }
 use std::vx::all
 
-pub obj Page { file: String, title: String, body: Html<String> }
+pub obj Page { file: String, title: String, body: portable::Html<void> }
 
 fn link(story: Story) -> String = "${story.slug}.html"
 
-fn masthead(section: String) -> Html<String>
+fn masthead(section: String) -> Html
   <header class="masthead">
     <a class="brand" href="index.html">Low Tide</a>
     <nav aria-label="Main" data-id={section}>
@@ -16,7 +16,7 @@ fn masthead(section: String) -> Html<String>
     </nav>
   </header>
 
-fn layout(content: Html<String>, { section: String = "journal" }) -> Html<String>
+fn layout(content: Html, { section: String = "journal" }) -> Html
   <div class="paper" id="top">
     {masthead(section)}
     <main>{content}</main>
@@ -26,13 +26,13 @@ fn layout(content: Html<String>, { section: String = "journal" }) -> Html<String
     </footer>
   </div>
 
-fn illustration(story: Story) -> Html<String>
+fn illustration(story: Story) -> Html
   <span class="art" data-id={story.slug}></span>
 
-fn byline(story: Story) -> Html<String>
+fn byline(story: Story) -> Html
   <div class="meta"><span>{story.section}</span>{story.date}</div>
 
-fn teaser(story: Story) -> Html<String>
+fn teaser(story: Story) -> Html
   <article>
     <a class="teaser" href={link(story)}>
       {illustration(story)}
@@ -42,9 +42,9 @@ fn teaser(story: Story) -> Html<String>
     </a>
   </article>
 
-fn journal(posts: Array<Story>) -> Html<String>
+fn journal(posts: Array<Story>) -> Html
   let cover = posts.at(0)
-  var recent = Array<Html<String>>()
+  var recent = Array<Html>()
   for i in 1..posts.len():
     recent.push(teaser(posts.at(i)))
   <div>
@@ -64,14 +64,14 @@ fn journal(posts: Array<Story>) -> Html<String>
         <h2>Latest stories</h2>
         <a class="arrow" href="archive.html">View archive</a>
       </div>
-      <div class="stories">{fragment(recent)}</div>
+      <div class="stories">{recent}</div>
     </section>
   </div>
 
-fn archive(posts: Array<Story>) -> Html<String>
-  var rows = Array<Html<String>>()
+fn archive(posts: Array<Story>) -> Html
+  var rows = Array<Html>()
   for post in posts:
-    let row: Html<String> = <li>
+    let row: Html = <li>
       <a href={link(post)}>
         {illustration(post)}
         <div>
@@ -83,13 +83,13 @@ fn archive(posts: Array<Story>) -> Html<String>
     rows.push(row)
   <section class="archive">
     <h1>Story archive</h1>
-    <ul>{fragment(rows)}</ul>
+    <ul>{rows}</ul>
   </section>
 
-fn article(post: Story, next: Story) -> Html<String>
-  var paragraphs = Array<Html<String>>()
+fn article(post: Story, next: Story) -> Html
+  var paragraphs = Array<Html>()
   for line in post.paragraphs:
-    let paragraph: Html<String> = <p>{line}</p>
+    let paragraph: Html = <p>{line}</p>
     paragraphs.push(paragraph)
   <article class="story">
     <header>
@@ -99,7 +99,7 @@ fn article(post: Story, next: Story) -> Html<String>
     </header>
     {illustration(post)}
     <div class="prose">
-      {fragment(paragraphs)}
+      {paragraphs}
       <aside>
         <span class="label">Read next</span>
         <a class="arrow" href={link(next)}>{next.title}</a>
@@ -107,7 +107,7 @@ fn article(post: Story, next: Story) -> Html<String>
     </div>
   </article>
 
-fn about() -> Html<String>
+fn about() -> Html
   <article class="about prose">
     <span class="label">About the journal</span>
     <h1>Low Tide</h1>
@@ -121,14 +121,14 @@ fn about() -> Html<String>
 pub fn pages() -> Array<Page>
   let posts = stories()
   var result = [
-    Page { file: "index.html", title: "A coastal journal", body: layout(journal(posts)) },
-    Page { file: "archive.html", title: "Archive", body: layout(archive(posts), section: "archive") },
-    Page { file: "about.html", title: "About", body: layout(about(), section: "about") }
+    Page { file: "index.html", title: "A coastal journal", body: portable::snapshot(layout(journal(posts))) },
+    Page { file: "archive.html", title: "Archive", body: portable::snapshot(layout(archive(posts), section: "archive")) },
+    Page { file: "about.html", title: "About", body: portable::snapshot(layout(about(), section: "about")) }
   ]
   for i in 0..posts.len():
     let post = posts.at(i)
     let next = posts.at((i + 1) % posts.len())
-    result.push(Page { file: link(post), title: post.title, body: layout(article(post, next)) })
+    result.push(Page { file: link(post), title: post.title, body: portable::snapshot(layout(article(post, next))) })
   result
 
 test "each story has a distinct page beside the three journal pages"

@@ -1,0 +1,4 @@
+mod local
+  attribute item() on obj
+@self::local::item()
+obj Value {}

@@ -1,0 +1,6 @@
+trait Clock
+  fn now(self) -> i32
+
+type Invalid = Clock & { count: i32 }
+
+pub fn main(): Invalid -> i32 = 42

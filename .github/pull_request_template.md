@@ -2,6 +2,9 @@
 
 <!-- What changed and why? -->
 
+<!-- For std effect changes, show a narrow caller and a common combination
+     using exported signatures. See "Designing public effects" in packages/std/README.md. -->
+
 ## Testing
 
 <!-- List the checks run. -->

@@ -1,0 +1,147 @@
+//! One set of typed trees and expected bytes for Voyd and both legacy hosts.
+use std::json
+use std::vx::all
+
+obj Case { name: String, tree: Html, expected?: String }
+
+fn renders(name: String, tree: Html, { as_html: String }) -> Case
+  Case { name, tree, expected: Some { value: as_html } }
+
+fn rejects(name: String, tree: Html) -> Case
+  Case { name, tree }
+
+fn forged(tag: String, { attrs: markup::Attrs = markup::Attrs {}, children: Array<Html> = [] }) -> Html
+  Html::Element { tag, attrs, children, events: [] }
+
+// Forge invalid listeners as well as valid ones for the two renderers.
+fn listener(tree: Html, event: String) -> Html
+  match tree
+    Html::Element { tag, attrs, children, events, key }:
+      var listeners = events
+      let button: Html = <button on_click={() => panic("ran during rendering")} />
+      match button
+        Html::Element { events }:
+          var entry = events.at(0)
+          entry.event = event
+          listeners.push(entry)
+        else: panic("Expected a listener")
+      Html::Element { tag, attrs, children, events: listeners, key }
+    else: panic("Expected element")
+
+fn cases() -> Array<Case>
+  let empty: Html = fragment([markup::child(""), fragment([])])
+  let lines: Html = fragment([empty, markup::child("\n"), markup::child("É 🐚")])
+  let click = listener(<button disabled>Save</button>, "click")
+  let keyed: Html = <li key="same" />
+  [
+    renders("fragment", fragment([empty, lines, click]),
+      as_html: "\nÉ 🐚<button disabled>Save</button>"),
+    renders("text and attribute escapes", <p title={"'\"<>\r&"}>{"\"<&>\r</script>"}</p>,
+      as_html: "<p title=\"'&quot;&lt;&gt;&#13;&amp;\">\"&lt;&amp;&gt;&#13;&lt;/script&gt;</p>"),
+    renders("field names and flags", <label html_for="x" hidden={false} aria_label="A" draggable={false}>
+      <input id="x" checked readonly={false} tabindex={-2} />
+    </label>, as_html: "<label aria-label=\"A\" draggable=\"false\" for=\"x\"><input id=\"x\" tabindex=\"-2\" checked></label>"),
+    renders("leading lines", <pre>{empty}{lines}</pre>, as_html: "<pre>\n\nÉ 🐚</pre>"),
+    renders("merged control text", <textarea value={"\nÉ 🐚"}>{lines}</textarea>,
+      as_html: "<textarea>\n\nÉ 🐚</textarea>"),
+    renders("computed option", <select value="two"><option selected>one</option>
+      <optgroup label="More"><option>t{fragment([markup::child("wo")])}</option></optgroup>
+      <option value="two" selected={false} label="last" />
+    </select>, as_html: "<select><option>one</option><optgroup label=\"More\"><option selected>two</option></optgroup><option value=\"two\" selected label=\"last\"></option></select>"),
+    renders("empty fragment inside void element", forged("br", children: [empty]), as_html: "<br>"),
+    renders("independent key sets", <div key="same"><ul>{keyed}</ul><ol>{keyed}</ol></div>,
+      as_html: "<div><ul><li></li></ul><ol><li></li></ol></div>"),
+    renders("CSS", <div style=" color : #f00; margin: -1.5em 0;;" />,
+      as_html: "<div style=\" color : #f00; margin: -1.5em 0;;\"></div>"),
+    renders("CSS name whitespace", <div style={" color　:red; "} />,
+      as_html: "<div style=\" color　:red; \"></div>"),
+    renders("international host", <a href="https://例え.テスト/" />, as_html: "<a href=\"https://例え.テスト/\"></a>"),
+    renders("right-to-left labels", <a href="https://محل.شبكة/" />, as_html: "<a href=\"https://محل.شبكة/\"></a>"),
+    renders("cursive connection", <a href={"https://ب\u{200c}ب/"} />, as_html: "<a href=\"https://ب\u{200c}ب/\"></a>"),
+    renders("virama and joiner", <a href={"https://क्\u{200d}ष.test/"} />, as_html: "<a href=\"https://क्\u{200d}ष.test/\"></a>"),
+    renders("international and ASCII labels", <a href="https://xn--bcher-kva.例え/" />,
+      as_html: "<a href=\"https://xn--bcher-kva.例え/\"></a>"),
+    renders("mapped digit pair", <a href="https://⑫.0.0.1/" />,
+      as_html: "<a href=\"https://⑫.0.0.1/\"></a>"),
+    renders("composed comparison", <a href={"https://>\u{0338}.test/"} />,
+      as_html: "<a href=\"https://&gt;\u{0338}.test/\"></a>"),
+    renders("composition before a virama", <a href={"https://e\u{0301}\u{094d}\u{200d}.test/"} />,
+      as_html: "<a href=\"https://e\u{0301}\u{094d}\u{200d}.test/\"></a>"),
+    renders("relative URL", <a href={"../notes?a=b&c=d#é"} />, as_html: "<a href=\"../notes?a=b&amp;c=d#é\"></a>"),
+    renders("absolute URL", <img src="HtTpS://example.org:443/船" />, as_html: "<img src=\"HtTpS://example.org:443/船\">"),
+    renders("scheme relative", <a href="//[::1]:8080/" />, as_html: "<a href=\"//[::1]:8080/\"></a>"),
+    renders("escaped domain", <a href="http://%65xample.org/" />, as_html: "<a href=\"http://%65xample.org/\"></a>"),
+    renders("mail and phone", <p><a href="mailto:me@example.org" /><a href="tel:+1202" /></p>,
+      as_html: "<p><a href=\"mailto:me@example.org\"></a><a href=\"tel:+1202\"></a></p>"),
+    rejects("unsupported tag", forged("script")),
+    rejects("forged attribute", forged("p", attrs: markup::Attrs { checked: Some { value: false } })),
+    rejects("document field on a fragment", forged("p", attrs: markup::Attrs {
+      document: markup::DocumentAttrs { lang: "en" }
+    })),
+    rejects("void children", forged("img", children: [lines])),
+    rejects("duplicate keys", <ul>{keyed}{fragment([keyed])}</ul>),
+    rejects("duplicate listeners", listener(click, "click")),
+    rejects("unsupported listener", listener(<a />, "load")),
+    rejects("listener on wrong tag", listener(<a />, "submit")),
+    rejects("null key", <p key={"x\0y"} />),
+    rejects("null attribute", <p title={"x\0y"} />),
+    rejects("null text", markup::child("x\0y")),
+    rejects("null select", <select value={"x\0y"} />),
+    rejects("textarea child", <textarea><b>no</b></textarea>),
+    rejects("textarea conflict", <textarea value="x">y</textarea>),
+    rejects("unsupported input", <input type="image" />),
+    rejects("unsupported button", <button type="checkbox" />),
+    rejects("unsupported loading", <img loading="fast" />),
+    rejects("unsupported alignment", <th align="bottom" />),
+    rejects("form shadow", <form><div><input name="childNodes" /></div></form>),
+    rejects("nested form", <form><div><form /></div></form>),
+    rejects("forbidden CSS", <div style="background-color:url(a)" />),
+    rejects("unknown CSS", <div style="position:fixed" />),
+    rejects("empty CSS value", <div style="color:  " />),
+    rejects("extra colon", <div style="color:r:ed" />),
+    rejects("obscured scheme", <a href={"\x01 JaVa\tScRi\rp\nt:alert(1)"} />),
+    rejects("data scheme", <a href="data:text/html,test" />),
+    rejects("data image", <img src="data:image/svg+xml,test" />),
+    rejects("image protocol", <img src="mailto:a@b" />),
+    rejects("empty host", <a href="https://" />),
+    rejects("bad port", <a href="//host:65536/a" />),
+    rejects("bad IPv4", <a href="http://300.1.1.1/" />),
+    rejects("bad IPv6", <a href="http://[a::b::c]/" />),
+    rejects("space in host", <a href="https://a b/" />),
+    rejects("malformed UTF-8", <a href="https://example%ff.org/" />),
+    rejects("mapped slash", <a href="https://a／b/" />),
+    rejects("non-ASCII space", <a href="https://a　b/" />),
+    rejects("mapped number", <a href="https://３００.１.１.１/" />),
+    rejects("mapped number with two digits", <a href="https://300.⑲/" />),
+    rejects("uncomposed comparison", <a href="https://>.test/" />),
+    rejects("mixed directions in one label", <a href="https://aא.test/" />),
+    rejects("mixed numeral systems", <a href="https://ب1١/" />),
+    rejects("misplaced joiner", <a href={"https://a\u{200d}b/"} />),
+    rejects("mark reordered past a virama", <a href={"https://f\u{0301}\u{094d}\u{200d}.test/"} />),
+    rejects("encoded misplaced joiner", <a href="https://xn--ab-j1t.é/" />),
+    rejects("encoded decomposed accent", <a href="https://xn--e-xbb.é/" />),
+    rejects("encoded marks out of order", <a href="https://xn--10bged3q.é/" />),
+    rejects("invalid international label", <a href="https://xn--abc.é/" />),
+    rejects("encoded international label with Unicode", <a href="https://xn--é/" />),
+    rejects("encoded slash", <a href="https://a%2fb/" />),
+    rejects("backslash authority", <a href={"\\\\bad host/"} />)
+  ]
+
+fn check(item: Case, { result: Result<String, String>, renderer: String }) -> void
+  match result
+    Ok { value }:
+      if item.expected != Some { value }:
+        panic(renderer + " rendered " + item.name + " as " + value)
+    Err { error }:
+      if item.expected is Some:
+        panic(renderer + " rejected " + item.name + " with " + error)
+
+pub fn main(): portable::VxRenderer -> i32
+  let suite = cases()
+  for item in suite:
+    check(item, result: render_static(item.tree), renderer: "Voyd")
+    let data: portable::Html<i32> = portable::map_html(item.tree, (binding) => 1)
+    match json::encode<portable::Html<i32>>(data)
+      Ok { value }: check(item, result: portable::VxRenderer::render(value), renderer: "host")
+      Err: panic("encoding failed for " + item.name)
+  suite.len()

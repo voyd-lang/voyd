@@ -1,0 +1,16 @@
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { titles: Array<String> }
+
+pub fn page() -> ssr::ReadOnly<Route::Posts, Data>
+  ssr::read_only(view)
+
+fn view(route: Route::Posts, data: Data): ssr::CurrentLocation -> Html
+  let oldest = (ssr::current().get("sort") ?? "") == "oldest"
+  let target = path(route) + (if oldest: "" else: "?sort=oldest")
+  <article class="prose prose-slate mt-8">
+    <h2>{"Posts by @" + route.user}</h2>
+    {ssr::link(if oldest: "Newest first" else: "Oldest first", target)}
+    <ol>{data.titles.map((title) => <li>{title}</li>)}</ol>
+  </article>

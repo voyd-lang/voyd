@@ -182,10 +182,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
               <div className="hidden items-center gap-4 sm:flex">
                 <nav className="flex items-center gap-4">
-                  <Link to="/docs" className={NAV_LINK_CLASS}>
+                  <Link to="/docs/" className={NAV_LINK_CLASS}>
                     Docs
                   </Link>
-                  <Link to="/playground" className={NAV_LINK_CLASS}>
+                  <Link to="/playground/" className={NAV_LINK_CLASS}>
                     Playground
                   </Link>
                   <a href={stdDocsPath} className={NAV_LINK_CLASS}>
@@ -204,10 +204,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
               className={`${isMobileMenuOpen ? "mt-3 grid gap-2" : "hidden"} sm:hidden`}
             >
               <nav className="grid gap-1 rounded-xl border border-[var(--site-border)] bg-[var(--site-surface)] p-2">
-                <Link to="/docs" className={MOBILE_NAV_LINK_CLASS}>
+                <Link to="/docs/" className={MOBILE_NAV_LINK_CLASS}>
                   Docs
                 </Link>
-                <Link to="/playground" className={MOBILE_NAV_LINK_CLASS}>
+                <Link to="/playground/" className={MOBILE_NAV_LINK_CLASS}>
                   Playground
                 </Link>
                 <a href={stdDocsPath} className={MOBILE_NAV_LINK_CLASS}>

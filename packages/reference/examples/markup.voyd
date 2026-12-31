@@ -1,0 +1,25 @@
+mod digits
+  pub obj Mark { symbol: String }
+
+  @markup()
+  pub mod notation
+    use super::Mark
+
+    pub fn child(value: String) -> Mark = Mark { symbol: value }
+
+    pub fn child(marks: Array<Mark>) -> Mark
+      Mark { symbol: "(" + line(children: marks).symbol + ")" }
+
+    pub fn line({ children: Array<Mark> }) -> Mark
+      Mark { symbol: children.map((m) => m.symbol).join(separator: "") }
+
+    pub fn digit({ count: i32 }) -> Mark = Mark { symbol: "${count}" }
+
+use self::digits::all
+
+fn Pair() = <line><digit count={1} /><digit count={2} /></line>
+
+pub fn main() -> String
+  let counts = [3, 4]
+  let result = <line>Start <Pair />{counts.map((n) => <digit count={n} />)}</line>
+  result.symbol

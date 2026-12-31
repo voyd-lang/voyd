@@ -1,9 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { renderNodeToString, renderVxToString } from "../server.js";
-import { decodeHydrationData } from "../payload.js";
+import {
+  renderNodeToString,
+  renderVxToString,
+  renderVxPage,
+} from "../server.js";
+import { decodeHydrationData, decodeVxSeed } from "../payload.js";
 import { button, element, text } from "./fixtures.js";
 
 describe("VX server output", () => {
+  it("exposes only the public seed and preserves typed data outside scripts", () => {
+    const seed = {
+      version: 3,
+      value: { count: 42n, title: "</script>&", data: new Uint8Array([1]) },
+    };
+    const { html, seedData } = renderVxPage({
+      tree: button("private dispatch", "Open"),
+      seed,
+    });
+    expect(html).toBe("<button>Open</button>");
+    expect(seedData).not.toMatch(/[<>&]|private dispatch/);
+    expect(decodeVxSeed(seedData)).toEqual(seed);
+    for (const bad of [
+      '{"version":1}',
+      '{"version":0,"value":7}',
+      '{"version":1.5,"value":7}',
+    ])
+      expect(() => decodeVxSeed(bad)).toThrow(/seed/);
+  });
   it("escapes text, attributes and embedded hydration data independently", async () => {
     const tree = element("section", {
       attrs: { title: '"hi" & <ok>', data_id: "test", aria_label: "Box" },

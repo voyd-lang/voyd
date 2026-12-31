@@ -3,16 +3,16 @@
 use src::application::builtin
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ FunctionId, SymbolId, declaration_id, function_id, local_slot }
-use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
+use src::kinds::{ Directive, DeclKind, ExprKind, InstructionKind, TypeKind, expression_name }
 use src::observations::{
-  Trace, enter_body, frame, inferred, inferred_effects, inspect_receiver, observations, reference, replay_frame
+  Collected, Trace, collect, enter_body, frame, inferred, inferred_effects, inspect_receiver, observations, reference, replay_frame
 }
 use src::shapes::link_shapes
 use src::branches::{ bind_pattern, branches, loop_over, optional_access, propagate }
 use src::calls::call
 use src::closures::lambda
 use src::constants::check_initializers
-use src::construction::{ array_literal, construct, tuple_literal }
+use src::construction::{ array_literal, construct, none_value, tuple_literal, wrap_some }
 use src::context::{
   Body, Target, World, binding, body_for, enqueue, leave_scope, local_value, register, return_type, returning,
   snapshot
@@ -23,7 +23,8 @@ use src::dependencies::reuse
 use src::dispatch::{ convert_value, finish_tables }
 use src::effects::verify_effects
 use src::effect_values::Summary
-use src::elements::markup_call
+use src::elements::{ markup_call, returns_markup }
+use src::element_inference::{ diagnose_element, element_signatures, local_element_hint }
 use src::external::foreign
 use src::flow::declared
 use src::function_values::function_value
@@ -34,7 +35,7 @@ use src::joins::join_returns
 use src::keys::key_warnings
 use src::literals::{ literal_default, number_literal, pending_literal, resolve_literal }
 use src::loops::{ loop_body, loop_exit }
-use src::modules::{ home, Graph, declarations, type_index }
+use src::modules::{ home, Graph, bundled_body, declarations, type_index }
 use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
 use src::operations::declared_row
 use src::operators::{ assign, binary }
@@ -56,17 +57,20 @@ use src::view::{ DispatchTable, TestInfo }
 pub obj Analysis { view: ProgramCodegenView, diagnostics: Array<Issue>, api: Interfaces, trace: Trace }
 
 pub fn world_for(graph: Graph) -> World
+  empty_world(types_for(graph))
+
+fn empty_world(types: Types) -> World
   World {
-    trace: observations(), types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
+    trace: observations(), types, targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
     codec_indices: Dict<String, i32>(), parents: [],
-    current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
+    current: -1, hinting: false, diagnostic_element: "", functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
 
 pub fn analyze(graph: Graph, {
   include_tests: bool, all_tests: bool = false, fold_literals: bool = false
 }) -> Analysis
-  var w = world_for(graph)
+  var w = world_for(element_signatures(graph))
   let api = signatures(~w, include_tests: include_tests, all_tests: all_tests)
   checked_analysis(~w, api, fold_literals: fold_literals)
 
@@ -105,7 +109,7 @@ pub fn signatures(~w: World, { include_tests: bool, all_tests: bool }) -> Interf
   public_api(~w)
 
 fn concrete_body(graph: Graph, d: Decl) -> bool
-  not graph.trusted.contains(d.module) and (d.kind is DeclKind::Test | DeclKind::Constant or
+  not bundled_body(graph, d) and (d.kind is DeclKind::Test | DeclKind::Constant or
     (d.kind is DeclKind::Function and d.generics.names.is_empty()))
 
 pub fn checked_analysis(~w: World, api: Interfaces, {
@@ -114,7 +118,7 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   let initial = w
   let verified = check_program(~w, [], replay: replay, previous: previous)
   if initial.types.diagnostics.is_empty() and not w.types.diagnostics.is_empty():
-    remaining_bodies(~w, initial)
+    remaining_bodies(~w, initial, replay: replay, previous: previous)
   if w.trace.enabled and (w.types.diagnostics.is_empty() or not verified.is_empty()):
     for i in 0..<w.targets.len():
       if w.targets.at(i).decl.generics.names.is_empty():
@@ -122,14 +126,13 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   if w.types.diagnostics.len() == 0:
     check_templates(~w, verified)
   else:
-    // A concrete call can trigger the export check before the generic
-    // declaration is probed. Recover its abstract row without changing
-    // the diagnostic or publishing any speculative bindings.
+    // Concrete calls can expose missing effects before generic bodies
+    // are probed. Recover their abstract rows without changing diagnostics
+    // or publishing any speculative bindings.
     if w.trace.enabled and not verified.is_empty():
-      let issue = w.types.diagnostics.at(0)
       var recovery = w
       recovery.types.diagnostics = []
-      check_templates(~recovery, verified, only: issue.span)
+      check_templates(~recovery, verified, only: w.types.diagnostics)
       w.trace.rows = recovery.trace.rows
   // Restore deferred errors before warnings, reachability or cache publication.
   var issues = w.types.graph.deferred_errors
@@ -161,9 +164,17 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
 // Probe each unvisited declaration from the last clean snapshot. Register
 // on demand if the signature pass itself failed. Keep editor facts from
 // successful probes without changing the checked queue or replay state.
-fn remaining_bodies(~w: World, initial: World, { report: bool = true }) -> void
+fn remaining_bodies(~w: World, initial: World, {
+  report: bool = true, replay: Array<Replacement> = [], previous?: Trace
+}) -> void
   let graph = initial.types.graph
   let unbound = Dict<String, String>()
+  // A trial needs the validated types and fresh slots for just the bodies
+  // it visits. Copying the entire signature queue on its first write for
+  // every remaining declaration made recovery quadratic in project size.
+  var probe = empty_world(initial.types)
+  probe.trace = initial.trace
+  var cursor = 0
   var i = -1
   for d in graph.declarations:
     i += 1
@@ -172,7 +183,16 @@ fn remaining_bodies(~w: World, initial: World, { report: bool = true }) -> void
     let slot = w.monomorphic[i] ?? -1
     if slot >= 0 and w.targets.at(slot).state != 0:
       continue
-    var trial = initial
+    // The same closed bodies are replayable on either side of a failed
+    // target. Recovery only needs their navigation facts, never their IR.
+    while cursor < replay.len() and replay.at(cursor).index < slot:
+      cursor += 1
+    if cursor < replay.len() and replay.at(cursor).index == slot:
+      match previous
+        Some { value }: replay_frame(~w.trace, value, span: d.span, recovery: true)
+        None: void
+      continue
+    var trial = probe
     let target = register(~trial, declaration_id(i), bindings: unbound)
     if trial.types.diagnostics.is_empty():
       check_target(~trial, target)
@@ -187,9 +207,18 @@ fn remaining_bodies(~w: World, initial: World, { report: bool = true }) -> void
         w.types.diagnostics.push(issue)
 
 fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacement> = [], previous?: Trace }) -> Array<Summary>
+  let witnesses = w.witnesses.len()
+  let requests = w.requests.len()
+  let prompts = w.prompts.len()
+  let installations = w.installations.len()
+  let dispatches = w.dispatches.len()
   var cursor = 0
   var result = Array<Summary>()
+  var prior = verified
   var i = verified.len()
+  var completed = Collected { locals: [], references: [] }
+  if w.trace.enabled:
+    collect(~completed, ~w.trace)
   while w.types.diagnostics.len() == 0:
     while i < w.targets.len() and w.types.diagnostics.len() == 0:
       // Replay in queue order. A failed inspection exposes the original
@@ -204,6 +233,8 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
             None: void
         cursor += 1
       check_target(~w, function_id(i))
+      if w.trace.enabled:
+        collect(~completed, ~w.trace)
       i += 1
     if w.types.diagnostics.len() > 0:
       break
@@ -211,8 +242,19 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
     finish_tables(~w)
     if i < w.targets.len():
       continue
+    // A template probe only appends to the concrete queue. A new witness,
+    // request, scope or cleanup can change an earlier body's effect inputs.
+    if not prior.is_empty():
+      if w.witnesses.len() != witnesses or w.requests.len() != requests or w.prompts.len() != prompts or
+        w.installations.len() != installations or w.dispatches.len() != dispatches:
+        prior = []
+      else:
+        for j in prior.len()..<w.targets.len():
+          if w.targets.at(j).decl.name == "$finally":
+            prior = []
+            break
     if w.installations.len() > 0 or w.prompts.len() > 0:
-      var index = 0
+      var index = prior.len()
       while index < w.functions.len():
         var f = w.functions.at(index)
         f.body = install_targets(f.body, w.installations, prompts: w.prompts)
@@ -221,25 +263,45 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
     if w.types.diagnostics.len() == 0:
       check_initializers(~w)
     if w.types.diagnostics.len() == 0:
-      result = verify_effects(~w, verified)
+      result = verify_effects(~w, prior)
     if i == w.targets.len():
       break
+    // A newly materialized handler can change an existing prompt.
+    prior = []
+  if w.trace.enabled:
+    collect(~completed, ~w.trace)
+    w.trace.locals = completed.locals
+    w.trace.references = completed.references
+    w.trace.local_offset = 0
+    w.trace.use_offset = 0
+  if not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    let code = issue.code
+    if code is DiagnosticCode::Inference:
+      diagnose_element(~w, code, span: issue.span)
   result
 
 // Verify generic bodies with fresh abstract inputs even if all observed
 // specializations happen to support an operation. The probe gets
 // its own queue so no abstract witness or signature reaches Wasm codegen.
-fn check_templates(~w: World, verified: Array<Summary>, { only?: Span }) -> void
+fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [] }) -> void
   let g = w.types.graph
   var issues = Array<Issue>()
   var index = -1
   for d in g.declarations:
     index += 1
-    if only is Some and d.name_span != only.value:
-      continue
     let generic = d.kind is DeclKind::Function and d.generics.names.len() > 0
-    if g.trusted.contains(d.module) or (not generic and not (d.kind is DeclKind::Requirement)):
+    if bundled_body(g, d) or (not generic and not (d.kind is DeclKind::Requirement)):
       continue
+    if not only.is_empty():
+      var affected = false
+      for issue in only:
+        let site = issue.span
+        if d.span.file == site.file and site.start >= d.span.start and site.end <= d.span.end:
+          affected = true
+          break
+      if not affected:
+        continue
     var trial = w
     var scope = abstract_scope(~trial.types, d, index: index)
     if d.kind is DeclKind::Requirement:
@@ -339,10 +401,10 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
     for ty in params:
       args.push(get_slot(d.span, local_slot(args.len()), ty: ty))
     if
-      has_attribute(d, "external"):
+      has_attribute(d, Directive::External {}):
         value = foreign(~w, target, args: args)
-      has_attribute(d, "intrinsic"):
-        value = builtin(attribute(d, "intrinsic"), d.span, ty: target.result, args: args)
+      has_attribute(d, Directive::Intrinsic {}):
+        value = builtin(attribute(d, Directive::Intrinsic {}), d.span, ty: target.result, args: args)
       d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
         describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
         value = operation("abstract", d.span, ty: target.result, args: args)
@@ -531,6 +593,22 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Handler: misplaced(~w.types, e)
     Loan: misplaced(~w.types, e)
     Each: misplaced(~w.types, e)
+    Metadata: misplaced(~w.types, e)
+    TypedLiteral:
+      // Resolve the fixed literal types in the standard library. A local
+      // Some, None, Array or Optional must not capture generated values.
+      let ty = type_for(~w.types, e.annotation, module: "std::prelude", span: span)
+      if e.name == "required":
+        return check(~w, ~b, e: e.items.at(0), want: ty)
+      let optional = library_type(~w.types, "Optional", args: [ty], span: span)
+      let value = if e.items.is_empty():
+        none_value(~w.types, span)
+      else:
+        let data = check(~w, ~b, e: e.items.at(0), want: ty)
+        wrap_some(~w.types, data, ty: ty)
+      // Keep the union type at the expression boundary even without a
+      // contextual type. The constructor retains its concrete layout.
+      ir(InstructionKind::Block {}, span, ty: optional, args: [value])
     Missing:
       // A discarded editor hole must not terminate the block. A missing
       // result has no value against which to check the expected type.
@@ -538,9 +616,9 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Variant: misplaced(~w.types, e)
     Variants: misplaced(~w.types, e)
 
-fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool }) -> IR
+fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool, hint: String = "" }) -> IR
   let span = e.span
-  let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
+  let ty = if hint != "": hint else: type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
   var initial = check(~w, ~b, e: e.items.at(1), want: ty)
   if row_spec(ty) != "":
     initial.limit = row_spec(ty)
@@ -579,6 +657,24 @@ fn misplaced(~types: Types, e: Expr) -> IR
   fail(~types, e.span, message: "Unsupported expression " + expression_name(e.kind))
   dead(e.span)
 
+fn element_local(~w: World, ~b: Body, { e: Expr, next: Expr, want: String }) -> IR
+  let name = e.items.at(0).name
+  let use_site = if next.kind is ExprKind::Return: next.items.at(0) else: next
+  let hint = if use_site.kind is ExprKind::Name and use_site.name == name:
+    if next.kind is ExprKind::Return: return_type(b) else: want
+  else:
+    local_element_hint(w.types, b, name: name, call: use_site)
+  if hint != "" and hint != "void":
+    var trial = w
+    var scope = b
+    let original = check(~trial, ~scope, e: e, discard: true)
+    if trial.types.diagnostics.is_empty():
+      w = trial
+      b = scope
+      return original
+    return bind_local(~w, ~b, e: e, mutable: false, hint: hint)
+  check(~w, ~b, e: e, discard: true)
+
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
   let count = b.vars.len()
@@ -592,8 +688,13 @@ fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) ->
     for expr in e.items:
       i += 1
       let ignore = discard or i < e.items.len()
-      let value = check(~w, ~b, e: expr, want: want, discard: ignore,
-        hint_only: discard and i == e.items.len(), defer_literals: not ignore)
+      let value = if i < e.items.len() and expr.kind is ExprKind::Let and expr.annotation == "" and
+        expr.items.at(0).kind is ExprKind::Bind and returns_markup(expr.items.at(1)):
+        let expected = if i + 1 == e.items.len() and not discard: want else: ""
+        element_local(~w, ~b, e: expr, next: e.items.at(i), want: expected)
+      else:
+        check(~w, ~b, e: expr, want: want, discard: ignore,
+          hint_only: discard and i == e.items.len(), defer_literals: not ignore)
       items.push(value)
       if not w.types.diagnostics.is_empty():
         // Probe later statements on a copy. Their bindings are useful to

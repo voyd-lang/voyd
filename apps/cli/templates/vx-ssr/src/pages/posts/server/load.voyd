@@ -1,0 +1,8 @@
+use std::vx::ssr
+use src::pages::posts::Data
+use src::routes::Route
+
+pub fn load(route: Route::Posts): ssr::CurrentLocation -> Data
+  if (ssr::current().get("sort") ?? "") == "oldest":
+    return Data { titles: ["Morning walk", "In the garden"] }
+  Data { titles: ["In the garden", "Morning walk"] }

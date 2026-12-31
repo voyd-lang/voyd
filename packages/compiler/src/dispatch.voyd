@@ -57,7 +57,7 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
   if assignable(w.types, actual, expected: expected):
     return value
   let message = mismatch(w, expected, actual: actual)
-  fail(~w.types, value.span, message: message)
+  fail(~w.types, value.span, code: DiagnosticCode::Mismatch { expected }, message: message)
   dead(value.span)
 
 pub fn mismatch(w: World, expected: String, { actual: String }) -> String

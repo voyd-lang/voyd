@@ -475,7 +475,7 @@ fn markup(~s: Scanner, { depth: i32, start: Utf16Offset }) -> void
         while s.pos < s.data.len() and not (peek(s, 0) == 45 and peek(s, 1) == 45 and peek(s, 2) == 62):
           raw_step(~s)
         if s.pos == s.data.len():
-          invalid(~s, start: start, width: 1, message: "Unterminated HTML comment")
+          invalid(~s, start: start, width: 1, message: "Unterminated markup comment")
           return
         step(~s)
         step(~s)

@@ -7,7 +7,8 @@ import { annotate, checkDiagnostics } from "./diagnostics.js";
 import { entryFile, json, printValue } from "./files.js";
 import { loadProgram, compileSource } from "./execute.js";
 import { inspectionPolicy, key, planGrants } from "./grants.js";
-import { readPolicy } from "./policy.js";
+import { standardGrants } from "./policy.generated.js";
+import { readPolicy, standardGrant } from "./policy.js";
 
 type InspectOptions = ExecutionOptions & {
   entry?: string;
@@ -132,8 +133,9 @@ export async function inspect(path: string, options: InspectOptions) {
   console.log(
     `Scope   ${report.scope}\nEntries ${report.scope === "entry" ? options.entry : report.entries.join(", ") || "(none)"}\nHost    ${options.runtime}`,
   );
-  describe(report.request ? "Startup" : "Program", report);
-  if (report.request) describe("HTTP requests", report.request);
+  describe(report.request ? "Startup" : "Program", report, plan.run.operations);
+  if (report.request)
+    describe("HTTP requests", report.request, plan.request.operations, true);
   for (const [id, name] of plan.providers)
     console.log(`Provider  ${id}  ${name} (metadata only)`);
   for (const id of unresolved) console.log("Missing provider  " + id);
@@ -142,7 +144,12 @@ export async function inspect(path: string, options: InspectOptions) {
   );
 }
 
-function describe(label: string, scope: ScopeInspection) {
+function describe(
+  label: string,
+  scope: ScopeInspection,
+  granted: string[],
+  request = false,
+) {
   console.log("\n" + label);
   console.log("  Capabilities  " + (scope.capabilities.join(", ") || "(none)"));
   const status = (id: string, via?: string) => {
@@ -155,8 +162,28 @@ function describe(label: string, scope: ScopeInspection) {
         ? "MISMATCH"
         : "MISSING";
   };
-  for (const op of scope.operations)
-    console.log(`  ${status(op.id)}  ${op.id}`);
+  for (const op of scope.operations) {
+    const state = status(op.id);
+    console.log(`  ${state}  ${op.id}`);
+    const leaf = standardGrant(op.id);
+    if (!leaf || (request && !leaf.request)) continue;
+    if (state === "MISSING") {
+      const option = request ? "--request-grant" : "--grant";
+      const groups = standardGrants
+        .filter((g) => g.operations.length > 1 && g.operations.includes(op.id))
+        .map((g) => g.names[0]);
+      console.log(
+        `    ${option} ${leaf.names[0]}${leaf.directory ? ":<relative-path>" : ""}`,
+      );
+      if (groups.length)
+        console.log("    Also included in " + groups.join(", "));
+    } else if (state === "GRANTED" && leaf.directory) {
+      const paths = granted
+        .filter((id) => id.startsWith(op.id + ":"))
+        .map((id) => id.slice(op.id.length + 1));
+      console.log("    Paths  " + paths.join(", "));
+    }
+  }
   for (const fn of scope.externals) {
     const id = key(fn);
     console.log(`  ${status(id)}  ${id}`);

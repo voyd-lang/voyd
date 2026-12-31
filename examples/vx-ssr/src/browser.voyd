@@ -1,0 +1,9 @@
+use std::vx::ssr
+use src::social::{ PageData, site }
+
+@capability(id: "example.social")
+pub trait Transport
+  fn fetch(self, path: String) -> ssr::PageDocument<PageData>
+
+pub fn restore(doc: ssr::PageDocument<PageData>): (ssr::Runtime, Transport) -> void
+  site().hydrate(doc, (path) => Ok { value: Transport::fetch(path) })

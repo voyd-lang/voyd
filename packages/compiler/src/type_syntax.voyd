@@ -1,3 +1,4 @@
+use src::attribute_syntax::annotations
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
   extent, follows, identifier, look, newline, report, same_line, unexpected
@@ -9,7 +10,7 @@ use src::lexer::{ Token, TokenKind }
 use src::names::encode_label
 use src::source::{ Span, has_name, join_text }
 use src::syntax::Generics
-use src::tree::{ Parameter, node }
+use src::tree::{ Expr, Parameter, RowSite, node }
 
 pub fn parse_type(~p: Cursor) -> String
   if not enter(~p):
@@ -111,13 +112,18 @@ pub fn record_alias(~p: Cursor, record: String, { indent: i32 }) -> String
   let first = intersection_tail(~p, record, indent: indent)
   union_tail(~p, first, indent: indent)
 
-pub fn parse_row(~p: Cursor) -> Array<String>
+pub obj ParsedRow { names: Array<String>, site?: RowSite }
+
+pub fn parse_row(~p: Cursor) -> Array<String> = declaration_row(~p).names
+
+pub fn declaration_row(~p: Cursor) -> ParsedRow
   if not follows(p, ":"):
-    return Array<String>()
+    return ParsedRow { names: [] }
   let colon = advance(~p)
   continuation(~p, colon)
   if eat(~p, "("):
     let opening = look(p, -1)
+    var site = RowSite { kind: "empty", start: opening.span.end, end: opening.span.end }
     var row = Array<String>()
     var open = false
     while not done(p) and not at(p, ")"):
@@ -125,13 +131,17 @@ pub fn parse_row(~p: Cursor) -> Array<String>
         unexpected(~p, "'open' must come last in an effect row")
       // Only this unquoted token in a list is a row marker. A bare
       // annotation or a quoted identifier still goes through name lookup.
+      let start = current(p).span.start
       open = eat(~p, "open")
       row.push(if open: "#open" else: parse_type(~p))
+      site = RowSite { kind: if open: "open" else: "list", start, end: look(p, -1).span.end }
       if not eat(~p, ","):
         break
     end_list(~p, opening, close: ")")
-    return row
-  [parse_type(~p)]
+    return ParsedRow { names: row, site }
+  let first = current(p).span
+  let name = parse_type(~p)
+  ParsedRow { names: [name], site: RowSite { kind: "bare", start: first.start, end: extent(p, first).end } }
 
 pub fn annotation(~p: Cursor) -> String
   if follows(p, ":"):
@@ -246,11 +256,13 @@ pub obj FieldList { fields: Array<Parameter>, record: String }
 pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
   var members = Array<String>()
   var fields = Array<Parameter>()
+  var names = Set<String>()
   let opening = current(p)
   expect(~p, "{")
   while not done(p) and not at(p, "}"):
-    let start = current(p).span
     let doc = current(p).doc
+    let metadata = if not structural and at(p, "@"): annotations(~p) else: Array<Expr>()
+    let start = current(p).span
     if structural and eat(~p, "..."):
       // A quoted field named '...' is escaped by encode_label.
       members.push("...:" + parse_type(~p))
@@ -272,16 +284,16 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
       unexpected(~p, "Use only one visibility modifier on an object field")
       break
     let name = identifier(~p)
-    for field in fields:
-      if field.name == name:
-        report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
+    if names.contains(name):
+      report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
+    names.insert(name)
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)
     if structural:
       let marker = if optional: "?:" else: ":"
       members.push(encode_label(name) + marker + ty)
-    fields.push(Parameter { name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
+    fields.push(Parameter { metadata, name, label: name, ty, span: extent(p, start), mutable: false, optional, visible, hidden,
       initial: node(ExprKind::Missing {}, span), doc })
     if not eat(~p, ",") and (structural or not newline(p)):
       break

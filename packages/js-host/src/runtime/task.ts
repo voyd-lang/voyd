@@ -7,6 +7,7 @@ import {
 import {
   CancelledRunError,
   ExecutionLimitError,
+  VoydExit,
   VoydPanic,
   suppress,
 } from "./errors.js";
@@ -124,6 +125,7 @@ export class TaskGroup {
       if (this.#ended) throw result.error.suppressed[0];
       throw result.error;
     }
+    if (this.#ended?.value instanceof VoydExit) throw this.#ended.value;
     if (this.#ended) return this.#ended.value;
     checkCancelled(this.cancellation);
     if (result.kind === "error") throw result.error;

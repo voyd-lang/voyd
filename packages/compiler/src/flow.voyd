@@ -94,17 +94,18 @@ pub fn changed_by(e: Expr, name: String) -> bool
   false
 
 pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: bool = true }) -> void
-  if not (condition.kind is ExprKind::Is) and not (condition.kind is ExprKind::Unary) and not (condition.kind is ExprKind::Binary):
+  // Only the boolean operators handled by possible can carry a type test.
+  if not (condition.kind is ExprKind::Is) and
+    not (condition.kind is ExprKind::Unary and condition.name == "not") and
+    not (condition.kind is ExprKind::Binary and (condition.name == "and" or condition.name == "or")):
     return
   let vars = b.vars
   var i = 0
   for local in vars:
     let index = i
     i += 1
-    if binding(b, local.name) != index:
-      continue
     let info = describe(types, local.ty)
-    if not (info.kind is TypeKind::Union):
+    if not (info.kind is TypeKind::Union) or binding(b, local.name) != index:
       continue
     var remaining = Array<String>()
     for id in info.variants:

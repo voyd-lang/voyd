@@ -4,14 +4,17 @@
 //! failed attempts, without making any of them a resolved reference.
 use src::context::{ Target, World }
 use src::contracts::method_visible
+use src::effects::trait_row
 use src::effect_values::Summary
+use src::element_inference::derived_parameter
 use src::ids::{ ModuleId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
-use src::modules::{ home, resolve, type_index }
+use src::modules::{ bundled_body, home, resolve, type_index }
 use src::names::{ applied, base_name, leaf, parent, type_args }
+use src::operations::declared_row
 use src::selection::potential
 use src::source::{ Span, has_name, origin, prefix }
-use src::tree::{ Decl, Expr }
+use src::tree::{ Decl, Expr, RowSite }
 use src::type_text::{ short_type, type_text }
 use src::types::{ Types, describe, field_index }
 
@@ -20,7 +23,7 @@ pub obj LocalInfo {
   parameter: bool, mutable: bool, source: Span
 }
 pub obj Inferred { span: Span, ty: String, nominal: Span }
-pub obj InferredEffects { span: Span, offset: i32, effects: Array<String> }
+pub obj InferredEffects { span: Span, nameSpan: Span, offset: i32, effects: Array<String>, written?: RowSite }
 pub obj Use { span: Span, name: String, target: Span, receiver: Span, generated: String }
 pub obj Member {
   kind: String, name: String, ty: String, optional: bool, declaration: Span, generated: String
@@ -32,6 +35,7 @@ pub obj Frame { first_local: i32, end_local: i32, first_use: i32, end_use: i32 }
 pub obj Trace {
   enabled: bool, active: bool, template: i32, scope: Span, member: Span,
   locals: Array<LocalInfo>, references: Array<Use>, inferred: Array<Inferred>, rows: Array<InferredEffects>,
+  local_offset: i32, use_offset: i32,
   defaults: Dict<Span, Array<i32>>,
   candidates: Ref<Choices>, selection: Choices, frames: Dict<Span, Frame>
 }
@@ -42,9 +46,24 @@ pub fn observations(member?: Span) -> Trace
   let empty = Choices { matched: false, members: [] }
   Trace {
     enabled: member is Some<Span>, active: false, template: -1, scope: absent,
-    member: member ?? absent, locals: [], references: [], inferred: [], rows: [],
+    member: member ?? absent, locals: [], references: [], inferred: [], rows: [], local_offset: 0, use_offset: 0,
     candidates: Ref(empty), selection: empty, frames: Dict<Span, Frame>(), defaults: Dict<Span, Array<i32>>()
   }
+
+// A speculative expression copies its World. Keep completed bodies outside
+// that transaction, so appending a reference in a trial can only copy the
+// current body's observations. Frame indices still address the final arrays.
+pub obj Collected { locals: Array<LocalInfo>, references: Array<Use> }
+
+pub fn collect(~out: Collected, ~trace: Trace) -> void
+  if not trace.locals.is_empty():
+    out.locals.extend(trace.locals)
+    trace.locals = []
+    trace.local_offset = out.locals.len()
+  if not trace.references.is_empty():
+    out.references.extend(trace.references)
+    trace.references = []
+    trace.use_offset = out.references.len()
 
 // Dependency replay admits only closed primitive bodies with explicit
 // results. They can have parameter names and calls, but no nested targets,
@@ -53,9 +72,12 @@ pub fn frame(~trace: Trace, span: Span, { first_local: i32, first_use: i32 }) ->
   let end_local = trace.locals.len()
   let end_use = trace.references.len()
   if end_local > first_local or end_use > first_use:
-    trace.frames[span] = Frame { first_local, end_local, first_use, end_use }
+    trace.frames[span] = Frame {
+      first_local: first_local + trace.local_offset, end_local: end_local + trace.local_offset,
+      first_use: first_use + trace.use_offset, end_use: end_use + trace.use_offset
+    }
 
-pub fn replay_frame(~trace: Trace, previous: Trace, { span: Span }) -> void
+pub fn replay_frame(~trace: Trace, previous: Trace, { span: Span, recovery: bool = false }) -> void
   match previous.frames[span]
     Some { value }:
       let first_local = trace.locals.len()
@@ -64,15 +86,47 @@ pub fn replay_frame(~trace: Trace, previous: Trace, { span: Span }) -> void
         trace.locals.push(previous.locals.at(i))
       for i in value.first_use..<value.end_use:
         trace.references.push(previous.references.at(i))
-      frame(~trace, span, first_local: first_local, first_use: first_use)
+      // Recovery contributes facts to this result only. Its frame table
+      // will never seed a subsequent check.
+      if not recovery:
+        frame(~trace, span, first_local: first_local, first_use: first_use)
     None: void
+
+// A positional edit in an isolated function has no users outside this
+// frame. If its size changed, rebuild in queue order so that subsequent
+// frames and enclosing ranges keep their offsets.
+pub fn replace_frame(~trace: Trace, checked: Trace, { prior: Decl, next: Decl, slot: i32 }) -> bool
+  let empty = Frame { first_local: 0, end_local: 0, first_use: 0, end_use: 0 }
+  let old = trace.frames[prior.span] ?? empty
+  let current = checked.frames[next.span] ?? empty
+  let locals = old.end_local - old.first_local
+  let uses = old.end_use - old.first_use
+  if locals != current.end_local - current.first_local or uses != current.end_use - current.first_use:
+    return false
+  if not next.explicit_row and (prior.span != next.span or prior.params_end != next.params_end):
+    // A constant, test or explicit row can make the queue and row
+    // indices diverge. Never patch a different declaration's row.
+    if slot >= trace.rows.len() or trace.rows.at(slot).span != prior.span:
+      return false
+    var row = trace.rows.at(slot)
+    row.span = next.span
+    row.offset = next.params_end
+    trace.rows[slot] = row
+  for i in 0..<locals:
+    trace.locals[old.first_local + i] = checked.locals.at(current.first_local + i)
+  for i in 0..<uses:
+    trace.references[old.first_use + i] = checked.references.at(current.first_use + i)
+  if (locals > 0 or uses > 0) and prior.span != next.span:
+    trace.frames.remove(prior.span)
+    trace.frames[next.span] = old
+  true
 
 pub fn enter_body(~w: World, target: Target) -> void
   let d = target.decl
   if target.origin >= 0:
     // Generic declarations are inspected once with their own abstract
     // parameters. Specializations chosen at call sites must not leak in.
-    w.trace.active = not w.types.graph.trusted.contains(d.module) and not w.types.graph.scopes.contains(d.module) and
+    w.trace.active = not bundled_body(w.types.graph, d) and not w.types.graph.scopes.contains(d.module) and
       (d.generics.names.is_empty() or w.trace.template == target.origin)
   if not w.trace.active:
     return
@@ -102,7 +156,7 @@ pub fn record_local(~w: World, name: String, {
 
 pub fn inferred(~w: World, target: Target) -> void
   let d = target.decl
-  if d.result == "" and target.origin >= 0 and target.result != "never":
+  if (d.result == "" or derived_parameter(d)) and target.origin >= 0 and target.result != "never":
     let definition = nominal(w.types, target.result)
     w.trace.inferred.push(Inferred { span: d.name_span, ty: short_type(target.result), nominal: definition })
 
@@ -111,30 +165,40 @@ pub fn inferred(~w: World, target: Target) -> void
 pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) -> void
   let target = w.targets.at(index)
   let d = target.decl
-  if target.origin < 0 or not (d.kind is DeclKind::Function) or d.explicit_row or
-    d.body.kind is ExprKind::Missing or w.types.graph.trusted.contains(d.module) or w.types.graph.scopes.contains(d.module):
+  if target.origin < 0 or not (d.kind is DeclKind::Function) or
+    d.body.kind is ExprKind::Missing or bundled_body(w.types.graph, d) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
   if not summaries.is_empty():
     var events = summaries.at(index).events
     for slot in w.trace.defaults[d.name_span] ?? []:
       events.extend(summaries.at(slot).events)
+    if d.explicit_row and events.is_empty():
+      return
+    let declared = declared_row(w.types.graph, d, bindings: target.bindings)
+    let allowed = trait_row(w.types, target)
     var seen = Set<String>()
     var open = false
     for event in events:
       let id = event.effect.trait_id
       if id == "":
-        open = true
+        open = not has_name(declared, "open")
         continue
-      if not seen.insert(id):
+      if has_name(declared, id) or not seen.insert(id):
         continue
+      if not has_name(allowed, "open") and not has_name(allowed, id):
+        return
       let name = effect_name(w.types, d, id: id)
       if name == "":
         return
       effects.push(name)
     if open:
       effects.push("open")
-  w.trace.rows.push(InferredEffects { span: d.span, offset: d.params_end, effects })
+  if d.explicit_row and effects.is_empty():
+    return
+  w.trace.rows.push(InferredEffects {
+    span: d.span, nameSpan: d.name_span, offset: d.params_end, effects, written: d.row_site
+  })
 
 fn effect_name(types: Types, d: Decl, { id: String }) -> String
   let info = describe(types, id)

@@ -5,10 +5,13 @@ use src::source::{ Diagnostic, Span }
 pub union DiagnosticCode
   Access
   ConstantHash
+  Child { actual: String }
   Effect
   Emit
   EmitExport
+  Inference { declaration: i32, caller: i32 }
   Match
+  Mismatch { expected: String }
   Overload
   Parse
   ParseDepth
@@ -37,7 +40,10 @@ fn diagnostic(issue: Issue) -> Diagnostic
     Effect: present(issue, code: "effect", phase: "type")
     Emit: present(issue, code: "emit", phase: "emit")
     EmitExport: present(issue, code: "emit.export", phase: "emit")
+    Inference: present(issue, code: "type", phase: "type")
     Match: present(issue, code: "match", phase: "type")
+    Child: present(issue, code: "type", phase: "type")
+    Mismatch: present(issue, code: "type", phase: "type")
     Overload: present(issue, code: "overload", phase: "type")
     Parse: present(issue, code: "parse", phase: "parse")
     ParseDepth: present(issue, code: "parse.depth", phase: "parse")

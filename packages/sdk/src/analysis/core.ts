@@ -3,6 +3,7 @@ import type { Diagnostic, SourceFile, Span } from "../diagnostics.js";
 import type { SelfHostedSyntax } from "../selfhost/types.js";
 import type { CompileOptions, CreateSdkOptions } from "../shared.js";
 import { reader, workspaceFiles } from "../project-sources.js";
+import { checkSource } from "../source-policy.js";
 import {
   SourceError,
   useParseCache,
@@ -58,6 +59,7 @@ export function analysisEngine(module: WebAssembly.Module, load: SourceLoader) {
       try {
         const inputs = options.readFile ? overlay(options) : load(options);
         const entry = inputs.entryPath;
+        checkSource(inputs, entry);
         const source = inputs.source!;
         const sources: Record<string, string> = Object.create(null);
         sources[entry] = source;
@@ -86,8 +88,11 @@ export function analysisEngine(module: WebAssembly.Module, load: SourceLoader) {
         const result = indexProject(raw, previous);
         if (cache && current === generation) {
           idle = run;
-          if (!result.analysis.diagnostics.some((d) => d.severity === "error"))
-            last = result;
+          // Keep the same base as the guest. Older analyzers without
+          // retained file lists discard their cache on errors.
+          if (result.analysis.diagnostics.some((d) => d.severity === "error"))
+            last = raw.retained === undefined ? undefined : previous;
+          else last = result;
         }
         return result.analysis;
       } catch (error) {

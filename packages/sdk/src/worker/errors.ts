@@ -3,6 +3,7 @@ import {
   ExecutionLimitError,
   UnhandledCapabilityError,
   VoydDataError,
+  VoydExit,
   VoydPanic,
   type Span,
 } from "@voyd-lang/js-host";
@@ -30,6 +31,7 @@ function describe(error: unknown) {
     stack: error.stack,
     span: "span" in error ? (error.span as Span) : undefined,
   };
+  if (error instanceof VoydExit) return { ...details, exitCode: error.code };
   if (error instanceof UnhandledCapabilityError)
     return {
       ...details,
@@ -60,6 +62,8 @@ export function restore(info: Failure): Error {
   return error;
 
   function construct() {
+    if ("exitCode" in info && info.exitCode !== undefined)
+      return new VoydExit(info.exitCode);
     if ("limit" in info && info.limit)
       return new ExecutionLimitError(info.limit, info.maximum!);
     if ("data" in info && info.data) return new VoydDataError(info.data);

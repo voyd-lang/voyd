@@ -24,7 +24,7 @@ export type VxElementNode<Msg = unknown> = {
 };
 
 export type VxEvent<Msg = unknown> = {
-  event: "click" | "input" | "submit";
+  event: keyof typeof import("./policy.js").eventTags;
   message: Msg;
 };
 

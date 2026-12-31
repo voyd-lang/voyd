@@ -18,6 +18,8 @@ export type CompletionContext = {
   importModule?: string;
   supplied?: Set<string>;
   deriving?: boolean;
+  attribute?: boolean;
+  projection?: { path: string; token: number };
   autoImport: boolean;
   markup?: ReturnType<typeof markupAt>;
 };
@@ -67,7 +69,19 @@ export function completionContext({
     if (imported) return imported;
   }
   if (triggerCharacter === "{" || triggerCharacter === ",") return;
-  if (/^\s*@derive\([^)]*$/.test(head)) {
+  const projection =
+    /\$[\p{ID_Continue}_]+\s*\.attr\(\s*([\p{ID_Continue}_:]+)\s*\)\??\.$/u.exec(
+      head,
+    );
+  if (projection) {
+    const path = projection[1]!;
+    const token =
+      lineStart + head.lastIndexOf(path) + path.lastIndexOf(":") + 1;
+    return { ...context, projection: { path, token }, autoImport: false };
+  }
+  if (/(?:@|\.(?:has|attr)\(\s*)(?:[\p{ID_Continue}_]+::)*$/u.test(head))
+    return { ...context, attribute: true, autoImport: false };
+  if (/^\s*@(?:voyd::)?derive\([^)]*$/.test(head)) {
     // Mask an unfinished attribute while resolving real imports and aliases.
     const lineEnd = source.indexOf("\n", offset);
     const end = lineEnd < 0 ? source.length : lineEnd;
@@ -105,7 +119,7 @@ export function completionContext({
       ? { ...context, analysis: analysis.withSources(new Map(), memberAt) }
       : context;
 
-  // Pick a parseable edit before doing semantic work. Incomplete HTML and a
+  // Pick a parseable edit before doing semantic work. Incomplete markup and a
   // partially typed handler clause may have several open delimiters at once.
   const end =
     offset + /^[\p{ID_Continue}_]*/u.exec(source.slice(offset))![0].length;

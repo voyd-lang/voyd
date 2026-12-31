@@ -1,0 +1,9 @@
+mod drawing
+  @markup()
+  pub mod notation
+    pub fn child(value: String) -> String = value
+    pub fn line() -> String = "line"
+
+use self::drawing::notation::line
+
+pub fn main() -> String = <line />

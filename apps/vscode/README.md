@@ -26,6 +26,9 @@ fn tick(): (Clock) -> i64
 - Remove `: (Clock)` from `tick`. With the cursor in the function, choose
   **Refactor… → Make inferred effects explicit** to put it back. The same
   action is a quick fix for an exported function missing its effect row.
+- Change the row to `: ()`. On the underlined call or the function name,
+  choose **Quick Fix… → Add missing effects to declaration** to extend the
+  row with all missing effects.
 - Use **Find All References** or **Rename Symbol** on a source identifier.
   Rename checks the edited project and preserves imported aliases.
   Bundled library sources open read-only.
@@ -34,6 +37,19 @@ fn tick(): (Clock) -> i64
 
 Syntax highlighting also works in Markdown fences marked `voyd`. The editor
 uses two spaces per indentation level.
+
+## Pasting code
+
+Place the cursor on a blank line at the desired indentation and paste a block.
+You can start copying at the first visible character. Within one VS Code window,
+Voyd remembers the omitted spaces and shifts the rest of the block with it.
+For text copied elsewhere, include the leading spaces on the first line.
+Voyd leaves ambiguous indentation, tabs, inline pastes and multiple cursors
+to the editor.
+
+Use **Paste As** to choose plain text for one paste. To turn this off, set
+`voyd.paste.adjustIndentation` to `false`. This feature uses VS Code's paste
+provider API and requires `editor.pasteAs.enabled`.
 
 ## When the CLI and editor disagree
 

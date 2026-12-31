@@ -44,6 +44,10 @@ const code = [
   "//! A tiny view.",
   "use std::vx::all",
   "/// Button state.",
+  "pub attribute caption(name: String) on field",
+  "@voyd::derive(Labels)",
+  "each f in T.fields where f.has(src::labels::caption):",
+  "  let note = $f.attr(caption)?.name",
   "pub obj Button { priv busy: bool }",
   "union Msg",
   "  Save",
@@ -54,7 +58,7 @@ const code = [
   "impl Button",
   "  fn render(~self): (Input, open) -> Html<Msg>",
   "    <section><p>Press<strong>here</strong></p>",
-  "      <button disabled={self.busy} on_click={Msg::Save {}}>Save</button>",
+  "      <button disabled={self.busy} on_click={() => Msg::Save {}}>Save</button>",
   '      <h2>{"name: ${Input::read()} \\${literal}"}</h2>',
   "      <hr />",
   "    </section>",
@@ -74,7 +78,9 @@ const tokens = tokenize(code);
 hasScope(tokens, "#!no_prelude", "meta.preprocessor");
 hasScope(tokens, "/// Button state.", "comment.line.documentation");
 hasScope(tokens, "@effect", "entity.other.attribute-name");
-for (const keyword of ["obj", "trait", "union", "test"])
+for (const name of ["@voyd::derive", "src::labels::caption", "caption"])
+  hasScope(tokens, name, "entity.other.attribute-name");
+for (const keyword of ["attribute", "obj", "trait", "union", "test"])
   hasScope(tokens, keyword, "storage.type");
 hasScope(tokens, "priv", "storage.modifier");
 for (const keyword of ["match", "with", "resume"])
@@ -87,6 +93,10 @@ hasScope(tokens, "on_click", "entity.other.attribute-name");
 hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
 hasScope(tokens, "read", "entity.name.function.call");
+const chain = tokenize("input.then(parse).else(recover)");
+hasScope(chain, "then", "entity.name.function.call");
+hasScope(chain, "else", "entity.name.function.call");
+hasScope(tokenize("if ready: 1 else: 0"), "else", "keyword.control");
 hasScope(tokens, "each", "entity.name.function.call");
 hasScope(tokenize("each f in T.fields:"), "each", "keyword.control");
 hasScope(tokens, "then", "variable.other");

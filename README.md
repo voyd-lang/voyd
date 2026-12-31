@@ -65,9 +65,10 @@ node apps/cli/bin/vt.js inspect example.voyd --wat --opt
 
 ## Build something
 
-Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create a starter in a new directory. Choose `web-ssr` for an HTTP server, `vx-spa` for an interactive browser app or [`vx-static`](apps/cli/README.md#build-a-static-site) to generate linked HTML pages at build time. From the starter directory run `npm install`, then `npm test`. Use `--help` for the command's options. The [SDK](packages/sdk/README.md) also accepts in-memory source, exposes typed calls and reports diagnostics at the original source spans.
+Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create a starter in a new directory. Choose `web-ssr` for an HTTP server, [`vx-ssr`](apps/cli/README.md#serve-interactive-pages) for server-rendered pages with loaders and an API, `vx-spa` for an interactive browser app or [`vx-static`](apps/cli/README.md#build-a-static-site) to generate linked HTML pages at build time. From the starter directory run `npm install`, then `npm test`. Use `--help` for the command's options. The [SDK](packages/sdk/README.md) also accepts in-memory source, exposes typed calls and reports diagnostics at the original source spans.
 
 - [Language reference](packages/reference/docs/language.md) and [quick reference](docs/agent-voyd-quick-reference.md)
+- [Build a static blog in Voyd](packages/reference/docs/language.md#build-a-static-blog) with typed HTML and scoped filesystem access
 - [Install the VS Code extension or start the language server](docs/editor.md)
 - [Run the interactive playground](apps/site/README.md)
 - [Standard library](packages/std/README.md), [web](packages/web/README.md), [VX](packages/vx-dom/README.md) and [data formats](docs/architecture/data-interop.md)

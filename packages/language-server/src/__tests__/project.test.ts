@@ -39,8 +39,8 @@ const library = [
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
-  "use std::vx::{ Html, vx_text }",
-  "pub fn Badge({ mood: String, aria_label?: String }) -> Html<i32> = vx_text<i32>(mood)",
+  "use std::vx::{ Html, markup }",
+  "pub fn Badge({ mood: String, aria_label?: String }) -> Html = markup::child(mood)",
 ].join("\n");
 
 function project(source: string) {
@@ -69,6 +69,74 @@ describe("Voyd editor analysis", () => {
     "  count",
   ].join("\n");
   const { analysis, at } = project(source);
+
+  it("keeps attribute aliases local while navigating applications and template queries", () => {
+    const text = `use src::model::label as tag
+derive Names for obj T
+  requires f in T.fields: @tag
+  impl T
+    each f in T.fields where f.has(tag):
+      fn $f() -> String = $f.attr(tag)?.value ?? $f.attr(src::model::label).value
+@derive(Names)
+obj Item { @tag("id") code: i32 }`;
+    const analysis = analyzeProject({
+      entryPath,
+      openDocuments: new Map([
+        [entryPath, text],
+        [model, "pub attribute label(value: String) on field"],
+      ]),
+    });
+    expect(analysis.diagnostics).toEqual([]);
+    const at = (offset: number) => ({
+      analysis,
+      uri,
+      position: analysis.documents.get(entryPath)!.positionAt(offset),
+    });
+    for (const match of text.matchAll(/tag/g)) {
+      const cursor = at(match.index! + 1);
+      expect(definitionsAtPosition(cursor)[0]?.uri).toBe(toFileUri(model));
+      expect(hoverAtPosition(cursor)?.contents).toMatchObject({
+        value: expect.stringContaining(
+          "pub attribute label(value: String) on field",
+        ),
+      });
+    }
+    const site = at(text.lastIndexOf("@tag") + 2);
+    expect(
+      referencesAtPosition({ ...site, includeDeclaration: false }),
+    ).toHaveLength(7);
+    expect(completionsAtPosition(site).map((item) => item.label)).toEqual([
+      "tag",
+    ]);
+    expect(
+      completionsAtPosition(at(text.indexOf("attr(tag") + 6)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["tag"]);
+    expect(
+      completionsAtPosition(at(text.indexOf("value") + 1)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["value"]);
+    expect(
+      completionsAtPosition(at(text.lastIndexOf("value") + 1)).map(
+        (item) => item.label,
+      ),
+    ).toEqual(["value"]);
+    const alias = renameAtPosition({
+      ...site,
+      analysis: { ...analysis, isEditable: (file) => file === entryPath },
+      newName: "column",
+    });
+    expect(alias?.changes?.[uri]).toHaveLength(5);
+    expect(alias?.changes?.[toFileUri(model)]).toBeUndefined();
+    const original = renameAtPosition({
+      ...at(text.indexOf("label")),
+      newName: "column",
+    });
+    expect(original?.changes?.[uri]).toHaveLength(2);
+    expect(original?.changes?.[toFileUri(model)]).toHaveLength(1);
+  });
 
   it("offers imported derivations and follows generated calls without confusing their shared source token", () => {
     const text = `use std::debug::Debug as Show
@@ -735,12 +803,16 @@ pub fn main() -> String = Msg::saved()`;
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
     const start =
-      "use src::model::Badge as Tile\nuse std::vx::Html\nfn card() -> Html<i32> = ";
+      "use src::model::Badge as Tile\nuse std::vx::{ Html, markup }\nfn card() -> Html = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
     };
-    expect(items("<").map((item) => item.label)).toEqual(["Tile"]);
+    expect(
+      items("<")
+        .map((item) => item.label)
+        .filter((name) => /^[A-Z]/.test(name)),
+    ).toEqual(["Tile"]);
     expect(items('<Tile mood="ready" ').map((item) => item.label)).toEqual([
       "aria_label",
     ]);
@@ -748,15 +820,125 @@ pub fn main() -> String = Msg::saved()`;
     expect(suggested).toMatchObject([
       { label: "aria-label", textEdit: { newText: "aria-label" } },
     ]);
-    const code = start + '<Tile mood="ready" />';
+    const code = start + '<Tile mood="ready" aria-label="label" />';
     const { analysis, at } = project(code);
     expect(analysis.diagnostics).toEqual([]);
     expect(definitionsAtPosition(at(code.lastIndexOf("Tile")))[0]?.uri).toBe(
       toFileUri(model),
     );
+    expect(
+      hoverAtPosition(at(code.indexOf("aria-label")))?.contents,
+    ).toMatchObject({
+      value: expect.stringContaining("aria_label"),
+    });
     expect(hoverAtPosition(at(code.indexOf("mood")))?.contents).toMatchObject({
       value: expect.stringContaining("mood: String"),
     });
+  });
+
+  it("resolves an imported provider and its re-exported tags without VX", () => {
+    const start = [
+      "mod drawing",
+      "  pub obj Mark { size: i32 }",
+      "  pub fn stamp({ radius: i32 }) -> Mark = Mark { size: radius }",
+      "  @markup()",
+      "  pub mod shapes",
+      "    use super::Mark",
+      "    pub use super::stamp as dot",
+      "    pub fn child(value: String) -> Mark = Mark { size: 0 }",
+      "    fn hidden() -> Mark = Mark { size: 1 }",
+      "use self::drawing::shapes as symbols",
+      "fn sketch() = ",
+    ].join("\n");
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
+    };
+    expect(labels("<")).toEqual(["dot"]);
+    expect(labels("<dot ")).toEqual(["radius"]);
+    const code = start + "<dot radius={4} />";
+    const { analysis, at, doc } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    const tag = at(code.lastIndexOf("dot"));
+    expect(definitionsAtPosition(tag)[0]?.range.start).toEqual(
+      doc.positionAt(code.indexOf("stamp")),
+    );
+    expect(hoverAtPosition(tag)?.contents).toMatchObject({
+      value: expect.stringContaining("stamp"),
+    });
+    expect(
+      definitionsAtPosition(at(code.lastIndexOf("radius")))[0]?.range.start,
+    ).toEqual(doc.positionAt(code.indexOf("radius")));
+  });
+
+  it("offers document constructors and validates their head attributes", () => {
+    const start = "use std::vx::all\nfn layout() -> Html = <html><head>";
+    const labels = (tail: string) => {
+      const code = start + tail;
+      return completionsAtPosition(project(code).at(code.length)).map(
+        (item) => item.label,
+      );
+    };
+    expect(labels("<")).toEqual(
+      expect.arrayContaining(["html", "head", "meta", "link", "title", "body"]),
+    );
+    expect(labels('<meta property="og:title" con')).toContain("content");
+    expect(labels('<link rel="icon" ')).not.toContain("rel");
+    const code =
+      start + '<link rel="canonical" href="/" /></head><body /></html>';
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(hoverAtPosition(at(code.indexOf("link")))?.contents).toMatchObject({
+      value: expect.stringContaining("fn link("),
+    });
+    expect(hoverAtPosition(at(code.indexOf("href")))?.contents).toMatchObject({
+      value: expect.stringContaining("String"),
+    });
+    const bad = code.replace("href", "onclick");
+    const issue = project(bad).analysis.diagnostics[0];
+    expect(issue?.message).toContain("Unknown attribute onclick on <link>");
+  });
+
+  it("links an inferred component to its source and shows the markup result", () => {
+    const code = [
+      "use std::vx::all",
+      "fn Article({ title: String }) = <h1>{title}</h1>",
+      'fn page() -> Html = <Article title="Hello" />',
+      'fn preview() -> Html = <Article title="Edit" />',
+    ].join("\n");
+    const { analysis, at } = project(code);
+    expect(analysis.diagnostics).toEqual([]);
+    expect(
+      definitionsAtPosition(at(code.lastIndexOf("Article")))[0]?.range.start
+        .line,
+    ).toBe(1);
+    expect(
+      hoverAtPosition(at(code.indexOf("Article")))?.contents,
+    ).toMatchObject({
+      value: expect.stringContaining("Html"),
+    });
+  });
+
+  it("rechecks callers when editing only a component body changes a posted type", () => {
+    const workspace = new Workspace();
+    const page = [
+      "use std::vx::all",
+      "fn Title() = <button on_click={() => messages::post<i32>(0)}>Read</button>",
+      "fn home(count: i32) -> Html = <Title />",
+      "pub fn main(): AppRuntime -> void",
+      "  run(init: () => 0, update: (n, m: i32) => n + m, view: home)",
+    ].join("\n");
+    // Keep both the syntax header and all subsequent source offsets unchanged.
+    workspace.update(uri, page);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
+    workspace.update(uri, page.replace("messages::post<i32>", "messages::post<f64>"));
+    expect(
+      workspace.project(uri).diagnosticsByUri.get(uri)?.[0]?.message,
+    ).toMatch(/Post<f64>/);
+    workspace.update(uri, page);
+    expect(workspace.project(uri).diagnostics).toEqual([]);
   });
 
   it("completes names inside unfinished markup, including nested tags and event expressions", () => {
@@ -766,7 +948,7 @@ pub fn main() -> String = Msg::saved()`;
       "  Select",
       "  Close",
       "obj Book { title: String }",
-      "fn page(book: Book) -> Html<Action>",
+      "fn page(book: Book) -> Html",
       "  <main>",
       "    ",
     ].join("\n");
@@ -777,8 +959,13 @@ pub fn main() -> String = Msg::saved()`;
       );
     };
     expect(labels("<but")).toEqual(["button"]);
-    expect(labels("<button disabled={false} on_")).toEqual(["on_click"]);
-    expect(labels("<button on_click={Action::").sort()).toEqual([
+    expect(labels("<button disabled={false} on_")).toEqual(
+      expect.arrayContaining(["on_click", "on_keydown", "on_focus"]),
+    );
+    expect(
+      labels("<button on_click={() => Action::Close {}} click_"),
+    ).toContain("click_options");
+    expect(labels("<button on_click={() => Action::").sort()).toEqual([
       "Close",
       "Select",
     ]);
@@ -913,6 +1100,106 @@ pub fn main() -> String = Msg::saved()`;
     expect(edited).toBe(
       code.replace("main()", "main(): (output::Output, Watch)"),
     );
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
+  it("adds all missing effects from the call or function name, scoped to each declaration", () => {
+    const code = [
+      "use src::model::{ Clock as Watch, Supply }",
+      "fn generate_site() -> i64",
+      '  print("now", to: stderr)',
+      "  Watch::now() + Supply<i64>::take(0) + Watch::now()",
+      "pub fn main(): (",
+      "  Watch, // keep this alias",
+      "  Supply<i32>,",
+      ") -> i64 = generate_site()",
+      "pub fn dev(): () -> i64 = generate_site()",
+    ].join("\r\n");
+    const { analysis, doc, at } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    expect(diagnostics).toMatchObject([
+      { code: "effect", message: expect.stringContaining("Stderr") },
+      { code: "effect", message: expect.stringContaining("Stderr") },
+    ]);
+    const actions = (name: string, kind: string) => {
+      const start = at(code.indexOf(name)).position;
+      return codeActions(analysis, {
+        textDocument: { uri },
+        range: { start, end: start },
+        context: { diagnostics: [], only: [kind] },
+      });
+    };
+    const fixes = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { diagnostics: [diagnostics[0]!], only: ["quickfix"] },
+    });
+    expect(fixes).toMatchObject([
+      {
+        title: "Add missing effects to declaration",
+        kind: "quickfix",
+        diagnostics: [diagnostics[0]],
+      },
+    ]);
+    expect(actions("main", "quickfix")).toEqual(fixes);
+    expect(actions("main", "refactor")).toMatchObject([
+      { kind: "refactor.rewrite", edit: fixes[0]!.edit },
+    ]);
+    expect(actions("main", "refactor.extract")).toEqual([]);
+    const dev = actions("dev", "quickfix");
+    expect(dev).toMatchObject([{ diagnostics: [diagnostics[1]] }]);
+    const edited = TextDocument.applyEdits(doc, [
+      ...fixes[0]!.edit!.changes![uri]!,
+      ...dev[0]!.edit!.changes![uri]!,
+    ]);
+    expect(edited).toBe(
+      code
+        .replace(
+          "Supply<i32>,",
+          "Supply<i32>,\r\n  output::Stderr,\r\n  Supply<i64>,",
+        )
+        .replace("dev(): ()", "dev(): (output::Stderr, Watch, Supply<i64>)"),
+    );
+    const next = project(edited).analysis;
+    expect(next.diagnostics).toEqual([]);
+    expect(next.effectAdditions).toEqual([]);
+  });
+
+  it.each([
+    ["Watch", "(Watch, output::Output)"],
+    ["(Watch, open)", "(Watch, output::Output, open)"],
+  ])("extends %s without replacing declared capabilities", (row, expected) => {
+    const code = [
+      "use src::model::Clock as Watch",
+      "pub fn log(): " + row + ' -> void = print("hello")',
+    ].join("\n");
+    const { analysis, doc, at } = project(code);
+    const start = at(code.indexOf("log")).position;
+    const [action] = codeActions(analysis, {
+      textDocument: { uri },
+      range: { start, end: start },
+      context: { diagnostics: [], only: ["quickfix"] },
+    });
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(code.replace(": " + row, ": " + expected));
+    expect(project(edited).analysis.diagnostics).toEqual([]);
+  });
+
+  it("repairs the generic declaration when a caller exposes its invalid row", () => {
+    const code = [
+      "use src::model::Supply",
+      "fn read<T>(): () -> T = Supply<T>::take(0)",
+      "fn call() = read<i32>()",
+    ].join("\n");
+    const { analysis, doc } = project(code);
+    const diagnostics = analysis.diagnosticsByUri.get(uri)!;
+    const [action] = codeActions(analysis, {
+      textDocument: { uri },
+      range: diagnostics[0]!.range,
+      context: { diagnostics, only: ["quickfix"] },
+    });
+    const edited = TextDocument.applyEdits(doc, action!.edit!.changes![uri]!);
+    expect(edited).toBe(code.replace(": ()", ": (Supply<T>)"));
     expect(project(edited).analysis.diagnostics).toEqual([]);
   });
 
@@ -1063,11 +1350,16 @@ pub fn main() -> String = Msg::saved()`;
     };
     const sibling = "fn write() = 1";
     workspace.update(toFileUri(model), "pub " + sibling);
+    const first = workspace.project(uri);
     expect(imports().sort()).toEqual([
       "use std::fs::write\n",
       "use super::model::write\n",
     ]);
     workspace.update(toFileUri(model), sibling);
+    const next = workspace.project(uri);
+    expect(next.modules).toBe(first.modules);
+    expect(next.readSource(model)).toBe(sibling);
+    expect(first.readSource(model)).toBe("pub " + sibling);
     expect(imports()).toEqual(["use std::fs::write\n"]);
   });
 
@@ -1211,6 +1503,86 @@ pub fn main() -> String = Msg::saved()`;
     ).toBe(true);
   });
 
+  it("releases a disk root when its last requesting buffer closes", () => {
+    const workspace = new Workspace();
+    const dir = root + "/shared/src";
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      dir + "/main.voyd",
+      "use src::a::one\nuse src::b::two\nfn add() = one() + two()",
+    );
+    const a = toFileUri(dir + "/a.voyd");
+    const b = toFileUri(dir + "/b.voyd");
+    const one = "pub fn one() -> i32 = 1";
+    const two = "pub fn two() -> i32 = 2";
+    writeFileSync(dir + "/a.voyd", one);
+    workspace.update(uri, "fn other() = 1");
+    workspace.update(a, one);
+    workspace.update(b, two);
+    const first = workspace.project(a);
+    expect(first.diagnostics).toEqual([]);
+    expect(workspace.project(b)).toBe(first);
+    workspace.close(a);
+    expect(workspace.project(b).modules).toBe(first.modules);
+    workspace.close(b);
+    workspace.update(b, two);
+    expect(workspace.project(b).modules).not.toBe(first.modules);
+  });
+
+  it("adopts only an exact preview and revalidates missing sources", () => {
+    const workspace = new Workspace();
+    const file = root + "/preview/src/user.voyd";
+    const main = toFileUri(file);
+    const helper = toFileUri(root + "/preview/src/util.voyd");
+    const source =
+      "use src::util::key\nfn find(user: String) -> String = key(user)";
+    const dependency = "pub fn key(id: String) -> String = id";
+    workspace.update(main, source);
+    expect(workspace.project(main).diagnostics.length).toBeGreaterThan(0);
+    workspace.update(helper, dependency);
+    const first = workspace.project(main);
+    expect(first.diagnostics).toEqual([]);
+    const renamed = source.replaceAll("user", "user_id");
+    const preview = first.withSources(new Map([[file, renamed]]));
+    expect(workspace.project(main)).toBe(first);
+    workspace.update(main, renamed);
+    const accepted = workspace.project(main);
+    expect(accepted.modules).toBe(preview.modules);
+    expect(first.documents.get(file)?.getText()).toBe(source);
+    accepted.withSources(new Map([[file, source]]));
+    workspace.update(main, source);
+    workspace.update(helper, dependency.replace("= id", "= false"));
+    expect(workspace.project(main).diagnosticsByUri.has(helper)).toBe(true);
+    workspace.close(helper);
+    expect(workspace.project(main).diagnosticsByUri.has(main)).toBe(true);
+  });
+
+  it("rechecks package roots before reusing an unchanged importer", () => {
+    const dir = root + "/relocated";
+    const main = toFileUri(dir + "/src/main.voyd");
+    const workspace = new Workspace();
+    workspace.update(
+      main,
+      "use pkg::counter::count\nfn read() -> i32 = count()",
+    );
+    expect(workspace.project(main).diagnostics.length).toBeGreaterThan(0);
+    for (const name of ["one", "two"]) {
+      const folder = dir + "/" + name + "/counter";
+      mkdirSync(folder, { recursive: true });
+      const path = folder + "/pkg.voyd";
+      writeFileSync(path, "pub fn count() -> i32 = 42");
+      writeFileSync(
+        dir + "/package.json",
+        JSON.stringify({ voyd: { packageDirectories: [name] } }),
+      );
+      workspace.invalidate();
+      const current = workspace.project(main);
+      expect(current.diagnostics).toEqual([]);
+      expect(current.documents.has(path)).toBe(true);
+      expect(current.isEditable(path)).toBe(false);
+    }
+  });
+
   it("recomputes navigation, rename and completion on Unicode edits and incomplete calls", () => {
     const workspace = new Workspace();
     workspace.update(toFileUri(model), library);
@@ -1300,6 +1672,25 @@ pub fn main() -> String = Msg::saved()`;
       value: expect.stringContaining("bytes: i32"),
     });
     expect(prepareRenameAtPosition(label)).toBeNull();
+    for (const value of ["1", "missing", "2"]) {
+      const code =
+        source.replaceAll("count", "counter") + "\nfn size() -> i32 = " + value;
+      const next = analysis.withSources(new Map([[entryPath, code]]));
+      expect(next.diagnostics.length > 0).toBe(value === "missing");
+      const cursor = {
+        analysis: next,
+        uri,
+        position: next.documents
+          .get(entryPath)!
+          .positionAt(code.indexOf("bytes:")),
+      };
+      expect(definitionsAtPosition(cursor)).toEqual(
+        definitionsAtPosition(label),
+      );
+      expect(hoverAtPosition(cursor)?.contents).toMatchObject({
+        value: expect.stringContaining("bytes: i32"),
+      });
+    }
   });
 
   it("limits pattern bindings to one branch and resolves short variants and explicit labels", () => {

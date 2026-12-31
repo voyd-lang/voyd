@@ -40,8 +40,20 @@ export type ModuleRoots = {
   std?: string;
   pkgDirs?: string[];
 };
+/** Return a reason to reject an existing source, or undefined to allow it.
+ * Disk aliases are checked under both the requested and real file names.
+ * Module and package identify the requested dependency. The initial
+ * entry check has no module or package. */
+export type SourcePolicy = (source: {
+  file: string;
+  /** Application source directory in the same path space as file. */
+  sourceRoot: string;
+  module?: string;
+  packageName?: string;
+}) => string | undefined;
 export type CompileOptions = {
   source?: string;
+  sourcePolicy?: SourcePolicy;
   packages?: Record<string, string>;
   optimize?: boolean;
   includeTests?: boolean;

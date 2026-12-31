@@ -46,6 +46,7 @@ pub fn standard_grant(name: &str) -> Option<&'static StandardGrant> {
 pub enum Action {
     Resume(Value),
     End(Value),
+    Exit(i32),
 }
 
 type Handler = Rc<dyn Fn(Vec<Value>) -> Response>;
@@ -190,8 +191,12 @@ impl Grants {
         Ok(handler(args))
     }
 
-    pub fn clock(&mut self) -> Result<()> {
-        let epoch = Instant::now();
+    pub fn time(&mut self) -> Result<()> {
+        self.sleep()?;
+        self.clock()
+    }
+
+    pub fn sleep(&mut self) -> Result<()> {
         self.grant("voyd.std.time.sleep", |args| async move {
             let [arg] = args.as_slice() else {
                 anyhow::bail!("Expected one sleep duration")
@@ -203,7 +208,11 @@ impl Grants {
             );
             tokio::time::sleep(Duration::from_millis(ms as u64)).await;
             Ok(Value::Null)
-        })?;
+        })
+    }
+
+    pub fn clock(&mut self) -> Result<()> {
+        let epoch = Instant::now();
         self.grant_sync("voyd.std.time.monotonic_now", move |_| {
             Ok(json!(epoch.elapsed().as_millis().to_string()))
         })?;
@@ -222,8 +231,31 @@ impl Grants {
     }
 
     pub fn write_to(&mut self, writer: impl Write + 'static) -> Result<()> {
+        self.stream("voyd.std.output.write", writer)
+    }
+
+    pub fn stderr(&mut self) -> Result<()> {
+        self.stream("voyd.std.stderr.write", io::stderr())
+    }
+
+    /// Ask the driver to unwind this run and report a typed status to its owner.
+    pub fn exit(&mut self) -> Result<()> {
+        self.install(
+            "voyd.std.process.exit",
+            Rc::new(|args| {
+                let code = args
+                    .first()
+                    .and_then(Value::as_i64)
+                    .and_then(|code| i32::try_from(code).ok())
+                    .context("Expected an i32 exit code");
+                Response::Now(code.map(Action::Exit))
+            }),
+        )
+    }
+
+    fn stream(&mut self, id: &str, writer: impl Write + 'static) -> Result<()> {
         let writer = std::cell::RefCell::new(writer);
-        self.grant_sync("voyd.std.output.write", move |args| {
+        self.grant_sync(id, move |args| {
             let text = args
                 .first()
                 .and_then(Value::as_str)

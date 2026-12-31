@@ -5,7 +5,7 @@ run a program and its tests in the browser without installing anything.
 
 ## Run your first function
 
-Open [First function in the playground](/playground?example=first)
+Open [First function in the playground](/playground/?example=first)
 and choose **Run**. Start with the two functions at the top of the file.
 
 <!-- example: first.voyd -->
@@ -40,7 +40,7 @@ to the assertion. **Run** now returns `28`.
 
 ## Update a value
 
-Switch to [Values in the playground](/playground?example=values).
+Switch to [Values in the playground](/playground/?example=values).
 This version keeps the points in a `Score` object. Before running it,
 predict what will happen to `saved` when `award` changes `score`.
 
@@ -110,13 +110,14 @@ npm --prefix hello run dev
 
 Edit `hello/src/main.voyd`. The starter prints a greeting. Its `dev`
 command grants the program [permission to write text](language.md#a-complete-program). For a web project,
-choose `web-ssr` for a server, `vx-spa` for an interactive browser app or
-`vx-static` to generate HTML files at build time.
+choose `web-ssr` for an HTTP server, `vx-ssr` for [interactive server-rendered pages](language.md#serve-interactive-pages), `vx-spa` for an interactive browser app or
+`vx-static` to [build a static blog](language.md#build-a-static-blog) with typed HTML and scoped file operations.
 
 ## Next steps
 
 - [Read the language reference](language.md) for syntax, examples and rules.
 - [Compare copies and shared storage](language.md#mutation-and-sharing) to decide when to use `var`, `~` or `Ref`.
-- [Try labels and output](/playground?example=labels) to see how a function names arguments and prints text.
-- [Run the counter](/playground?example=counter) to see how a click updates a view.
+- [Try labels and output](/playground/?example=labels) to see how a function names arguments and prints text.
+- [Build a page or a counter](language.md#html-and-vx) with VX, then [add search and timers](language.md#vx-applications).
+- [Look up VX functions and events](language.md#vx-reference) or [connect to browser services](language.md#vx-browser-services).
 - [Call Voyd from JavaScript](sdk.md) to compile a program and supply host operations.

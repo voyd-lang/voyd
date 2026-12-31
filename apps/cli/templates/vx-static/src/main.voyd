@@ -1,0 +1,9 @@
+use src::journal::generate_site
+use src::lib::site
+use std::fs
+
+pub fn main(): fs::Fs -> void
+  site::build(generate_site())
+
+pub fn dev(): fs::Fs -> void
+  site::build_dev(generate_site())

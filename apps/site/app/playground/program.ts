@@ -66,6 +66,11 @@ export function createSession(
       }
 
       const entries = program.artifact.exports;
+      if (entries.main?.effects?.includes("voyd.std.vx.ui")) {
+        // Transfer compiled instructions. The preview owns its own isolated
+        // execution worker, and the compiler can accept another build.
+        return { kind: "view", module: program.module, output };
+      }
       if (entries.main) {
         const value = await sandbox.run(program, { entryName: "main" });
         return { kind: "value", value, output };

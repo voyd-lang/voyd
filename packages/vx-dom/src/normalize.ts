@@ -6,8 +6,13 @@ import {
   controlTypes,
   additional,
   formProperties,
+  formControls,
+  imageProtocols,
+  alignments,
+  loadingModes,
   eventTags,
   linkProtocols,
+  styleProperties,
 } from "./policy.js";
 export { voidTags };
 import type { VNode, VxElementNode, VxEvent, VxRenderFrame } from "./types.js";
@@ -47,6 +52,21 @@ function element(node: Record<string, unknown>, path: string): VxElementNode {
   if (voidTags.has(tag) && items.length)
     invalid(path, tag + " cannot have children");
   if (tag === "form") checkForm(items, path);
+  if (tag === "select" && typeof attrs.value === "string") {
+    const select = (nodes: VNode[]) => {
+      for (const item of nodes) {
+        if (item.$variant !== "Element") continue;
+        if (item.tag === "optgroup") select(item.children);
+        if (item.tag === "option") {
+          const text = item.children
+            .map((node) => (node.$variant === "Text" ? node.value : ""))
+            .join("");
+          item.attrs.selected = (item.attrs.value ?? text) === attrs.value;
+        }
+      }
+    };
+    select(items);
+  }
   if (tag === "textarea") {
     if (items.some((child) => child.$variant !== "Text")) {
       invalid(path, "textarea can contain text only");
@@ -79,7 +99,7 @@ function children(input: unknown, parentPath: string): VNode[] {
   const path = parentPath + ".children";
   if (!Array.isArray(input)) return invalid(path, "expected an array");
   const result: VNode[] = [];
-  const keys = new Set<string>();
+  let keys: Set<string> | undefined;
   const append = (child: VNode): void => {
     if (child.$variant === "Fragment") return child.children.forEach(append);
     if (child.$variant === "Text") {
@@ -91,13 +111,14 @@ function children(input: unknown, parentPath: string): VNode[] {
       }
     }
     if (child.$variant === "Element" && child.key !== undefined) {
+      keys ??= new Set<string>();
       if (keys.has(child.key)) invalid(path, "duplicate key " + child.key);
       keys.add(child.key);
     }
     result.push(child);
   };
-  for (const [index, item] of input.entries()) {
-    append(normalizeVNode(item, path + "[" + index + "]"));
+  for (let index = 0; index < input.length; index++) {
+    append(normalizeVNode(input[index], path + "[" + index + "]"));
   }
   return result;
 }
@@ -132,9 +153,13 @@ function attributes(
       continue;
     }
     const content = text(value, at);
-    if (name === "align" && !["left", "center", "right"].includes(content))
+    if (name === "align" && !alignments.has(content))
       invalid(at, "expected left, center or right");
-    if (name === "href") validateLink(content, at);
+    if (name === "href" || name === "src")
+      validateLink(content, at, name === "src");
+    if (name === "style") validateStyle(content, at);
+    if (name === "loading" && !loadingModes.has(content))
+      invalid(at, "expected lazy or eager");
     if (name === "type" && !controlTypes.get(tag)?.has(content)) {
       invalid(at, "unsupported control type");
     }
@@ -148,7 +173,7 @@ function checkForm(nodes: VNode[], path: string): void {
     if (node.$variant !== "Element") return;
     const at = path + ".children[" + index + "]";
     if (node.tag === "form") invalid(at, "nested forms are invalid");
-    if (["input", "textarea", "button"].includes(node.tag)) {
+    if (formControls.has(node.tag)) {
       for (const key of ["id", "name"]) {
         const value = node.attrs[key];
         if (typeof value === "string" && formProperties.has(value)) {
@@ -160,40 +185,57 @@ function checkForm(nodes: VNode[], path: string): void {
   });
 }
 
-function validateLink(input: string, path: string): void {
+function validateStyle(input: string, path: string): void {
+  for (const rule of input.split(";")) {
+    if (!rule.trim()) continue;
+    const [name, value, extra] = rule.split(":");
+    if (
+      !styleProperties.has(name.trim()) ||
+      !value?.trim() ||
+      extra !== undefined ||
+      !/^[a-zA-Z0-9.,#% +\/-]+$/.test(value)
+    )
+      invalid(path, "unsupported style declaration");
+  }
+}
+
+function validateLink(input: string, path: string, image: boolean): void {
   let parsed: URL;
   try {
     parsed = new URL(input, "https://voyd.invalid/");
   } catch {
     return invalid(path, "invalid link");
   }
-  if (!linkProtocols.includes(parsed.protocol)) {
+  if (!(image ? imageProtocols : linkProtocols).includes(parsed.protocol)) {
     invalid(path, "unsupported link protocol");
   }
 }
 
 function events(input: unknown, tag: string, path: string): VxEvent[] {
   if (!Array.isArray(input)) return invalid(path, "expected an array");
-  const names = new Set<string>();
-  return Array.from(input, (item, index) => {
+  const count = input.length;
+  const names = count > 1 ? new Set<string>() : undefined;
+  const result: VxEvent[] = [];
+  for (let index = 0; index < count; index++) {
     const at = path + "[" + index + "]";
-    const descriptor = record(item, at);
-    const name = descriptor.event;
-    if (name !== "click" && name !== "input" && name !== "submit") {
+    const descriptor = record(input[index], at);
+    const name = descriptor.event as keyof typeof eventTags;
+    if (typeof name !== "string" || !Object.hasOwn(eventTags, name)) {
       return invalid(at, "unsupported event");
     }
     if (!eventTags[name].includes(tag))
       invalid(at, "invalid " + name + " event on " + tag);
-    if (names.has(name)) invalid(at, "duplicate " + name + " event");
+    if (names?.has(name)) invalid(at, "duplicate " + name + " event");
     if (
       !Object.hasOwn(descriptor, "message") ||
       descriptor.message === undefined
     ) {
       invalid(at, "missing event message");
     }
-    names.add(name);
-    return { event: name, message: descriptor.message };
-  });
+    names?.add(name);
+    result.push({ event: name, message: descriptor.message });
+  }
+  return result;
 }
 
 function record(input: unknown, path: string): Record<string, unknown> {
@@ -218,9 +260,17 @@ function invalid(path: string, reason: string): never {
 export function domAttributes(node: VxElementNode): Record<string, string> {
   const attrs: Record<string, string> = {};
   for (const [key, value] of Object.entries(node.attrs)) {
-    if (value === false || (node.tag === "textarea" && key === "value"))
+    if (key === "draggable") {
+      attrs[key] = String(value);
       continue;
-    attrs[key.replace("_", "-")] = value === true ? "" : String(value);
+    }
+    if (
+      value === false ||
+      (["textarea", "select"].includes(node.tag) && key === "value")
+    )
+      continue;
+    attrs[key === "html_for" ? "for" : key.replace("_", "-")] =
+      value === true ? "" : String(value);
   }
   return attrs;
 }

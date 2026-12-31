@@ -1,14 +1,16 @@
 //! Bind local and exported names to their original declarations. A pass
 //! through the imports can add members to a cyclic group of re-exports.
 //! Repeat until both the public and private overload sets stop growing.
+use src::attribute_syntax::reserved as compiler_reserved
+use src::declarative_metadata::alias_origin
 use src::diagnostics::{ DiagnosticCode, error }
 use src::ids::{ ModuleId, SymbolId }
-use src::kinds::DeclKind
+use src::kinds::{ DeclKind, Directive }
 use src::modules::{ Graph, declarations, exported_member, resolve, type_index }
 use src::names::{ base_name, leaf, parent }
 use src::relations::pattern
 use src::source::{ Span, decimal, has_name }
-use src::tree::Decl
+use src::tree::{ Decl, has_attribute }
 
 pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   if d.kind is DeclKind::Implementation:
@@ -21,6 +23,9 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
     if not (d.kind is DeclKind::Requirement):
       return
   let member = d.kind is DeclKind::Variant or d.kind is DeclKind::Requirement
+  if d.kind is DeclKind::Attribute and compiler_reserved(d.name):
+    g.diagnostics.push(error(d.name_span, code: DiagnosticCode::Resolve {}, message: "Reserved compiler attribute @" + d.name))
+    return
   if not member and reserved(d.name):
     root_error(~g, d.name, span: d.name_span)
     return
@@ -28,6 +33,8 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
   let key = scope + "::" + d.name
   if d.kind is DeclKind::Module:
     g.modules[key] = true
+    if has_attribute(d, Directive::Markup {}):
+      markup_binding(~g, d.module, target: key)
   if g.symbols.contains(key):
     let first = g.declarations.at(declarations(g, SymbolId { key }).at(0))
     if d.kind is DeclKind::Derivation | DeclKind::Trait and first.kind is DeclKind::Derivation | DeclKind::Trait:
@@ -56,6 +63,10 @@ pub fn publish(~g: Graph, d: Decl, { index: i32 }) -> void
       expose(~g, scope, name: d.name)
       if d.kind is DeclKind::Function:
         insert(~g.symbols, "$" + key, id: index)
+
+fn markup_binding(~g: Graph, module: String, { target: String }) -> void
+  let previous = g.markup[module] ?? target
+  g.markup[module] = if previous == target: target else: ""
 
 fn has_receiver(d: Decl) -> bool
   d.params.len() > 0 and d.params.at(0).name == "self"
@@ -188,6 +199,10 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
     return 0
   let key = d.module + "::" + name
   let ids = declarations(g, SymbolId { key: target })
+  let attribute = not ids.is_empty() and g.declarations.at(ids.at(0)).kind is DeclKind::Attribute
+  if attribute and compiler_reserved(name):
+    g.diagnostics.push(error(d.name_span, code: DiagnosticCode::Resolve {}, message: "Reserved compiler attribute @" + name))
+    return 0
   let group = ids.len() > 0 and g.declarations.at(ids.at(0)).kind is DeclKind::Function
   let existing = declarations(g, SymbolId { key })
   let previous = g.aliases[key] ?? ""
@@ -217,8 +232,22 @@ fn bind(~g: Graph, d: Decl, { name: String, target: String, wildcard_module: boo
         changed = true
   if not group and paths.len() == 0:
     let extension = if g.modules.contains(target): target else: parent(target)
-    g.extensions.try_insert(d.module + " " + extension, true)
+    if attribute:
+      let alias = if not wildcard_module and d.name != leaf(d.result):
+        Some { value: d.name_span }
+      else:
+        let original = if wildcard_module: parent(d.result) + "::" + name else: d.result
+        alias_origin(g, d.module, name: original)
+      match alias
+        Some { value }:
+          if g.metadata.aliases.try_insert(key, value):
+            changed = true
+        None: void
+    else:
+      g.extensions.try_insert(d.module + " " + extension, true)
     if target != key and g.aliases.try_insert(key, target):
+      if g.modules.contains(target) and not ids.is_empty() and has_attribute(g.declarations.at(ids.at(0)), Directive::Markup {}):
+        markup_binding(~g, d.module, target: target)
       changed = true
   if d.visible and expose(~g, d.module, name: name):
     changed = true

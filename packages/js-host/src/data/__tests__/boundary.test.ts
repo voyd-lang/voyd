@@ -10,7 +10,8 @@ import {
   toHost,
   VoydDataError,
 } from "../../data.js";
-import { record, variant } from "../../values.js";
+import { record, typeOf, variant } from "../../values.js";
+import { prepareFields, projectOutput } from "../convert.js";
 
 const context = (
   types: Artifact["types"],
@@ -80,6 +81,44 @@ const specimen = () => ({
 });
 
 describe("typed JS data", () => {
+  it("projects nested variants and optionals with the same checks as older modules", () => {
+    const ctx = context(envelope());
+    const root = fromHost(ctx, "Envelope", specimen()) as {
+      items: Record<string, unknown>[];
+    };
+    const unpack = vi.fn((value: unknown) => value);
+    const guest: Parameters<typeof projectOutput>[2] = {
+      root,
+      unpack,
+      array: (value) => (Array.isArray(value) ? value.slice() : undefined),
+      records: {
+        type: typeOf,
+        someValue: (value) => (value as { value: unknown }).value,
+        layout: (plan) =>
+          prepareFields(
+            plan,
+            (name) => (value) => (value as Record<string, unknown>)[name],
+          ),
+      },
+    };
+    expect(projectOutput(ctx, "Envelope", guest)).toStrictEqual(specimen());
+    expect(unpack).not.toHaveBeenCalledWith(root);
+    expect(unpack).not.toHaveBeenCalledWith(root.items[1]);
+
+    const legacy = { ...guest, records: undefined };
+    expect(projectOutput(ctx, "Envelope", legacy)).toStrictEqual(specimen());
+    for (const reader of [guest, legacy]) {
+      root.items[1].caption = variant("Some", { value: 42 });
+      expect(() => projectOutput(ctx, "Envelope", reader)).toThrowError(
+        /TypeMismatch at \$\.items\[1\]\.caption/,
+      );
+      root.items[1].caption = variant("Invalid");
+      expect(() => projectOutput(ctx, "Envelope", reader)).toThrowError(
+        /TypeMismatch at \$\.items\[1\]\.caption/,
+      );
+    }
+  });
+
   it("copies Bytes at both sides of a nested union boundary", () => {
     const ctx = context(envelope());
     const decode = prepareDecoder(ctx, "Envelope");

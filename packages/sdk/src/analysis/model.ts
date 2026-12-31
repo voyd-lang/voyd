@@ -9,9 +9,13 @@ export type Analysis = Readonly<{
   references: readonly Reference[];
   /** Checked functions with no written effect row. */
   inferredEffects: readonly InferredEffects[];
+  /** Checked functions with additional effects absent from a written row. */
+  effectAdditions: readonly EffectAddition[];
   /** Explicit imports. A scope with a prelude additionally sees the
    * exports of std::prelude, unless shadowed by its own bindings. */
   imports: readonly Import[];
+  /** Visible markup constructors, including each provider overload. */
+  markup: readonly Import[];
   exports: Readonly<Record<string, readonly Binding[]>>;
   /** Present only if the checker reached the requested receiver. */
   members?: readonly ReceiverMember[];
@@ -21,10 +25,22 @@ export type Analysis = Readonly<{
 export type InferredEffects = Readonly<{
   /** Full declaration and insertion point after the parameter list. */
   span: Span;
+  nameSpan: Span;
   offset: number;
   /** Source spellings, including a trailing open for forwarded callbacks. */
   effects: readonly string[];
 }>;
+
+export type EffectAddition = InferredEffects &
+  Readonly<{
+    /** Last entry, bare type or empty insertion point of the written row.
+     * Only the missing source spellings appear in effects. */
+    written: Readonly<{
+      kind: "empty" | "bare" | "list" | "open";
+      start: number;
+      end: number;
+    }>;
+  }>;
 
 export type Module = Readonly<{
   name: string;
@@ -47,6 +63,7 @@ export type Declaration = Readonly<{
     | "type"
     | "mod"
     | "derive"
+    | "attribute"
     | "trait"
     | "impl"
     | "requirement"
@@ -84,6 +101,7 @@ export type Definition = Readonly<{
     | "function"
     | "type"
     | "derive"
+    | "attribute"
     | "trait"
     | "field"
     | "parameter"
@@ -102,7 +120,12 @@ export type Definition = Readonly<{
   exported?: boolean;
 }>;
 
-export type Reference = Readonly<{ span: Span; definition: DefinitionSpan }>;
+export type Reference = Readonly<{
+  span: Span;
+  definition: DefinitionSpan;
+  /** The import alias that owns this spelling, when distinct from its definition. */
+  alias?: Span;
+}>;
 export type Binding = Readonly<{
   name: string;
   definition: Span;

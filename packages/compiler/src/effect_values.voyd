@@ -3,14 +3,16 @@
 //! call site replaces just that leaf and retains operation-level masks.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::kinds::TypeKind
-use src::names::{ after, base_name, primitive, row_spec, type_args }
+use src::names::{ after, base_name, field_key, primitive, row_spec, type_args }
 use src::places::Place
 use src::source::{ Span, decimal, has_name, prefix }
 use src::types::{ TypeDescriptor, Types, describe }
 
 pub obj Origin {
   field: String, input: i32, member: String, trait_id: String,
-  operation: String, mask: Array<String>, cleanup: String
+  operation: String, mask: Array<String>, cleanup: String,
+  // Alternative targets that may invoke this argument. Empty means unconditional.
+  via: Array<Origin>
 }
 
 pub obj Value { sources: Array<Origin>, place: Place }
@@ -19,6 +21,9 @@ pub obj Event {
   pending: bool
 }
 pub obj Access { place: Place, write: bool, pending: bool }
+// An in-place editor may invoke a callback in its element. Either side
+// can be a parameter whose actual source is only known at the call site.
+pub obj Edit { call: Origin, item: Origin, span: Span }
 // An unresolved callback argument can reveal a concrete handler
 // specialization only when the function itself is called.
 // Retain the symbolic input at its prompt even after substitution.
@@ -26,8 +31,8 @@ pub obj Access { place: Place, write: bool, pending: bool }
 pub obj Need { prompt: i32, effect: Origin, original: Origin }
 
 pub obj Summary {
-  needs: Array<Need>,
-  events: Array<Event>, outputs: Array<Origin>, accesses: Array<Access>,
+  needs: Array<Need>, edits: Array<Edit>,
+  events: Array<Event>, outputs: Array<Origin>, writes: Array<Origin>, accesses: Array<Access>,
   issues: Array<Issue>, pending: bool
 }
 pub obj Frame {
@@ -36,7 +41,7 @@ pub obj Frame {
 }
 
 pub fn empty_summary() -> Summary
-  Summary { needs: [], events: [], outputs: [], accesses: [], issues: [], pending: true }
+  Summary { needs: [], edits: [], events: [], outputs: [], writes: [], accesses: [], issues: [], pending: true }
 
 pub fn record_need(~frame: Frame, need: Need) -> void
   if not frame.result.needs.contains(need):
@@ -47,7 +52,7 @@ pub fn temporary(span: Span) -> Value
   Value { sources: [], place }
 
 pub fn concrete(trait_id: String, { operation: String = "" }) -> Origin
-  Origin { field: "", input: -1, member: "", trait_id, operation, mask: [], cleanup: "" }
+  Origin { field: "", input: -1, member: "", trait_id, operation, mask: [], cleanup: "", via: [] }
 
 pub fn issue(~frame: Frame, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Effect {} }) -> void
   if frame.checking and frame.result.issues.len() == 0:
@@ -56,9 +61,50 @@ pub fn issue(~frame: Frame, span: Span, { message: String, code: DiagnosticCode 
 pub fn include(~into: Array<Origin>, items: Array<Origin>, { at: String = "" }) -> void
   for item in items:
     var next = item
-    next.field = at + item.field
-    if not into.contains(next):
+    if at != "":
+      next.field = at + item.field
+    if not contains_origin(into, next):
       into.push(next)
+
+// Most leaves come from distinct projections of the same input. Compare
+// the path before asking for structural equality of masks and nested calls.
+fn contains_origin(sources: Array<Origin>, item: Origin) -> bool
+  for other in sources:
+    if other.input != item.input or other.field != item.field or other.member != item.member or
+      other.trait_id != item.trait_id or other.operation != item.operation or other.cleanup != item.cleanup:
+      continue
+    if (other.mask.is_empty() and item.mask.is_empty() and other.via.is_empty() and item.via.is_empty()) or
+      (other.mask == item.mask and other.via == item.via):
+      return true
+  false
+
+// Array indices share one abstract element. Writing an element can add a
+// callable without replacing the callbacks stored at other indices.
+pub fn merge_sources(~frame: Frame, place: Place, { sources: Array<Origin>, at: String = "" }) -> void
+  if place.slot < 0 or sources.is_empty():
+    return
+  var local = frame.slots.at(place.slot)
+  include(~local.sources, sources, at: place.field + at)
+  frame.slots[place.slot] = local
+
+// Like .() for a returned callable, .~i identifies callbacks written
+// through parameter i. Neither path is an effect of creating the closure.
+pub fn write_path(i: i32) -> String = ".~" + decimal(i)
+
+pub fn call_path(i: i32) -> String = ".(~" + decimal(i) + ")"
+
+// A callback can return one of its argument's callable fields. The
+// projection following .(result) names the leaf in the returned value.
+pub fn return_path(i: i32, member: String) -> String
+  call_path(i) + member + ".(result)"
+
+pub fn apply_writes(~frame: Frame, sources: Array<Origin>, { inputs: Array<Value>, start: i32 = 0 }) -> void
+  if sources.is_empty():
+    return
+  for i in start..<inputs.len():
+    let place = inputs.at(i).place
+    if place.slot >= 0:
+      merge_sources(~frame, place, sources: select_field(sources, write_path(i - start)))
 
 // A returned or merged function has a row but no unique implementation.
 // Retain concrete operations for specialization and add the whole-trait
@@ -96,8 +142,8 @@ pub fn callback_types(types: Types) -> Set<String>
       edge(~parents, ty, child: field.ty)
     for variant in info.variants:
       edge(~parents, ty, child: variant)
-    if array_type(info):
-      edge(~parents, ty, child: info.args.at(0))
+    if array_type(info) or dictionary(info):
+      edge(~parents, ty, child: element_type(info))
   var active = Set<String>()
   var i = 0
   while i < work.len():
@@ -107,7 +153,13 @@ pub fn callback_types(types: Types) -> Set<String>
     i += 1
   active
 
-fn array_type(info: TypeDescriptor) -> bool
+fn dictionary(info: TypeDescriptor) -> bool
+  info.kind is TypeKind::Builtin and info.name == "Dict"
+
+fn element_type(info: TypeDescriptor) -> String
+  info.args.at(if dictionary(info): 1 else: 0)
+
+pub fn array_type(info: TypeDescriptor) -> bool
   info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
 
 fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
@@ -130,13 +182,45 @@ pub fn parameters(types: Types, ty: String, {
       var ancestors = seen
       ancestors.push(ty)
       result.extend(parameters(types, output, active: active, input: input, path: path + ".()", seen: ancestors))
+    let returned = select_field(result, path + ".()")
     let row = row_spec(ty)
     let bounds = type_args(row)
     if row == "" or has_name(bounds, "open"):
-      result.push(Origin { field: path, input, member: path, trait_id: "", operation: "", mask: [], cleanup: "" })
+      result.push(Origin { field: path, input, member: path, trait_id: "", operation: "", mask: [], cleanup: "", via: [] })
     for bound in bounds:
       if bound != "open":
-        result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [], cleanup: "" })
+        result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [], cleanup: "", via: [] })
+    // A pure edit can still store an effectful callback in its argument.
+    let signature = type_args(ty)
+    for i in 0..<(signature.len() - 1):
+      let raw = signature.at(i)
+      let label = field_key(raw)
+      let arg = if label == "": raw else: after(raw, label.byte_len() + 1)
+      if prefix(arg, "~"):
+        var ancestors = seen
+        ancestors.push(ty)
+        let element = after(arg, 1)
+        result.extend(parameters(types, element, active: active, input: input, path: path + write_path(i), seen: ancestors))
+        result.extend(parameters(types, element, active: active, input: input, path: path + call_path(i), seen: ancestors))
+      else:
+        let optional = prefix(arg, "?")
+        let element = if optional: after(arg, 1) else: arg
+        if active.contains(element):
+          var ancestors = seen
+          ancestors.push(ty)
+          let slot = if optional: ".value" else: ""
+          for leaf in parameters(types, element, active: active, input: input, path: slot, seen: ancestors):
+            if leaf.trait_id == "":
+              var call = leaf
+              call.field = path + call_path(i) + leaf.field
+              call.member = call.field
+              result.push(call)
+              for output_leaf in returned:
+                if output_leaf.trait_id == "":
+                  var flow = leaf
+                  flow.field = path + return_path(i, leaf.field) + output_leaf.field
+                  flow.member = flow.field
+                  result.push(flow)
     return result
   var ancestors = seen
   ancestors.push(ty)
@@ -145,21 +229,108 @@ pub fn parameters(types: Types, ty: String, {
     result.extend(parameters(types, field.ty, active: active, input: input, path: path + "." + field.name + suffix, seen: ancestors))
   for variant in info.variants:
     include(~result, parameters(types, variant, active: active, input: input, path: path, seen: ancestors))
-  if array_type(info):
-    result.extend(parameters(types, info.args.at(0), active: active, input: input, path: path + ".value", seen: ancestors))
+  if array_type(info) or dictionary(info):
+    result.extend(parameters(types, element_type(info), active: active, input: input, path: path + ".value", seen: ancestors))
   result
+
+// A recursive data type may store the same leaf at arbitrarily many depths.
+// Share its origin across those depths, just as array indices share .value.
+// Keep siblings distinct. A factory that returns the enclosing type
+// contributes a .() projection, so only invoking it unfolds its result.
+pub fn recursive_paths(types: Types, active: Set<String>) -> Dict<String, Array<String>>
+  var result = Dict<String, Array<String>>()
+  for info in types.order:
+    if not active.contains(info.id) or (info.fields.is_empty() and info.variants.is_empty()):
+      continue
+    var paths = Array<String>()
+    cycles(~paths, types, active: active, root: info.id, ty: info.id, path: "", seen: [])
+    if not paths.is_empty():
+      result.set(info.id, paths)
+  result
+
+fn cycles(~paths: Array<String>, types: Types, {
+  active: Set<String>, root: String, ty: String, path: String, seen: Array<String>
+}) -> void
+  if not active.contains(ty):
+    return
+  if ty == root and path != "":
+    if not has_name(paths, path):
+      paths.push(path)
+    return
+  if has_name(seen, ty):
+    return
+  var next = seen
+  next.push(ty)
+  let info = describe(types, ty)
+  if info.kind is TypeKind::Function:
+    let output = info.args.at(info.args.len() - 1)
+    cycles(~paths, types, active: active, root: root, ty: output, path: path + ".()", seen: next)
+    return
+  for variant in info.variants:
+    cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
+  for field in info.fields:
+    let suffix = if field.optional: ".value" else: ""
+    cycles(~paths, types, active: active, root: root, ty: field.ty, path: path + "." + field.name + suffix, seen: next)
+  if array_type(info) or dictionary(info):
+    cycles(~paths, types, active: active, root: root, ty: element_type(info), path: path + ".value", seen: next)
+
+pub fn fold_paths(sources: Array<Origin>, paths: Array<String>) -> Array<Origin>
+  var result = Array<Origin>()
+  for item in sources:
+    var leaf = item
+    for path in paths:
+      while prefix(leaf.field, path + "."):
+        leaf.field = after(leaf.field, path.byte_len())
+    include(~result, [leaf])
+  return result
 
 pub fn blocked(mask: Array<String>, item: Origin) -> bool
   (item.trait_id != "" and has_name(mask, item.trait_id)) or (item.operation != "" and has_name(mask, item.operation))
 
 pub fn specialize(item: Origin, inputs: Array<Value>) -> Array<Origin>
+  if item.via.is_empty():
+    return resolve_source(item, inputs)
+  // A higher-order call may only forward a stored callback when its
+  // consumer invokes that field. Keep the dependency through captures
+  // and recursive calls until the concrete consumer is known.
+  var source = item
+  source.via = []
+  let leaves = resolve_source(source, inputs)
+  var result = Array<Origin>()
+  for call in item.via:
+    if call.input < 0 or call.input >= inputs.len():
+      return leaves
+    for target in resolve_source(call, inputs):
+      for leaf in leaves:
+        through(~result, leaf, target: target)
+  result
+
+// A consumer may install a handler around the field it invokes or
+// returns. Propagate that mask separately for each possible consumer.
+pub fn through(~result: Array<Origin>, leaf: Origin, { target: Origin }) -> void
+  if blocked(target.mask, leaf):
+    return
+  var effect = leaf
+  if target.input >= 0:
+    effect.via = [target]
+  else:
+    if not target.via.is_empty():
+      effect.via = target.via
+  for key in target.mask:
+    if not has_name(effect.mask, key):
+      effect.mask.push(key)
+  include(~result, [effect])
+
+fn resolve_source(item: Origin, inputs: Array<Value>) -> Array<Origin>
   if item.input < 0:
     return [item]
-  if item.input >= inputs.len():
-    return []
+  // A closure supplies only its captures. Its explicit arguments arrive
+  // at invocation, so retain their declared bounds just as for a supplied
+  // argument with no known operations. Open leaves have no bound to add.
+  let sources = if item.input < inputs.len(): inputs.at(item.input).sources else: Array<Origin>()
   var result = Array<Origin>()
   var matched = false
-  for source in inputs.at(item.input).sources:
+  for source in sources:
     if source.field != item.member or (item.trait_id != "" and item.trait_id != source.trait_id):
       continue
     matched = true
@@ -167,9 +338,11 @@ pub fn specialize(item: Origin, inputs: Array<Value>) -> Array<Origin>
       continue
     var effect = source
     effect.field = item.field
+    if not item.via.is_empty():
+      effect.via = item.via
     if item.cleanup != "":
       effect.cleanup = item.cleanup
-    if effect.input >= 0:
+    if effect.input >= 0 or effect.trait_id == "":
       for mask in item.mask:
         if not has_name(effect.mask, mask):
           effect.mask.push(mask)

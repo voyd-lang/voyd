@@ -29,6 +29,8 @@ pub fn hint(body: Body, value: Expr) -> String
   let kind = value.kind
   if kind == ExprKind::Loan {} or (kind == ExprKind::Block {} and value.items.len() == 1) or kind == ExprKind::Unary {}:
     return hint(body, value.items.at(0))
+  if kind is ExprKind::TypedLiteral:
+    return if value.name == "optional": applied("Optional", [value.annotation]) else: value.annotation
   if kind == ExprKind::Name {}:
     let index = binding(body, value.name)
     if index >= 0:

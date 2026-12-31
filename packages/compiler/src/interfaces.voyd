@@ -3,7 +3,7 @@
 //! operations and overloaded externals, even without a single Wasm entry.
 use src::context::{ World, register }
 use src::ids::{ SymbolId, declaration_id }
-use src::kinds::{ DeclKind, declaration_name }
+use src::kinds::{ Directive, DeclKind, declaration_name }
 use src::modules::{ Graph, declarations, exported_member, home }
 use src::operations::{ describe_operation, effect_id }
 use src::source::{ Span, has_name }
@@ -25,12 +25,12 @@ pub fn public_api(~w: World) -> Interfaces
     let ids = declarations(graph, SymbolId { key })
     for index in ids:
       let d = graph.declarations.at(index)
-      if d.kind is DeclKind::Trait and (has_attribute(d, "effect") or has_attribute(d, "capability")):
+      if d.kind is DeclKind::Trait and (has_attribute(d, Directive::Effect {}) or has_attribute(d, Directive::Capability {})):
         api.capabilities.push(capability(~w, index, name: name))
       if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty():
         continue
-      if has_attribute(d, "external"):
-        let id = attribute(d, "external") + "::" + d.name
+      if has_attribute(d, Directive::External {}):
+        let id = attribute(d, Directive::External {}) + "::" + d.name
         if not has_name(api.externals, id):
           api.externals.push(id)
       if ids.len() == 1:

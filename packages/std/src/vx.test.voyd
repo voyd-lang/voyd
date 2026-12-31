@@ -1,0 +1,118 @@
+use std::vx::all
+
+// Application names stay available even when the derive uses Post and post.
+obj Post { title: String }
+
+fn post(title: String) -> Post = Post { title }
+
+@derive(Messages)
+union Msg
+  ReadPost { article: Post }
+  Clear
+
+test "a derived sender posts each variant to the active destination"
+  let titles = Ref(Array<String>())
+  try
+    Msg::read_post(article: post("Tides"))
+    Msg::clear()
+  messages::Post<Msg>::send(tail, message):
+    match message
+      ReadPost { article }: titles.update((~items) => items.push(article.title))
+      Clear: titles.update((~items) => items.push("clear"))
+    tail()
+  assert(titles.get().join(separator: ",") == "Tides,clear")
+
+fn page(metadata: Html) -> Html
+  <html><head><title>Page</title>{metadata}</head><body /></html>
+
+test "documents escape head values and keep the fragment policy separate"
+  let title = "</title><script>x</script> & \""
+  let doc: Html = <html lang="fr" dir="ltr">
+    <head>
+      <meta charset="UTF-8" />
+      <meta property="og:title" content={title} />
+      <meta name="description" content="Voyd" />
+      <link rel="canonical" href="https://example.org/" />
+      <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+      <title>{title}</title>
+    </head>
+    <body class="page"><p>Bonjour</p></body>
+  </html>
+  match render_document(doc)
+    Ok { value }:
+      assert(value.starts_with("<!doctype html><html lang=\"fr\" dir=\"ltr\"><head>"))
+      assert(value.contains("<meta property=\"og:title\" content=\"&lt;/title&gt;&lt;script&gt;x&lt;/script&gt; &amp; &quot;\">"))
+      assert(value.contains("<link rel=\"canonical\" href=\"https://example.org/\">"))
+      assert(value.ends_with("<title>&lt;/title&gt;&lt;script&gt;x&lt;/script&gt; &amp; \"</title></head><body class=\"page\"><p>Bonjour</p></body></html>"))
+    Err { error }: panic(error)
+  assert(render_static(doc) is Err)
+  assert(render_static(<meta charset="utf-8" />) is Err)
+
+test "invalid structures, metadata and executable links cannot enter a document"
+  let invalid: Array<Html> = [
+    <div />,
+    <html><body /><head><title>A</title></head></html>,
+    <html><head /><body /></html>,
+    <html><head><title>A</title></head></html>,
+    <html><head><title><b>Bold</b></title></head><body /></html>,
+    <html><head><title>A</title></head><body><head /></body></html>,
+    page(<title>Second</title>),
+    page(<meta charset="utf-7" />),
+    page(<meta name="description" />),
+    page(<meta property="og:title" name="title" content="A" />),
+    page(<meta charset="utf-8" content="other" />),
+    page(<link rel="stylesheet" href="data:text/css,test" />),
+    page(<link rel="stylesheet" href={"\tJaVaScr\nipt:x"} />),
+    page(<link rel="canonical" href="mailto:a@example.org" />),
+    page(<link rel="icon" href="data:image/svg+xml,x" />),
+    page(<link rel="import" href="unsafe.html" />),
+    page(<link rel="stylesheet" />),
+    page(<div />)
+  ]
+  for doc in invalid:
+    assert(render_document(doc) is Err)
+
+test "international labels stay checked across different host URL parsers"
+  // Host versions differ on cross-label direction checks, nested xn--
+  // prefixes and a precomposed letter followed by a reordering mark.
+  for url in ["https://0a.א/", "https://xn--xn---epa.é/", "https://xn--4ca46iq0iog.é/"]:
+    let invalid: Html = <a href={url} />
+    assert(render_static(invalid) is Err)
+  let valid: Html = <a href="https://a0.א/" />
+  assert(render_static(valid) is Ok)
+
+test "static rendering bounds nesting and keeps the original listener check"
+  let clicked = <button on_click={() => void} />
+  assert(markup::static_html(clicked) is None)
+  let bare = markup::without_events(clicked)
+  assert(markup::static_html(bare) is Some)
+  var nested = bare
+  for i in 0..128:
+    nested = <div>{nested}</div>
+  assert(render_static(nested) is Ok)
+  for i in 0..130:
+    nested = fragment([nested])
+  assert(render_static(nested) is Err)
+
+use std::vx::routing::{ Routes, route }
+
+@derive(Routes)
+pub union TestRoute
+  @route("/people/:user/posts/:id")
+  PostPage { id: String, user: String }
+  @route("/people/:user")
+  Person { user: String }
+  @route("/people/new")
+  CreatePerson
+  @route("/")
+  HomePage
+
+test "derived paths follow field names and give literal routes priority"
+  let item: TestRoute = TestRoute::PostPage { id: "42", user: "Ada_L" }
+  assert(item.url() == "/people/Ada_L/posts/42")
+  assert(TestRoute::parse(item.url()) == Some { value: item })
+  assert(TestRoute::parse("/people/new") == Some { value: TestRoute::CreatePerson {} })
+  assert(TestRoute::parse("/people/") is None)
+  assert(TestRoute::parse("/people/../posts/a") is None)
+  assert(TestRoute::parse("/people/ada/posts") is None)
+  assert(TestRoute::parse("/") == Some { value: TestRoute::HomePage {} })

@@ -4,11 +4,15 @@ import { readFileSync, writeFileSync } from "node:fs";
 import {
   additional,
   attributeTypes,
+  documentElements,
+  documentVoidTags,
   common,
   elements,
+  eventFamily,
   eventTags,
   voidTags,
 } from "../packages/vx-dom/src/policy.ts";
+import { rendererPolicy } from "./vx-render.mjs";
 import { renderNodeToString } from "../packages/vx-dom/src/server.ts";
 
 const file = new URL("../packages/std/src/vx.voyd", import.meta.url);
@@ -20,11 +24,9 @@ assert(start >= 0, "Missing std::vx generator marker");
 const events = new Map();
 for (const [event, tags] of Object.entries(eventTags)) {
   for (const tag of tags) {
-    assert(
-      !events.has(tag),
-      `Only one event per VX helper is supported on ${tag}`,
-    );
-    events.set(tag, event);
+    const list = events.get(tag) ?? [];
+    list.push(event);
+    events.set(tag, list);
   }
 }
 for (const tag of [...events.keys(), ...voidTags, ...additional.keys()]) {
@@ -35,57 +37,194 @@ assert.deepEqual(
   new Set(attributeTypes.keys()),
 );
 
-const generated = `${source.slice(0, start)}${marker}
+// Keep the public positions of existing fields. One optional record keeps
+// document-only values out of every ordinary node and every frame scan.
+const fields = new Map(attributeTypes);
+for (const names of documentElements.values()) {
+  for (const name of names) {
+    if (!fields.has(name)) fields.set(name, "String");
+  }
+}
+const documentFields = [...fields.keys()].filter(
+  (name) => !attributeTypes.has(name),
+);
+const tags = [...elements, ...documentElements.keys()];
+const scalars = ["bool", "i32", "i64", "u32", "u64", "f32", "f64"];
+const builders = `
 
 /// Attribute values. Omitted fields stay absent at the host boundary.
-pub obj VxAttrs {
-  ${[...attributeTypes.keys()].map(field).join(",\n  ")}
+pub obj Attrs {
+  ${[...attributeTypes.keys()].map(field).join(",\n  ")},
+  document?: DocumentAttrs
 }
 
-${[...elements].map(element).join("\n\n")}
+/// Extra attributes used only by complete static documents.
+pub obj DocumentAttrs {
+  ${documentFields.map(field).join(",\n  ")}
+}
+
+${scalars.map((ty) => `pub fn child(value: ${ty}) -> Html = child("\${value}")`).join("\n")}
+
+${tags.map(element).join("\n\n")}
 `;
+const generated = `${source.slice(0, start)}${marker}${builders.replace(/^(?=.)/gm, "  ")}`;
 if (process.argv.includes("--check")) {
   if (source !== generated)
     throw Error("Run npm run generate:vx to refresh std::vx");
 } else writeFileSync(file, generated);
 
+const wire = new URL("../packages/std/src/vx/wire.voyd", import.meta.url);
+const previous = readFileSync(wire, "utf8");
+const split = previous.indexOf(marker);
+assert(split >= 0, "Missing std::vx::wire generator marker");
+const variants = { String: "Text", i32: "Number", bool: "Flag" };
+// Check None first. Almost every attribute is absent on a typical element.
+const sparse = `${previous.slice(0, split)}${marker}
+
+fn encode_attrs(attrs: Attrs) -> Array<Attribute>
+  if attrs.document is Some:
+    panic("Document attributes require render_document")
+  var items = Array<Attribute>()
+${[...attributeTypes]
+  .map(
+    ([name, type]) => `  match attrs.${name}
+    None: void
+    Some { value }: items.push(Attribute::${variants[type]} { name: "${name}", value })`,
+  )
+  .join("\n")}
+  items
+`;
+if (process.argv.includes("--check")) {
+  if (previous !== sparse)
+    throw Error("Run npm run generate:vx to refresh std::vx::wire");
+} else writeFileSync(wire, sparse);
+
+const renderer = new URL("../packages/std/src/vx/render.voyd", import.meta.url);
+const handwritten = readFileSync(renderer, "utf8");
+const boundary = handwritten.indexOf(marker);
+assert(boundary >= 0, "Missing std::vx::render generator marker");
+const render =
+  handwritten.slice(0, boundary) +
+  marker +
+  "\n\n" +
+  rendererPolicy(documentFields);
+if (process.argv.includes("--check")) {
+  if (handwritten !== render)
+    throw Error("Run npm run generate:vx to refresh std::vx::render");
+} else writeFileSync(renderer, render);
+
 function field(name) {
-  return `${name}?: ${attributeTypes.get(name)}`;
+  return `${name}?: ${fields.get(name)}`;
+}
+
+function groups(fields) {
+  const lines = [];
+  for (let i = 0; i < fields.length; i += 4)
+    lines.push(fields.slice(i, i + 4).join(", "));
+  return lines;
+}
+
+// Each label has one signature. The application only sees value snapshots.
+function handler(tag, event) {
+  const kind = eventFamily(tag, event);
+  if (kind === "input") return ["InputEvent", kind, "read_input"];
+  const type = {
+    keyboard: "KeyEvent",
+    drag: "DragEvent",
+    pointer: "PointerEvent",
+    submit: "SubmitEvent",
+    scroll: "ScrollEvent",
+    wheel: "WheelEvent",
+  }[kind];
+  if (type)
+    return [
+      type,
+      kind,
+      `(data) => data.${kind} ?? panic("Missing ${kind} event")`,
+    ];
+  assert(["focus", "blur", "reset"].includes(event), event);
+  return ["String", "fixed", "(data) => data.input.event"];
 }
 
 function element(tag) {
-  const extra = additional.get(tag) ?? [];
+  const document = documentElements.has(tag);
+  const extra = documentElements.get(tag) ?? additional.get(tag) ?? [];
   const names = [...common, ...extra];
-  const event = events.get(tag);
-  const empty = voidTags.has(tag);
-  const params = [
-    [...common].map(field).join(", "),
-    ...(extra.length ? [extra.map(field).join(", ")] : []),
-    ...(event ? [`on_${event}?: Msg`] : []),
-    empty ? "key?: String" : "key?: String, children: Array<Html<Msg>>",
+  const listeners = events.get(tag) ?? [];
+  const empty = voidTags.has(tag) || documentVoidTags.has(tag);
+  if (!document) verifyRenderer({ tag, names, listeners, empty });
+  const fields = [
+    ...groups([...common].map(field)),
+    ...groups(extra.map(field)),
   ];
-  const listener = event ? `, events: listen("${event}", on_${event})` : "";
-  verifyRenderer({ tag, names, event, empty });
-  return `/// Build the \`<${tag}>\` element.
-pub fn Html${tag[0].toUpperCase()}${tag.slice(1)}<Msg>({
+  const builder = (live) => {
+    const params = [...fields];
+    const ordinary = names.filter((name) => attributeTypes.has(name));
+    const metadata = names.filter((name) => !attributeTypes.has(name));
+    if (metadata.length)
+      ordinary.push(`document: DocumentAttrs { ${metadata.join(", ")} }`);
+    const body = [`  let attrs = Attrs { ${ordinary.join(", ")} }`];
+    if (live) {
+      body.push("  var events = Array<VxEvent<Binding>>()");
+      if (tag === "a") {
+        params.push("internal: bool = false");
+        body.push(
+          "  if internal and on_click is None:",
+          '    panic("Internal links require on_click")',
+        );
+      }
+      for (const event of listeners) {
+        const [type, kind, read] = handler(tag, event);
+        params.push(
+          `on_${event}?: fn(${type}): (open) -> void, ${event}_options?: EventOptions`,
+        );
+        const family =
+          tag === "a" && event === "click"
+            ? '(if internal: "link" else: "pointer")'
+            : `"${kind}"`;
+        body.push(
+          `  if on_${event} is Some or ${event}_options is Some:`,
+          `    listen<${type}>(~events, "${event}", kind: ${family}, handle: on_${event}, flags: ${event}_options, read: ${read})`,
+        );
+      }
+    }
+    params.push(
+      empty
+        ? "key?: String"
+        : `key?: String, children: Array<Html>`,
+    );
+    body.push(
+      `  element("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${live ? ", events: events" : ""})`,
+    );
+    return `/// Build ${live ? "an interactive" : "a"} \`<${tag}>\` element${document ? " for render_document" : ""}.
+pub fn ${tag}({
   ${params.join(",\n  ")}
-}) -> Html<Msg>
-  let attrs = VxAttrs { ${names.join(", ")} }
-  element${empty ? "<Msg>" : ""}("${tag}", attrs: attrs, children: ${empty ? "[]" : "children"}, key: key${listener})`;
+}) -> Html
+${body.join("\n")}`;
+  };
+  // Markup selects the shortest matching signature. Keep listener handling
+  // out of static builds when a tag has no event attributes.
+  return listeners.length
+    ? [builder(false), builder(true)].join("\n\n")
+    : builder(false);
 }
 
 // Exercise normalization, including tag-specific validation, and rendering
 // with every generated parameter present.
-function verifyRenderer({ tag, names, event, empty }) {
+function verifyRenderer({ tag, names, listeners, empty }) {
   const samples = { String: "x", i32: 1, bool: true };
   const attrs = Object.fromEntries(
     names.map((name) => [
       name,
-      name === "type"
-        ? "button"
-        : name === "align"
-          ? "left"
-          : samples[attributeTypes.get(name)],
+      name === "style"
+        ? "color:red"
+        : name === "loading"
+          ? "lazy"
+          : name === "type"
+            ? "button"
+            : name === "align"
+              ? "left"
+              : samples[attributeTypes.get(name)],
     ]),
   );
   const html = renderNodeToString({
@@ -93,7 +232,7 @@ function verifyRenderer({ tag, names, event, empty }) {
     tag,
     attrs,
     children: [],
-    events: event ? [{ event, message: 1 }] : [],
+    events: listeners.map((event) => ({ event, message: 1 })),
   });
   assert.equal(html.endsWith(`</${tag}>`), !empty);
 }

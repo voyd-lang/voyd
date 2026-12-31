@@ -1,6 +1,25 @@
 //! Closed compiler categories. The string names are part of the parser,
 //! inspection and artifact protocols. Keep them at the conversion boundary.
 
+pub union Directive
+  Derive
+  Effect
+  Capability
+  Operation
+  External
+  Intrinsic
+  Markup
+
+pub fn directive_name(kind: Directive) -> String
+  match kind
+    Derive: "derive"
+    Effect: "effect"
+    Capability: "capability"
+    Operation: "operation"
+    External: "external"
+    Intrinsic: "intrinsic"
+    Markup: "markup"
+
 pub union ExprKind
   ArrayLiteral
   Assign
@@ -14,6 +33,8 @@ pub union ExprKind
   Continue
   Element
   Each
+  Metadata
+  TypedLiteral
   Else
   Field
   Finally
@@ -60,6 +81,8 @@ pub fn expression_name(kind: ExprKind) -> String
     Continue: "continue"
     Element: "element"
     Each: "each"
+    Metadata: "metadata"
+    TypedLiteral: "typed_literal"
     Else: "else"
     Field: "field"
     Finally: "finally"
@@ -93,6 +116,7 @@ pub fn expression_name(kind: ExprKind) -> String
     With: "with"
 
 pub union DeclKind
+  Attribute
   Derivation
   Repetition
   Empty
@@ -111,6 +135,7 @@ pub union DeclKind
 
 pub fn declaration_name(kind: DeclKind) -> String
   match kind
+    Attribute: "attribute"
     Derivation: "derive"
     Repetition: "each"
     Empty: ""

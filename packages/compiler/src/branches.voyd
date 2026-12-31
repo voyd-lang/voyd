@@ -13,7 +13,7 @@ use src::semantics::{ check, checked_field }
 use src::source::{ Span, decimal }
 use src::tree::{ Expr, node }
 use src::type_text::type_text
-use src::types::{ assignable, describe, fail, library_type, type_for }
+use src::types::{ assignable, describe, fail, library_type }
 use src::program::{ IR, dead, ir, operation, project, select, sequence, unit }
 
 pub fn bind_pattern(~w: World, ~b: Body, {
@@ -113,7 +113,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
     var ty = info.args[0] ?? ""
     if base_name(info.id) == "Dict":
       ty = library_type(~w.types, "DictEntry", args: info.args, span: span)
-    let cursor_type = type_for(~w.types, "StdCursor<" + ty + ">", module: "std::traits", span: span)
+    let cursor_type = library_type(~w.types, "StdCursor", args: [ty], module: "std::traits", span: span)
     cursor = operation("iter", span, ty: cursor_type, args: [source])
     direct = true
   else:

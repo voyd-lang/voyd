@@ -1,0 +1,4 @@
+attribute label(value: String) on obj
+derive Show for obj T
+  impl T
+    fn show() -> String = $T.attr(label)?.typo ?? ""

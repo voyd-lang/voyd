@@ -1,0 +1,186 @@
+//! An omitted component result can be polymorphic in the element library's
+//! parameter. Prove this at the declaration, before checking any caller.
+
+use src::context::{ Body, World, register }
+use src::declarations::abstract_scope
+use src::diagnostics::DiagnosticCode
+use src::elements::returns_markup
+use src::markup_provider::{ component_name, text_overload }
+use src::ids::{ ModuleId, declaration_id }
+use src::inference::has_unknown
+use src::kinds::{ DeclKind, ExprKind }
+use src::modules::{ Graph, resolve, type_index }
+use src::names::{ applied, base_name, type_args }
+use src::relations::pattern
+use src::selection::{ argument_hint, choose }
+use src::semantics::{ check_target, world_for }
+use src::source::{ Span, decimal }
+use src::tree::{ Decl, Expr }
+use src::types::{ Types, has_parameter, type_for }
+
+pub fn derived_parameter(d: Decl) -> bool
+  d.generics.names.len() == 1 and d.generics.spans.len() == 1 and d.generics.spans.at(0) == d.name_span
+
+/// These declarations can change their semantic headers after a body-only edit.
+pub fn implicit_element(d: Decl) -> bool
+  if not (d.kind is DeclKind::Function) or d.owner != "" or not component_name(d.name):
+    return false
+  if derived_parameter(d):
+    return true
+  d.result == "" and d.generics.names.is_empty() and returns_markup(d.body)
+
+pub fn element_signatures(graph: Graph) -> Graph
+  if graph.markup.is_empty() or not graph.diagnostics.is_empty():
+    return graph
+  var candidates = Array<i32>()
+  for index in 0..<graph.declarations.len():
+    let d = graph.declarations.at(index)
+    if not graph.trusted.contains(d.module) and implicit_element(d) and d.result == "":
+      candidates.push(index)
+  if candidates.is_empty():
+    return graph
+  var result = graph
+  let base = world_for(graph)
+  // Keep every existing monomorphic result. A fixed argument or child can
+  // determine it without an expected type from any use of the component.
+  for index in candidates:
+    let d = graph.declarations.at(index)
+    let text = text_overload(graph, graph.markup[d.module] ?? "")
+    if text < 0:
+      continue
+    let builder = graph.declarations.at(text)
+    let node = pattern(graph, builder, raw: builder.result)
+    if builder.generics.names.len() != 1 or type_args(node) != builder.generics.names or builder.generics.bounds.at(0) != "":
+      continue
+    if recursive(d.body, d.name) or d.params.any((param) => param.mutable):
+      continue
+    var ordinary = base
+    let unbound = register(~ordinary, declaration_id(index), bindings: Dict<String, String>())
+    check_target(~ordinary, unbound)
+    if ordinary.types.diagnostics.is_empty():
+      continue
+    var candidate = d
+    let parameter = fresh_name(graph, d.module, preferred: builder.generics.names.at(0))
+    candidate.generics.names.push(parameter)
+    candidate.generics.bounds.push("")
+    candidate.generics.spans.push(d.name_span)
+    candidate.result = applied(base_name(node), [parameter])
+    result.declarations[index] = candidate
+
+  // Check all candidates together so a component may contain a later one.
+  // A failed proof falls back to ordinary checking and its original diagnostic.
+  var changed = true
+  while changed:
+    changed = false
+    for index in candidates:
+      let d = result.declarations.at(index)
+      if d.result == "":
+        continue
+      var trial = base
+      trial.types.graph = result
+      let scope = abstract_scope(~trial.types, d, index: index)
+      let id = register(~trial, declaration_id(index), bindings: scope)
+      check_target(~trial, id)
+      if not trial.types.diagnostics.is_empty():
+        result.declarations[index] = graph.declarations.at(index)
+        changed = true
+  result
+
+// Only retry a failed program. A callback can lose its element context
+// when an enclosing call returns a different type. Give unconstrained
+// elements the text constructor's abstract result in a private world.
+// Keep only a mismatch against a fixed type inside the same body.
+pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: Span }) -> void
+  let graph = w.types.graph
+  let index = failure.declaration
+  if index < 0 or failure.caller < 0:
+    return
+  let text = graph.declarations.at(index)
+  let d = graph.declarations.at(failure.caller)
+  if index != text_overload(graph, graph.markup[d.module] ?? "") or text.generics.names.len() != 1 or text.generics.bounds.at(0) != "":
+    return
+  let body = d.body.span
+  if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty() or not returns_markup(d.body):
+    return
+  var trial = world_for(graph)
+  let id = register(~trial, declaration_id(failure.caller), bindings: Dict<String, String>())
+  let scope = abstract_scope(~trial.types, text, index: index)
+  let hint = type_for(~trial.types, text.result, module: text.module, span: span, bindings: scope)
+  let result = trial.targets.at(id.index).result
+  trial.diagnostic_element = if base_name(result) == base_name(hint): result else: hint
+  check_target(~trial, id)
+  for issue in trial.types.diagnostics:
+    let code = issue.code
+    if issue.span.file != body.file or issue.span.start < body.start or issue.span.end > body.end:
+      continue
+    if (code is DiagnosticCode::Mismatch and not has_parameter(trial.types, code.expected)) or
+      (code is DiagnosticCode::Child and not has_parameter(trial.types, code.actual)):
+      w.types.diagnostics = [issue]
+      return
+
+fn recursive(e: Expr, name: String) -> bool
+  if (e.kind is ExprKind::Name | ExprKind::Element) and e.name == name:
+    return true
+  for child in e.items:
+    if recursive(child, name):
+      return true
+  false
+
+fn fresh_name(g: Graph, module: String, { preferred: String }) -> String
+  var name = preferred
+  var i = 0
+  while type_index(g, resolve(g, ModuleId { path: module }, name: name)) >= 0:
+    i += 1
+    name = preferred + decimal(i)
+  name
+
+/// A direct use of an immutable local may supply context when a markup
+/// initializer lacks it. Select the call with the local's type unknown. No
+/// defaults, loans or argument expressions are evaluated by this query.
+pub fn local_element_hint(types: Types, b: Body, { name: String, call: Expr }) -> String
+  if not (call.kind is ExprKind::Call):
+    return ""
+  let callee = call.items.at(0)
+  if not (callee.kind is ExprKind::Name | ExprKind::Field) or callee.name.contains("::") or callee.name.contains("<"):
+    return ""
+  var receiver = ""
+  var written = Array<Expr>()
+  var labels = Array<String>()
+  var hints = Array<String>()
+  if callee.kind is ExprKind::Field:
+    let source = callee.items.at(0)
+    receiver = argument_hint(types, b, value: source)
+    if receiver == "":
+      return ""
+    written.push(source)
+    labels.push("")
+    hints.push(receiver)
+  var at = -1
+  for i in 1..<call.items.len():
+    let arg = call.items.at(i)
+    if arg.kind is ExprKind::Name and arg.name == name:
+      if at >= 0:
+        return ""
+      at = written.len()
+      hints.push("")
+    else:
+      hints.push(argument_hint(types, b, value: arg))
+    written.push(arg)
+    labels.push(call.labels.at(i - 1))
+  if at < 0:
+    return ""
+  let pick = choose(types, b, name: callee.name, receiver: receiver, static: false, hints: hints, labels: labels, written: written, explicit: [])
+  if pick.index < 0 or pick.ambiguous:
+    return ""
+  let d = types.graph.declarations.at(pick.index)
+  for i in 0..<pick.positions.len():
+    if pick.positions.at(i) != at:
+      continue
+    let param = d.params.at(i)
+    if param.mutable or param.optional or has_unknown(param.ty, d.generics.names, bindings: pick.bindings):
+      return ""
+    var trial = types
+    let expected = type_for(~trial, param.ty, module: d.module, span: param.span, bindings: pick.bindings)
+    if types.table.contains(expected) and trial.diagnostics.is_empty():
+      return expected
+  ""

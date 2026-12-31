@@ -1,0 +1,36 @@
+// #region provider
+use std::vx::all
+
+trait Notes
+  fn search(self, text: String) -> Array<String>
+
+obj Notebook { titles: Array<String> }
+
+impl Notes for Notebook
+  fn search(self, text: String) -> Array<String>
+    self.titles.filter((title) => title.contains(text))
+
+fn lookup(query: String): Notes -> Array<String>
+  Notes::search(query)
+
+test "use a small notebook"
+  with Notes = Notebook { titles: ["Harbor", "Hill"] }
+    assert(lookup("Har") == ["Harbor"])
+// #endregion
+
+// #region service
+fn init() -> Array<String>
+  perform<Array<String>>(() => lookup("Har"))
+  []
+
+fn update(model: Array<String>, titles: Array<String>) -> Array<String>
+  titles
+
+fn view(titles: Array<String>) -> Html
+  let status = if titles.is_empty(): "Loading" else: titles.join(separator: ", ")
+  <p>{status}</p>
+
+pub fn main(): AppRuntime -> void
+  with Notes = Notebook { titles: ["Harbor", "Hill"] }
+    run(init: init, update: update, view: view)
+// #endregion

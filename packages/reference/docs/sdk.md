@@ -75,7 +75,7 @@ root such as `packages: { math: "vendor/math/src" }` containing `pkg.voyd`.
 Import `createSdk` and `grant` from `@voyd-lang/sdk/browser` with an ES
 module bundler. Supply source strings or a file map. The engine needs
 WebAssembly garbage collection and tail calls. For an editor like the
-[playground](/playground), create the SDK and compile inside a module worker
+[playground](/playground/), create the SDK and compile inside a module worker
 so the page can respond to input during compilation. Send the results your
 UI needs back to the page. The browser entry has no HTTP listener.
 
@@ -227,6 +227,10 @@ if (counter.success) {
 Return the token from `control.resume` once. A handler can return a promise
 for the token. Pass `control.signal` to cancellable work. For ordinary
 return values, a generated binding can handle resumption for you.
+
+For time operations, import `systemClock` from the SDK. Pass `grants: [grant.sleep(systemClock)]` for delays or `grants: [grant.clock(systemClock)]` for readings. The combined helper returns an array. Pass `grants: grant.time(systemClock)` on its own or spread `...grant.time(systemClock)` into a longer list.
+
+The standard `grant.exit()` ends only the current run. Catch `VoydExit` from the SDK and read its signed `code` after cleanup. A custom `grant.handler(Exit.exit, ...)` can return `control.exit(code)` or `control.end(value)` for an ordinary result matching the entry type. The embedding process stays alive in either case.
 
 ## Cooperative cancellation
 

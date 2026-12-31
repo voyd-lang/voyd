@@ -1,0 +1,85 @@
+//! Derive path parsing and generation from a route union.
+use std::data::{ DataVariant, DataField, DataString, decode }
+
+/// Put a colon before each String field in an absolute pathname.
+pub attribute route(path: String) on variant
+
+/// A route family parses absolute pathnames without a receiver or host effect.
+pub trait RouteParser<R>
+  fn parse(path: String) -> Optional<R>
+
+/// Generate url() and parse(). Literal routes take precedence over captures.
+pub derive Routes for union T
+  requires V in T.variants: @route
+  impl T
+    fn url(self) -> String
+      match self
+        each V in T.variants:
+          $V:
+            var params = Dict<String, String>()
+            each field in V.fields:
+              params.set($field.name, self.$field)
+            build($V.attr(route).path, params)
+
+  impl RouteParser<T> for T
+    fn parse(path: String) -> Optional<T>
+      each V in T.variants:
+        if path == $V.attr(route).path and not path.contains(":"):
+          return construct<T>($V.name, [])
+      each V in T.variants:
+        match capture($V.attr(route).path, path)
+          Some { value }: return construct<T>($V.name, value)
+          None: void
+      None {}
+
+fn construct<T>(name: String, fields: Array<DataField>) -> Optional<T>
+  match decode<T>(DataVariant { name, fields })
+    Ok { value }: Some { value }
+    Err: None {}
+
+fn valid(value: String) -> bool
+  if value.is_empty():
+    return false
+  for byte in value.to_bytes():
+    if byte == 45 or byte == 95 or (byte >= 48 and byte <= 57) or (byte >= 65 and byte <= 90) or (byte >= 97 and byte <= 122):
+      continue
+    return false
+  true
+
+fn build(pattern: String, params: Dict<String, String>) -> String
+  if not pattern.starts_with("/") or pattern.starts_with("//"):
+    panic("Expected an absolute route path")
+  var parts = Array<String>()
+  var used = Set<String>()
+  for segment in pattern.split(on: "/"):
+    if segment.starts_with(":"):
+      let name = segment.slice(bytes: 1, len: segment.byte_len() - 1).to_string()
+      let value = params.get(name) ?? panic("Missing route parameter")
+      if not valid(value) or not used.insert(name):
+        panic("Invalid or duplicate route parameter")
+      parts.push(value)
+    else:
+      parts.push(segment.to_string())
+  if used.len() != params.len():
+    panic("Unexpected route parameter")
+  parts.join(separator: "/")
+
+fn capture(pattern: String, path: String) -> Optional<Array<DataField>>
+  if not pattern.contains(":"):
+    return None {}
+  let parts = pattern.split(on: "/")
+  let actual = path.split(on: "/")
+  if parts.len() != actual.len():
+    return None {}
+  var fields = Array<DataField>()
+  for i in 0..parts.len():
+    let part = parts.at(i)
+    let value = actual.at(i).to_string()
+    if part.starts_with(":"):
+      if not valid(value):
+        return None {}
+      fields.push(DataField { name: part.slice(bytes: 1, len: part.byte_len() - 1).to_string(), value: DataString { value } })
+    else:
+      if part != actual.at(i):
+        return None {}
+  Some { value: fields }

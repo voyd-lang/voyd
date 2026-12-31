@@ -1,0 +1,2 @@
+fn helper() -> i32 = 42
+attribute size(n: i32 = helper()) on obj

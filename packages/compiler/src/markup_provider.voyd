@@ -1,0 +1,77 @@
+//! Markup uses module exports, including aliases and re-exported overloads.
+//! Only the annotated module binding selects a provider in the caller.
+use src::identifiers::{ is_identifier, uppercase }
+use src::ids::{ ModuleId, SymbolId }
+use src::kinds::DeclKind
+use src::modules::{ Graph, declarations, exported_member, resolve }
+use src::names::{ base_name, type_args }
+use src::relations::pattern
+use src::source::Span
+use src::tree::Decl
+use src::types::{ Types, fail }
+
+pub fn member(g: Graph, provider: String, { name: String }) -> Array<i32>
+  if provider == "":
+    return []
+  let key = exported_member(g, provider, name: name)
+  declarations(g, SymbolId { key })
+
+// The String overload supplies the node type, even in a scope that
+// imports only the provider and has no name for that type.
+pub fn text_overload(g: Graph, provider: String) -> i32
+  var found = -1
+  for id in member(g, provider, name: "child"):
+    let d = g.declarations.at(id)
+    if d.params.len() == 1 and pattern(g, d, raw: d.params.at(0).ty) == "String":
+      if found >= 0:
+        return -1
+      found = id
+  found
+
+pub fn validate_provider(~types: Types, provider: String, { span: Span }) -> void
+  let g = types.graph
+  let text = text_overload(g, provider)
+  if text < 0:
+    fail(~types, span, message: "A markup provider must export one child(String) function")
+    return
+  for id in member(g, provider, name: "child"):
+    let d = g.declarations.at(id)
+    if not (d.kind is DeclKind::Function) or d.params.len() != 1 or d.params.at(0).label != "" or
+      d.params.at(0).mutable or d.params.at(0).optional or d.result == "" or d.result == "void" or
+      not node_type(g, pattern(g, d, raw: d.result), text: text):
+      fail(~types, d.name_span, message: "Each markup child overload must take one positional value and declare the node result of child(String)")
+      return
+
+pub fn node_type(g: Graph, result: String, { text: i32 }) -> bool
+  if text < 0:
+    return false
+  let builder = g.declarations.at(text)
+  let node = pattern(g, builder, raw: builder.result)
+  node == result or (base_name(node) == base_name(result) and type_args(node) == builder.generics.names and
+    type_args(result).len() == builder.generics.names.len())
+
+pub fn component_name(name: String) -> bool
+  uppercase(name) and is_identifier(name) and not name.contains("_")
+
+pub fn tag_name(name: String) -> bool
+  name != "child" and not uppercase(name) and is_identifier(name)
+
+// Both semantic lookup and editor completion use these exact candidates.
+// A component group is ambiguous before attributes are considered.
+pub fn constructors(g: Graph, module: String, { provider: String, tag: String }) -> Array<i32>
+  let component = component_name(tag)
+  if not component and not tag_name(tag):
+    return []
+  let ids = if component:
+    declarations(g, resolve(g, ModuleId { path: module }, name: tag))
+  else:
+    member(g, provider, name: tag)
+  var matches = Array<i32>()
+  let text = text_overload(g, provider)
+  for id in ids:
+    let d = g.declarations.at(id)
+    if not (d.kind is DeclKind::Function) or d.owner != "":
+      continue
+    if d.result == "" or node_type(g, pattern(g, d, raw: d.result), text: text):
+      matches.push(id)
+  matches

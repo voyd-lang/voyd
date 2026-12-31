@@ -3,29 +3,117 @@ use self::parts::{ Heading as Title, Panel }
 
 mod parts
   use std::vx::all
-  pub type View<M> = Html<M>
+  pub type View = Html
 
-  pub fn Heading<M>({ title: String }) -> View<M>
+  pub fn Heading({ title: String }) -> View
     <h1>{title}</h1>
 
-  pub fn Panel<M>({ children: Array<Html<M>> }) -> Html<M>
+  pub fn Panel({ children: Array<Html> }) -> Html
     <section>{fragment(children)}</section>
 
-fn PageHeader() -> Html<i32>
+fn PageHeader() -> Html
   <Title title={"Hello"} />
 
 fn PageHeader(n: i32) -> i32 = n + 1
 
+fn same(a: Html, b: Html) -> bool
+  portable::snapshot(a) == portable::snapshot(b)
+
 pub fn local_component() -> bool
   let header = <PageHeader />
   assert(PageHeader(41) == 42)
-  assert(header == PageHeader())
+  assert(same(header, PageHeader()))
   match header
-    Element { tag, children }:
+    Html::Element { tag, children }:
       assert(tag == "h1")
-      children.at(0) == vx_text<i32>("Hello")
+      same(children.at(0), markup::child("Hello"))
     else: false
 
 pub fn imported_components() -> bool
-  let view: Html<String> = <Panel><Title title="Typed" /></Panel>
-  view == Panel<String>(children: [Title<String>(title: "Typed")])
+  let view: Html = <Panel><Title title="Typed" /></Panel>
+  same(view, Panel(children: [Title(title: "Typed")]))
+
+fn Article({ title: String })
+  <article>
+    <a href="/">Notes</a>
+    <h1>{title}</h1>
+  </article>
+
+fn Archive({ links: Array<Html> })
+  <main><p>Read</p><ul>{fragment(links)}</ul></main>
+
+obj Post { title: String }
+
+fn file(post: Post) = "index.html"
+
+fn Home({ posts: Array<Post> })
+  <main>
+    <small>A coastal journal</small>
+    <ul>{posts.map((post) => <li><a href={post.file()}>{post.title}</a></li>)}</ul>
+  </main>
+
+fn Save() = <button on_click={() => messages::post<i32>(42)}>Save</button>
+
+fn Toolbar()
+  <section>
+    <p>Pick a tool</p>
+    <div><button on_click={() => messages::post<i32>(42)}>Save</button></div>
+  </section>
+
+fn Card() -> Html
+  let card = <a href="/">Hello</a>
+  card
+
+pub fn inferred_components() -> bool
+  let posts = [Post { title: "Tides" }]
+  let home = <Home posts={posts} />
+  assert(same(home, Home(posts: posts)))
+  let journal: Html = <Article title="Journal" />
+  let editor: Html = <main><Article title="Edit" /><Save /></main>
+  let also_static: Html = Article(title: "Static")
+  var links = Array<Html>()
+  let item =
+    <li><a href="/item">A note</a></li>
+  links.push(item)
+  let archive = <Archive links={links} />
+  let toolbar = <Toolbar />
+  let expected: Html = <section><p>Pick a tool</p><div><Save /></div></section>
+  assert(same(markup::without_events(toolbar), markup::without_events(expected)))
+  let bare: Html = <button />
+  let live = markup::button(on_click: () => messages::post<i32>(42), children: [])
+  assert(same(markup::without_events(live), bare))
+  assert(same(Card(), <a href="/">Hello</a>))
+  assert(archive is Html::Element)
+  assert(same(journal, Article(title: "Journal")))
+  assert(same(also_static, Article(title: "Static")))
+  match editor
+    Html::Element { children }: same(markup::without_events(children.at(1)), markup::without_events(Save()))
+    else: false
+
+fn Layout({ children: Array<Html> }) -> Html
+  <html lang="en">
+    <head><title>A & B</title></head>
+    <body>{fragment(children)}</body>
+  </html>
+
+pub fn static_rendering(): () -> bool
+  let live: Html = <button on_click={() => panic("not an event")}>Save</button>
+  assert(render_static(live) == Ok { value: "<button>Save</button>" })
+  assert(markup::static_html(live) is None)
+  let doc: Html = <Layout><Article title="Hello" />{markup::without_events(live)}</Layout>
+  match render_document(doc)
+    Err: false
+    Ok { value }:
+      value == "<!doctype html><html lang=\"en\"><head><title>A &amp; B</title></head><body><article><a href=\"/\">Notes</a><h1>Hello</h1></article><button>Save</button></body></html>"
+
+pub fn array_children() -> bool
+  let posts = [Post { title: "Ada" }, Post { title: "Ed" }]
+  let first: Array<Html> = [<li>First</li>]
+  let empty: Array<Html> = []
+  let list: Html =
+    <ul>{first}{posts.map((post) => <li>{post.title}</li>)}{empty}{[]}<li>Last</li></ul>
+  let expected = "<ul><li>First</li><li>Ada</li><li>Ed</li><li>Last</li></ul>"
+  assert(render_static(list) == Ok { value: expected })
+  match list
+    Html::Element { children }: children.len() == 5 and children.at(1) is Html::Fragment
+    else: false

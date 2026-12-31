@@ -121,9 +121,13 @@ impl Machine for Guest {
                     None => as_val(t.encode(id, value)?),
                 });
             }
-            t.meta.check_data(&sig.result)?;
+            // A diverging entry can suspend or trap but never transfers a result.
+            if sig.result != "never" {
+                t.meta.check_data(&sig.result)?;
+            }
             let mut result = [Val::I32(0)];
-            let count = usize::from(sig.suspending || sig.result != "void");
+            let count =
+                usize::from(sig.suspending || !matches!(sig.result.as_str(), "void" | "never"));
             f.call(&mut t.roots, &params, &mut result[..count])?;
             if count == 0 {
                 return Ok(Outcome::Done(Handle::default()));

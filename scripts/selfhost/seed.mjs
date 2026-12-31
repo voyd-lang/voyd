@@ -89,6 +89,26 @@ obj Pair { x: i32, y: i32 }
 pub fn main() -> i32 = Pair { x: 40, y: 2 }.count()
 `;
 
+const metadata = `pub attribute score(value: i32) on variant
+
+pub derive Scores for union T
+  requires V in T.variants: @score
+  impl T
+    fn points(self) -> i32
+      match self
+        each V in T.variants:
+          $V: $V.attr(score).value
+
+@derive(Scores)
+union Answer
+  @score(42)
+  Yes
+
+pub fn main() -> i32
+  let answer: Answer = Answer::Yes {}
+  answer.points()
+`;
+
 const layouts = `obj Index { value: i32 }
 union Kind
   First
@@ -164,6 +184,11 @@ export async function checkFeatures({ compiler, runtime, instrumented }) {
       await runWasm({ wasm: await build(derivations), entryName: "main" }),
       42,
       "Declarative implementation template check failed",
+    );
+    assert.equal(
+      await runWasm({ wasm: await build(metadata), entryName: "main" }),
+      42,
+      "Attribute projection check failed",
     );
     const released = [];
     const value = await runWasm({

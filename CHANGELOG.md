@@ -2,11 +2,25 @@
 
 ## Unreleased
 
+- [Library attributes](packages/reference/docs/language.md#library-attributes) attach typed literal data to objects, unions, variants and fields. Derivations can require metadata, project arguments and filter repetitions. Excluded fields no longer impose generic bounds in filtered templates. Compiler attributes also accept the reserved `@voyd::` prefix.
+
 - [Type spread](packages/reference/docs/language.md#type-spread) lets you write `{ ...Page }` for the visible fields of a `Page`. Use `{ ...Page, body?: String }` to make the body optional in a new structural type.
 
 - [Declarative derivations](packages/reference/docs/language.md#declarative-derivations) generate ordinary methods and trait implementations for named objects and unions. Import `std::debug::Debug`, apply `@derive(Debug)` and inspect the result with `voyd expand`. The editor offers completion and navigation for generated methods. The compiler now bootstraps from the [v2 seed](packages/compiler/seed/README.md#provenance-of-v2).
 
-- **Breaking change** — [VX components](packages/vx-dom/README.md#components) use UpperCamelCase functions. Remove `@element`, rename custom functions and tags to match, and update direct builder calls such as `vx_button` to `HtmlButton`. Standard tags like `<button>` still work. Import `pkg::markdown::Markdown` for `<Markdown />`. Use `std::vx::render_static` with `--grant vx` to produce HTML in Voyd.
+- [Result and Optional](packages/reference/docs/language.md#transforming-results-and-optionals) now provide `map`, `then` and `else` without imports. Results also provide `map_error` and optionals provide `filter`. Existing free functions, including `and_then`, remain available.
+
+- The [static starter](packages/reference/docs/language.md#build-a-static-blog) now renders full HTML documents and publishes pages in Voyd. [Migrate existing sites](packages/reference/docs/language.md#migrate-an-earlier-static-starter) from the JavaScript builder.
+- [Directory entries](packages/reference/docs/language.md#directory-entries) now remember their parent directory. Use `entry.read_string()` or `entry.read_bytes()` to read a file and [`std::path`](packages/reference/docs/language.md#working-with-file-paths) to split filenames, change extensions and compute relative paths. Custom `fs::Read` implementations return `fs::EntryInfo` for each child.
+- **Breaking change** — [Scoped file grants](apps/cli/README.md#scoped-file-access) now use `fs.read` for listing and reading and `fs.write` for creation, writing, rename and removal. Use `fs.read_file` or `fs.write_file` for file contents alone. Individual operations take exact paths or globs. Add `/**` to a group for recursive access. Node and native Unix support the same scopes.
+- [Named profiles](apps/cli/README.md#named-profiles) select one complete policy with `--grants grants.json#build`. The VX static starter ships separate `dev`, `build` and `test` profiles. Inspect a program to see missing selectors and granted path patterns.
+
+- **Breaking change** — [Managed VX applications](packages/reference/docs/language.md#run-an-application) use `run`, `Html` and `update(model, msg)`. Replace `run_input` and `run_view` with `run`. Apply `@derive(Messages)` to the message union and post from a handler such as `on_click={() => Msg::clear()}`. Put listener options on separate attributes such as `submit_options={event::options(prevent_default: true)}`. For serializable messages use [`portable::Html<M>`](packages/reference/docs/language.md#portable-frames).
+- **Breaking change** — [Browser services](packages/reference/docs/language.md#mount-an-application) use dotted names such as `storage.read` and `time.sleep`. `routing` includes location and history. External navigation needs `navigation.external`. Use `timers` for subscriptions, separate from `time`. JS and Rust now offer separate sleep and clock grants.
+- [Markup providers](packages/reference/docs/language.md#markup-providers) define tags and child conversions in libraries. VX accepts `Array<Html>` directly in child positions. [`std::vx::all`](packages/reference/docs/language.md#vx-reference) keeps event types, subscription helpers, styling and message delivery under `event`, `sub`, `css` and `messages`. Use `messages::post` for an existing message.
+- The compiler infers lambda parameters from optional callback arguments, including callbacks that ignore their event.
+
+- **Breaking change** — [VX components](packages/vx-dom/README.md#components) use UpperCamelCase functions. Remove `@element`, rename custom functions and tags to match, and use tags like `<button>` in place of generated builder names. Import `pkg::markdown::Markdown` for `<Markdown />`. Use the pure functions `std::vx::render_static` for fragments and `render_document` for complete pages. Recompile older programs before dropping their `vx.render` grant.
 
 - The [Voyd compiler](packages/compiler/README.md) now builds itself from a pinned Wasm seed. Migrate `@voyd-lang/compiler` clients to [the SDK](packages/sdk/README.md#migrating-tools). The CLI, playground and editor use the same language implementation. Use Node 26 and npm 11 for development.
 - The [new language reference](packages/reference/docs/language.md) describes the syntax and semantics used by the SDK, compiler, browser playground and editor.

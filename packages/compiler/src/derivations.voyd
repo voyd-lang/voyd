@@ -1,10 +1,11 @@
 //! Expand only original applications, after import binding. The output
 //! consists solely of ordinary implementation headers and functions.
+use src::declarative_metadata::{ Attachment, Metadata }
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::identifiers::is_identifier
 use src::ids::{ ModuleId, SymbolId }
 use src::imports::publish
-use src::kinds::{ DeclKind, ExprKind }
+use src::kinds::{ Directive, DeclKind, ExprKind }
 use src::modules::{ DeriveScope, Graph, declarations, resolve, type_index }
 use src::names::{
   after, applied, base_name, field_key, includes_type, leaf, parent, primitive, raw_args
@@ -16,9 +17,12 @@ use src::tree::{ Decl, Expr, Parameter, find_attribute, node }
 // Work includes empty repetitions, copied headers and type/name bytes.
 // Stop on the first error, before publishing a partial expansion.
 obj Expansion {
+  data: Metadata, declarations: Array<Decl>, selection: Selection,
   work: i32, remaining: i32, nodes: i32, methods: i32, issues: Array<Issue>,
   output: Array<Decl>, site: Span, origin: String, transformed: Dict<String, String>
 }
+obj Selection { active: bool, payloads: bool, exposed: bool, fields: Set<Span> }
+
 obj Environment {
   module: String, origin: String, target: Decl, variants: Array<Decl>, variable: String,
   variables: Dict<String, Item>, types: Dict<String, String>, fields: Dict<String, Array<Parameter>>,
@@ -30,7 +34,10 @@ union Item
   Generic { name: String, span: Span }
 
 pub fn expand(~g: Graph) -> void
+  var scopes = Dict<String, DeriveScope>()
   var state = Expansion {
+    data: g.metadata, declarations: g.declarations,
+    selection: Selection { active: false, payloads: false, exposed: false, fields: Set<Span>() },
     work: 1000000, remaining: 0, nodes: 0, methods: 2048, issues: [], output: [],
     site: g.declarations.at(g.applications.at(0)).span, origin: "", transformed: Dict<String, String>()
   }
@@ -40,7 +47,7 @@ pub fn expand(~g: Graph) -> void
     if not (target.kind is DeclKind::Object | DeclKind::Union):
       g.diagnostics.push(error(target.span, code: DiagnosticCode::Type {}, message: "@derive requires a named obj or union"))
       return
-    match find_attribute(target, "derive")
+    match find_attribute(target, Directive::Derive {})
       None: continue
       Some { value }:
         for arg in value.args:
@@ -57,8 +64,8 @@ pub fn expand(~g: Graph) -> void
             g.diagnostics.push(error(arg.span, code: DiagnosticCode::Resolve {}, message: "No visible derivation " + arg.key + " for " + kind + " " + target.name))
             return
           let template = g.declarations.at(chosen)
-          let scope = "::derive" + decimal(g.scopes.len())
-          g.scopes[scope] = DeriveScope {
+          let scope = "::derive" + decimal(scopes.len())
+          scopes[scope] = DeriveScope {
             home: target.module, library: template.module, template: chosen, target: index, site: arg.span
           }
           state.site = arg.span
@@ -69,6 +76,7 @@ pub fn expand(~g: Graph) -> void
           if not state.issues.is_empty():
             g.diagnostics.extend(state.issues)
             return
+  g.scopes = scopes
   for d in state.output:
     let index = g.declarations.len()
     g.declarations.push(d)
@@ -82,12 +90,12 @@ fn reject(~s: Expansion, reason: String) -> void
 fn spend(~s: Expansion, cost: i32, { nodes: i32 = 0 }) -> bool
   if not s.issues.is_empty():
     return false
+  if cost < 0 or nodes < 0 or cost > s.remaining or cost > s.work or nodes > s.nodes or s.methods < 0:
+    reject(~s, "Derivation expansion budget exceeded")
+    return false
   s.remaining -= cost
   s.work -= cost
   s.nodes -= nodes
-  if s.remaining < 0 or s.work < 0 or s.nodes < 0 or s.methods < 0:
-    reject(~s, "Derivation expansion budget exceeded")
-    return false
   true
 
 fn application(~s: Expansion, g: Graph, { target: Decl, template: Decl, module: String }) -> void
@@ -118,6 +126,39 @@ fn application(~s: Expansion, g: Graph, { target: Decl, template: Decl, module: 
   let ty = applied("::" + target.name, generics.names)
   types[variable] = ty
   types["$" + variable] = ty
+  let env = Environment {
+    module, origin: template.module + "::" + template.name, target, variants, variable, variables: Dict<String, Item>(), types, fields, generics,
+    site: s.site, depth: 0, args: Set<String>()
+  }
+  for constraint in head.constraints:
+    sequence(~s, env, loop: constraint)
+    if not s.issues.is_empty():
+      return
+  let first = s.output.len()
+  s.selection = Selection {
+    active: head.filtered and head.requirement != "" and not generics.names.is_empty(),
+    payloads: not head.field_queries, exposed: head.exposed, fields: Set<Span>()
+  }
+  for block in template.members:
+    if not spend(~s, 1 + ty.byte_len() + block.trait_name.byte_len(), nodes: 1):
+      return
+    var impl = block
+    impl.module = module
+    impl.owner = ty
+    impl.name = ty
+    impl.generics = generics
+    impl.trait_name = rewrite(~s, block.trait_name, types: types)
+    impl.members = []
+    impl.header = s.site
+    impl.span = s.site
+    impl.name_span = s.site
+    s.output.push(impl)
+    methods(~s, env, impl: impl, members: block.members)
+
+  // Expansion does not need the trait bounds. Finalize the common prefix
+  // of the staged headers once all actually visited fields are known.
+  if generics.names.is_empty() or not s.issues.is_empty():
+    return
   let requirement = head.requirement
   let parameter = head.parameter
   for i in 0..<generics.names.len():
@@ -145,31 +186,23 @@ fn application(~s: Expansion, g: Graph, { target: Decl, template: Decl, module: 
           if not same:
             bound = applied("#intersection", [bound, extra])
     generics.bounds[i] = bound
-  let env = Environment {
-    module, origin: template.module + "::" + template.name, target, variants, variable, variables: Dict<String, Item>(), types, fields, generics,
-    site: s.site, depth: 0, args: Set<String>()
-  }
-  for block in template.members:
-    if not spend(~s, 1 + ty.byte_len() + block.trait_name.byte_len(), nodes: 1):
+  for index in first..<s.output.len():
+    if not spend(~s, generics.bounds.len()):
       return
-    var impl = block
-    impl.module = module
-    impl.owner = ty
-    impl.name = ty
-    impl.generics = generics
-    impl.trait_name = rewrite(~s, block.trait_name, types: types)
-    impl.members = []
-    impl.header = s.site
-    impl.span = s.site
-    impl.name_span = s.site
-    s.output.push(impl)
-    methods(~s, env, impl: impl, members: block.members)
+    var decl = s.output.at(index)
+    if decl.generics.names.len() == generics.names.len():
+      decl.generics.bounds = generics.bounds
+    else:
+      for i in 0..<generics.bounds.len():
+        decl.generics.bounds[i] = generics.bounds.at(i)
+    s.output[index] = decl
 
 fn mentions(~s: Expansion, fields: Array<Parameter>, { name: String, exposed: bool }) -> bool
   for field in fields:
     if not spend(~s, 1 + field.ty.byte_len()):
       return false
-    if (not exposed or not field.hidden) and includes_type(field.ty, name):
+    let included = if s.selection.active: s.selection.fields.contains(field.span) else: not exposed or not field.hidden
+    if included and includes_type(field.ty, name):
       return true
   false
 
@@ -234,8 +267,23 @@ fn target_type(raw: String, names: Array<String>) -> String
       args.push(label + ":" + target_type(after(arg, label.byte_len() + 1), names))
   applied(if prefix(name, "#"): name else: "::" + name, args)
 
+fn selected(~s: Expansion, loop: Expr, { site: Span }) -> bool
+  if loop.labels.len() == 1:
+    return true
+  if not spend(~s, 3):
+    return false
+  let id = s.data.references[loop.label_spans.at(0)] ?? -1
+  let present = s.data.applications.contains(Attachment { site, attribute: id })
+  let mode = loop.labels.at(2)
+  if mode == "requires":
+    if not present:
+      let reason = "Missing @" + loop.labels.at(1) + " required by " + loop.name + " in " + loop.annotation + "." + loop.labels.at(0)
+      s.issues.push(error(site, code: DiagnosticCode::Type {}, message: s.origin + reason))
+    return false
+  if mode == "not": not present else: present
+
 fn sequence(~s: Expansion, env: Environment, { loop: Expr }) -> Array<Item>
-  if not spend(~s, loop.name.byte_len() + loop.annotation.byte_len()):
+  if not spend(~s, 1 + loop.name.byte_len() + loop.annotation.byte_len()):
     return []
   if env.depth >= 8:
     reject(~s, "Structural repetition nesting exceeds 8 levels")
@@ -251,6 +299,16 @@ fn sequence(~s: Expansion, env: Environment, { loop: Expr }) -> Array<Item>
       if not spend(~s, 1 + env.variants.len()):
         return []
       for d in env.variants:
+        if not selected(~s, loop, site: d.name_span):
+          if not s.issues.is_empty():
+            return []
+          continue
+        if s.selection.active and s.selection.payloads:
+          if not spend(~s, d.params.len()):
+            return []
+          for field in d.params:
+            if not s.selection.exposed or not field.hidden:
+              s.selection.fields.insert(field.span)
         items.push(Item::Variant { declaration: d })
     list == "parameters" and from == env.variable:
       if not spend(~s, 1 + env.generics.names.len()):
@@ -262,8 +320,15 @@ fn sequence(~s: Expansion, env: Environment, { loop: Expr }) -> Array<Item>
       if not spend(~s, 1 + fields.len()):
         return []
       for field in fields:
-        if list == "fields" or not field.hidden:
-          items.push(Item::Field { parameter: field })
+        if list == "exposed_fields" and field.hidden:
+          continue
+        if not selected(~s, loop, site: field.span):
+          if not s.issues.is_empty():
+            return []
+          continue
+        if s.selection.active:
+          s.selection.fields.insert(field.span)
+        items.push(Item::Field { parameter: field })
     else:
       reject(~s, "Invalid structural query " + from + "." + list)
   items
@@ -380,7 +445,10 @@ fn methods(~s: Expansion, env: Environment, { impl: Decl, members: Array<Decl> }
         for field in env.fields[p.label] ?? Array<Parameter>():
           if not spend(~s, 1 + p.label.byte_len() + field.ty.byte_len() + field.name.byte_len(), nodes: 1):
             return
+          if s.selection.active:
+            s.selection.fields.insert(field.span)
           var param = field
+          param.metadata = []
           param.name = argument(p.label, field.name)
           param.ty = target_type(field.ty, env.target.generics.names)
           d.params.push(param)
@@ -417,6 +485,8 @@ fn expression(~s: Expansion, env: Environment, { e: Expr, depth: i32 = 0 }) -> E
   if not spend(~s, 1 + e.name.byte_len() + e.annotation.byte_len(), nodes: 1):
     return node(ExprKind::Missing {}, env.site)
   let kind = e.kind
+  if kind is ExprKind::Metadata:
+    return projection(~s, env, e: e, depth: depth)
   if kind is ExprKind::Field:
     let base = e.items.at(0)
     if base.kind is ExprKind::Name and prefix(base.name, "$"):
@@ -503,3 +573,50 @@ fn children(~s: Expansion, ~out: Array<Expr>, {
         children(~s, ~out, env: inner, items: child.items, depth: depth)
     else:
       out.push(expression(~s, env, e: child, depth: depth))
+
+// Reuse immutable literal syntax, never a constructed runtime array.
+// Charge for every occurrence, including defaults and optional wrappers.
+fn projection(~s: Expansion, env: Environment, { e: Expr, depth: i32 }) -> Expr
+  if not spend(~s, 4):
+    return e
+  var site = env.target.name_span
+  if e.annotation != env.variable:
+    match env.variables[e.annotation]
+      Some { value }:
+        match value
+          Variant { declaration }: site = declaration.name_span
+          Field { parameter }: site = parameter.span
+          Generic: reject(~s, "Type parameters cannot carry attributes")
+      None: reject(~s, "Unknown metadata binding " + e.annotation)
+  let token = e.label_spans.at(0)
+  let id = s.data.references[token] ?? -1
+  let key = Attachment { site, attribute: id }
+  let mode = e.labels.at(0)
+  if mode == "has":
+    let present = s.data.applications.contains(key)
+    return node(ExprKind::Boolean {}, site, name: if present: "true" else: "false")
+  let index = s.data.arguments[token] ?? -1
+  if id < 0 or index < 0:
+    reject(~s, "Unresolved metadata projection")
+    return e
+  let param = s.declarations.at(id).params.at(index)
+  if not spend(~s, param.ty.byte_len() + 1):
+    return e
+  match s.data.applications[key]
+    None:
+      if mode == "required":
+        s.issues.push(error(site, code: DiagnosticCode::Type {}, message: s.origin + "Missing attribute @" + e.name))
+        return e
+      return node(ExprKind::TypedLiteral {}, site, annotation: param.ty, name: mode)
+    Some { value }:
+      let position = value.positions.at(index)
+      let data = if position < 0: param.initial else: value.syntax.items.at(position)
+      if depth + (if data.items.is_empty(): 1 else: 2) > 128:
+        reject(~s, "Generated expression nesting exceeds 128 levels")
+        return e
+      if not spend(~s, data.name.byte_len()) or not spend(~s, 1 + data.items.len(), nodes: 1 + data.items.len()):
+        return e
+      for item in data.items:
+        if not spend(~s, item.name.byte_len()):
+          return e
+      node(ExprKind::TypedLiteral {}, site, annotation: param.ty, name: mode, items: [data])

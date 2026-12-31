@@ -1,6 +1,6 @@
 # Voyd language reference
 
-Voyd is a statically typed language for WebAssembly. You can read the chapters in order or look up a particular task. If you haven't run a program yet, [try the Values example](/playground?example=values).
+Voyd is a statically typed language for WebAssembly. You can read the chapters in order or look up a particular task. If you haven't run a program yet, [try the Values example](/playground/?example=values).
 
 ### How to run the examples
 
@@ -32,14 +32,15 @@ Short examples are fragments. For a few lines of calculations, put them in a fun
 | Calling code | [Functions](#functions) · [Labels](#argument-labels) · [Defaults](#default-arguments) · [Closures](#closures) · [Methods](#methods) · [Dot calls](#uniform-function-call-syntax) · [Overloading](#overloading) |
 | Managing state | [Mutation and sharing](#mutation-and-sharing) · [Mutable parameters](#mutable-parameters) · [Chaining](#chaining) · [Shared storage](#shared-storage) |
 | Organizing code | [Modules and visibility](#modules-and-visibility) · [Traits](#traits) · [Generic implementations](#generic-implementations) · [Trait objects](#trait-objects) · [Equality and hashing](#equality-and-hashing) |
-| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Generic bounds](#generic-bounds) |
+| Generating methods | [Declarative derivations](#declarative-derivations) · [Using Debug](#using-debug) · [Library attributes](#library-attributes) · [Generic bounds](#generic-bounds) |
 | Supplying behavior | [Effects](#effects) · [Operation imports](#importing-operations) · [Effect inference](#effect-inference) · [Handlers](#handlers) · [Cleanup](#cleanup-with-finally) · [Suspension](#suspension) |
 | Working with collections | [Collections](#collections) · [Updating two elements](#updating-two-elements) · [Iteration](#iteration) |
-| Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [HTML and VX](#html-and-vx) · [JavaScript SDK](sdk.md) |
+| Running a program | [Runtime and tests](#runtime-and-tests) · [Standard library](#standard-library) · [Data and host interop](#data-and-host-interop) · [Web routes](#web-routes) · [JavaScript SDK](sdk.md) |
+| Building user interfaces | [Markup providers](#markup-providers) · [HTML and VX](#html-and-vx) · [Static blog](#build-a-static-blog) · [VX applications](#vx-applications) · [VX browser services](#vx-browser-services) · [VX reference](#vx-reference) |
 
 ## Basics
 
-A `.voyd` file defines a module, a group of names other files can import. Use `pub` to make a function available outside its module. Here is a complete program you can edit in the [playground](/playground?example=values).
+A `.voyd` file defines a module, a group of names other files can import. Use `pub` to make a function available outside its module. Here is a complete program you can edit in the [playground](/playground/?example=values).
 
 <!-- example: area.voyd -->
 ```voyd
@@ -575,6 +576,49 @@ let display = profile?.nickname ?? "guest"
 Here the profile exists but its nickname is absent, so `display` is `"guest"`. An absent profile gives the same result.
 
 `?.` evaluates the receiver once. On `None` it skips the access, including any arguments to a member function. On `Some` it wraps the result once if needed. An already optional result stays at one level.
+
+### Transforming results and optionals
+
+Use `map` when a function returns an ordinary value. Use `then` when the next step can itself fail or return nothing. These methods are available directly on `Result` and `Optional` without an import.
+
+Suppose loading a post returns `Result<Post, LoadError>`. A view needs the title on success and a readable message on failure.
+
+<!-- example: optional.voyd#titles -->
+```voyd
+obj Post { title: String }
+obj LoadError { message: String }
+
+fn title(input: Result<Post, LoadError>) -> Result<String, String>
+  input.map((post) => post.title).map_error((error) => error.message)
+```
+
+The first call changes `Result<Post, LoadError>` to `Result<String, LoadError>`. The second changes it to `Result<String, String>`. Even when both types are strings, `Ok` and `Err` tell the caller which one it received. Only one of the two callbacks runs for any given input.
+
+For an optional, consider looking up the [nickname](#optional-fields) of a user who might be absent. The nickname itself is optional. Using `map` would give `Optional<Optional<String>>`. Using `then` gives a single `Optional<String>`. If the nickname is empty or missing, try the username, then fall back to `"guest"`.
+
+<!-- example: optional.voyd#display -->
+```voyd
+fn display(user: Optional<Profile>, { username?: String }) -> String
+  let name = user.then((profile) => profile.nickname)
+  let nickname = name.filter((text) => not text.is_empty())
+  nickname.else(() => username) ?? "guest"
+```
+
+The callback in `else` runs only on `None` and returns another `Optional<String>`. The [`??` operator](#providing-a-fallback) unwraps that optional, giving the caller a `String`.
+
+On a result, `else` receives the error and returns another result. In `load(id).then(parse).else(recover)`, `recover` handles an error from either `load` or `parse`. If both succeed, the parsed value passes through unchanged.
+
+| Method | On `Result<T, E>` | On `Optional<T>` |
+| --- | --- | --- |
+| `map(f)` | Run `f(T) -> U` on `Ok`. Returns `Result<U, E>`. | Run `f(T) -> U` on `Some`. Returns `Optional<U>`. |
+| `then(f)` | Run `f(T) -> Result<U, E>` on `Ok`. The first error passes through. | Run `f(T) -> Optional<U>` on `Some`. Absence passes through. |
+| `map_error(f)` | Run `f(E) -> F` on `Err`. Returns `Result<T, F>`. | — |
+| `filter(keep)` | — | Keep `Some` when `keep(T)` is true. Otherwise return `None`. |
+| `else(f)` | On `Err`, run `f(E) -> Result<T, F>`. Returns `Result<T, F>`. | On `None`, run `f() -> Optional<T>`. Returns `Optional<T>`. |
+
+Callbacks can perform effects. For example, the [static blog](#build-a-static-blog) calls `rename` only after a successful write. If two steps use different error types, use `map_error` to give them a common error type before chaining them.
+
+These methods belong to the union. When constructing a value directly, give it the full type, such as `let count: Result<i32, String> = Ok { value: 3 }`. Without that context the inferred type is `Ok<i32>`. The module functions in `std::result` and `std::optional` remain available, including `and_then` for the same operation as `.then(...)`.
 
 ### Which question mark to use
 
@@ -1145,7 +1189,7 @@ Here the annotation tells the array constructor to use `String`. The compiler al
 
 ## Mutation and sharing
 
-Use `var` to change your own value. Use `~` to let a function change it for the duration of a call. Use `Ref` when several parts of the program need to keep sharing changes. [Try a score update](/playground?example=values) to see the first two together.
+Use `var` to change your own value. Use `~` to let a function change it for the duration of a call. Use `Ref` when several parts of the program need to keep sharing changes. [Try a score update](/playground/?example=values) to see the first two together.
 
 ### What a copy means
 
@@ -1843,6 +1887,83 @@ The names `T`, `V`, `field` and `P` below are local to the template. Choose diff
 
 Use an ordinary `if` on a substituted literal for a runtime condition. Both branches must type-check. Names generated for methods must be valid identifiers. Two different names in the same repetition cannot map to the same method name through `$snake_case`, even if their payload types differ. Arbitrary string operations cannot produce identifiers, types or code.
 
+### Library attributes
+
+A library can describe data for a derivation with `attribute`. Choose one target from `obj`, `union`, `variant` or `field`. Fields can belong to objects or union variants. Use `pub` to export the declaration. Put an application before the annotated name or declaration, including any visibility modifier. Always write parentheses, even for a marker like `@skip()`.
+
+<!-- example: derivations.voyd#attributes -->
+```voyd
+pub attribute rename(name: String) on field
+pub attribute skip() on field
+
+pub derive Describe for obj T
+  requires Debug
+  impl T
+    fn describe(self) -> String
+      var parts = Array<String>()
+      each field in T.exposed_fields where not field.has(skip):
+        let name = $field.attr(rename)?.name ?? $field.name
+        parts.push(name + ": " + self.$field.Debug::debug())
+      parts.join(separator: ", ")
+
+@derive(Describe)
+pub obj Account<A, B> {
+  @rename("user_id")
+  id: A,
+  name: String,
+  @skip()
+  internal: B
+}
+
+obj Secret {}
+
+test "skip a field without Debug"
+  let user = Account<i32, Secret> { id: 42, name: "Ada", internal: Secret {} }
+  assert(user.describe() == "user_id: 42, name: \"Ada\"")
+```
+
+An attribute accepts positional and labeled parameters with literal defaults. Use `String`, `bool`, signed `i32` or one-dimensional `Array` of any one of these scalar types. An empty array gets its element type from the parameter. Omit a defaulted argument or supply a literal of the declared type. Expressions, interpolation, nested arrays and identifiers as values are errors. The compiler checks applications and defaults even when no template reads them. Unused attributes have no runtime effect. An attribute path can contain up to 1,024 UTF-8 bytes. The compiler accepts at most 64 parameters or arguments and 4,096 elements per array.
+
+Import attributes with ordinary `use`, including qualification, aliases, wildcard imports and re-exports. For example, `use src::labels::{ Captions, caption as label }` lets you write `@label("Save")`. A template resolves names in its own module. Two aliases of one attribute count as the same declaration and cannot both annotate one item. Distinct declarations may have the same spelling. The compiler reserves `@voyd::` and its existing short names `derive`, `intrinsic`, `external`, `effect`, `capability`, `operation` and `markup`. For example, `@voyd::derive(Describe)` and `@derive(Describe)` are equivalent.
+
+| Template form | Result |
+| --- | --- |
+| `$field.has(skip)` | A boolean literal indicating presence |
+| `$field.attr(rename).name` | The supplied argument or its default. Missing `@rename` is an error |
+| `$field.attr(rename)?.name` | An `Optional<String>` containing the argument or default, or `None` when absent |
+| `each field in T.fields where field.has(skip):` | Expand only for fields carrying `@skip()` |
+| `each V in T.variants where not V.has(caption):` | Expand only for variants without `@caption` |
+
+The same projections work on `$T`, `$V` and field bindings for attributes of the corresponding kind. Optional access still requires an existing declaration and parameter. Ordinary Voyd evaluates the fallback in `??`. Only `where` filters out syntax before checking. Use a single presence test on the current binding with an optional `not`. Filters preserve declaration order, never restore private fields to `exposed_fields`, and apply equally to repeated methods, statements and match arms. A filtered match must still cover every case.
+
+A template can require an attribute on every member of a direct structural query. Missing metadata is reported at the offending declaration. You can combine these requirements with one generic requirement.
+
+<!-- example: derivations.voyd#requirements -->
+```voyd
+pub attribute caption(text: String, { tags: Array<String> = [] }) on variant
+
+pub derive Captions for union T
+  requires V in T.variants: @caption
+  impl T
+    fn captions() -> Array<String>
+      var labels = Array<String>()
+      each V in T.variants:
+        labels.push($V.attr(caption).text)
+      labels
+
+@derive(Captions)
+union Action
+  @caption("Save", tags: ["edit"])
+  Save
+  @caption("Close")
+  Close
+
+test "every action has a caption"
+  assert(Action::captions() == ["Save", "Close"])
+```
+
+The compiler treats strings as opaque data. The library owns any meaning of a caption, a path, or a relationship between values. Check such conventions in ordinary code or tests.
+
 ### Deriving a trait implementation
 
 Write `impl Trait for T`. This teaching example implements the standard equality trait explicitly. Qualifying `std::traits::Eq` distinguishes it from a standalone template named `Eq` in the current module.
@@ -1863,9 +1984,11 @@ Most applications should keep Voyd's [automatic equality and hashing](#equality-
 
 #### Generic bounds
 
-The implementation inherits the target's type parameters and bounds. Put a single `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
+The implementation inherits the target's type parameters and bounds. Put one generic `requires` clause before the implementations to require an additional trait on the parameters used in declared field types. For example, `requires Debug` gives `Pair` the equivalent of `impl<A: Debug, B: Debug, Tag> Debug for Pair<A, B, Tag>`. The form `requires P: Trait<P>` binds `P` separately for each such parameter. It can express a trait like `Eq` whose argument is the parameter itself.
 
 The check looks inside nested type arguments, including recursive uses, and across union payloads. If the template never requests `.fields`, parameters used only in explicit `priv` fields are skipped. Parameters absent from field types receive no extra bound. This rule is conservative. It can constrain a parameter used inside a wrapper even if the wrapper ignores that argument. It does not infer arbitrary constraints from method bodies. The actual operations on concrete fields, optional values and specialized generic types must still type-check.
+
+With metadata filters the compiler takes the union of fields selected by all field queries, including forwarded parameter lists. A nested query sees only the selected variants. A template that filters variants without querying fields uses their exposed payloads. In the example above, `Describe` adds `Debug` to `A` alone. If another selected field used `Array<B>`, then `B` would need `Debug` too.
 
 ### Generating methods and forwarding payloads
 
@@ -1937,7 +2060,7 @@ test "deliver a message"
 
 Run `voyd expand src/main.voyd` to check a project and print expanded implementations with their originating modules and templates. The display makes substituted identifiers, labels and effect annotations visible. It is an inspection view. It does not reconstruct imports, comments or every possible source spelling. An empty result means no implementations were generated.
 
-In the editor, complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
+The editor follows attribute applications, requirements, filters and projections to their declarations. Rename an imported alias to update its local uses. Rename the declaration to keep independently chosen aliases. You can also complete a name inside `@derive(...)` or a method after `.` or `::`. Hover over a generated method for its signature and origin. Follow a call to the application or the field or variant that supplied its name, then follow the derivation name to its definition. Use Find References on a generated call. Edit the template or declaration to change the generated name.
 
 Template syntax errors point into the definition. Substitution errors point to the application, and field operations can report errors on the corresponding field. For a missing implementation, check the field's concrete type and its trait implementations. A conflicting implementation or duplicate signature is an error. Remove one application or supply the implementation by hand. Type aliases, structural record aliases and union aliases cannot host applications.
 
@@ -1945,7 +2068,7 @@ Template syntax errors point into the definition. Substitution errors point to t
 
 Only original applications expand. A template cannot declare another template, add an attribute or apply itself recursively. It cannot read files, invoke host services, call Voyd code or run handlers during expansion. Generated code is ordinary runtime code with normal visibility, type, access, effect and grant checks. Review libraries before using their generated methods. Like handwritten code in the annotated type's module, a method can access that type's private fields, including through `.fields`.
 
-The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
+The compiler allows at most eight nested structural repetitions and checks expression nesting at depth 128. Each application has a budget of 16,384 syntax nodes and 100,000 work units. A linked project shares 1,000,000 work units and 2,048 generated methods. Work includes declaration extents, visits, substitutions, name and type bytes, and each nested iteration. Metadata lookups, required checks, rejected items, array elements and literal bytes count every time they are used. Attribute paths are limited to 1,024 UTF-8 bytes, signatures and applications to 64 parameters or arguments, and metadata arrays to 4,096 elements. These are compiler limits and can change. A limit violation produces a diagnostic. Split large declarations or reduce nested repetition. Embedders should also bound source sizes, compiler time and memory, and runtime resources.
 
 ## Effects
 
@@ -2087,6 +2210,35 @@ A closed row lists the capabilities the function may require. An open row permit
 | `fn(): (Clock, open) -> i64` | Includes `Clock` and allows additional requirements |
 | `fn(): (open) -> i64` | Allows requirements determined by the particular use |
 
+### Naming a group of effects
+
+Use `&` to combine traits in a type alias. In an effect row, the compiler
+expands the alias into its individual traits. For example, `fs::Fs` already
+combines `fs::Read` and `fs::Write`. Add diagnostics to name the requirements
+shared by several publishing functions.
+
+<!-- example: clock.voyd#groups -->
+```voyd
+use std::fs
+
+type BuildEffects = fs::Fs & output::Stderr
+
+pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+  fs::create_dir("dist")?
+  let title = fs::read_string("title.txt")?
+  fs::write("dist/page.txt", title + text)?
+  print("Published", to: stderr)
+  Ok { value: Unit {} }
+```
+
+Here `: BuildEffects` means `: (fs::Read, fs::Write, output::Stderr)`.
+Groups also work in callback types and open rows such as `: (BuildEffects, open)`.
+Repeated traits count once. Distinct generic specializations stay separate.
+Every member must be a trait. In a type declaration, `(A, B)` names a tuple.
+
+Implement and install the individual traits with `impl` and `with`. An alias
+adds no operation or host grant.
+
 ### Forwarding callback effects
 
 In a callback parameter, `fn() -> T` lets the caller choose the callback's requirements. Calling the callback forwards those requirements. Consider the two calls to `run_once`.
@@ -2104,6 +2256,8 @@ fn now(): Clock -> i64
 ```
 
 The first callback needs nothing. The second needs `Clock`. A caller promising `: ()` could use the second callback by installing a clock locally. To accept only callbacks with an empty row, declare `work: fn(): () -> T`.
+
+When storing callbacks in an array, give the element type an explicit row. Use `Array<fn(): Clock -> i64>` for readers that may need a clock, or `Array<fn(): (open) -> i64>` to forward the requirements of the readers you store. Pushing a reader into the array does no clock work. Calling a reader you take out requires the effects of any reader that could be in the array. The compiler tracks these requirements across the whole array, so choosing a particular index does not narrow them.
 
 ### Trait method effects
 
@@ -2211,7 +2365,7 @@ test "the next tick"
   assert(fixed_tick() == 43i64)
 ```
 
-The request travels from `current_time` through `next_tick` to the handler. `tail(42i64)` supplies the result of `now`. Execution continues with the addition, so `fixed_tick()` returns `43i64`. Work before the request runs once. [Run a similar clock handler](/playground?example=clock) and change the time passed to `tail`.
+The request travels from `current_time` through `next_tick` to the handler. `tail(42i64)` supplies the result of `now`. Execution continues with the addition, so `fixed_tick()` returns `43i64`. Work before the request runs once. [Run a similar clock handler](/playground/?example=clock) and change the time passed to `tail`.
 
 ### Finishing early
 
@@ -2248,14 +2402,14 @@ Here the local clock counts seconds. The [standard library clock](#choosing-a-ho
 ```voyd
 use std::time
 
-fn system_time(): time::Time -> i64
+fn system_time(): time::Clock -> i64
   try
     current_time()
   Clock::now(tail):
-    tail(time::Time::system_now() / 1000i64)
+    tail(time::Clock::system_now() / 1000i64)
 ```
 
-The caller must now supply `time::Time`. On the CLI, `--grant time.system_now` gives access to just that operation.
+The caller must now supply `time::Clock`. On the CLI, `--grant time.system_now` gives access to just that operation.
 
 ### Handling overloaded operations
 
@@ -2602,7 +2756,7 @@ fn status(): task::TaskRuntime -> String
 
 The host supplies `task::TaskRuntime` as part of the run. Starting a task gives it no additional grants. An unobserved failure in an attached child fails its owner. Cancelling an owner cancels its attached children. `task::detach` starts work owned by the run, and the runtime reports detached failures separately.
 
-Use `task::cancel(child)` to request cancellation and `task::yield_now()` to give other tasks a turn. After `use std::time`, `time::sleep(250i64)` requires `time::Time` and suspends the caller for 250 milliseconds without creating a child.
+Use `task::cancel(child)` to request cancellation and `task::yield_now()` to give other tasks a turn. After `use std::time`, `time::sleep(250i64)` requires `time::Sleep` and suspends the caller for 250 milliseconds without creating a child.
 
 ## Standard library
 
@@ -2623,6 +2777,14 @@ pub fn main(): (input::Input, output::Output) -> void
 
 Save the program as `hello.voyd`. Run `node apps/cli/bin/vt.js run --grant input --grant output hello.voyd` and enter your name.
 
+### Writing text and exiting
+
+`print("ready")` defaults to `stdout`. Add `to: stderr` to write a diagnostic or `to: buffer` to append to a `StringBuffer()` without host access. Both `String` and `StringSlice` work. `print` adds a line feed. Call `buffer.write(text)` for a raw chunk and `buffer.to_string()` for a snapshot. Copies share the buffer. A generic destination satisfying `Writer<R>` determines the effects and the write result `R`.
+
+Import `use std::log` for structured logging. With `--grant log`, the CLI writes records to stderr. Set `--log-level` to `debug`, `info` (default), `warn` or `error` to choose the lowest severity to include. Direct stderr writes need their own `--grant stderr`.
+
+With `--grant process.exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+
 ### Choosing a host service
 
 Importing a module makes its names visible. A local [implementation](#installing-a-value) or a [host grant](sdk.md#host-access) supplies the operation at runtime.
@@ -2631,13 +2793,123 @@ Importing a module makes its names visible. A local [implementation](#installing
 | --- | --- | --- |
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
-| `std::time` | `Time` | `time::sleep(250i64)` |
-| `std::fs` | `Fs` | `fs::read_string("content/notes.txt")` |
-| `std::fs` | `Directories` | `fs::read_dir("content")` |
+| `std::output` | `Stderr` | `print("invalid", to: stderr)` |
+| `std::process` | `Exit` | `exit(2)` |
+| `std::time` | `Clock` | `time::Instant::now()` |
+| `std::time` | `Sleep` | `time::sleep(250i64)` |
+| `std::fs` | `Read` | `fs::read_string("content/notes.txt")`, `fs::read_dir("content")` |
+| `std::fs` | `Write` | `fs::create_dir("dist")`, `fs::write("dist/page.txt", "Hello")`, `fs::rename("dist/index.tmp", to: "dist/index.html")` |
 | `std::env` | `Env` | `env::get("LANG")` |
 | `std::log` | `Log` | `log::info("ready")` |
 
-The CLI supplies `--grant input`, `--grant output` and `--grant time`. Use `--grant time.sleep` if only sleep is needed. Use `--grant fs.read_dir:content` to list immediate children and `--grant fs.read:content` to read files in that directory. Add `--grant fs.create_dir:dist --grant fs.write:dist` to create an output directory and write its files. Paths start at the working directory. For `Env` or `Log`, supply a local implementation or bind a handler in the [SDK](sdk.md#answering-an-operation). The host chooses which files and environment names an implementation can see. For a test, install a local implementation with `with` to supply a reproducible answer.
+Run `voyd inspect src --entry main` to see which host operations the program might call. Use `--grant input` or `--grant output` for standard streams. Choose `time.sleep` for delays, `time.clock` for both readings or `time` for all three operations. A local implementation installed with `with` can supply reproducible answers during tests. For custom operations, bind a handler in the [SDK](sdk.md#answering-an-operation).
+
+#### Filesystem permissions
+
+A signature such as `fs::Read` says what the code may ask for. The host decides which calls to allow. Suppose a generator needs to discover Markdown files but should leave other files alone.
+
+```sh
+voyd run src --grant fs.read_dir:articles --grant 'fs.read_file:articles/*.md'
+```
+
+The first grant lists all immediate entries. The second permits reading matching files. If every file in the directory is fair game, `--grant fs.read:articles` covers listing and reading together. To read a known file without listing anything, use `--grant fs.read_file:config.json`.
+
+| Grant | Scope |
+| --- | --- |
+| `fs.read:articles/**` | List directories and read files throughout the tree |
+| `fs.create_dir:dist` | Create the output directory in an existing parent |
+| `fs.write_file:dist/*.html` | Create or overwrite direct HTML files |
+| `fs.rename:dist/*` | Rename regular files within this directory, including replacement |
+| `fs.remove_file:dist/*.html` | Delete matching regular files |
+| `fs.remove_dir:dist/cache` | Remove the named directory if empty |
+| `fs.write:dist` | Create `dist` and change its direct children, including removal and rename |
+| `fs:dist/**` | Read and write throughout the output tree |
+
+Paths start at the working directory. Quote shell globs. `*` stays within a path component, `?` matches one Unicode scalar and a whole `**` component spans zero or more directory levels. Patterns include hidden names. Repeat selectors for additional paths. Both sides of a rename must match and share a parent. A missing operation stops execution. With an operation granted, an out-of-scope path returns `Err` with code `"EACCES"`. Check `error.code` for `"ENOENT"` (missing) or `"ENOTEMPTY"` (children remain).
+
+#### Named grant profiles
+
+Give each command its own policy in `grants.json`. For example, tests might only need a fixture, while the generator needs to publish pages.
+
+```json
+{
+  "profiles": {
+    "test": { "grants": ["fs.read_file:fixtures/sample.md"] },
+    "build": { "grants": ["fs.read:articles", "fs:dist"] }
+  }
+}
+```
+
+Run `voyd test src --grants grants.json#test` or `voyd run src --grants grants.json#build`. The selected profile supplies all grants and limits. Profiles never inherit from one another. Use `voyd inspect src --entry main --grants grants.json#build` to compare the policy with possible calls. The host checks actual paths at runtime.
+
+### Directory entries
+
+Use `fs::read_dir` to list a directory. Each `fs::DirEntry` remembers its parent, so you can read a file directly from the entry. This program writes an HTML page for each Markdown file in `content`. Its renderer just reports the size of the source.
+
+<!-- example: static-files/main.voyd -->
+```voyd
+use std::fs
+
+pub fn main(): fs::Fs -> Result<i32, fs::IoError>
+  let entries = fs::read_dir("content")?
+  fs::create_dir("dist")?
+  var pages = 0
+  for entry in entries:
+    if entry.is_file and entry.extension() == ".md":
+      let source = entry.read_string()?
+      fs::write("dist/" + entry.stem() + ".html", render(source))?
+      pages += 1
+  Ok { value: pages }
+
+fn render(source: String) -> String
+  "<!doctype html><p>Read ${source.byte_len()} bytes of Markdown.</p>\n"
+```
+
+Save the program as `main.voyd`, create `content/notes.md` with a line of Markdown and run
+
+```sh
+voyd run main.voyd --grant fs.read_dir:content --grant 'fs.read_file:content/*.md' \
+  --grant fs.create_dir:dist --grant 'fs.write_file:dist/*.html'
+```
+
+Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `fs::IoError` to the caller.
+
+| For `content/notes.md` | Value or result type |
+| --- | --- |
+| `entry.parent` | `"content"`, the normalized directory passed to `read_dir` |
+| `entry.name` | `"notes.md"` |
+| `entry.path()` | `"content/notes.md"`, relative when the listed directory was relative |
+| `entry.stem()` | `"notes"` |
+| `entry.extension()` | `".md"` |
+| `entry.is_file`, `entry.is_dir` | `true`, `false` |
+| `entry.read_string()` | `Result<String, fs::IoError>`, with an error for invalid UTF-8 |
+| `entry.read_bytes()` | `Result<Bytes, fs::IoError>` |
+
+The CLI lists immediate children in UTF-8 byte order. It includes hidden files and excludes `.` and `..`. Both flags are false for symlinks and special files. The host checks access again on each read.
+
+### Working with file paths
+
+Import `std::path` to work with slash-separated strings. These functions require no grants and never look up a file. Normalization collapses repeated separators and `.` components and resolves `..` where possible. Leading `..` components survive on relative paths. The root of an absolute path is `/`.
+
+| Expression | Result |
+| --- | --- |
+| `path::is_absolute("/notes")` | `true` |
+| `path::normalize("a//b/../post.md")` | `"a/post.md"` |
+| `path::join("a", "post.md")` | `"a/post.md"` |
+| `path::join("a", "/post.md")` | `"/post.md"` |
+| `path::dirname("a/post.md")` | `"a"` |
+| `path::basename("a/post.md")` | `"post.md"` |
+| `path::stem("a/post.en.md")` | `"post.en"` |
+| `path::extension("a/post.en.md")` | `".md"` |
+| `path::without_extension("a/post.en.md")` | `"a/post.en"` |
+| `path::with_extension("a/post.md", ".html")` | `"a/post.html"` |
+| `path::relative("content", "dist/post.html")` | `"../dist/post.html"` |
+
+Use `path::parse("a/post.md")` when you need several parts at once. Its `path::PathParts` has five `String` fields. Here `root` is `""`, `parent` is `"a"`, `name` is `"post.md"`, `stem` is `"post"` and `extension` is `".md"`. An absolute path has root `"/"`. A bare filename has parent `"."`.
+
+Only the last dot in the filename starts an extension, and a leading dot alone does not count. `.env` has no extension (`""`), `.env.local` has `".local"` and `file.` has `"."`. `with_extension` accepts `"html"` or `".html"`. Pass `""` to remove the last extension. Root, `.` and `..` stay unchanged.
+
+`relative(base, target)` treats `base` as a directory and returns `"."` for equal paths. If one path is absolute and the other relative, or if the base has more unresolved leading `..` components than the target, the relationship depends on the current directory. In those cases it returns the normalized target.
 
 ## Data and host interop
 
@@ -2773,46 +3045,151 @@ Save this as `server.voyd` and run `node apps/cli/bin/vt.js serve server.voyd`. 
 
 **For each request**, the decoder turns `GET /api/users/42?verbose=true` into an integer `id` and a Boolean `verbose`. An omitted `verbose` defaults to `false` in the callback. Malformed input is rejected before the callback runs. Try `/api/users/abc`. The server returns HTTP 400 because `abc` cannot become an `i32`. Handling `Routes` covers registration alone. Each request needs its own grants.
 
+## Markup providers
+
+Markup is an expression. A library chooses what the tags construct and how it combines children. This program groups a sequence of digits.
+
+<!-- example: markup.voyd -->
+```voyd
+mod digits
+  pub obj Mark { symbol: String }
+
+  @markup()
+  pub mod notation
+    use super::Mark
+
+    pub fn child(value: String) -> Mark = Mark { symbol: value }
+
+    pub fn child(marks: Array<Mark>) -> Mark
+      Mark { symbol: "(" + line(children: marks).symbol + ")" }
+
+    pub fn line({ children: Array<Mark> }) -> Mark
+      Mark { symbol: children.map((m) => m.symbol).join(separator: "") }
+
+    pub fn digit({ count: i32 }) -> Mark = Mark { symbol: "${count}" }
+
+use self::digits::all
+
+fn Pair() = <line><digit count={1} /><digit count={2} /></line>
+
+pub fn main() -> String
+  let counts = [3, 4]
+  let result = <line>Start <Pair />{counts.map((n) => <digit count={n} />)}</line>
+  result.symbol
+```
+
+The result is `Start 12(34)`. The array goes to `child` once, so the library can put parentheses around the group. Calling `Pair()` produces the same value as `<Pair />`.
+
+### Selecting a provider
+
+Mark one module with `@markup()`. It provides markup in the enclosing module and in modules that import it. In the example, `use self::digits::notation` would also work. Normal [visibility and re-exports](#visibility-and-exports) apply. An alias still identifies the same provider. Importing just a function from inside the provider does not select it. Using markup with no provider or with two distinct providers in scope is an error.
+
+Export one `child(String)` function with an explicit result type. Its result defines the node type. Other `child` overloads each take one positional value and return the same node type. A generic result such as `Tree<T>` can also describe a family of nodes. The surrounding expression can supply `T` when the constructor needs it.
+
+### Resolving tags and children
+
+- A lowercase tag like `<digit count={1} />` looks up the provider's public function of that name. A provider can rename a function with `pub use`. The name `child` is reserved for conversions. If the provider exports several constructors for a tag, the supplied labels and content must fit. The matching signature with the fewest parameters wins. A tie is ambiguous.
+- An uppercase tag like `<Pair />` looks up a visible module function by its local name, including an import alias. Use an uppercase initial and no underscores. The function must return the provider's node type. Two eligible components with the same name are ambiguous even if their labels differ.
+- Attributes become labeled arguments. A hyphen in an attribute maps to an underscore in the label. A bare attribute supplies `true`. Parameters give expressions and callbacks their ordinary types.
+- A labeled `children: Array<T>` parameter receives the children in order. A self-closing tag supplies an empty array. Omit the parameter to forbid children. Supply content between the tags instead of writing a `children` attribute.
+- Text supplies a string. An embedded expression already compatible with `T` passes through directly. Otherwise the provider must export a matching `child` overload. A unique array input can give `[]` or a mapped expression its element type. The library decides what an array means. In [VX](#html-and-vx), an array becomes a fragment.
+- Attributes and children evaluate once in source order. Constructors and conversions have the same effects and scope rules as function calls.
+
 ## HTML and VX
 
-HTML is an expression in an ordinary `.voyd` file. Braces embed Voyd expressions in text and attributes. The language parses the markup and checks the embedded expressions against the element and attribute definitions supplied by a library.
+VX turns data into web pages. Start with a function that describes what a reader should see. For a static site, render its result to HTML. For an interactive app, give the page a model and decide how each action changes it.
 
-VX is the standard library for building views. A **model** holds the current state. A **message** describes an event, such as pressing a button. A **view** turns the model into HTML whose controls can send messages. The type `Html<Msg>` tells the compiler which messages are allowed.
+| I want to… | Start here |
+| --- | --- |
+| Generate a blog or a documentation site | [Render a page](#render-a-page) |
+| Serve HTML on each request and navigate in the browser | [Serve interactive pages](#serve-interactive-pages) |
+| Learn the Elm architecture by changing a running example | [Run a counter](#run-a-counter) |
+| Handle input, debounce a search or compose editors | [VX applications](#vx-applications) |
+| Use the URL, browser storage or a canvas | [VX browser services](#vx-browser-services) |
+| Find a tag, event, function or host option | [VX reference](#vx-reference) |
 
-### Components
+### Render a page
 
-A **component** is an ordinary module function with an UpperCamelCase name and a declared result of `Html<Msg>`. For example, `fn PageHeader({ title: String }) -> Html<i32>` lets you write `<PageHeader title={post.title} />` or call `PageHeader(title: post.title)`. The enclosing view can supply the message type of a generic component. A type alias for `Html<Msg>` also works.
+A **view** is a function that turns data into a tree of elements and text. Save the next two blocks together as `article.voyd`.
 
-Both the declaration and the name in scope must begin with an uppercase letter and contain no underscores. Use `pub` to export the function. An import such as `use src::parts::PageHeader as Heading` makes `<Heading />` available under the imported name. Methods and local variables cannot supply tags. The compiler must find one compatible declaration before checking arguments. Two visible component overloads are ambiguous even when their labels differ. An ordinary overload returning another type does not compete.
+<!-- example: article.voyd#page -->
+```voyd
+use std::vx::all
 
-Attributes bind labeled arguments in source order. A hyphen in an attribute becomes an underscore in its label. A `children: Array<Html<Msg>>` label accepts nested content and receives an empty array for an empty tag. Omitting that label forbids children. Lowercase HTML tags select the corresponding visible standard builder, such as `HtmlArticle` for `<article>`.
+obj Post { title: String, text: String }
+
+fn Article({ post: Post })
+  <article>
+    <a href="index.html">← All notes</a>
+    <h1>{post.title}</h1>
+    <p>{post.text}</p>
+  </article>
+
+fn page() -> Html
+  let post = Post { title: "Salt & Pine", text: "The first ferry." }
+  <main><Article post={post} /></main>
+```
+
+`use std::vx::all` brings the standard tags into scope. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
+
+`Html` is the result of building markup. Pass it to `render_static` to validate the tree and escape text and attribute values. Match the `Result` to handle rendering errors.
+
+<!-- example: article.voyd#render -->
+```voyd
+pub fn main(): () -> String
+  match render_static(page())
+    Ok { value }: value
+    Err { error }: panic(error)
+```
+
+With the CLI installed, run the file. Rendering needs no grants.
+
+```sh
+voyd run article.voyd > article.html
+```
+
+Open `article.html`. The heading reads **Salt & Pine**. The file contains `Salt &amp; Pine`. Supplying a string that contains markup also displays it as text. Build elements with tags when you want structure.
+
+For a full site, [build a static blog](#build-a-static-blog). Edit `generate_site()` in `src/journal.voyd` to choose the output filenames and views. The starter renders complete documents and writes the pages to `dist/`. Readers need no JavaScript or Wasm.
+
+```sh
+voyd bootstrap journal --template vx-static
+cd journal
+npm install
+npm run build
+npm run dev
+```
 
 ### Run a counter
 
-Open the [VX counter](/playground?example=counter) and choose **Run**. The playground looks for three public functions when there is no `main`.
+Open the [counter in the playground](/playground/?example=counter) and choose **Run**. Click **Add one** twice, then **Reset**. Notice that Reset becomes disabled at zero. Both the count and the disabled state come from the same value.
 
 <!-- example: counter.voyd -->
 ```voyd
 use std::vx::all
 
-pub union Msg
+@derive(Messages)
+union Msg
   Add
   Reset
 
-pub fn init() -> i32 = 0
+fn init() -> i32 = 0
 
-pub fn update(count: i32, message: Msg) -> i32
+fn update(count: i32, message: Msg) -> i32
   message.match
     Add: count + 1
     Reset: 0
 
-pub fn view(count: i32) -> Html<Msg>
+fn view(count: i32) -> Html
   <section>
     <h2>Counter</h2>
     <p>{"Count: ${count}"}</p>
-    <button on_click={Msg::Add {}}>Add one</button>
-    <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
+    <button on_click={() => Msg::add()}>Add one</button>
+    <button disabled={count == 0} on_click={() => Msg::reset()}>Reset</button>
   </section>
+
+pub fn main(): AppRuntime -> void
+  run(init: init, update: update, view: view)
 
 test "reset returns to zero"
   let next = update(init(), Msg::Add {})
@@ -2820,19 +3197,1645 @@ test "reset returns to zero"
   assert(update(next, Msg::Reset {}) == 0)
 ```
 
-1. `init()` supplies the initial model, the integer `0`.
-2. `view(0)` shows the count and disables Reset. The button's `on_click` holds a message.
-3. Clicking **Add one** sends `Msg::Add {}`. The host calls `update(0, message)` and gets `1`.
-4. `view(1)` displays the new count and enables Reset.
+The counter uses the model–view–update pattern from Elm. `Msg` lists the actions the counter understands. `@derive(Messages)` gives each action a method that a handler can call. For example, `Msg::add()` sends the value `Msg::Add {}`.
 
-Try changing the increment to `2`. The view follows the new count. The example's test still expects `1`, so **Run tests** shows which expectation needs updating.
+1. `init` returns the first **model**, the state the application remembers. An integer is enough for this app.
+2. `view` builds an `Html` tree. The buttons store functions for later. Nothing is posted while the tree is built.
+3. Clicking **Add one** calls `Msg::add()`. VX passes the message and the current count to `update`, then renders the new count.
+4. `main` connects these functions with `run`. VX repeats the cycle until the host stops the app. `AppRuntime` combines the two effects the mount supplies. `Ui` displays the view and reports input. `TaskRuntime` manages work for this run.
 
-### Render static HTML
+The counter ignores the details of each click. A search field needs the text the user types. Both use [event handlers](#handle-events).
 
-With `use std::vx::all`, call `render_static(view(model))` in a function with the `VxRenderer` capability. Run it with `--grant vx`. The result is a `Result<String, String>` containing the escaped HTML fragment or a rendering error. The renderer omits event messages, scripts and hydration data. Wrap the fragment in a document when generating a complete page.
+Choose **Run tests**. The test calls `update` with ordinary values. Try adding a `Subtract` message, handling it in the match and placing a third button in the view. Then write a test that decides what happens at zero.
 
-### Handle input and render pages
+### Start a browser project
 
-For text and checkbox events, add a third parameter of type `VxInput` to `update`. Read `event.value` or `event.checked` if you name it `event`. [Edit a wiki page](/wiki) and [open its source](/playground?example=wiki) to see how the model keeps an editable draft separate from the saved pages.
+```sh
+voyd bootstrap counter --template vx-spa
+cd counter
+npm install
+npm run dev
+```
 
-For an interactive browser project, start with the `vx-spa` template. Its JavaScript host supplies the initial model. A server can also render the view as HTML and a browser can attach event handlers to that existing HTML, a process called **hydration**. For pages that need no browser code, the `vx-static` starter renders views to HTML during the build.
+Edit `src/main.voyd`. Saving recompiles the program and reloads the page, so the model starts over. Run `npm test` for Voyd tests and `npm run build` for the deployable app. The starter's `client.js` loads the compiled module and calls [`mountVxProgram`](#browser-runtime). You can change the model, messages and view entirely in Voyd.
+
+The playground supplies time and canvas access. In a local project, choose the [browser services](#vx-browser-services) your app needs in `client.js`. The counter needs only the default mount. [Debounced search](#debounced-search) also needs permission to sleep.
+
+### Compose markup
+
+Importing `std::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
+
+Use an uppercase function name for a component. A parameter labeled `children` receives an array of child nodes. A component without that parameter accepts no children. A self-closing tag passes an empty array when the constructor takes children.
+
+An array can appear alongside individual children. For example, `<ul>{posts.map((post) => <li>{post.title}</li>)}</ul>` puts each title in a list item. VX groups the array in a fragment without adding a wrapper to the HTML.
+
+A component can omit its result annotation when Voyd can infer `Html` from its body. You can use the same component in a document or a running application.
+
+Let's build a note picker. The model remembers the current filter and the selected title. Filtering leaves the selection alone. Picking a row leaves the filter alone.
+
+<!-- example: picker.voyd#picker -->
+```voyd
+use std::vx::all
+
+obj Model { query: String, selected: String }
+
+@derive(Messages)
+union Msg
+  Search { text: String }
+  Pick { title: String }
+
+fn init() -> Model
+  Model { query: "", selected: "None" }
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Search { text }: Model { query: text, selected: model.selected }
+    Pick { title }: Model { query: model.query, selected: title }
+```
+
+The parent decides what it means to choose a note. The `Choice` component accepts a function named `on_choose` and calls it when the user activates the button. Each row captures its own `title`. The parent supplies the callback, so `Choice` can be reused with different message types.
+
+<!-- example: picker.voyd#list -->
+```voyd
+fn Choice({ on_choose: fn(): (open) -> void, children: Array<Html> }) -> Html
+  <button on_click={() => on_choose()}>{children}</button>
+
+fn view(model: Model) -> Html
+  var rows = Array<Html>()
+  for title in ["Ferry", "Forest", "Harbor"]:
+    if title.starts_with(model.query):
+      let row: Html = <li key={title}>
+        <Choice on_choose={() => Msg::pick(title: title)}>{title}</Choice>
+      </li>
+      rows.push(row)
+  <section>
+    <label>Find a note
+      <input value={model.query} on_input={(e) => Msg::search(text: e.value)} />
+    </label>
+    <ul>{rows}</ul>
+    <p>Selected: {model.selected}</p>
+  </section>
+```
+
+In `<ul>{rows}</ul>` each entry in `rows` becomes a sibling. Give each row a stable string `key` unique among its siblings. A database ID works well. Positions change when a list is sorted, and editable titles can collide. The key lets VX move the existing element when the order changes.
+
+Connect the picker to `run`. Try selecting **Harbor** and then typing `Fo`. Only **Forest** remains in the list, and the selected title is still **Harbor**.
+
+<!-- example: picker.voyd#start -->
+```voyd
+pub fn main(): AppRuntime -> void
+  run(init: init, update: update, view: view)
+```
+
+### Compute attributes
+
+Use `css::classes` to join conditional class names, `css::styles` to assemble declarations, and `markup::attributes` to change an element after construction. Its callback gets mutable access to a copy of the attributes. The original tree keeps its value.
+
+<!-- example: vx-helpers.voyd#style -->
+```voyd
+fn Badge({ active: bool }) -> Html
+  let state = if active: "active" else: ""
+  let color = if active: "#075985" else: "#475569"
+  let style = css::styles([css::Style { name: "color", value: color }])
+  let badge: Html = <span class={css::classes(["badge", state])} style={style}>Notes</span>
+  markup::attributes(badge) do(~attrs):
+    if active:
+      attrs.aria_current = Some { value: "page" }
+```
+
+`aria_current` becomes `aria-current` in the DOM. The [attribute table](#elements-and-attributes) lists the labels and types accepted by each element. Styles use a restricted set of properties and values. A stylesheet and class names are the simplest way to apply a more elaborate design.
+
+## Build a static blog
+
+Salt & Pine is a journal with a home page and two articles. A reader can open any page directly from disk, follow links and read the whole site with JavaScript disabled. Voyd builds the HTML. Vite compiles the stylesheet, copies assets and serves a local preview.
+
+### Start the journal
+
+With Node 26, npm 11 and the Voyd CLI installed, create a new project.
+
+```sh
+voyd bootstrap journal --template vx-static
+cd journal
+npm install
+npm test
+npm run dev
+```
+
+Open the URL Vite prints and follow **The first ferry**. Keep the server running while you edit. Saving a Voyd file regenerates `.voyd-dev/` and reloads the current URL. Changing CSS updates styles in place.
+
+The starter has three source files. To change the journal, start with `src/journal.voyd`. To change where and how files are written, open `src/lib/site.voyd`. The two entry points in `src/main.voyd` connect them.
+
+<!-- example: vx-static/main.voyd -->
+```voyd
+use src::journal::generate_site
+use src::lib::site
+use std::fs
+
+pub fn main(): fs::Fs -> void
+  site::build(generate_site())
+
+pub fn dev(): fs::Fs -> void
+  site::build_dev(generate_site())
+```
+
+`npm run build` calls `main` to publish into `dist/`. During development, `npm run pages` calls `dev` to refresh `.voyd-dev/`. Both use the same application code. You can add configuration or supply different content at these entry points.
+
+### Define posts and routes
+
+The journal builds a `Site` in memory. Each call to `site.add` pairs an output filename with a complete HTML document. Register the home page once, then add one article per post. Use the same `post.file()` method for output filenames and links so they stay in sync.
+
+<!-- example: vx-static/journal.voyd#routes -->
+```voyd
+use src::lib::site::Site
+use std::vx::all
+
+obj Post { slug: String, title: String, date: String, text: String }
+
+impl Post
+  fn file(self) = "${self.slug}.html"
+
+pub fn generate_site() -> Site
+  let entries = posts()
+  var site = Site()
+  site.add("index.html", <Home posts={entries} />)
+  for post in entries:
+    site.add(post.file(), <Article post={post} />)
+  site
+```
+
+The sample content lives at the bottom of the file. Add a post with a unique slug, save and follow the new link from the home page.
+
+<!-- example: vx-static/journal.voyd#posts -->
+```voyd
+fn posts() -> Array<Post>
+  [
+    Post {
+      slug: "first-ferry",
+      title: "The first ferry",
+      date: "October 18",
+      text: "At six the ferry took a single passenger across the bay. By the time it came back, every gull in the harbor had joined the queue."
+    },
+    Post {
+      slug: "driftwood",
+      title: "A bench for two",
+      date: "October 11",
+      text: "We found the plank on the beach after a storm. Two stumps and four nails later, we had a place to sit and watch the next one roll in."
+    }
+  ]
+```
+
+### Share one document layout
+
+`Document` supplies the metadata, stylesheet and common layout. It accepts a title and the children between its tags. The renderer escapes the title, including the ampersand in “Salt & Pine”. Relative links work when the site is hosted in a subdirectory.
+
+<!-- example: vx-static/journal.voyd#layout -->
+```voyd
+fn Document({ title: String, children: Array<Html> })
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width,initial-scale=1" />
+      <link rel="icon" href="data:," />
+      <link rel="stylesheet" href="style.css" />
+      <title>{title}</title>
+    </head>
+    <body class="bg-amber-50">
+      <main class="prose prose-lg mx-auto my-24 px-6 font-serif prose-a:text-teal-900">
+        {children}
+      </main>
+    </body>
+  </html>
+```
+
+Each view chooses its own layout. `Home` maps the posts to an array of list items directly inside `<ul>`. `Article` passes one post’s title and content to the same layout.
+
+<!-- example: vx-static/journal.voyd#views -->
+```voyd
+fn Home({ posts: Array<Post> })
+  let title = "Salt & Pine"
+  <Document title={title}>
+    <small class="font-sans font-semibold text-orange-800">A coastal journal</small>
+    <h1>{title}</h1>
+    <ul class="list-none pl-0">{
+      posts.map do(post):
+        <li class="flex flex-wrap items-baseline justify-between gap-2 border-t py-4">
+          <a href={post.file()}>{post.title}</a>
+          <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+        </li>
+    }</ul>
+  </Document>
+
+fn Article({ post: Post })
+  <Document title={post.title}>
+    <a href="index.html">← All notes</a>
+    <article class="mt-12">
+      <small class="font-sans font-semibold text-orange-800">{post.date}</small>
+      <h1>{post.title}</h1>
+      <p>{post.text}</p>
+    </article>
+  </Document>
+```
+
+To add a social title, put `<meta property="og:title" content={title} />` in the head. For a page with a different layout, pass another complete document to `site.add`. See [document elements](#document-elements) for supported metadata and links.
+
+### Render before writing
+
+The starter includes a small publishing library in `src/lib/site.voyd`. Import `Site` with `use src::lib::site::Site` or the module with `use src::lib::site`. Its public API works with any application that produces [complete documents](#document-elements).
+
+| Call | Behavior |
+| --- | --- |
+| `var site = Site()` | Start an empty collection. |
+| `site.add(file, document)` | Register a `String` filename and an `Html` document. This mutates the collection. Duplicate names remain visible until validation. |
+| `site.render()` | Return `Result<Dict<String, String>, String>` containing HTML by filename or the first error. This pure operation leaves the site available for reuse. |
+| `site::build(site)` | Check public asset names and publish to `dist/`. |
+| `site::build_dev(site)` | Publish to `.voyd-dev/`. Vite serves the public assets separately. |
+
+A site must include `index.html`. Each name has a slug of 1 to 200 lowercase ASCII letters, digits or hyphens followed by `.html`. Subdirectories, relative paths and reserved device names are rejected. Each document must satisfy [`render_document`](#html-trees), which adds `<!doctype html>`. An invalid page or duplicate filename stops the build before it changes any output.
+
+### Test the generator
+
+Run `npm test`. The journal test calls `render()` without filesystem grants, then checks both sides of each route. The file must exist in the rendered output and the home page must link to it.
+
+<!-- example: vx-static/journal.voyd#tests -->
+```voyd
+test "the home page links to a rendered page for each post"
+  match generate_site().render()
+    Err { error }: panic(error)
+    Ok { value: pages }:
+      let home = pages.get("index.html") ?? panic("Missing index.html")
+      assert(pages.len() == posts().len() + 1)
+      for post in posts():
+        assert(pages.contains(post.file()))
+        assert(home.contains("href=\"" + post.file() + "\""))
+```
+
+To try the failure path, give both posts the same slug and save. The development server reports a duplicate filename and keeps the previous pages on disk. Restore a unique slug. Remove one post, save again and check that its link and old HTML file disappear.
+
+### Publish changed pages and retire old ones
+
+The publisher checks every destination before writing. It skips unchanged files, writes each changed page through a temporary sibling and renames it into place. Production also checks that top-level files in `public/` cannot overwrite HTML, `style.css` or `.voyd-*` files, even on a case-insensitive filesystem.
+
+Keep `.voyd-pages` between builds. This manifest records which files belong to the generator. It records new names before publication and retires obsolete names only after successful writes. A missing manifest starts a new site. A malformed manifest or a collision with an unowned file stops publication.
+
+Run one build at a time per output directory. Each rename is atomic. A disk or permission failure partway through publication can leave a mix of old and new pages. Fix the error and rerun. If `.voyd-next` remains after an interruption, inspect it and move it out of the directory before retrying.
+
+### Grant access and deploy
+
+The static starter keeps [named grant profiles](#named-grant-profiles) in `grants.json`. The `dev` profile publishes into `.voyd-dev`. Only `build` checks `public/` and publishes into `dist`. The `test` profile starts empty. Run the production generator without Vite from the project directory.
+
+```sh
+voyd run src --opt-level voyd --grants grants.json#build
+```
+
+| Operation | Allowed paths in `build` |
+| --- | --- |
+| `fs.read_dir` | `public` to check for asset collisions |
+| `fs.create_dir` | `dist` |
+| `fs.read_file` | `dist/.voyd-next`, `dist/.voyd-pages` and `dist/*.html` to detect interrupted writes, check ownership and skip unchanged pages |
+| `fs.write_file` | `dist/.voyd-next` to stage a page or manifest |
+| `fs.rename` | The staging file, manifest and HTML pages to publish a complete file |
+| `fs.remove_file` | The staging file and obsolete HTML pages |
+
+To load posts from disk, add `"fs.read_dir:articles"` and `"fs.read_file:articles/*.md"` to the `grants` arrays in `dev` and `build`. Add them to `test` if tests load posts. Loop over the [directory entries](#directory-entries) from `fs::read_dir("articles")`. For files with `entry.extension() == ".md"`, read the text with `entry.read_string()` and use `entry.stem()` as the starting point for a slug. Check the slug against the site’s filename rules. Declare `fs::Read` on an exported generator that performs these operations.
+
+Rendering itself requires no grant. The grants apply to the Voyd program. As with any build tool, run Vite only in a trusted project.
+
+For the finished site, stop the dev server and run the full build. The build uses Voyd optimizations for a one-time generator run and then compiles `style.css` with Tailwind. Put images and other static assets under `public/`.
+
+```sh
+npm run check
+npm test
+npm run build
+npm run preview
+```
+
+Check the home page, open a direct article link and follow **All notes** back. Deploy the HTML, CSS and public assets from `dist/` to any static host. Exclude the local manifest and any unrelated files. Keep the manifest in your build directory. No Wasm file, Node server or client script is needed in production.
+
+### Migrate an earlier static starter
+
+Bootstrap a sibling project and keep your previous build as a backup. Copy your content and views into `src/journal.voyd`. Keep the new `src/main.voyd` and `src/lib/site.voyd` together.
+
+If your old `pages()` returned records with `file`, `title` and `body`, move the loop into `generate_site()`. Create a `Site()` and register each record with `site.add(page.file, document(page))` if your existing `document` function already returns a complete page. Return the site after the loop.
+
+If your starter used `render.mjs`, move the metadata and layout from `index.html` into `Document` and keep the new npm scripts and Vite configuration. Build into fresh output directories first. HTML from the old generator lacks an ownership manifest and can trigger a collision. Compare the results before retiring the old shell and script.
+
+## VX applications
+
+An application has one current model. A message can come from a control, a task that finished, or a source the app subscribes to. In each case the same `update` function decides what changes. This chapter builds on the [counter](#run-a-counter).
+
+### Handle events
+
+Each `on_` attribute stores a callback. When a user interacts with a control, the callback can send a message using one of the methods generated by `@derive(Messages)`. It can use values from the view, the event, or both.
+
+| Handler | What reaches `update` |
+| --- | --- |
+| `on_click={() => Msg::clear()}` | The same `Clear` action on each click. The empty parameter list ignores the event. |
+| `on_click={() => Msg::pick(title: title)}` | A `Pick` carrying the title captured when the row was built. |
+| `on_input={(e) => Msg::edited(text: e.value)}` | An `Edited` carrying the text at the time of the edit. |
+
+The attribute determines the type of `e`. On a text field, `on_input` supplies an `event::InputEvent`. On a checkbox, `on_change` supplies the same type and you can read `e.checked`. A [keyboard handler](#event-handlers) can read `e.key`. Each event is a snapshot you can use without querying the control again.
+
+Use `Msg::clear()` in a handler to post a message. Use `Msg::Clear {}` in a test, task or subscription that needs the value itself. Handlers return `void`, so building a message there without posting it has no effect.
+
+The generated methods use snake case and take the fields of each variant as labeled arguments. For instance, `EditTitle { text: String }` gives you `Msg::edit_title(text: "Harbor")`. You can also send an existing value with `messages::post<Msg>(message)`. This works for other message types too. A counter with an `i32` message can use `on_click={() => messages::post<i32>(1)}`.
+
+A callback can post nothing, for example when a key press is irrelevant. If it posts several messages, VX applies `update` to each in order, passing the new model to the next call. Only then does it render once. An empty batch skips rendering.
+
+### Debounced search
+
+Open [debounced search](/playground/?example=notes) and choose **Run**. Type `f`, then quickly type `erry`. The field updates on each edit. The list appears after you pause for 300 milliseconds. Clear the field during the wait and no results should appear.
+
+The model stores the text, the last set of matches and whether a search is in progress. The messages describe three events. The user edited the field, the user cleared it or a search finished.
+
+<!-- example: notes.voyd#app -->
+```voyd
+use std::time
+use std::vx::all
+
+obj Model { query: String, results: Array<String>, pending: bool }
+
+@derive(Messages)
+union Msg
+  Edited { text: String }
+  Clear
+  Found { titles: Array<String> }
+
+fn init() -> Model
+  Model { query: "", results: [], pending: false }
+
+fn search(query: String) -> Array<String>
+  let notes = ["First ferry", "Garden notes", "Coffee on the dock"]
+  notes.filter((title) => title.contains(query))
+
+fn edit(text: String) -> Model
+  let query = text.trimmed().to_string()
+  if query.is_empty():
+    cancel_latest("notes.search")
+    return init()
+  perform_latest<Msg>("notes.search") do:
+    time::sleep(300i64)
+    Msg::Found { titles: search(query) }
+  Model { query: text, results: [], pending: true }
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Edited { text }: edit(text)
+    Clear: edit("")
+    Found { titles }:
+      Model { query: model.query, results: titles, pending: false }
+
+fn view(model: Model) -> Html
+  let status = if
+    model.pending: "Searching…"
+    model.query.is_empty(): "Try ferry or Garden"
+    model.results.is_empty(): "No matches"
+    else: model.results.join(separator: ", ")
+  <section>
+    <label>Find a note
+      <input type="search" value={model.query}
+        on_input={(event) => Msg::edited(text: event.value)} />
+    </label>
+    <button on_click={() => Msg::clear()} disabled={model.query.is_empty()}>Clear</button>
+    <p aria_live="polite">{status}</p>
+  </section>
+
+pub fn main(): (AppRuntime, time::Sleep) -> void
+  run(init: init, update: update, view: view)
+```
+
+**Follow one edit through the app.**
+
+1. The `on_input` handler copies `event.value` into `Edited`. Typing `ferry` delivers `Msg::Edited { text: "ferry" }` on the last edit.
+2. `edit` returns a model with the user's original text. The `value` attribute keeps the field synchronized with the model. The trimmed text goes to the search.
+3. `perform_latest` registers one task under `"notes.search"`. VX commits the view showing **Searching…** before starting the task. While it sleeps, other messages can reach `update`.
+4. A new edit supersedes the previous task. Clearing the field calls `cancel_latest` without starting a replacement. VX ignores an obsolete answer even if the provider finishes after cancellation.
+5. `Found` carries the matches back to `update`. It clears the pending flag. The task never writes the model directly.
+
+`<Msg>` on `perform_latest` selects the complete message union. A single constructor such as `Msg::Found` can otherwise give a generic call the narrower type of just that variant.
+
+For local use, paste the example into the [browser starter](#start-a-browser-project) and add `services: ["time.sleep"]` in `client.js`. The `time.sleep` service lets `time::sleep` suspend without granting access to clock readings. The value `300i64` is a duration in milliseconds.
+
+### Choose how work runs
+
+| When the app needs to… | Use |
+| --- | --- |
+| Filter a small in-memory list immediately | Calculate the result in `update`. |
+| Queue another transition | `dispatch<Msg>(message)` |
+| Send a message once after a delay | `delay<Msg>(500i64, message)` |
+| Start an independent operation | `perform<Msg>() do: …` |
+| Keep only the latest answer for a search or preview | `perform_latest<Msg>(key) do: …` |
+| Stop caring about an answer | `cancel_latest(key)` |
+| Focus a newly visible input without sending a message | `after_render() do: …` |
+| Listen for as long as the model requests it | [A subscription](#subscriptions-and-timers) |
+
+Call these scheduling functions inside `init` or `update`, including functions they call. Both return a model. Views and subscription descriptions are pure. An event handler posts to the current queue. Use `dispatch` in `update` for a separate turn. Keep each task's inputs in local values. Voyd closures capture snapshots, so editing the field again cannot change the query a task already holds.
+
+Schedule multiple independent tasks in one transition by calling `perform` several times. VX starts them after the view commits. Their messages arrive in completion order. Put dependent operations in a single task. Calling a service directly in `update` makes that transition wait for the answer and the operation can run before the view is committed.
+
+For a fallible operation, put its `Result` in a message and handle both cases in `update`. A panic ends the run. Cancellation is cooperative. It can stop a wait and suppress a stale result, but a save already accepted by a server can still take effect. Sequence writes or give the server a request identifier when ordering matters.
+
+### Supply application services
+
+The search above is an ordinary function. When several features need a replaceable source of notes, describe it with a [trait](#traits) and choose a provider with [`with`](#handlers). Try the next two blocks together in a fresh `src/main.voyd`. The first defines the search operation and tests it with a small in-memory notebook.
+
+<!-- example: notebook.voyd#provider -->
+```voyd
+use std::vx::all
+
+trait Notes
+  fn search(self, text: String) -> Array<String>
+
+obj Notebook { titles: Array<String> }
+
+impl Notes for Notebook
+  fn search(self, text: String) -> Array<String>
+    self.titles.filter((title) => title.contains(text))
+
+fn lookup(query: String): Notes -> Array<String>
+  Notes::search(query)
+
+test "use a small notebook"
+  with Notes = Notebook { titles: ["Harbor", "Hill"] }
+    assert(lookup("Har") == ["Harbor"])
+```
+
+Install the provider around `run`. The task started by `init` inherits this provider. The first view shows **Loading**. When the task returns an array of titles, `update` replaces the empty model and the view shows **Harbor**.
+
+<!-- example: notebook.voyd#service -->
+```voyd
+fn init() -> Array<String>
+  perform<Array<String>>(() => lookup("Har"))
+  []
+
+fn update(model: Array<String>, titles: Array<String>) -> Array<String>
+  titles
+
+fn view(titles: Array<String>) -> Html
+  let status = if titles.is_empty(): "Loading" else: titles.join(separator: ", ")
+  <p>{status}</p>
+
+pub fn main(): AppRuntime -> void
+  with Notes = Notebook { titles: ["Harbor", "Hill"] }
+    run(init: init, update: update, view: view)
+```
+
+VX supplies the scheduling scope. Your program supplies `Notes`. Only services implemented across the host boundary need [published capabilities](sdk.md#publishing-a-capability). If a later notebook uses HTTP, declare the network effect it uses and supply its grant in the browser.
+
+### Subscriptions and timers
+
+A subscription describes a source of future messages for the **current** model. A timer only needs a clock while it is running. Give it a key that stays the same across ticks.
+
+<!-- example: timer.voyd#tick -->
+```voyd
+use std::vx::all
+use std::vx::browser::{ Document, element_ref }
+
+obj Model { running: bool, ticks: i32 }
+
+@derive(Messages)
+union Msg
+  Start
+  Pause
+  Tick
+
+fn init() -> Model = Model { running: false, ticks: 0 }
+
+fn update(model: Model, msg: Msg) -> Model
+  var state = model
+  match msg
+    Start: state.running = true
+    Pause:
+      state.running = false
+      after_render() do:
+        Document::focus(element_ref("start"))
+        void
+    Tick:
+      if state.running:
+        state.ticks += 1
+  state
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  if model.running:
+    return sub::every<Msg>(key: "clock", millis: 1000, value: Msg::Tick {})
+  sub::none()
+```
+
+The model has `running: bool` and `ticks: i32`. The messages are `Start`, `Pause` and `Tick`. A tick already queued when the user presses Pause is harmless because `update` checks `running`. The pause branch asks for focus after the new view enables the Start button.
+
+<!-- example: timer.voyd#controls -->
+```voyd
+fn view(model: Model) -> Html
+  <section>
+    <p>{"Ticks: ${model.ticks}"}</p>
+    <button id="start" disabled={model.running} on_click={() => Msg::start()}>Start</button>
+    <button disabled={not model.running} on_click={() => Msg::pause()}>Pause</button>
+  </section>
+
+pub fn main(): (AppRuntime, Document) -> void
+  run(init: init, update: update, view: view, subscriptions: subscriptions)
+```
+
+Mount this example with `services: ["timers", "document"]`. VX compares each subscription's key and configuration with the previous frame. Keeping `"clock"` and the duration unchanged preserves the running interval. Changing the duration replaces it. Returning `sub::none()` releases it.
+
+Use `sub::batch([…])` for several sources. Keys must be unique within a scope. Different children may reuse local keys. See [subscription sources](#subscription-sources) for keyboard, location, storage and animation events.
+
+### Keyed child state
+
+Open [keyed editors](/playground/?example=editors). Type into A and B before the first preview appears. Reverse their order. Each preview follows its editor. Toggle A off and on. B keeps its draft and A starts empty.
+
+Each editor owns a `Draft` and emits `Edit` messages. It uses the same local task key for every preview.
+
+<!-- example: editors.voyd#child -->
+```voyd
+use std::time
+use std::vx::all
+
+obj Draft { text: String, preview: String }
+
+@derive(Messages)
+union Edit
+  Type { text: String }
+  Preview { text: String }
+
+fn empty(id: String) -> Draft = Draft { text: "", preview: "" }
+
+fn edit(draft: Draft, msg: Edit) -> Draft
+  match msg
+    Type { text }:
+      perform_latest<Edit>("preview") do:
+        time::sleep(200i64)
+        Edit::Preview { text }
+      Draft { text, preview: draft.preview }
+    Preview { text }: Draft { text: draft.text, preview: text }
+
+fn editor(id: String, draft: Draft) -> Html
+  <section key={id}>
+    <label>{id}
+      <input value={draft.text}
+        on_input={(e) => Edit::type(text: e.value)} />
+    </label>
+    <p>{draft.preview}</p>
+  </section>
+```
+
+The parent chooses the visible IDs and stores one draft per ID. It translates each child message to `Msg::Editor`, preserving the ID that produced it.
+
+<!-- example: editors.voyd#parent -->
+```voyd
+obj Model { ids: Array<String>, drafts: Component<Draft> }
+
+@derive(Messages)
+union Msg
+  Editor { id: String, message: Edit }
+  Reverse
+  Toggle
+
+fn init() -> Model
+  let ids = ["A", "B"]
+  var drafts = Component<Draft>()
+  drafts.retain(ids, empty)
+  Model { ids, drafts }
+
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Editor { id, message }:
+      match model.drafts.get(id)
+        Some { value }:
+          let wrap = (event: Edit) => Msg::Editor { id, message: event }
+          let changed = scoped<Edit, Msg, Draft>(id, wrap) do:
+            edit(value, message)
+          next.drafts.replace(id, changed)
+          void
+        None: void
+    Reverse:
+      if model.ids.len() == 2:
+        next.ids = [model.ids.at(1), model.ids.at(0)]
+    Toggle:
+      next.ids = if model.ids.len() == 2: ["B"] else: ["A", "B"]
+      next.drafts.retain(next.ids, empty)
+  next
+
+fn view(model: Model) -> Html
+  var children = Array<Html>()
+  for id in model.ids:
+    let draft = model.drafts.get(id) ?? empty(id)
+    children.push(map_view<Edit, Msg>(editor(id, draft),
+      (event) => Msg::Editor { id, message: event }, scope: id))
+  <main>
+    <button on_click={() => Msg::reverse()}>Reverse</button>
+    <button on_click={() => Msg::toggle()}>Toggle A</button>
+    {children}
+  </main>
+
+pub fn main(): (AppRuntime, time::Sleep) -> void
+  run(init: init, update: update, view: view)
+```
+
+The same ID has three jobs.
+
+- `key={id}` identifies a DOM element among its siblings. Reordering preserves the node.
+- `drafts.retain(ids, empty)` initializes new state and drops removed state. `get` reads a snapshot. `replace` stores the next child state if the ID still exists.
+- `map_view(..., scope: id)` routes controls, and `scoped(id, wrap)` routes task answers. They give each editor its own `"preview"` key. On removal, VX cancels that scope's work and ignores messages from its old lifetime.
+
+Map a child's subscriptions with `sub::map(sub, wrap, scope: id)`. If a child needs to keep work alive while it has no event bindings or sources, include `sub::keep_alive(id)` in the parent's subscriptions. A DOM key by itself carries no scheduling information.
+
+### Split an app into modules
+
+Keep a feature's state, messages, update and view together. For the [two editors](#keyed-child-state), move the child definitions to `src/editor.voyd`. Export `Draft`, `Edit`, `empty`, `edit` and `editor` with `pub`. Keep the parent's `Model`, `Msg` and entry point in `src/main.voyd`. Import the five names there with `use src::editor::{ Draft, Edit, empty, edit, editor }`. Each file needs its own imports for the standard library names it uses. See [modules and visibility](#modules-and-visibility).
+
+The parent decides which editors exist and how to route their messages. Each child knows how to edit one draft. If both editors need a common list of tags, store it once in the parent and pass it to each view. If both need to look up tags on demand, install a shared [provider](#supply-application-services) around `run`.
+
+### Test a transition
+
+The [counter](#run-a-counter) tests an update directly. Use the same approach for a completion message. A test can supply the result without advancing time or rendering a page.
+
+<!-- example: notes.voyd#test -->
+```voyd
+test "a completed search keeps the original query"
+  let pending = Model { query: "ferry", results: [], pending: true }
+  let next = update(pending, Msg::Found { titles: search("ferry") })
+  assert(next.query == "ferry" and not next.pending)
+  assert(next.results == ["First ferry"])
+```
+
+For a task that suspends, exercise a mounted app with a controllable `clock`. Start a search, edit again, finish the second wait first and verify that the old result cannot replace it. Await `app.idle()` to drain queued work. It does not advance time or wait for sleeping tasks. Always `await app.dispose()` in cleanup.
+
+For a larger example, try [the VX wiki](/playground/?example=wiki). Its model separates saved pages from the current draft so Cancel can restore the original text.
+
+## VX browser services
+
+A browser mount connects a Voyd program to a DOM container. The app declares which effects it calls. The page hosting the app chooses which services to supply.
+
+### Mount an application
+
+Start with the [browser starter](#start-a-browser-project) and put the [notes example](#debounced-search) in `src/main.voyd`. In `client.js`, replace the line beginning `const app = mountVxProgram` with this call. The starter already imports `mountVxProgram` from `@voyd-lang/vx-dom/browser` and compiles the Wasm module.
+
+<!-- example: vx.ts#mount -->
+```typescript
+const app = mountVxProgram({
+  container,
+  program,
+  services: ["time.sleep"],
+});
+```
+
+Keep the returned handle. Await `app.ready` for the first render. The starter awaits `app.outcome` to report an unexpected failure and calls `app.dispose()` during hot reload. If your page removes the app itself, await disposal before reusing its container.
+
+Choose services separately for reading, changing and observing data. For example, an app that copies a link can call `ClipboardWrite::write(url)` with just `services: ["clipboard.write"]`. Reading the clipboard needs its own grant.
+
+| Mount service | Voyd effect or subscription |
+| --- | --- |
+| `api.read` | `ApiRead` for same-origin GET requests under `/api/` |
+| `api.write` | `ApiWrite` for same-origin JSON POST requests under `/api/` |
+| `time.sleep`, `time.clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
+| `timers` | `sub::every` and `sub::animation_frames` |
+| `time` | `time.sleep` and `time.clock`. Request `timers` separately for subscriptions. |
+| `navigation.location` | `LocationRead` and `sub::location_changes` |
+| `navigation.history` | `Navigation` for same-origin routes and history |
+| `navigation.external` | `ExternalNavigation` for loading another page |
+| `storage.read`, `storage.write` | `storage.read` enables `StorageRead` and `sub::storage_changes`. `storage.write` enables `StorageWrite` to write, remove or clear keys. |
+| `clipboard.read`, `clipboard.write` | `ClipboardRead` and `ClipboardWrite` respectively |
+| `canvas.measure`, `canvas.draw` | `CanvasMeasure` for text metrics, `CanvasDraw` for painting |
+| `document` | `Document` for title, selection, focus and scrolling |
+| `channels` | `Channels` and `sub::broadcasts` |
+| `keyboard`, `window` | [Keyboard and window subscriptions](#subscription-sources) |
+
+Use `Routing` for `LocationRead & Navigation`, `Storage` for `StorageRead & StorageWrite`, `Clipboard` for `ClipboardRead & ClipboardWrite` and `Canvas` for `CanvasDraw & CanvasMeasure`. The corresponding mount groups are `routing`, `storage`, `clipboard` and `canvas`. Each includes the two services for that [alias](#naming-a-group-of-effects). Leaving the current origin always requires `navigation.external`.
+
+A missing grant prevents a required operation from running. Even with a grant, a browser can still deny a request. For example, writing to storage can fail when the user's quota is full. The next app shows how to present that failure in the view.
+
+### Navigation and forms
+
+Build a small notes filter that follows the URL, remembers a preference and resets on Escape. Use the next four blocks together as `src/main.voyd`. Mount it with `services: ["routing", "storage", "document", "keyboard"]`. When serving the app, make both `/notes` and `/archive` load the same HTML shell so a refresh works on either page.
+
+<!-- example: browser.voyd#model -->
+```voyd
+use std::vx::all
+use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+  StorageRead, StorageWrite, Storage, Area, Status, element_ref }
+
+obj Model { path: String, filter: String, status: String }
+
+@derive(Messages)
+union Msg
+  Visit { path: String }
+  Arrived { location: browser::Location }
+  Choose { filter: String }
+  Save { filter: String }
+  Key { key: String }
+  Done { status: String }
+
+fn complete(result: Status) -> Msg
+  match result
+    Ok: Msg::Done { status: "Saved" }
+    Err { error }: Msg::Done { status: error }
+```
+
+Read the location and saved preference once in `init`. Subscribe to changes so the Back and Forward buttons update the model. Keep a real `href` for links. On an `<a>` with `on_click`, `internal={true}` handles ordinary same-origin clicks and leaves modified clicks, downloads and external links to the browser.
+
+<!-- example: browser.voyd#route -->
+```voyd
+fn init() -> Model
+  let path = LocationRead::location().path
+  let saved = StorageRead::read(Area::Local {}, "notes.filter")
+  match saved
+    Ok { value }: Model { path, filter: value ?? "all", status: "" }
+    Err { error }: Model { path, filter: "all", status: error }
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  sub::batch([
+    sub::location_changes("url", (location) => Msg::Arrived { location }),
+    sub::key_down("shortcuts", (event) => Msg::Key { key: event.key })
+  ])
+
+fn link(path: String, title: String) -> Html
+  <a href={path} internal={true} on_click={() => Msg::visit(path: path)}>{title}</a>
+```
+
+A request to visit a page and the resulting location change are separate messages. Update the route only on `Arrived` so typing a URL, following a link and traversing history have one path through the view. The storage task turns both success and failure into a status the reader can see.
+
+<!-- example: browser.voyd#update -->
+```voyd
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Visit { path }:
+      match Navigation::push(path)
+        Ok: void
+        Err { error }: next.status = error
+    Arrived { location }:
+      next.path = location.path
+      after_render() do:
+        Document::title(location.path)
+        Document::focus(element_ref("heading"))
+        void
+    Choose { filter }: next.filter = filter
+    Save { filter }:
+      perform<Msg>() do:
+        complete(StorageWrite::write(Area::Local {}, "notes.filter", filter))
+    Key { key }:
+      if key == "Escape":
+        next.filter = "all"
+    Done { status }: next.status = status
+  next
+```
+
+The select is controlled. Its `value` comes from the model and `on_change` reports a new string. On submit, `form.get("filter")` reads the field named `filter`. The `id` connects its label and the `name` includes it in the form. `prevent_default` cancels the browser's native form submission immediately. A decision made later in `update` would arrive too late.
+
+<!-- example: browser.voyd#form -->
+```voyd
+fn view(model: Model) -> Html
+  <main>
+    <nav>{link("/notes", "Notes")} {link("/archive", "Archive")}</nav>
+    <h1 id="heading" tabindex={-1}>{model.path}</h1>
+    <form on_submit={(form) => Msg::save(filter: form.get("filter") ?? "all")}
+      submit_options={event::options(prevent_default: true)}>
+      <label html_for="filter">Show</label>
+      <select id="filter" name="filter" value={model.filter}
+        on_change={(e) => Msg::choose(filter: e.value)}>
+        <option value="all">All notes</option>
+        <option value="starred">Starred notes</option>
+      </select>
+      <button type="submit">Save filter</button>
+    </form>
+    <output aria_live="polite">{model.status}</output>
+  </main>
+
+pub fn main(): (AppRuntime, Routing, Storage, Document) -> void
+  run(init: init, update: update, view: view, subscriptions: subscriptions)
+```
+
+Choose **Starred notes**, save and reload. The preference survives. Press **Escape**. The visible choice returns to **All notes** without changing the saved preference until you save again.
+
+### Document operations
+
+An `ElementRef` identifies one element inside the mount. Use `element_ref("heading")` and the same string for its `id`. In a repeated child, create `element_ref("title", scope: id)` and use the returned `.id` in markup so each editor has its own target. A missing or ambiguous target returns `Err`.
+
+Call `after_render` to focus, scroll or select text in a newly created node. Use `perform` instead when the result should change the model. The browser service operations below return `Status`, an alias for `Result<Unit, String>`, unless another result is shown.
+
+| Operation in `std::vx::browser` | Effect |
+| --- | --- |
+| `Document::title(text)` | Change the page title. |
+| `Document::focus(target)`, `Document::blur(target)` | Move focus to or away from an element. Use `tabindex={-1}` to focus a heading from code. |
+| `Document::select(target, start, end)` | Set a text selection with `i32` offsets in browser UTF-16 units. The end is exclusive. |
+| `Document::scroll(target, left, top)` | Set the element's scroll position in CSS pixels, both `f64`. |
+| `Document::scroll_into_view(target)` | Ask the browser to reveal the element. |
+| `Document::scroll_window_to(left, top)`, `Document::scroll_window_by(dx, dy)` | Move the window to a position or by a distance in CSS pixels, using finite `f64` values. |
+| `LocationRead::location() -> browser::Location` | Read `href`, `path`, `query` and `hash` as strings. Nonempty query and hash include `?` and `#`. |
+| `Navigation::push(url)`, `Navigation::replace(url)` | Add or replace a same-origin HTTP or HTTPS history entry. |
+| `Navigation::hash(fragment)` | Push a fragment, with or without the leading `#`. |
+| `Navigation::go(steps)`, `back()`, `forward()` | Request history traversal. The offset is a nonzero `i32`. Observe the destination through `sub::location_changes`. |
+| `ExternalNavigation::external(url)` | Navigate the browser to an HTTP or HTTPS URL. This can unload the app. |
+
+### Stored and shared data
+
+Use `Area::Local {}` for local storage and `Area::Session {}` for session storage. Keys, values, channel names and clipboard contents are strings. Choose a prefix for keys shared by apps on the same origin.
+
+| Operation in `std::vx::browser` | Result |
+| --- | --- |
+| `StorageRead::read(area, key)` | `Result<Optional<String>, String>`. `Ok` with `None` means the key was absent. |
+| `StorageWrite::write(area, key, value)`, `StorageWrite::remove(area, key)` | `Status`. Also update the local model. Browsers send storage events to other documents. |
+| `StorageWrite::clear(area)` | `Status`. Removes every key in the storage area, including keys used by other apps on this origin. Use `remove` for a single preference. |
+| `Channels::publish(channel, text)` | `Status`. Use `sub::broadcasts` to receive strings from a named BroadcastChannel. Validate incoming data before using it. |
+| `ClipboardRead::read()`, `ClipboardWrite::write(text)` | `Result<String, String>` and `Status` respectively. A secure context, permission and recent user action may be required. Give the user a manual alternative on failure. |
+
+### Draw on a canvas
+
+Try the [drawing pad](/playground/?example=canvas). Press and drag. The pointer positions, circle radius and frame size use CSS pixels. The browser scales the backing bitmap for the display. A local mount needs `services: ["canvas.draw"]`.
+
+A canvas frame is a complete list of drawing operations. Schedule it after the view commits so the target exists. The first frame places the dot in the center. A rejected frame leaves the previous drawing visible.
+
+<!-- example: canvas.voyd#draw -->
+```voyd
+use std::vx::all
+use std::vx::browser::element_ref
+use std::vx::canvas::{ CanvasDraw, Draw, draw }
+
+obj Point { x: f64, y: f64 }
+obj Model { dot: Point, held?: i32, error: String }
+
+@derive(Messages)
+union Msg
+  Press { event: event::PointerEvent }
+  Move { event: event::PointerEvent }
+  Release { id: i32 }
+  Painted { error: String }
+
+fn paint(dot: Point) -> Msg
+  let commands: Array<Draw> = [
+    Draw::FillStyle { color: "#e0f2fe" },
+    Draw::FillRect { x: 0.0, y: 0.0, width: 280.0, height: 160.0 },
+    Draw::FillStyle { color: "#0369a1" },
+    Draw::Begin {},
+    Draw::Arc { x: dot.x, y: dot.y, radius: 12.0, start: 0.0, end: 6.284, anticlockwise: false },
+    Draw::Fill {}
+  ]
+  match draw(element_ref("pad"), width: 280, height: 160, commands: commands)
+    Ok: Msg::Painted { error: "" }
+    Err { error }: Msg::Painted { error }
+
+fn init() -> Model
+  let dot = Point { x: 140.0, y: 80.0 }
+  perform_latest<Msg>("paint", () => paint(dot))
+  Model { dot, error: "" }
+```
+
+Track the pointer that started the drag. Replace older requests under the same paint key. Receiving `Painted` updates the error display without requesting another drawing.
+
+<!-- example: canvas.voyd#move -->
+```voyd
+fn move(event: event::PointerEvent) -> Model
+  let dot = Point { x: event.x, y: event.y }
+  perform_latest<Msg>("paint", () => paint(dot))
+  Model { dot, held: event.pointer_id, error: "" }
+
+fn update(model: Model, msg: Msg) -> Model
+  var next = model
+  match msg
+    Press { event }: return move(event)
+    Move { event }:
+      if model.held == Some { value: event.pointer_id }:
+        return move(event)
+    Release { id }:
+      if model.held == Some { value: id }:
+        next.held = None {}
+    Painted { error }: next.error = error
+  next
+```
+
+Request capture during `pointerdown`. The canvas keeps receiving movement if the pointer crosses its boundary. Handle release, cancellation and lost capture so a drag cannot remain active indefinitely.
+
+<!-- example: canvas.voyd#pad -->
+```voyd
+fn view(model: Model) -> Html
+  let release = (e: event::PointerEvent) => Msg::release(id: e.pointer_id)
+  <section>
+    <p>Press and drag to move the dot.</p>
+    <canvas id="pad" width={280} height={160} style="touch-action:none"
+      on_pointerdown={(e) => Msg::press(event: e)}
+      pointerdown_options={event::options(capture_pointer: true)}
+      on_pointermove={(e) => Msg::move(event: e)}
+      on_pointerup={release} on_pointercancel={release}
+      on_lostpointercapture={release}>A blue dot on a light background.</canvas>
+    <p aria_live="polite">{model.error}</p>
+  </section>
+
+pub fn main(): (AppRuntime, CanvasDraw) -> void
+  run(init: init, update: update, view: view)
+```
+
+For continuous motion, subscribe to `sub::animation_frames` only while the model is animating. Compute elapsed time from consecutive timestamps so the speed is independent of the display's refresh rate. See [drawing commands](#drawing-commands) for paths, transforms, text and compositing.
+
+### Serve interactive pages
+
+A profile should open at its own URL, show its contents before JavaScript loads and let the visitor edit a draft. Use `vx-ssr` when the data comes from a server at request time. Use [static pages](#build-a-static-blog) when a build can produce all the HTML in advance, or a [browser app](#start-a-browser-project) when the first screen can wait for the client.
+
+```sh
+voyd bootstrap pages --template vx-ssr
+cd pages
+npm install
+npm run dev
+```
+
+Open `/people/ada` and look for the bio in the HTML source. Type a draft, choose **Posts**, then **Oldest first**. Both the profile and its child render again. The draft stays put. Choose **Home**, then go Back. The draft starts empty because the profile left the screen.
+
+#### Define a route once
+
+Open `src/routes.voyd`. Both programs import the same route family.
+
+<!-- example: vx-ssr/routes.voyd -->
+```voyd
+use std::vx::routing::{ Routes, route }
+
+@derive(Routes)
+pub union Route
+  @route("/")
+  Home
+  @route("/people/:user")
+  Profile { user: String }
+  @route("/people/:user/posts")
+  Posts { user: String }
+
+// Widen a variant to its route family before calling the derived method.
+pub fn path(route: Route) -> String = route.url()
+```
+
+`Route::parse("/people/ada")` returns a `Some` containing the profile variant with `user` set to `"ada"`. Use `path(Route::Profile { user: "ada" })` to produce the same URL for a link. A missing match returns `None`, which the starter turns into HTTP 404.
+
+Use absolute pathnames. Each capture names one `String` field. For example, `/people/:user/posts/:id` expects both `user` and `id`. Values must be nonempty ASCII letters, digits, underscores or hyphens. Validate user input before building a URL. Invalid parameters can panic during generation. Fixed paths win over captures, then declaration order breaks ties. Query strings, fragments and percent decoding are outside this parser.
+
+#### Give each page its own data
+
+A page receives the part of the URL that matched it and the public data its loader returned. Start with `src/pages/posts.voyd`. The posts have no local state, so `ssr::read_only` needs only a view.
+
+<!-- example: vx-ssr/pages/posts.voyd -->
+```voyd
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { titles: Array<String> }
+
+pub fn page() -> ssr::ReadOnly<Route::Posts, Data>
+  ssr::read_only(view)
+
+fn view(route: Route::Posts, data: Data): ssr::CurrentLocation -> Html
+  let oldest = (ssr::current().get("sort") ?? "") == "oldest"
+  let target = path(route) + (if oldest: "" else: "?sort=oldest")
+  <article class="prose prose-slate mt-8">
+    <h2>{"Posts by @" + route.user}</h2>
+    {ssr::link(if oldest: "Newest first" else: "Oldest first", target)}
+    <ol>{data.titles.map((title) => <li>{title}</li>)}</ol>
+  </article>
+```
+
+The loader lives beside the page in `src/pages/posts/server/load.voyd`. It reads the same sort order as the view. Opening the sorted URL directly produces the right order in the first HTML response.
+
+<!-- example: vx-ssr/pages/posts/server/load.voyd -->
+```voyd
+use std::vx::ssr
+use src::pages::posts::Data
+use src::routes::Route
+
+pub fn load(route: Route::Posts): ssr::CurrentLocation -> Data
+  if (ssr::current().get("sort") ?? "") == "oldest":
+    return Data { titles: ["Morning walk", "In the garden"] }
+  Data { titles: ["In the garden", "Morning walk"] }
+```
+
+#### Keep a parent's state while changing children
+
+The profile owns an editable draft. Its `Page` arguments are the route variant, public data, local model and message type, in that order. `init` runs when the page enters the screen. `update` handles its messages. `view` places the active child in the `outlet`. On the profile's own URL that outlet is empty.
+
+<!-- example: vx-ssr/pages/profile.voyd -->
+```voyd
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { bio: String }
+
+@derive(Messages)
+union Msg
+  Edit { text: String }
+
+pub fn page() -> ssr::Page<Route::Profile, Data, String, Msg>
+  ssr::Page { init: (data) => "", update, view }
+
+fn update(draft: String, msg: Msg) -> String
+  match msg
+    Edit { text }: text
+
+fn view(route: Route::Profile, data: Data, draft: String, outlet: Html): ssr::CurrentLocation -> Html
+  <section>
+    <article class="prose prose-slate">
+      <h1>{"@" + route.user}</h1>
+      <p>{data.bio}</p>
+    </article>
+    <label class="mt-8 block font-semibold">Private draft
+      <input class="mt-2 block w-full rounded-xl border border-slate-300 bg-white p-3 font-normal"
+        placeholder="Write a note…" value={draft} on_input={(e) => Msg::edit(text: e.value)} />
+    </label>
+    <p class="mt-3 text-sm text-slate-600">Opening Posts keeps this draft. Going Home clears it.</p>
+    <nav aria_label="Profile" class="mt-6 flex gap-6 border-b border-slate-200 pb-2 text-sm font-semibold text-teal-800">
+      {ssr::link("Overview", path(route), active_class: "underline")}
+      {ssr::link("Posts", path(Route::Posts { user: route.user }), active_class: "underline")}
+    </nav>
+    {outlet}
+  </section>
+```
+
+The loader returns only the bio. The user name is already in the route. The browser owns the draft.
+
+<!-- example: vx-ssr/pages/profile/server/load.voyd -->
+```voyd
+use src::pages::profile::Data
+use src::routes::Route
+
+pub fn load(route: Route::Profile) -> Data
+  let bio = if route.user == "ada": "Photographer, gardener and weekend walker." else: "New here."
+  Data { bio }
+```
+
+#### Compose the screen
+
+List the public records in a flat union. Put the hierarchy in the site builder. Both programs import this function from `src/site.voyd`.
+
+<!-- example: vx-ssr/site.voyd#tree -->
+```voyd
+pub type PageData = home::Data | profile::Data | posts::Data
+
+pub fn site(): () -> ssr::Site<Route, PageData>
+  let pages = ssr::pages<Route, PageData>()
+  pages
+    .add(home::page())
+    .add(profile::page(), children: pages.add(posts::page()))
+    .layout(shell, status: status)
+```
+
+`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `std::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
+
+For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages.add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
+
+Use the constructor that matches the page's needs.
+
+| Page definition | View arguments | Child placement |
+| --- | --- | --- |
+| `ssr::read_only(view)` returning `ssr::ReadOnly<R, D>` | `route, data` | After the view |
+| `ssr::simple(init: init, update: update, view: view)` | `data, model` | After the view |
+| `ssr::Page { init, update, view }` | `route, data, model, outlet` | Place `{outlet}` once in the view |
+
+Use `.add(media::page(), layout: gallery)` for a reusable wrapper. VX calls `gallery(route, body)` with the page's own route and its already composed view. This works at every level, including leaves. A parent that already positions its children needs no extra layout. The outer `.layout(shell, status: status)` completes the site. The optional `status` function receives `ssr::LoadState` with `Idle`, `Pending { path }` or `Failed { path, error }`. The default shows an alert on failure.
+
+#### Read the current location
+
+While viewing `/people/ada/posts?sort=oldest`, the profile still receives `Route::Profile { user: "ada" }`. Use it to build links for that user. To inspect the whole visit, declare `ssr::CurrentLocation` on a loader, view, layout or helper. VX supplies this effect locally during loading and rendering. It needs no browser grant.
+
+| Expression | Value on this visit |
+| --- | --- |
+| `ssr::current().path` | `"/people/ada/posts"` |
+| `ssr::current().query` | `"?sort=oldest"`, or `""` without a query |
+| `ssr::current().url()` | `"/people/ada/posts?sort=oldest"` |
+| `ssr::current().get("sort")` | The first decoded value as an `Optional<String>` |
+| `ssr::current().get_all("tag")` | All decoded values in order, here an empty array |
+| `ssr::current().params` | An ordered array of `{ name, value }` records |
+
+A query change reloads data while retaining models at matching pathnames. Changing `ada` to another user starts a fresh profile. Fragments stay in the browser. For a live browser URL including its hash, use [browser navigation](#document-operations) outside server rendering.
+
+`ssr::link(label, path, class: normal, active_class: active)` renders an anchor. Both classes are optional. The active style applies to exact and descendant paths. Only the exact page gets `aria-current="page"`. Include a query in the target if it should participate in exact matching. Use an encoded, root-relative URL for in-app navigation. The browser handles links with fragments, such as `#details`, and links that need URL normalization.
+
+#### Register server loaders
+
+In `src/server.voyd`, pair each page with a function accepting its route variant and returning its data. The compiler checks each pair. The shared hierarchy decides which functions run, in order from parent to child.
+
+<!-- example: vx-ssr/server.voyd#loaders -->
+```voyd
+pub fn request(location: ssr::PageLocation) -> Optional<ssr::PageDocument<PageData>>
+  let loads = ssr::loader(home::page(), welcome::load)
+    .add(profile::page(), people::load)
+    .add(posts::page(), notes::load)
+  site().resolve(location, (route) => loads.run(route))
+```
+
+The SDK passes a `PageLocation` to `request`. A missing route produces `None` and an HTTP 404. A successful `PageDocument<PageData>` carries the location and one record per matched page in `entries`. VX checks the number and types of those records before using a response. To use a database, declare the loader's effects on `request` and supply their grants in `vxSsr({ loaders: [...] })`.
+
+Return only fields the visitor may see. Anyone can inspect the document embedded in the HTML and request it again at `/__vx/seed?path=/people/ada`. Keep credentials and private records in server code. The SDK rejects browser imports through `server/` or `server.voyd`, including indirect imports. Run `npm run build` to check that boundary.
+
+#### Hydrate and navigate
+
+The server calls `site().snapshot(doc)` to produce the initial tree without listeners. The browser rebuilds the same view with handlers in `src/browser.voyd`.
+
+<!-- example: vx-ssr/browser.voyd -->
+```voyd
+use std::vx::ssr
+use src::site::{ PageData, site }
+
+@capability(id: "app.pages")
+pub trait Pages
+  fn fetch(self, path: String) -> Result<ssr::PageDocument<PageData>, String>
+
+pub fn restore(doc: ssr::PageDocument<PageData>): (ssr::Runtime, Pages) -> void
+  let app = site()
+  app.hydrate(doc, (path) => Pages::fetch(path))
+```
+
+Hydration uses the embedded document without an extra request. In `client/main.js`, `pageRequests(Pages.fetch)` connects the generated operation to the page endpoint. It checks each response against the generated public data types before passing it to Voyd. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
+
+- `ssr::link(label, path)` produces a real link. After hydration an ordinary click loads the document and pushes a changed path only on success.
+- Back and Forward change the address first. Returning to the still visible page cancels the pending visit.
+- `ssr::SiteMsg::refresh()` reloads the address without pushing history. If Back fails, the old page stays usable and refresh retries the address. The starter also offers a **Retry** link for the failed path.
+
+In tests, wait for the expected content after a visit. `app.idle()` can resolve while a task is waiting for the network.
+
+#### Call an API from a page
+
+Choose **Get a tip** on Home. This interaction needs a small response without replacing the whole page. The application registers its JSON routes in `src/server/api.voyd` with the same HTTP library used by `web-ssr`.
+
+<!-- example: vx-ssr/server/api.voyd -->
+```voyd
+use pkg::web::all
+use src::pages::home::{ Tip, Save }
+
+type TipRequest = { params: { id: i32 } }
+
+pub fn routes(): Routes -> void
+  // A single shared demo record. Restarting the server resets it.
+  let tip = Ref(Tip { text: "Open the profile, type a draft, then refresh the data.", saved: false })
+  get("/api/status") do:
+    json({ ready: true })
+  get("/api/tips/:id") do(req: TipRequest):
+    if req.params.id == 1:
+      json(tip.get())
+    else:
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)
+  post("/api/tips/:id") do(req: { params: { id: i32 }, body: Save }):
+    if req.params.id == 1:
+      tip.update() do(~item):
+        item.saved = req.body.saved
+      json(tip.get())
+    else:
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)
+```
+
+Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1", key: "tip", reply: (result) => Msg::Answer { result })` schedules a scoped `ssr::get<Tip>`. **Recheck tip** runs the same read again. Only the tip changes. Use `ssr::SiteMsg::refresh()` when all active pages need fresh data.
+
+**Save tip** shows the proposed value immediately and runs `ssr::post<Save, Tip>("/api/tips/1", Save { saved })` inside `perform_latest`. Reusing the key `"tip"` supersedes an older read. The page allows one save at a time. A successful response replaces the tip with the server's value. A network error, unsuccessful HTTP status or invalid response gives an `Err` and the page shows the last confirmed value again. Cancelling a task cannot undo a server write. Recheck the tip if the outcome is uncertain.
+
+Grant `api.read` and `api.write` independently at mount. Both services restrict requests to the same origin under `/api/` and refuse redirects. Server handlers have their own `api` grants, independent of loader grants. The demo shares a single in-memory tip. For real data, authorize each operation on the server and implement CSRF protection for writes.
+
+To add a page, start with a new route variant. Define a page and loader, include its `Data` in `PageData`, register the page under its parent and pair it with the loader in `request`. Add a link in the parent or shell. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
+
+### Hydrate a server-rendered view
+
+Hydration connects a running app to HTML that is already on the page. For the notes app, choose the public fields the browser needs and restore from them on both sides. Append these definitions to [debounced search](#debounced-search).
+
+<!-- example: notes.voyd#hydrate -->
+```voyd
+pub obj Seed { query: String, results: Array<String> }
+
+fn restored(seed: Seed) -> Model
+  Model { query: seed.query, results: seed.results, pending: false }
+
+pub fn page(seed: Seed) -> portable::Html<void>
+  portable::snapshot(view(restored(seed)))
+
+pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
+  run(init: () => restored(seed), update: update, view: view)
+```
+
+On the server, call the plain `page` entry. `portable::snapshot` copies the tree into data without any functions. The browser will create its own. `renderVxPage` escapes the tree and encodes a versioned seed safe for the text of a non-executable JSON script.
+
+<!-- example: vx.ts#server -->
+```typescript
+import { renderVxPage } from "@voyd-lang/vx-dom/server";
+import type { CompileSuccessResult } from "@voyd-lang/sdk";
+
+export async function page(program: CompileSuccessResult<unknown>) {
+  const value = { query: "ferry", results: ["First ferry"] };
+  const tree = await program.run({ entryName: "page", args: [value] });
+  const { html, seedData } = renderVxPage({
+    tree,
+    seed: { version: 1, value },
+  });
+  return `<main id="notes">${html}</main>
+    <script id="initial" type="application/json">${seedData}</script>`;
+}
+```
+
+Serve the returned markup and load the browser bundle. In that bundle, call `restore(document, program)` with the compiled Wasm module. The browser uses the `restore` entry instead of repeating startup work in `main`.
+
+<!-- example: vx.ts#client -->
+```typescript
+import { hydrateVxProgram } from "@voyd-lang/vx-dom/browser";
+
+export function restore(document: Document, program: WebAssembly.Module) {
+  return hydrateVxProgram({
+    container: document.querySelector("#notes")!,
+    program,
+    services: ["time.sleep"],
+    version: 1,
+    seed: document.querySelector("#initial")!.textContent!,
+    onHydrationMismatch: (change) => console.warn(change),
+  });
+}
+```
+
+The version belongs to your seed schema. Change it when an old client cannot read a new seed. An incompatible version fails before the program starts. Matching DOM nodes are reused. VX reports and repairs mismatches and forwards early form edits to their input or change bindings. Keep the first server and browser views deterministic and render semantic HTML, including explicit `tbody` elements in tables.
+
+Anyone who loads the page can read or modify the seed. Keep credentials and private state on the server. Validate data sent back by the browser. For a server that continues to own the model, see [portable frames](#portable-frames).
+
+### Ship a browser application
+
+Run `npm run check`, `npm test` and `npm run build` in the starter. Use `npm run preview` to exercise the files in `dist/`. Open a deep link, refresh, move back and forward, and try the controls using only the keyboard. Test an unavailable service or a denied permission as well as the successful path.
+
+Deploy the contents of `dist/` together. Serve `.wasm` files as `application/wasm` for the starter's streaming compiler. Route application paths to `index.html` and keep asset requests pointed at real files. An HTML fallback for a missing Wasm file will fail to compile. A [static site](#render-a-page) serves each generated HTML file directly.
+
+## VX reference
+
+Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications](#vx-applications) for the update cycle and [VX browser services](#vx-browser-services) for complete browser examples.
+
+`use std::vx::all` imports the names below. The module names let you reach related operations, such as `sub::every`, without importing each function. For a static page with explicit imports, `use std::vx::{ Html, markup, render_document }` supplies the tree type, the [markup provider](#markup-providers) and the document renderer.
+
+| Area | Names in scope |
+| --- | --- |
+| [Trees and rendering](#html-trees) | `Html`, `fragment`, `render_static`, `render_document` |
+| [Application](#run-an-application) | `run`, `AppRuntime`, `Ui`, `TaskRuntime`, `Messages` |
+| [Scheduling](#scheduling-messages) | `perform`, `perform_latest`, `cancel_latest`, `after_render`, `dispatch`, `delay` |
+| [Composition](#component-lifetime) and [subscriptions](#subscription-sources) | `Component`, `map_view`, `scoped`, `Sub` |
+
+| Module | Use it for |
+| --- | --- |
+| `markup` | [Tags and attributes](#elements-and-attributes), [document elements](#document-elements), child conversions and tree helpers |
+| `routing`, `ssr` | [Routes, pages, loaders, API calls and hydration](#serve-interactive-pages) |
+| `css` | [Classes and inline styles](#compute-attributes) |
+| `event` | [Control labels](#controls-and-events), [handler arguments](#event-handlers) and [options](#event-options) |
+| `messages` | [Posting values and handling delivery](#event-handlers) |
+| `sub` | [Subscription sources](#subscription-sources) and [composition](#component-lifetime) |
+| `schedule` | [Effects for transition helpers](#scheduling-messages) |
+| `browser` | [Document and navigation](#document-operations), [storage, channels and clipboard](#stored-and-shared-data) |
+| `canvas` | [Drawing commands](#drawing-commands) |
+| `portable` | [Data trees and external dispatch](#portable-frames) |
+
+| JavaScript package entry | Use it for |
+| --- | --- |
+| `@voyd-lang/vx-dom/browser` | [Browser runtime](#browser-runtime), [portable frames](#portable-frames) |
+| `@voyd-lang/vx-dom/host` | [Implement a UI host](#implement-a-ui-host) |
+| `@voyd-lang/vx-dom/server` | [Server output](#server-output) |
+
+The [standard library index](/std/) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
+
+### HTML trees
+
+| Type or call | Contract |
+| --- | --- |
+| `Html` | The result of markup. Match `Html::Text`, `Html::Fragment` or `Html::Element`. Handlers are stored with the element and run only on delivery. |
+| `markup::Attrs` | Optional fields from the attribute table below. Tag constructors restrict which fields can be supplied. Only document elements can use the optional `document` field. |
+| `markup::DocumentAttrs` | Fields specific to [document elements](#document-elements). Markup accepts them directly, as in `<html lang="en">`. |
+| `markup::child(value) -> Html` | Convert a `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32` or `f64` to text. An `Array<Html>` becomes a fragment. Markup calls this automatically. |
+| `fragment(children: Array<Html>) -> Html` | Group siblings without adding a wrapper element. An empty array renders nothing. |
+| `portable::snapshot(tree) -> portable::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
+| `markup::static_html(tree) -> Optional<markup::StaticTree>` | Return `None` if any listener exists. A handler that posts nothing still counts. |
+| `content.embed() -> Html` | Reuse a checked `markup::StaticTree` in another view. |
+| `markup::without_events(tree) -> Html` | Explicitly discard all listeners, including live bindings, for a static projection. |
+| `markup::attributes(tree, edit)` | Return an element with attributes edited by `fn(~markup::Attrs) -> void`. Panics on text or fragments. |
+| `css::classes(names: Array<String>) -> String` | Join nonempty entries with spaces. |
+| `css::styles(items: Array<css::Style>) -> String` | Join `css::Style { name: String, value: String }` declarations. Reject embedded declaration separators. |
+| `render_static(tree: Html): () -> Result<String, String>` | Validate and escape a fragment. A live view works directly. Listeners are checked but never invoked or serialized. |
+| `render_document(tree: Html): () -> Result<String, String>` | Validate a [complete document](#document-elements) and prepend `<!doctype html>`. |
+
+**Type inference.** Tags, text and components share the same `Html` result. The second parameter of `update` determines the message type handled by `run`. A callback that posts to a different destination needs a matching handler, such as [`map_view`](#component-lifetime).
+
+### Elements and attributes
+
+Use tag syntax to construct elements. For example, `<button />` selects the shorter constructor and `<button on_click={() => Msg::clear()} />` selects the one with listeners. This [selection rule](#resolving-tags-and-children) applies to markup. An ordinary call such as `markup::button(children: [])` can match both overloads and is ambiguous.
+
+The provider defines each lowercase tag in `markup`. User components start with an uppercase letter, have no underscores and take labeled arguments. Use the `children` parameter for nested content. Attributes can use markup's hyphenated spelling or the corresponding Voyd label, such as `aria-label` and `aria_label`. Use `html_for` for HTML's `for`.
+
+<!-- vx: elements -->
+
+| Purpose | Supported elements |
+| --- | --- |
+| Page structure | `main`, `header`, `nav`, `section`, `article`, `aside`, `footer`, `address`, `div`, `h1`, `h2`, `h3`, `h4`, `h5`, `h6` |
+| Text | `p`, `a`, `span`, `strong`, `em`, `small`, `b`, `i`, `s`, `del`, `mark`, `sub`, `sup`, `time`, `br`, `hr`, `abbr`, `cite`, `q`, `blockquote` |
+| Code | `pre`, `code`, `kbd`, `samp` |
+| Lists | `ol`, `ul`, `li`, `dl`, `dt`, `dd` |
+| Tables | `table`, `caption`, `thead`, `tbody`, `tfoot`, `tr`, `th`, `td` |
+| Media | `figure`, `figcaption`, `img`, `canvas` |
+| Controls | `details`, `summary`, `form`, `fieldset`, `legend`, `label`, `input`, `textarea`, `select`, `optgroup`, `option`, `button`, `progress`, `output` |
+
+The void elements `input`, `br`, `hr`, `img` accept no children. Every tag accepts an optional string `key` and these common attributes.
+
+| Value type | Common attributes |
+| --- | --- |
+| `String` | `id`, `class`, `title`, `aria_label`, `data_id`, `role`, `aria_hidden`, `aria_live`, `aria_expanded`, `aria_controls`, `aria_describedby`, `aria_labelledby`, `aria_current`, `aria_pressed`, `style` |
+| `i32` | `tabindex` |
+| `bool` | `hidden`, `draggable` |
+
+| Element | Additional attributes |
+| --- | --- |
+| `a` | `href: String`, `download: String` |
+| `button` | `disabled: bool`, `type: String`, `name: String`, `value: String` |
+| `canvas` | `width: i32`, `height: i32` |
+| `details` | `open: bool` |
+| `fieldset` | `disabled: bool`, `name: String` |
+| `img` | `src: String`, `alt: String`, `width: i32`, `height: i32`, `loading: String` |
+| `input` | `disabled: bool`, `type: String`, `name: String`, `value: String`, `placeholder: String`, `checked: bool`, `autocomplete: String`, `readonly: bool`, `required: bool`, `min: String`, `max: String`, `step: String`, `maxlength: i32` |
+| `label` | `html_for: String` |
+| `ol` | `start: i32` |
+| `optgroup` | `label: String`, `disabled: bool` |
+| `option` | `value: String`, `selected: bool`, `disabled: bool`, `label: String` |
+| `progress` | `value: String`, `max: String` |
+| `select` | `disabled: bool`, `name: String`, `value: String`, `required: bool`, `autocomplete: String` |
+| `td` | `align: String`, `colspan: i32`, `rowspan: i32` |
+| `textarea` | `disabled: bool`, `name: String`, `value: String`, `placeholder: String`, `autocomplete: String`, `readonly: bool`, `required: bool`, `maxlength: i32`, `rows: i32`, `cols: i32` |
+| `th` | `align: String`, `colspan: i32`, `rowspan: i32`, `scope: String` |
+| `time` | `datetime: String` |
+
+For `button`, `type` accepts `button`, `submit`, `reset`.
+
+For `input`, `type` accepts `button`, `submit`, `reset`, `text`, `search`, `email`, `password`, `number`, `checkbox`, `radio`, `date`, `time`, `tel`, `url`, `range`, `color`, `datetime-local`, `month`, `week`, `hidden`.
+
+Allowed style properties are `align-items`, `background-color`, `border`, `border-color`, `border-radius`, `border-style`, `border-width`, `box-sizing`, `color`, `cursor`, `display`, `flex`, `flex-direction`, `flex-wrap`, `font-family`, `font-size`, `font-style`, `font-weight`, `gap`, `grid-column`, `grid-row`, `grid-template-columns`, `height`, `justify-content`, `line-height`, `margin`, `margin-bottom`, `margin-left`, `margin-right`, `margin-top`, `max-height`, `max-width`, `min-height`, `min-width`, `object-fit`, `opacity`, `overflow`, `overflow-x`, `overflow-y`, `padding`, `padding-bottom`, `padding-left`, `padding-right`, `padding-top`, `text-align`, `text-decoration`, `touch-action`, `user-select`, `visibility`, `white-space`, `width`.
+
+<!-- /vx -->
+
+**Validation rules**
+
+- `href` accepts relative links and HTTP, HTTPS, `mailto` or `tel` URLs. `src` accepts relative, HTTP or HTTPS image URLs. `loading` is `lazy` or `eager`. Cell `align` is `left`, `center` or `right`.
+- A false Boolean attribute is omitted except for `draggable`, which renders as `"true"` or `"false"`. ARIA values are strings. `textarea` accepts text only. A supplied `value` must agree with its content. A controlled `select` derives the selected option from its value.
+- Inline styles use `property:value` declarations separated by semicolons. Values allow ASCII letters and digits, spaces, dots, commas, `#`, `%`, `+`, `/` and `-`. Use a class for CSS functions, variables or URLs.
+- Keep sibling keys unique, including across fragments. Avoid nested forms and form field names or IDs that shadow DOM methods. Text and attributes cannot contain a null character. The renderer rejects unsupported data before patching the DOM.
+
+### Document elements
+
+Use these constructors inside a `Html` layout. The root must be one `html` containing `head` followed by `body`. The head accepts metadata, links and exactly one text-only title. The body accepts [ordinary elements](#elements-and-attributes). The constructors also accept common attributes and `key`. These tags are reserved for `render_document`.
+
+<!-- vx: documents -->
+
+| Document element | Additional string attributes |
+| --- | --- |
+| `html` | `lang`, `dir` |
+| `head` | None |
+| `meta` | `charset`, `name`, `property`, `content`, `media` |
+| `link` | `rel`, `href`, `type`, `sizes`, `media`, `hreflang`, `crossorigin`, `integrity`, `referrerpolicy` |
+| `title` | None |
+| `body` | `lang`, `dir` |
+
+The void elements `meta`, `link` accept no children. For `link`, `rel` accepts `stylesheet`, `canonical`, `icon`, `apple-touch-icon`, `manifest`, `alternate`, `author`, `license`, `prev`, `next`, `help`, `search`, `preconnect`, `dns-prefetch`.
+
+<!-- /vx -->
+
+Use `charset="utf-8"` at most once. Other `meta` tags need `content` and one of `name` or `property`. For example, use `name="description"` for a page summary and `property="og:image"` for a social preview. There is no raw HTML, executable script or HTTP refresh tag. Use `dir="ltr"`, `dir="rtl"` or `dir="auto"` to set text direction.
+
+Supply one relationship and a nonempty `href` on a `link`. Images and document links accept relative or HTTP(S) URLs. Only the exact empty icon `<link rel="icon" href="data:," />` can use a data URL. Ordinary anchors also accept `mailto:` and `tel:`. Choose trusted stylesheet URLs. Escaping a URL cannot establish trust in a remote resource.
+
+Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML. Existing Wasm artifacts that call `voyd.std.vx.render` still need the `vx` grant until recompiled.
+
+### Controls and events
+
+Use an `on_` attribute once per event on a managed element. Omit it to leave the event unbound.
+
+For a controlled text field, set `value` from the model and handle `on_input` on every edit. Keep the user's original text in the model and normalize a separate copy for searching. A managed mount delivers edits in order and leaves a field alone while a newer edit is queued. Replacing its value with transformed text can still move the caret. Use a stable key when moving an editor in a list.
+
+<!-- vx: events -->
+
+These bindings are available on `button`, `a`, `input`, `textarea`, `select`, `summary`, `div`, `span`, `li`, `canvas`, `section`, `img`.
+
+| Event family | Labels |
+| --- | --- |
+| Keyboard | `on_keydown`, `on_keyup` |
+| Focus | `on_focus`, `on_blur` |
+| Mouse and wheel | `on_dblclick`, `on_contextmenu`, `on_mousedown`, `on_mouseup`, `on_mousemove`, `on_mouseenter`, `on_mouseleave`, `on_wheel` |
+| Pointer | `on_pointerdown`, `on_pointerup`, `on_pointermove`, `on_pointercancel`, `on_pointerenter`, `on_pointerleave`, `on_lostpointercapture` |
+| Drag and drop | `on_dragstart`, `on_dragend`, `on_dragover`, `on_dragenter`, `on_dragleave`, `on_drop` |
+
+The following events have their own element lists.
+
+| Event labels | Elements |
+| --- | --- |
+| `on_click` | `button`, `a`, `summary`, `div`, `span`, `li`, `canvas` |
+| `on_input`, `on_change` | `input`, `textarea`, `select` |
+| `on_submit`, `on_reset` | `form` |
+| `on_scroll` | `div`, `section`, `main`, `ul`, `textarea` |
+
+<!-- /vx -->
+
+### Event handlers
+
+A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `std::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
+
+| Operation | When to use it |
+| --- | --- |
+| `@derive(Messages)` | Apply to a union to generate one method per variant. `Msg::edited(text: value)` posts `Msg::Edited { text: value }`. See [derivations](#declarative-derivations). |
+| `messages::post<M>(message: M): messages::Post<M> -> void` | Append a message during this event. `update` starts after the callback finishes. |
+| `messages::Post<M>::send(message)` | The effect operation behind `messages::post`. A custom handler can intercept posted values. |
+| `dispatch<M>(message)` | Schedule a later message from `init` or `update`. See [scheduling](#scheduling-messages). |
+
+| Parameter type | Events and snapshot fields |
+| --- | --- |
+| `String` | `on_reset` and focus or blur outside `input`, `textarea` and `select`. The value is the event name, such as `"focus"`. |
+| `event::InputEvent` | Input, change, focus or blur on `input`, `textarea` or `select`. `event::InputEvent` has strings `event`, `value`, `input_type` (editing operation, or empty), `control_type` (such as `search`) and booleans `checked` and `composing`. Numeric controls also return strings. |
+| `event::SubmitEvent` | Form submission. `event::SubmitEvent.fields` contains named `event::FormField { name: String, value: String }` entries in order. Use `get(name) -> Optional<String>` for the first entry and `values(name) -> Array<String>` for all entries. Disabled controls and unchecked checkboxes are omitted. |
+| `event::KeyEvent` | Key down or up. `event::KeyEvent` has `key` and `code` strings, `repeat` and `composing` booleans, and `modifiers`. |
+| `event::PointerEvent` | Pointer and mouse events, click, double click and context menu. `event::PointerEvent` has local `x` and `y`, viewport `client_x` and `client_y`, and `pressure` as `f64`. `button`, `buttons` and `pointer_id` are `i32`. Also includes `pointer_type: String` and `modifiers`. |
+| `event::WheelEvent` | Wheel. `event::WheelEvent` has `x`, `y`, `z` deltas as `f64`, `mode: i32` and `modifiers`. Modes 0, 1 and 2 denote pixels, lines and pages. |
+| `event::ScrollEvent` | Scroll. `event::ScrollEvent` has `left` and `top` as `f64`. |
+| `event::DragEvent` | Drag and drop. `event::DragEvent` has local `x` and `y` as `f64`, `text: String` from the plain text payload, and `modifiers`. |
+
+`event::Modifiers` has Boolean fields `alt`, `ctrl`, `meta` and `shift`. Pointer positions are relative to the bound element in CSS pixels. Event data is a snapshot. DOM nodes and native event objects stay in the browser.
+
+### Event options
+
+Use a separate `<event>_options` attribute for each handler. For example, `submit_options={event::options(prevent_default: true)}` beside `on_submit` lets the app save a [form](#vx-browser-services) without navigating away. `click_options={options(stop_propagation: true)}` affects only `on_click` on that element. A drawing surface can request `pointerdown_options={options(capture_pointer: true)}` while handling movement separately.
+
+The adapter applies these decisions while the native event is in progress. Waiting for `update` would be too late. Supplying options without the matching handler fails when the view is built. `event::options` returns `event::EventOptions`. All five labels are Boolean and default to `false`.
+
+| Label | Behavior during the native event |
+| --- | --- |
+| `prevent_default` | Prevent the default action on a cancelable event. Useful for form submission and drag over. |
+| `stop_propagation` | Stop propagation at this element. |
+| `capture` | Listen in the capture phase. |
+| `passive` | Promise to leave the default action alone. Incompatible with `prevent_default`. |
+| `capture_pointer` | Take pointer capture. Valid only for `pointerdown`. |
+
+On an `<a href={path}>`, pair `internal={true}` with `on_click` to handle ordinary same-origin navigation in Voyd. The browser keeps modified clicks, downloads and external links. This mode prevents the normal navigation and is incompatible with `passive`.
+
+### Run an application
+
+Call `run(init: init, update: update, view: view)` from the entry function. Add `subscriptions: subscriptions` for [ongoing sources](#subscription-sources). The [counter](#run-a-counter) and [search](#debounced-search) use the same function.
+
+| Argument | Signature | When VX calls it |
+| --- | --- | --- |
+| `init` | `fn() -> Model` | Once at startup. May schedule work. |
+| `update` | `fn(Model, M) -> Model` | Once per delivered message. May schedule work. |
+| `view` | `fn(Model): () -> Html` | After initialization and each nonempty batch. Pure. |
+| `subscriptions` | `fn(Model): () -> Sub<M>` | Alongside the view. Pure. Defaults to no subscriptions. |
+
+`run` returns `void` when the host stops the application. It requires `AppRuntime`, an alias for `Ui & TaskRuntime`. Additional effects of `init`, `update`, event handlers and scheduled work propagate to the entry. VX supplies `schedule::Scope` and `schedule::Schedule<M>` during each transition. A [static page](#render-a-page) needs no application loop.
+
+### Scheduling messages
+
+These functions are available during a transition. Work begins after a successful presentation. Calls are staged in source order. An invalid view starts none of its staged work.
+
+Private helpers can infer their effects. For an exported helper, choose the smallest signature that describes its work.
+
+| Helper calls | Required effects |
+| --- | --- |
+| `cancel_latest` | `schedule::Scope` for the current transition |
+| `after_render` | `schedule::Work`, which combines `schedule::Scope & AppRuntime` |
+| `dispatch<Msg>`, `perform<Msg>`, `perform_latest<Msg>` | `schedule::Task<Msg>`, which adds `schedule::Schedule<Msg>` to `schedule::Work` |
+| `delay<Msg>` | `(schedule::Task<Msg>, time::Sleep)` |
+
+Add the effects of any callback. A forwarding helper can accept `work: fn(): (open) -> Msg` and declare `(schedule::Task<Msg>, open)`. The scope tracks which component owns the work and the schedule routes results to its queue. The application entry declares only the effects that remain after `run` handles the transition.
+
+| Call | Delivery |
+| --- | --- |
+| `dispatch<M>(message)` | Queue a message for a later transition. |
+| `delay<M>(millis: i64, message)` | Sleep once with `time::Sleep`, then deliver the message. |
+| `perform<M>(work)` | Call `fn() -> M` independently and enqueue its answer. |
+| `perform_latest<M>(key, work)` | Replace pending work at this nonempty string key. Suppress older answers in the same scope. |
+| `cancel_latest(key)` | Invalidate the current task and any queued answer under that key. A missing key is harmless. |
+| `after_render(work)` | Call `fn() -> void` after commit. No follow-up message. |
+| `scoped<A, B, T>(key, wrap, work) -> T` | Run the child transition now. Map future `A` messages to `B` through `wrap`. |
+
+The app handles one message at a time. A queued control uses the handler from the frame where the event happened. Two rapid clicks run their handlers separately, even if the first click redraws the button. A removed child cannot receive input from its previous lifetime.
+
+### Subscription sources
+
+Each source returns `Sub<M>`. The first positional argument is a stable string key unless shown as a label. `decode` turns the indicated value into a message. Opt in with the service shown in the last column.
+
+| Source | Value delivered | Service |
+| --- | --- | --- |
+| `sub::every(key:, millis:, value:)` | A fixed message every positive `i32` milliseconds | `timers` |
+| `sub::animation_frames(key, decode)` | `f64` timestamp in milliseconds. A newer frame can replace one still queued. | `timers` |
+| `sub::key_down(key, decode)`, `sub::key_up(key, decode)` | Window-level `event::KeyEvent` | `keyboard` |
+| `sub::visibility(key, decode)` | `true` when the document becomes visible | `window` |
+| `sub::connectivity(key, decode)` | Browser online flag. This does not guarantee a particular server is reachable. | `window` |
+| `sub::window_focus(key, decode)` | `true` on focus and `false` on blur | `window` |
+| `sub::resize(key, decode)` | `event::WindowSize { width: i32, height: i32 }` | `window` |
+| `sub::media_query(key, query, decode)` | Whether the media query now matches | `window` |
+| `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `navigation.location` |
+| `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage.read` |
+| `sub::broadcasts(key, channel, decode)` | A string received on the named channel | `channels` |
+
+Return `sub::none<M>()` for an empty set or `sub::batch(groups)` to combine an array of subscriptions. Each key must be nonempty and unique per scope. The source kind, configuration and interval determine whether a resource can be retained. A new handler alone does not restart it. Change notifications describe future events. Read initial values separately.
+
+### Component lifetime
+
+| Call | Purpose |
+| --- | --- |
+| `Component<State>()` | Create an empty keyed store. Keep it in the parent model. |
+| `store.retain(keys, init)` | Keep listed states, drop the rest and call `init(key)` once per new key. Requires a mutable receiver and unique nonempty string keys. |
+| `store.get(key) -> Optional<State>` | Read a child state. |
+| `store.replace(key, state) -> bool` | Update a retained key with a mutable receiver. Return `false` if absent. |
+| `map_view<A, B>(tree, wrap, scope?: key)` | Handle each child `messages::Post<A>` by posting `wrap(message)` to `messages::Post<B>` in order. Preserve other effects and event options. |
+| `sub::map<A, B>(sub, wrap, scope?: key)` | Adapt subscription messages and optionally give sources a child scope. |
+| `sub::keep_alive<M>(key)` | Retain a child's scope without a listener or active source. |
+
+Use the same key in `scoped` and the mapping functions. Omitting `scope` maps messages in the current scope. See [keyed child state](#keyed-child-state) for a complete app.
+
+For a child whose button posts a string, wrap the identifier in the parent’s `Action` when the user clicks.
+
+<!-- example: vx-helpers.voyd#map -->
+```voyd
+union Action
+  Open { id: String }
+
+fn row(id: String) -> Html
+  <button key={id} on_click={() => messages::post<String>(id)}>Open</button>
+
+fn list_item(id: String) -> Html
+  map_view<String, Action>(row(id), (key) => Action::Open { id: key })
+```
+
+### Drawing commands
+
+Import `std::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
+
+Each entry below names a `Draw` variant followed by its fields. Use `Draw::Save {}` for a variant with no fields. Numbers are finite `f64` values. Angles are in radians. Text, color, cap, join, mode, font, align and baseline are strings.
+
+| Group | Variants and fields |
+| --- | --- |
+| State | `Save`, `Restore`, `Alpha { value }` from 0 to 1, `Composite { mode }` |
+| Paths | `Begin`, `Close`, `Move { x, y }`, `Line { x, y }`, `Rect { x, y, width, height }`, `Arc { x, y, radius, start, end, anticlockwise: bool }` |
+| Curves | `Quadratic { x1, y1, x, y }`, `Curve { x1, y1, x2, y2, x, y }` |
+| Tangents and ellipses | `ArcTo { x1, y1, x2, y2, radius }`, `Ellipse { x, y, radius_x, radius_y, rotation, start, end, anticlockwise: bool }` |
+| Paint | `FillStyle { color }`, `StrokeStyle { color }`, `Fill`, `Stroke`, `Clip` |
+| Rectangles | `FillRect`, `StrokeRect` and `Clear` each take `{ x, y, width, height }` |
+| Lines | `LineWidth { width }`, `LineCap { cap }`, `LineJoin { join }`, `Dash { segments: Array<f64> }` |
+| Coordinates | `Translate { x, y }`, `Rotate { radians }`, `Scale { x, y }`, `Transform { a, b, c, d, e, f }`, `ResetTransform` |
+| Text | `Font { font }`, `Align { align, baseline }`, `Text { text, x, y }`, `StrokeText { text, x, y }` |
+
+The browser uses Canvas 2D style names. Each frame starts with fresh state. Balance every save with a restore. Limit nesting to 256 levels and a frame to 100,000 commands. The scaled surface may use at most 16,384 pixels per side and 16,777,216 pixels in total. A successful draw owns the bitmap and displayed dimensions until the next draw or removal.
+
+### Browser runtime
+
+`mountVxProgram(options)` starts one managed run and returns a handle immediately. Each mount owns a distinct container. The model, message values, tasks and handlers stay inside Voyd. The browser receives presentation data and returns event snapshots.
+
+| Option | Meaning |
+| --- | --- |
+| `container`, `program` | Required DOM element and SDK compilation result, `WebAssembly.Module` or Wasm `Uint8Array`. |
+| `entryName`, `args`, `argsFormat` | Defaults to `main`, no arguments and host values. Use `"json"` for SDK JSON arguments. |
+| `services` | Choose [browser services](#mount-an-application) individually. None are enabled by default. The core UI bridge and task runtime are supplied by the mount. |
+| `grants`, `clock` | Additional SDK grants and an optional `RuntimeClock` for sleep and clock readings. Browser intervals and animation subscriptions use the window's timers. |
+| `capacity` | Positive queue capacity, default 1,024. Overflow ends the run with an error. |
+| `allowImages` | Set to `false` to reject image sources in a preview. |
+| `signal`, `limits`, `isolation` | SDK cancellation signal and execution limits. Use an SDK result for `isolation: "worker"`. A hard timeout requires a worker. |
+| `onError`, `onDetachedFailure` | Report a failed run or a detached SDK task failure. |
+
+`hydrateVxProgram(options)` takes the same options except `args`. Supply `version` and `seed` as an encoded string or `{ version, value }`. The entry defaults to `restore` and receives the decoded value. `onHydrationMismatch` observes repairs. See [hydration](#hydrate-a-server-rendered-view).
+
+| Handle member | Behavior |
+| --- | --- |
+| `ready` | Promise for the first successful DOM commit. Rejects on startup failure or disposal before startup. |
+| `idle()` | Wait for queued messages to drain. Future events and sleeping tasks can still change the app. |
+| `outcome` | Promise for termination. Normal disposal resolves it. An unexpected failure rejects it. |
+| `stats()` | Read `frame`, `queued`, `highWaterMark`, `retainedFrames`, `listeners`, `subscriptions`, `pendingContinuations`, `spawnedTasks` and `activeTasks`. |
+| `dispose()` | Stop intake, cancel the run and release resources. Safe to call again. Await the returned promise to observe cleanup and any failure. |
+
+A presentation contains at most 100,000 nodes and 1,024 sources, with a maximum nesting depth of 256 below the root. Invalid data fails the mount. A browser operation that fails partway through DOM mutation can leave a partially changed page. Handle the error and mount a fresh app if recovery is appropriate.
+
+### Server output
+
+Import the server functions from `@voyd-lang/vx-dom/server`. Pass a tree returned by a Voyd entry, with messages that can cross the [data boundary](#data-and-host-interop).
+
+| Function | Output |
+| --- | --- |
+| `renderNodeToString(tree)` | Escaped HTML only. |
+| `renderVxPage({ tree, seed })` | `{ html, seedData }` for a managed app with an explicit public seed. |
+| `await renderVxToString({ tree })` or `{ frame }` | `{ html, hydrationData }` carrying a portable version 1 frame with messages. |
+
+### Implement a UI host
+
+A managed application can run anywhere a host implements `Ui` and supplies its required effects. The browser adapter is one implementation. A host for another toolkit can translate a button to a native control, turn a text edit into an input snapshot and let Voyd call the same handlers. The standard tags and attributes still use HTML vocabulary. Decide which elements, accessibility semantics and options your host supports, and reject unsupported requirements explicitly.
+
+Import `Ui` and the types `UiHandlers`, `Frame`, `Source`, `Delivery`, `Control` and `Snapshot` from `@voyd-lang/vx-dom/host`. The module has no DOM dependency. Supply handlers as grants when running the compiled entry.
+
+1. `Ui.present` receives a version 2 frame. Walk `nodes` in preorder using each container's child count. Render the controls, register their listener slots and reconcile `sources`. Return the IDs of older frames with no queued events.
+2. `Ui.receive` delivers a queued event. For a control, return its original `frame` and `slot` with the snapshot for the listener kind. Set `last` on the last queued event of a retired frame. For example, a search edit carries `data.input` with `event`, `value` and `checked`. Voyd looks up the handler, collects its posts and calls `update` once per message.
+3. For scheduled work, hold `Ui.wait(frame)` until `Ui.release(frame)` after a successful presentation. `Ui.ready(token)` queues a `Ready` delivery. Deliver `Stop` to end the run.
+
+Keep platform services separate. For example, a picker that emits `Pick` and `Search` needs only the core runtime. An app that calls `Document::focus` also needs a provider for that browser service.
+
+### Portable frames
+
+Use a portable frame for a server-driven UI or an existing JavaScript-owned model. It contains `{ version: 1, root }` with a tree of data. The browser can dispatch messages to the server or call separate exported Voyd functions. Each export call has its own run. Use a [managed mount](#browser-runtime) when tasks or closures need to survive a redraw.
+
+For a JavaScript-owned model, export `portable::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. `portable::map_html<A, B>` transforms the stored data immediately. Use `portable::transform_html<A, B>` to return `Some` for a new payload or `None` to drop that listener. Each `portable::VxEvent<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
+
+The legacy `portable::VxRenderer` effect accepts a JSON tree through `voyd.std.vx.render`. Use [`render_static`](#html-trees) for new Voyd programs.
+
+With `withEvent: true` the JavaScript adapter calls an exported `update(model, msg, input: portable::Input)`. The third argument contains `event: String`, `value: String` and `checked: bool`. Missing values default to `""` and `false`. The managed `run` API always passes two arguments to `update`.
+
+| Browser API | Contract |
+| --- | --- |
+| `createVoydVxAppRuntime({ host, initialModel, withEvent, exports })` | Keep a JavaScript model. The host provides `run({ entryName, args })`. `withEvent: true` supplies `portable::Input`. Override `view` and `update` names through `exports`. |
+| `await mountVxApp({ container, app })` | Mount a local runtime. Alternatively pass `frame` and `dispatch(message, input)` for external updates. Supply `onError` for dispatch failures. |
+| `await hydrateVxApp({ container, hydrationData, app })` | Reuse server markup and attach handlers. The model comes from `app`. An external dispatcher can take its place. |
+| `readVoydHydrationRoot(selector, scope)` | Read one matching container and JSON script. Defaults to `#voyd-app` and `document`. |
+| `decodeHydrationData(text)`, `decodeVxSeed(input)` | Decode a portable frame or a managed seed respectively. |
+| `await mounted.dispatch(message, input)` | Queue a model update and render it. Omit `input` for an empty snapshot. |
+| `await mounted.render(tree)` | Supply a fresh tree. Omit it to ask a local app for its view. |
+| `mounted.getSnapshot()`, `await mounted.idle()`, `mounted.dispose()` | Read the local model or external frame, drain queued updates, or remove the app. |
+| `createVxDomRenderer(container, options)`, `renderVxNode(tree, container, options)` | Manage a DOM tree directly. The renderer exposes `render`, `hydrate`, `getSnapshot`, `listenerCount`, `detach` and `dispose`. |
+
+Portable mounts prevent native submission and handled click defaults. To supply a frame yourself, put `html` inside `<div id="voyd-app">` and `hydrationData` inside `<script type="application/json" data-voyd-hydration="#voyd-app">`. Validate every client message on the server. See [Reading Room](https://github.com/voyd-lang/voyd/tree/main/examples/reading-room) for server-driven updates.

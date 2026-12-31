@@ -3,11 +3,25 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { mock } from "node:test";
 import { createSdk, generateBindings, grant } from "@voyd-lang/sdk";
+import { mountVxProgram } from "@voyd-lang/vx-dom/browser";
+import { Window } from "happy-dom";
+import { start, page, restore } from "../examples/vx.ts";
 import { directory, files } from "./examples.mjs";
 
 const sdk = createSdk();
+const views = new Map([
+  ["picker.voyd", ["Selected: None", []]],
+  ["counter.voyd", ["Count: 0", []]],
+  ["notes.voyd", ["Try ferry or Garden", ["time.sleep"]]],
+  ["notebook.voyd", ["Harbor", []]],
+  ["timer.voyd", ["Ticks: 0", ["timers", "document"]]],
+  ["editors.voyd", ["Toggle A", ["time.sleep"]]],
+  ["browser.voyd", ["/notes", ["routing", "storage", "document", "keyboard"]]],
+  ["canvas.voyd", ["Press and drag", ["canvas.draw"]]],
+]);
 const results = new Map([
   ["square.voyd", 25],
+  ["markup.voyd", "Start 12(34)"],
   ["area.voyd", 42],
   ["first.voyd", 42],
   ["values.voyd", 42],
@@ -26,6 +40,7 @@ for (const file of files().filter((name) => name.endsWith(".voyd"))) {
   }
 }
 assert.equal(results.size, 0, "Missing examples: " + [...results.keys()]);
+assert.equal(views.size, 0, "Missing VX examples: " + [...views.keys()]);
 await checkSdk();
 const { answer } = await import("../examples/host.ts");
 assert.equal(answer, 42);
@@ -88,6 +103,9 @@ async function check(file) {
   if (results.has(file)) {
     assert.equal(await program.run({ entryName }), results.get(file));
     results.delete(file);
+  } else if (views.has(file)) {
+    await checkView(file, program);
+    views.delete(file);
   } else if (file === "database/pkg.voyd") {
     assert.equal(
       generateBindings(program),
@@ -96,6 +114,11 @@ async function check(file) {
         "utf8",
       ).replaceAll("\r\n", "\n"),
       "Stale database bindings. Run npm -w @voyd-lang/reference run generate:examples.",
+    );
+  } else if (file === "article.voyd") {
+    assert.equal(
+      await program.run({ entryName }),
+      '<main><article><a href="index.html">← All notes</a><h1>Salt &amp; Pine</h1><p>The first ferry.</p></article></main>',
     );
   } else if (file === "routes.voyd") {
     await checkRoutes(program);
@@ -118,6 +141,41 @@ async function check(file) {
       !program.artifact.exports.main,
       "Add a check for the result of main()",
     );
+  }
+}
+
+async function checkView(file, program) {
+  const [expected, services] = views.get(file);
+  const win = new Window({ url: "https://vx.test/notes" });
+  const container = win.document.body;
+  const notes = file === "notes.voyd";
+  try {
+    const app = notes
+      ? start(container, program.module)
+      : mountVxProgram({ container, program, services });
+    try {
+      await app.ready;
+      if (file === "notebook.voyd") {
+        // Observe the message delivered by the task using the local Notes provider.
+        await Promise.race([app.outcome, win.happyDOM.waitUntilComplete()]);
+      }
+      assert(container.textContent.includes(expected), container.textContent);
+    } finally {
+      await app.dispose();
+    }
+    if (notes) {
+      container.innerHTML = await page(program);
+      const hydrated = restore(win.document, program.module);
+      try {
+        await hydrated.ready;
+        assert.equal(container.querySelector("input").value, "ferry");
+        assert.equal(container.querySelector("p").textContent, "First ferry");
+      } finally {
+        await hydrated.dispose();
+      }
+    }
+  } finally {
+    await win.happyDOM.close();
   }
 }
 

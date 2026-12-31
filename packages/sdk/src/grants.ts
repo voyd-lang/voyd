@@ -1,7 +1,7 @@
 import { VxRenderer } from "@voyd-lang/js-host";
 import { renderNodeToString } from "@voyd-lang/vx-dom/server";
 
-/** Grant static rendering with the same validation and escaping as web routes. */
+/** Support the legacy JSON operation. Pure render_static needs no grant. */
 export function vxRenderer() {
   return VxRenderer.render((treeJson) => {
     try {
@@ -28,13 +28,17 @@ export {
   defineExternal,
   Input,
   Output,
-  Time,
+  Stderr,
+  Exit,
+  Clock,
+  Sleep,
   Env,
-  Fs,
-  Directories,
+  Read,
+  Write,
   Log,
   systemClock,
   createDeterministicRuntime,
+  VoydExit,
   ExecutionLimitError,
   UnhandledCapabilityError,
   CancelledRunError,
@@ -61,18 +65,21 @@ export type {
   ManagedRun,
   RunStats,
   EffectControl,
-  Clock,
+  RuntimeClock,
   InspectOptions,
   Inspection,
   ScopeInspection,
   MissingGrant,
   HostRequest,
   EnvHandlers,
-  FsHandlers,
-  DirectoriesHandlers,
+  ReadHandlers,
+  WriteHandlers,
   LogHandlers,
-  TimeHandlers,
+  ClockHandlers,
+  SleepHandlers,
   InputHandlers,
   OutputHandlers,
+  StderrHandlers,
+  ExitHandlers,
   VxRendererHandlers,
 } from "@voyd-lang/js-host";

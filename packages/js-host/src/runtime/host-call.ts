@@ -1,9 +1,9 @@
 import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Site } from "../contract.js";
-import { fromHost, toHost } from "../data.js";
+import { fromHost } from "../data.js";
 import { checkOperation } from "../grants/contracts.js";
 import type { OperationTable } from "../grants/policy.js";
-import { UnhandledCapabilityError } from "./errors.js";
+import { UnhandledCapabilityError, VoydExit } from "./errors.js";
 import type { Invocation } from "./machine.js";
 import type { EffectControl } from "./options.js";
 import { waitFor } from "./suspension.js";
@@ -75,10 +75,15 @@ function dispatch({
   if (grant.contract) checkOperation(ctx.artifact, op, grant.contract);
   const { handler } = grant;
   const values = inputs();
-  if (op.id === "voyd.std.output.write") {
+  if (op.id === "voyd.std.output.write" || op.id === "voyd.std.stderr.write") {
     if (typeof values[0] !== "string")
       throw new TypeError("Output.write expects text");
     ctx.scope.task.group.output(values[0]);
+  } else if (op.id === "voyd.std.log.write") {
+    const message = (values[0] as { message?: unknown })?.message;
+    if (typeof message !== "string")
+      throw new TypeError("Log.write expects an entry");
+    ctx.scope.task.group.output(message);
   }
   const control = new Control(op, site.span, ctx.cancellation);
   try {
@@ -101,8 +106,7 @@ function argumentsFor(ctx: Invocation, op: Operation, vector: unknown) {
   const { bridge } = ctx.machine;
   const scalars = bridge.readScalarArguments(op.params, vector);
   if (scalars) return scalars;
-  const args = bridge.readArgs(vector);
-  return op.params.map((type, i) => toHost(ctx, type, args[i]));
+  return bridge.projectArguments(ctx, op.params, vector);
 }
 
 function complete({
@@ -124,18 +128,20 @@ function complete({
     control.close();
     checkCancelled(ctx.cancellation);
   }
-  const { ending, value } = control.take(response);
+  const { ending, value, exitCode } = control.take(response);
   if (ending) {
     if (!ctx.scope.end)
       throw new TypeError(
         "Only a public entry can supply a host termination result",
       );
+    if (exitCode !== undefined)
+      return ctx.scope.task.group.end(new VoydExit(exitCode));
     return ctx.scope.end(value);
   }
   return portable ? value : fromHost(ctx, op.result, value);
 }
 
-type Response = { ending: boolean; value: unknown };
+type Response = { ending: boolean; value: unknown; exitCode?: number };
 
 /** A response can only be consumed by the exact operation that created it. */
 export class Control implements EffectControl {
@@ -165,17 +171,22 @@ export class Control implements EffectControl {
 
   resume = (value?: unknown) => this.#claim(false, value);
   end = (value?: unknown) => this.#claim(true, value);
+  exit = (code: number) => {
+    if (!Number.isInteger(code) || code < -2147483648 || code > 2147483647)
+      throw new RangeError("Expected an i32 exit code");
+    return this.#claim(true, undefined, code);
+  };
   tail = (value?: unknown) => {
     if (this.operation.mode !== "tail")
       throw new TypeError("Expected a resume continuation");
     return this.#claim(false, value);
   };
 
-  #claim(ending: boolean, value: unknown) {
+  #claim(ending: boolean, value: unknown, exitCode?: number) {
     if (this.#closed || this.#response || this.#cancellation.aborted) {
       throw new TypeError("The operation continuation is no longer active");
     }
-    this.#response = Object.freeze({ ending, value });
+    this.#response = Object.freeze({ ending, value, exitCode });
     return this.#response;
   }
 

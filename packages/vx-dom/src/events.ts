@@ -3,48 +3,124 @@ import type { Dispatch, VxEvent, VxInput } from "./types.js";
 export type EventOptions<Msg> = {
   dispatch?: Dispatch<Msg>;
   onError?: (error: unknown) => void;
+  /** The managed adapter needs native capture and pointer semantics. */
+  native?: {
+    options(message: Msg): { capture: boolean; passive: boolean };
+    pendingEdit?(element: Element): boolean;
+    emit(message: Msg, target: Element, input: VxInput, event?: Event): void;
+  };
 };
 
-/** Delegate once per root. Reconciliation only replaces an element's messages.
- * Removed descendants immediately lose their route to the application. */
+type Registration<Msg> = {
+  message: Msg;
+  capture: boolean;
+  passive: boolean;
+  listen: EventListener;
+};
+
+/** Keep real listeners for non-bubbling events and native capture. Reuse them
+ * when only the slot changes, and release removed elements on each commit. */
 export function createEvents<Msg>(
   container: Element,
   options: EventOptions<Msg>,
 ) {
-  const bindings = new WeakMap<Element, VxEvent[]>();
-  const names = ["click", "input", "submit"];
-  const emit = (element: Element, name: string): boolean => {
-    const entry = bindings.get(element)?.find((item) => item.event === name);
-    if (!entry || element.hasAttribute("disabled")) return false;
+  const bindings = new Map<Element, Map<string, Registration<Msg>>>();
+  const seen = new Set<Element>();
+  const emit = (element: Element, name: string, event?: Event) => {
+    const entry = bindings.get(element)?.get(name);
+    if (
+      !entry ||
+      element.hasAttribute("disabled") ||
+      !container.contains(element)
+    )
+      return false;
     try {
-      const pending = options.dispatch?.(
-        entry.message as Msg,
-        readInput(element, name),
-      );
-      if (pending) pending.catch(options.onError ?? reportError);
+      const input = readInput(element, name);
+      if (options.native)
+        options.native.emit(entry.message, element, input, event);
+      else {
+        // Portable frames have always routed to the first enabled match.
+        // Managed bindings choose propagation explicitly per listener.
+        if (event) {
+          for (const node of event.composedPath()) {
+            if (node === element) break;
+            if (
+              bindings.get(node as Element)?.has(name) &&
+              !(node as Element).hasAttribute("disabled")
+            )
+              return false;
+          }
+        }
+        if (name === "click" || name === "submit") event?.preventDefault();
+        const pending = options.dispatch?.(entry.message, input);
+        if (pending) pending.catch(options.onError ?? reportError);
+      }
     } catch (error) {
       (options.onError ?? reportError)(error);
     }
     return true;
   };
-  const listener = (event: Event) => {
-    if (event.type === "submit") event.preventDefault();
-    for (const current of event.composedPath()) {
-      if (current === container) return;
-      if (emit(current as Element, event.type)) {
-        if (event.type === "click") event.preventDefault();
-        return;
-      }
-    }
+  const unbind = (element: Element) => {
+    for (const [name, entry] of bindings.get(element) ?? [])
+      element.removeEventListener(name, entry.listen, entry.capture);
+    bindings.delete(element);
   };
+  const submit = (event: Event) => event.preventDefault();
   return {
-    attach: () =>
-      names.forEach((name) => container.addEventListener(name, listener)),
-    detach: () =>
-      names.forEach((name) => container.removeEventListener(name, listener)),
-    bind: (element: Element, events: VxEvent[]) =>
-      bindings.set(element, events),
-    reconcile: (element: Element) => emit(element, "input"),
+    attach() {
+      if (!options.native) container.addEventListener("submit", submit);
+      for (const element of bindings.keys())
+        if (!seen.has(element)) unbind(element);
+      seen.clear();
+    },
+    detach() {
+      container.removeEventListener("submit", submit);
+      for (const element of bindings.keys()) unbind(element);
+      seen.clear();
+    },
+    bind(element: Element, events: VxEvent[]) {
+      if (!events.length) return;
+      seen.add(element);
+      const entries =
+        bindings.get(element) ?? new Map<string, Registration<Msg>>();
+      bindings.set(element, entries);
+      for (const [name, entry] of entries) {
+        if (!events.some((item) => item.event === name)) {
+          element.removeEventListener(name, entry.listen, entry.capture);
+          entries.delete(name);
+        }
+      }
+      for (const item of events) {
+        const name = item.event;
+        const message = item.message as Msg;
+        const { capture, passive } = options.native?.options(message) ?? {
+          capture: false,
+          passive: false,
+        };
+        const previous = entries.get(name);
+        if (
+          previous &&
+          previous.capture === capture &&
+          previous.passive === passive
+        ) {
+          previous.message = message;
+          continue;
+        }
+        if (previous)
+          element.removeEventListener(name, previous.listen, previous.capture);
+        const listen = (event: Event) => emit(element, name, event);
+        entries.set(name, { listen, message, capture, passive });
+        element.addEventListener(name, listen, { capture, passive });
+      }
+    },
+    reconcile(element: Element) {
+      if (!emit(element, "input")) emit(element, "change");
+    },
+    size: () =>
+      Array.from(bindings.values()).reduce(
+        (sum, entries) => sum + entries.size,
+        0,
+      ),
   };
 }
 

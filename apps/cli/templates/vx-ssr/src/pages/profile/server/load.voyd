@@ -1,0 +1,6 @@
+use src::pages::profile::Data
+use src::routes::Route
+
+pub fn load(route: Route::Profile) -> Data
+  let bio = if route.user == "ada": "Photographer, gardener and weekend walker." else: "New here."
+  Data { bio }

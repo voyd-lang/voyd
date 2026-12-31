@@ -1,0 +1,26 @@
+use std::vx::all
+use src::pages::{ feed, profile, media }
+use std::vx::ssr::{ Site, SiteMsg, link }
+use src::routes::{ Route, path }
+
+pub type PageData = feed::Data | profile::Data | media::Data
+
+pub fn site() -> Site<Route, PageData>
+  let pages = ssr::pages<Route, PageData>()
+  pages
+    .add(feed::page())
+    .add(profile::page(), children: pages.add(media::page(), layout: gallery))
+    .layout(shell)
+
+fn gallery(route: Route::Media, body: Html) -> Html
+  <aside id="gallery">{body}</aside>
+
+fn shell(outlet: Html): ssr::CurrentLocation -> Html
+  <main>
+    <nav>
+      {link("Feed", path(Route::Feed {}))}
+      {link("Ada", path(Route::Profile { user: "ada" }))}
+      <button id="refresh" on_click={() => SiteMsg::refresh()}>Refresh</button>
+    </nav>
+    {outlet}
+  </main>

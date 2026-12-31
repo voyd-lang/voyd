@@ -2,6 +2,653 @@
   "version": 2,
   "suites": [
     {
+      "id": "runtime.attributes",
+      "entry": "cases/metadata/main.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.attributes.pages",
+          "entryName": "pages",
+          "title": "definition-site identities, independent aliases and nested field selections produce ordered rows",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.describe",
+          "entryName": "describe",
+          "title": "optional rename falls back and explicit private and skipped fields add no generic bound",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.literals",
+          "entryName": "literals",
+          "title": "signed boundaries, opaque strings and typed array defaults preserve value semantics",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.combined",
+          "entryName": "combined",
+          "title": "separate field queries require both selected parameters and exclude hidden and unused fields",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.attributes.filtered",
+          "entryName": "filtered",
+          "title": "metadata and generic requirements compose with filtered methods, arms and nested payloads",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.duplicate",
+      "entry": "cases/metadata/duplicate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.duplicate.rejected",
+          "title": "two import paths designate the same declaration",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@second()",
+            "mentions": ["Duplicate attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.ambiguous",
+      "entry": "cases/metadata/ambiguous.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.ambiguous.rejected",
+          "title": "distinct wildcard bindings conflict at equal priority",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "use self::two::all",
+            "mentions": ["Duplicate binding"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.private",
+      "entry": "cases/metadata/private.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.private.rejected",
+          "title": "a qualified name cannot expose private metadata",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@self::local::item()",
+            "mentions": ["Unknown attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved",
+      "entry": "cases/metadata/reserved.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved.rejected",
+          "title": "libraries cannot declare a compiler attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "intrinsic",
+            "mentions": ["Reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved-alias",
+      "entry": "cases/metadata/reserved-alias.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved-alias.rejected",
+          "title": "re-exports cannot claim a compiler attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "external",
+            "mentions": ["Reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.compiler-only",
+      "entry": "cases/metadata/compiler-only.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.compiler-only.rejected",
+          "title": "a library cannot occupy the compiler attribute prefix",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@voyd::custom()",
+            "mentions": ["Unknown compiler attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.reserved-query",
+      "entry": "cases/metadata/reserved-query.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.reserved-query.rejected",
+          "title": "template requirements cannot look up a library under the compiler prefix",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "@voyd::custom",
+            "mentions": ["Unknown compiler attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.impersonation",
+      "entry": "cases/metadata/impersonation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.impersonation.rejected",
+          "title": "qualified library names never authorize omitted bodies",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "obj Following",
+            "mentions": ["Expected a block"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.intrinsic",
+      "entry": "cases/metadata/intrinsic.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.intrinsic.rejected",
+          "title": "qualification preserves the intrinsic trust check",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "@voyd::intrinsic",
+            "mentions": ["trusted"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.host",
+      "entry": "cases/metadata/host.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.host.rejected",
+          "title": "compiler qualification cannot claim standard host identities",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "access",
+            "at": "@voyd::capability",
+            "mentions": ["reserved"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.target",
+      "entry": "cases/metadata/target.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.target.rejected",
+          "title": "an unused field attribute cannot annotate an object",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@mark()",
+            "mentions": ["expected field"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.function",
+      "entry": "cases/metadata/function.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.function.rejected",
+          "title": "function targets are unavailable",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "on fn",
+            "mentions": ["attribute target"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.type",
+      "entry": "cases/metadata/type.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.type.rejected",
+          "title": "arbitrary user metadata types are unavailable",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "value: Data",
+            "mentions": ["Unsupported metadata type"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.default",
+      "entry": "cases/metadata/default.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.default.rejected",
+          "title": "defaults are checked even on unused declarations",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "42",
+            "mentions": ["bool"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.missing",
+      "entry": "cases/metadata/missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.missing.rejected",
+          "title": "required arguments cannot be omitted",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@mark()",
+            "mentions": ["Missing"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.label",
+      "entry": "cases/metadata/label.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.label.rejected",
+          "title": "unknown labels are rejected",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "typo: true",
+            "mentions": ["unknown arguments"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.argument",
+      "entry": "cases/metadata/argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.argument.rejected",
+          "title": "duplicate labels are rejected",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "value: false",
+            "mentions": ["Duplicate attribute argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.mixed",
+      "entry": "cases/metadata/mixed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.mixed.rejected",
+          "title": "metadata arrays are homogeneous",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "\"2\"",
+            "mentions": ["i32"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.nested",
+      "entry": "cases/metadata/nested.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.nested.rejected",
+          "title": "nested metadata arrays are rejected without recursion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "[1]",
+            "mentions": ["literal"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.range",
+      "entry": "cases/metadata/range.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.range.rejected",
+          "title": "positive i32 overflow is rejected without expansion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "2147483648",
+            "mentions": ["outside i32 range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.underflow",
+      "entry": "cases/metadata/underflow.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.underflow.rejected",
+          "title": "negative i32 overflow is rejected without expansion",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "-2147483649",
+            "mentions": ["outside i32 range"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.computed",
+      "entry": "cases/metadata/computed.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.computed.rejected",
+          "title": "defaults cannot invoke helpers",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "helper())",
+            "mentions": ["literal"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.interpolation",
+      "entry": "cases/metadata/interpolation.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.interpolation.rejected",
+          "title": "strings are data and cannot interpolate",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "${42}",
+            "mentions": ["interpolation"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.explicit",
+      "entry": "cases/metadata/explicit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.explicit.rejected",
+          "title": "zero arguments require parentheses",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "obj Item",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.expression",
+      "entry": "cases/metadata/expression.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.expression.rejected",
+          "title": "metadata cannot evaluate operators",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "+ 2",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.required",
+      "entry": "cases/metadata/required.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.required.rejected",
+          "title": "the missing requirement points at the offending variant",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "Second",
+            "mentions": ["Cannot derive Pages for Item. Missing @route"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.projection",
+      "entry": "cases/metadata/projection.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.projection.rejected",
+          "title": "a required read diagnoses the missing attachment",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "obj Item",
+            "mentions": ["Missing attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.argument-name",
+      "entry": "cases/metadata/argument-name.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.argument-name.rejected",
+          "title": "optional reads still validate projected parameter names",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "typo",
+            "mentions": ["Unknown argument"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.wrong-query",
+      "entry": "cases/metadata/wrong-query.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.wrong-query.rejected",
+          "title": "filters check their structural target even on empty lists",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "f.has(mark)",
+            "mentions": ["expected obj"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.unknown",
+      "entry": "cases/metadata/unknown.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.unknown.rejected",
+          "title": "optional reads require a visible attribute",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "missing",
+            "mentions": ["Unknown attribute"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.predicate",
+      "entry": "cases/metadata/predicate.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.predicate.rejected",
+          "title": "filters do not evaluate compound conditions",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "parse",
+            "at": "and true",
+            "mentions": ["Expected"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.match",
+      "entry": "cases/metadata/match.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.match.rejected",
+          "title": "filtering arms retains ordinary exhaustiveness checks",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "match",
+            "at": "@derive(Show)",
+            "mentions": ["Second"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.bound",
+      "entry": "cases/metadata/bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.bound.rejected",
+          "title": "including a previously excluded type parameter restores the bound",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "describe()",
+            "mentions": ["describe"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.empty-budget",
+      "entry": "cases/metadata/empty-budget.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.empty-budget.rejected",
+          "title": "all rejected inner items still consume work",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@derive(Product)",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "attributes.default-budget",
+      "entry": "cases/metadata/default-budget.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "attributes.default-budget.rejected",
+          "title": "each repeated default substitution charges the literal bytes",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "@derive(Product)",
+            "mentions": ["budget"]
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.derivations",
       "entry": "cases/derivations/main.voyd",
       "modes": [
@@ -412,6 +1059,82 @@
             "code": "type",
             "at": "decode<void>(bytes)",
             "mentions": ["void"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-callback",
+      "entry": "cases/effects/array-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-callback.rejected",
+          "title": "calling an open callback fetched from a mutable array requires its effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-cleanup",
+      "entry": "cases/effects/array-cleanup.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-cleanup.rejected",
+          "title": "finally observes the callback written to a captured array by the guarded body",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-edit",
+      "entry": "cases/effects/array-edit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-edit.rejected",
+          "title": "an in-place edit through a helper preserves the callback requirement when iterating a field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-editor",
+      "entry": "cases/effects/array-editor.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-editor.rejected",
+          "title": "a synchronous editor cannot invoke an effectful callback in the borrowed element",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "jobs.update(0, edit)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Synchronous", "Source"],
+            "single": true
           }
         }
       ]
@@ -1509,6 +2232,33 @@
           }
         },
         {
+          "id": "effects.forwarded-inputs.ignored",
+          "title": "a callback may inspect a union without invoking its open field",
+          "entryName": "ignored",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.returned",
+          "title": "a returned argument's callback stays lazy until invoked under a handler",
+          "entryName": "returned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.factory",
+          "title": "a recursive factory defers a sibling callback's effect until invocation",
+          "entryName": "factory",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "effects.forwarded-inputs.recursive",
           "title": "recursive wrappers preserve pure results and the origin of an input effect",
           "entryName": "recursive",
@@ -1540,6 +2290,40 @@
           "expect": {
             "kind": "equals",
             "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.group-bound",
+      "entry": "cases/effects/group-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.group-bound.rejected",
+          "title": "A group of read-only traits excludes sleep",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "time::sleep(1i64)",
+            "code": "effect",
+            "mentions": ["Sleep"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.invalid-group",
+      "entry": "cases/effects/invalid-group.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.invalid-group.rejected",
+          "title": "An intersection containing a record cannot serve as an effect row",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "pub fn main(): Invalid",
+            "code": "effect",
+            "mentions": ["Effect row requires traits"]
           }
         }
       ]
@@ -1617,6 +2401,15 @@
           "expect": {
             "kind": "equals",
             "value": 93
+          }
+        },
+        {
+          "id": "effects.handlers.grouped-effects",
+          "title": "nested generic effect aliases preserve distinct specializations in open rows and callbacks",
+          "entryName": "grouped_effects",
+          "expect": {
+            "kind": "equals",
+            "value": 100
           }
         },
         {
@@ -1861,6 +2654,24 @@
       ]
     },
     {
+      "id": "effects.inferred-argument",
+      "entry": "cases/effects/inferred-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.inferred-argument.rejected",
+          "title": "an inferred function passed as a callback retains the effect of invoking a field of its argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "collect(update)",
+            "code": "effect",
+            "mentions": ["Sleep", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.open-prefix",
       "entry": "cases/effects/open-prefix.voyd",
       "modes": ["debug", "optimized"],
@@ -1873,6 +2684,24 @@
             "at": "run(() => 42)",
             "code": "effect",
             "mentions": ["Clock", "row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.open-variant",
+      "entry": "cases/effects/open-variant.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.open-variant.rejected",
+          "title": "a dynamic call forwards an open callback stored in a union variant",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "run(handle)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
           }
         }
       ]
@@ -2075,6 +2904,24 @@
       ]
     },
     {
+      "id": "effects.recursive-factory",
+      "entry": "cases/effects/recursive-factory.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-factory.rejected",
+          "title": "recursive factories preserve the effect of an invoked result field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "first.next().next().read()",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.recursive-lambda",
       "entry": "cases/effects/recursive-lambda.voyd",
       "modes": ["debug", "optimized"],
@@ -2215,6 +3062,24 @@
       ]
     },
     {
+      "id": "effects.returned-argument",
+      "entry": "cases/effects/returned-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-argument.rejected",
+          "title": "a callback returned through a function argument retains its effect",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "take((item) => item)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.row-cycle",
       "entry": "cases/effects/row-cycle.voyd",
       "modes": ["debug", "optimized"],
@@ -2340,6 +3205,160 @@
             "kind": "equals",
             "value": 42
           }
+        },
+        {
+          "id": "effects.stored-callbacks.batch",
+          "title": "queuing open callbacks is pure and only the effectful batch needs a handler at invocation",
+          "entryName": "batch",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.edit",
+          "title": "an editor may replace an effectful callback or invoke a pure one",
+          "entryName": "edit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.nested",
+          "title": "recursive records stored by a factory in a dictionary preserve separate callback fields",
+          "entryName": "nested",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.writers",
+      "entry": "cases/effects/writers.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.writers.buffer",
+          "title": "buffer handles share text and preserve snapshots without host effects",
+          "entryName": "buffer",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.writers.failed",
+          "title": "printing forwards a writer error after formatting one complete line",
+          "entryName": "failed",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "effects.writers.streams",
+          "title": "default and explicit streams make distinct requests and logging stays structured",
+          "entryName": "streams",
+          "host": {
+            "effects": {
+              "Output::write": {
+                "action": "resume"
+              },
+              "Stderr::write": {
+                "action": "resume"
+              },
+              "Log::write": {
+                "action": "resume"
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Output::write",
+              "args": [
+                "default\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Output::write",
+              "args": [
+                "out\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Stderr::write",
+              "args": [
+                "err\n"
+              ]
+            },
+            {
+              "kind": "effect",
+              "label": "Log::write",
+              "args": [
+                {
+                  "level": {
+                    "$variant": "Warning"
+                  },
+                  "message": "warning"
+                }
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.writers.stop",
+          "title": "exit abandons the continuation before delivering the host result",
+          "entryName": "stop",
+          "host": {
+            "effects": {
+              "Exit::exit": {
+                "action": "end",
+                "value": "stopped"
+              }
+            }
+          },
+          "interactions": [
+            {
+              "kind": "effect",
+              "label": "Exit::exit",
+              "args": [
+                2
+              ]
+            }
+          ],
+          "expect": {
+            "kind": "equals",
+            "value": "stopped"
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.writer-bound",
+      "entry": "cases/effects/writer-bound.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.writer-bound.rejected",
+          "title": "standard output cannot authorize a standard error writer",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "print(\"error\", to: stderr)",
+            "mentions": [
+              "Stderr"
+            ]
+          }
         }
       ]
     },
@@ -2354,7 +3373,7 @@
           "entryName": "directory",
           "host": {
             "effects": {
-              "Directories::read_dir": {
+              "Read::read_dir": {
                 "action": "resume",
                 "value": {
                   "$variant": "Ok",
@@ -2363,7 +3382,7 @@
                   ]
                 }
               },
-              "Directories::create_dir": {
+              "Write::create_dir": {
                 "action": "resume",
                 "value": { "$variant": "Ok", "value": {} }
               }
@@ -2372,12 +3391,12 @@
           "interactions": [
             {
               "kind": "effect",
-              "label": "Directories::read_dir",
+              "label": "Read::read_dir",
               "args": ["content"]
             },
             {
               "kind": "effect",
-              "label": "Directories::create_dir",
+              "label": "Write::create_dir",
               "args": ["dist"]
             }
           ],
@@ -3469,7 +4488,7 @@
       "cases": [
         {
           "id": "runtime.generic-view.nested",
-          "title": "an enclosing generic view supplies message types to fragments and void elements",
+          "title": "a generic view can render an array through a callback, a fragment and void elements",
           "entryName": "nested",
           "expect": {
             "kind": "equals",
@@ -3618,8 +4637,17 @@
           }
         },
         {
+          "id": "runtime.inference.optional-callback",
+          "title": "optional callback parameters supply argument types and allow ignored trailing arguments",
+          "entryName": "optional_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.forwarded-optional",
-          "title": "generic optional parameters infer the payload of a supplied optional",
+          "title": "optional parameters pass context to generic payloads and accept wrapped values",
           "entryName": "forwarded_optional",
           "expect": {
             "kind": "equals",
@@ -3855,6 +4883,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "runtime.components.arrays",
+          "title": "VX groups each array child as a fragment and renders its children in order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.components.local",
           "title": "a local component and ordinary calls share a name with a non-HTML overload",
           "entryName": "local_component",
@@ -3865,11 +4902,140 @@
         },
         {
           "id": "runtime.components.imported",
-          "title": "an imported component uses its visible alias, labeled props and the parent message type",
+          "title": "an imported component uses its visible alias, labeled props and child nodes",
           "entryName": "imported_components",
           "expect": {
             "kind": "equals",
             "value": true
+          }
+        },
+        {
+          "id": "runtime.components.static-rendering",
+          "title": "a pure document reuses a component and rendering a live tree never serializes or calls its handler",
+          "entryName": "static_rendering",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.components.inferred",
+          "title": "an inferred component works in static and interactive markup after text",
+          "entryName": "inferred_components",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.element-family",
+      "entry": "cases/runtime/element-family.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.element-family.polymorphic",
+          "title": "an independent element library generalizes its own result parameter",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.inferred-event",
+      "entry": "cases/typing/inferred-event.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.inferred-event.concrete",
+          "title": "a handler returned through a mapped array still requires its destination",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-conflict",
+      "entry": "cases/typing/component-conflict.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-conflict.siblings",
+          "title": "mapping one child destination preserves a sibling’s unrelated requirement",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-field",
+      "entry": "cases/typing/component-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-field.location",
+          "title": "an earlier text node does not hide an invalid field in an inferred component",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.titel",
+            "exact": true,
+            "mentions": ["No field titel", "Post"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-mapped-attribute",
+      "entry": "cases/typing/component-mapped-attribute.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-attribute.location",
+          "title": "a function used for href inside a mapped list points to the attribute value",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "self::file",
+            "exact": true,
+            "mentions": ["Expected String but found fn(", "Post", "-> String"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-mapped-child",
+      "entry": "cases/typing/component-mapped-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-child.location",
+          "title": "a non-renderable object inside a mapped list points to the child expression",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.author",
+            "exact": true,
+            "mentions": ["Html", "String", "as a child", "Author"],
+            "single": true
           }
         }
       ]
@@ -3922,7 +5088,7 @@
             "kind": "diagnostic",
             "code": "type",
             "at": "<Wrong />",
-            "mentions": ["Wrong", "std::vx::Html"],
+            "mentions": ["Wrong", "child result"],
             "single": true
           }
         }
@@ -3935,7 +5101,7 @@
       "cases": [
         {
           "id": "typing.component-lowercase.rejected",
-          "title": "lowercase tags are reserved for standard HTML builders",
+          "title": "lowercase tags only resolve through provider exports",
           "expect": {
             "kind": "diagnostic",
             "code": "resolve",
@@ -3971,12 +5137,13 @@
       "cases": [
         {
           "id": "typing.component-message.rejected",
-          "title": "a component must return the requested message type",
+          "title": "a nested component cannot post outside the application message type",
           "expect": {
             "kind": "diagnostic",
-            "code": "type",
-            "at": "<Save />",
-            "mentions": ["Html"],
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
             "single": true
           }
         }
@@ -4001,10 +5168,100 @@
       ]
     },
     {
+      "id": "typing.markup-ambiguous",
+      "entry": "cases/typing/markup-ambiguous.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-ambiguous.rejected",
+          "title": "two distinct visible providers are ambiguous even if only one exports the tag",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "<line />",
+            "mentions": ["Ambiguous markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-missing",
+      "entry": "cases/typing/markup-missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-missing.rejected",
+          "title": "importing a tag function alone does not import its provider",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<line />",
+            "mentions": ["No visible markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-child",
+      "entry": "cases/typing/markup-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-child.rejected",
+          "title": "child conversions must return the declared node type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "child(n: i32)",
+            "mentions": ["child(String)"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-private",
+      "entry": "cases/typing/markup-private.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-private.rejected",
+          "title": "a provider exposes only exported tag functions",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<quiet />",
+            "mentions": ["No visible markup constructor"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.markup",
       "entry": "cases/runtime/markup.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
+        {
+          "id": "runtime.markup.arrays",
+          "title": "a concrete provider groups mixed mapped, pretyped and empty arrays in source order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.markup.effects",
+          "title": "the selected child conversion forwards its effect to the caller",
+          "entryName": "conversion_effect",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
         {
           "id": "runtime.markup.converted",
           "title": "embedded expressions are evaluated once before the text constructor is applied",

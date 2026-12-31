@@ -100,9 +100,9 @@ function createContainer(host: HTMLElement) {
     if (event.target instanceof Element && event.target.closest("a"))
       event.preventDefault();
   };
-  container.addEventListener("click", suppressLink);
-  container.addEventListener("auxclick", suppressLink);
-  container.addEventListener("submit", (event) => event.preventDefault());
+  container.addEventListener("click", suppressLink, true);
+  container.addEventListener("auxclick", suppressLink, true);
+  container.addEventListener("submit", (event) => event.preventDefault(), true);
   root.replaceChildren(style, container);
   return container;
 }
