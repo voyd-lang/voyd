@@ -318,6 +318,36 @@ pub fn flags(items: Array<bool>) -> Array<bool>
 obj Row { values: Array<i32> }
 obj Grid { rows: Array<Row> }
 
+pub fn indexed(items: Array<i32>) -> i32
+  let row = Row { values: items }
+  var total = 0
+  for i in 0..<items.len():
+    total += items.at(i)
+  for j in 1..<row.values.len():
+    total += row.values.at(j)
+  total
+
+pub fn unproven(mode: i32) -> i32
+  let full = Row { values: [1, 2] }
+  let short = Row { values: [3] }
+  var shrinking = [4, 5]
+  if mode == 0:
+    for i in 0..=full.values.len():
+      full.values.at(i)
+  if mode == 1:
+    for j in 0..<full.values.len():
+      short.values.at(j)
+  if mode == 2:
+    for k in 0..<shrinking.len():
+      shrinking.clear()
+      shrinking.at(k)
+  if mode == 3:
+    for x in -1..<full.values.len():
+      full.values.at(x)
+  for pos in 0..<full.values.len():
+    full.values.at(pos + 1)
+  0
+
 fn replace_row(~row: Row) -> i32
   row = Row { values: [4, 5] }
   9
@@ -644,6 +674,21 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
   });
 
+  it("uses an exclusive index range only for its original array", () => {
+    for (const expression of ["items.at(i)", "row.values.at(j)"]) {
+      const sites = artifact.sites.filter(
+        (s) =>
+          (s.op === "array_at" || s.op === "array_item") &&
+          source.slice(s.span.start, s.span.end) === expression,
+      );
+      expect(sites.map((s) => s.op), expression).toEqual([
+        optimize ? "array_item" : "array_at",
+      ]);
+    }
+    expect(w.indexed(input())).toBe(11);
+    expect(w.indexed(input(0))).toBe(11);
+  });
+
   it("checks and detaches array fields after evaluating the operands", () => {
     expect(w.write_fields(0)).toBe(147);
     expect(w.appended_rows()).toBe(4516);
@@ -736,6 +781,11 @@ describe.each(levels)("collection storage (%s)", (level) => {
       [() => w.checked_read(1), "values.at(index)"],
       [() => w.checked_product(-1), "products.at(index)"],
       [() => w.checked_product(1), "products.at(index)"],
+      [() => w.unproven(0), "full.values.at(i)"],
+      [() => w.unproven(1), "short.values.at(j)"],
+      [() => w.unproven(2), "shrinking.at(k)"],
+      [() => w.unproven(3), "full.values.at(x)"],
+      [() => w.unproven(4), "full.values.at(pos + 1)"],
       [() => w.borrowed_row(1), "rows.at(index)"],
       [() => w.checked_insert(-1), "values.insert(4, at: index)"],
       [() => w.checked_insert(2), "values.insert(4, at: index)"],

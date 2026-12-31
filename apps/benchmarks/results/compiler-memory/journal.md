@@ -3739,3 +3739,30 @@ modules changed bytes with the runtime. They kept their public contracts.
 Both engines also agreed on 3,780 combinations per level of growth,
 wrapped queues, detaching fields and extending from the same array,
 as well as 3,681 alias and ownership cases per level.
+
+## Reuse the bounds of an exclusive array index range
+
+After proving the standard cursor pattern, also check the projected
+index binding. Require an exclusive i32 range from a nonnegative literal
+to the length of an immutable parameter or single-assignment value, or
+a field path from one. The item is the current index before advancement.
+Use the existing traversal load and snapshot only when the receiver
+and slot agree. Writes through places, computed indices and inclusive
+ends still use checked reads. No new private runtime operations.
+
+With 262,144 reads of a parameter, Wasmtime measured 0.74 vs 0.54 ms,
+or 0.56 vs 0.48 after post-link. Reading two elements per iteration
+took 1.52 vs 1.09 ms and 1.14 vs 0.96. V8 measured 0.26 vs 0.24
+and 0.21 vs 0.18 on that pair. Main lost 9,351 bytes of linked code.
+Full build times were close at 250.13 vs 251.22 ms in four short
+alternating runs and 687.03 vs 687.13 ms on Wasmtime in seven builds.
+
+The instrumented path test failed on the prior compiler. Both boxed
+host inputs and native arrays passed. Checked the panic source for
+inclusive ranges, negative starts, different arrays, mutation and an
+offset index. Both engines matched in 2,860 comparisons at each level
+including empty arrays, generics, saved elements, nested loops and
+records. Bootstrap, 1,335 compiler and conformance tests, 82 SDK and
+host tests, 538 diagnostic comparisons and the inspection, editor,
+incremental link, shape and alias probes passed. Four of the 84 modules
+changed code with all public contracts intact.

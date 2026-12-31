@@ -251,6 +251,8 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
     return node
   s.changes += 1
   s.locals[item.slot - s.params] = element
+  if s.optimize and range and element == "i32":
+    prove_indices(~rest, s, range: source, slot: item.slot)
   let span = loop.span
   var items = Array<IR>()
   let first = if range: source.args.at(0) else: operation("copy", span, ty: source.ty, args: [source])
@@ -273,3 +275,62 @@ fn traversal(~s: Scope, node: IR, { binding: IR, loop: IR }) -> IR
   steps.extend(rest)
   items.push(ir(InstructionKind::While {}, span, args: [condition, sequence(steps, body.span)]))
   sequence(items, node.span)
+
+// The traversal stores the current index before advancing the cursor.
+// An exclusive i32 range with a nonnegative start cannot wrap on its last
+// increment. Only use its proof for the exact array whose length it read.
+fn prove_indices(~body: Array<IR>, s: Scope, { range: IR, slot: i32 }) -> void
+  let start = range.args.at(0)
+  let end = range.args.at(1)
+  if range.labels.at(0) != "exclusive" or not (start.kind is InstructionKind::Literal) or
+    start.data.bits < 0i64 or start.data.bits > 2147483647i64 or not intrinsic(end, "array_len"):
+    return
+  let bind = body.at(0)
+  if not (bind.kind is InstructionKind::Store) or reads(s, bind.slot) < 1 or
+    bind.args.at(0).ty != "i32" or not is_slot(bind.args.at(0), slot):
+    return
+  let receiver = end.args.at(0)
+  if not fixed_receiver(s, receiver):
+    return
+  var changes = 0
+  for i in 1..<body.len():
+    let before = changes
+    let value = bounded_reads(body.at(i), ~changes, index: bind.slot, receiver: receiver)
+    if changes != before:
+      body[i] = value
+
+// Accept only a value parameter or a single-assignment value local
+// and direct fields reached from it. Mutable aliases go through places.
+fn fixed_receiver(s: Scope, value: IR) -> bool
+  if intrinsic(value, "field") and value.labels.len() == 1:
+    return fixed_receiver(s, value.args.at(0))
+  value.kind is InstructionKind::Load and value.ty != "$place" and
+    (s.writes[value.slot] ?? -1) == (if value.slot < s.params: 0 else: 1)
+
+fn same_receiver(original: IR, value: IR) -> bool
+  if value.ty != original.ty:
+    return false
+  if original.kind is InstructionKind::Load:
+    return is_slot(value, original.slot)
+  intrinsic(value, "field") and value.labels.len() == 1 and value.labels.at(0) == original.labels.at(0) and
+    same_receiver(original.args.at(0), value.args.at(0))
+
+fn bounded_reads(node: IR, ~changes: i32, { index: i32, receiver: IR }) -> IR
+  if node.args.is_empty():
+    return node
+  if intrinsic(node, "array_at", arity: 2) and is_slot(node.args.at(1), index) and
+    node.ty != "void" and node.ty != "never" and same_receiver(receiver, node.args.at(0)):
+    // Only the bounds check is redundant. A retained element still
+    // needs the same snapshot as an element produced by traversal.
+    changes += 1
+    return snapshot_item("array_item", node.span, element: node.ty, args: node.args)
+  let before = changes
+  var args = node.args
+  var i = 0
+  for arg in node.args:
+    let mark = changes
+    let next = bounded_reads(arg, ~changes, index: index, receiver: receiver)
+    if changes != mark:
+      args[i] = next
+    i += 1
+  if changes == before: node else: with_args(node, args)
