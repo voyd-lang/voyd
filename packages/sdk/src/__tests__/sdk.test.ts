@@ -132,6 +132,37 @@ pub fn main() -> String = Event::saved()`;
     expect(session.stats()).toBeUndefined();
   });
 
+  it("keeps prior effect rows immutable when a written row appears or disappears", () => {
+    const session = createAnalysisSession();
+    const check = (row: string) => {
+      const options = {
+        entryPath,
+        source: [
+          "fn first() -> i32 = 1",
+          `fn write()${row} -> void = print("hello")`,
+          "fn last() -> i32 = 0",
+        ].join("\n"),
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const prior = check("");
+    const first = prior.modules[entryPath]!.declarations[0]!;
+    expect(prior.inferredEffects[0]!.span).toBe(first.span);
+    expect(Object.isFrozen(first.params)).toBe(true);
+    expect(Object.isFrozen(first.declarations)).toBe(true);
+    expect(Object.isFrozen(prior.inferredEffects[0]!.effects)).toBe(true);
+    const missing = check(": ()");
+    expect(missing.effectAdditions).toHaveLength(1);
+    expect(missing.inferredEffects).toHaveLength(2);
+    const fixed = check(": (output::Output)");
+    expect(fixed.effectAdditions).toEqual([]);
+    expect(fixed.inferredEffects).toHaveLength(2);
+    expect(check("")).toEqual(prior);
+    expect(prior.inferredEffects).toHaveLength(3);
+  });
+
   it("keeps nested queries isolated and recovers after a reader fails", () => {
     const session = createAnalysisSession();
     const options = overlay(original);

@@ -6,6 +6,9 @@ import type {
   Reference,
 } from "./model.js";
 
+// Fresh wire records are owned by the projection until it freezes them.
+type Writable<T> = { -readonly [K in keyof T]: T[K] };
+
 // Private ABI of src/editor_index.voyd. Compiled code and callers use
 // the stable source model instead of depending on the wire format.
 export type Index = {
@@ -40,7 +43,7 @@ export type Index = {
     mutable: boolean;
   })[];
   inferred: Inferred[];
-  rows: (InferredEffects | EffectAddition)[];
+  rows: Writable<InferredEffects | EffectAddition>[];
   row_prefix?: number;
   row_suffix?: number;
   choices: {

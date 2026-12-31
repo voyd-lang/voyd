@@ -4311,3 +4311,32 @@ names and all optional masks. Compared values, ordered keys, prototype
 and descriptors. Added optional, inherited and trailing property cases
 to the host boundary test. Passed type checking, 84 host, SDK and
 bootstrap tests, inventory and 680 paired SDK operations.
+
+## Compact the SDK's immutable analysis snapshot
+
+Only declarations that can acquire children need an empty list of
+their own. Share frozen empty parameters, nested declarations and
+effect lists. Reuse the exact spans when the file, full declaration
+and name token match an incoming function row. Advance in source
+order and skip a mismatch. A map per file retained about the same
+amount but needed a separate temporary index.
+
+Copy retained row ranges into their final positions in one new array.
+When the last complete snapshot had no effect additions, only incoming
+rows can supply any. Publish the frozen combined list as-is when all
+rows are inferred. Keep the normal split when a written row contributes
+a diagnostic or a quick fix.
+
+In three rotated pairs, a 99,001-function analysis after 25 edits
+used 379 / 378 / 378 vs 358 / 357 / 357 MB of heap after collection.
+The last result alone used about 94 vs 73 MB including process baseline.
+Median equal-width edits stayed near 4 ms. Edits that changed a body
+width took 15.26 → 14.30 ms, a doc change 17.72 → 17.22 ms and a
+change in the last function of a file 14.47 → 13.58 ms.
+
+Tested addition, repair and removal of a written effect annotation,
+including frozen empty arrays and the original retained snapshot.
+Passed the 110 SDK and language-server project tests. Compared 680
+SDK operations and 5,100 generated projection revisions against the
+previous implementation. The revisions covered full lists, unchanged
+deltas, arbitrary retained ranges and 59,379 effect additions.
