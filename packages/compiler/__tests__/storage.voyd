@@ -289,6 +289,12 @@ pub fn view_byte(input: String, index: i32) -> i32
   let view = input.to_bytes().slice(from: 1, len: 2)
   view.len() * 256 + view.at(index)
 
+pub fn append_view(input: String) -> ByteBuffer
+  var bytes = ByteBuffer()
+  bytes.extend(">".to_bytes())
+  bytes.extend(input.slice(bytes: 1, len: 2).to_string().to_bytes())
+  bytes
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0

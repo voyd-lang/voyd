@@ -223,12 +223,14 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   if op == "bytes_at" or op == "byte_buffer_push" or op == "byte_buffer_extend":
     if op != "byte_buffer_extend":
       constant(~out, site(~em.meta, value))
-    if op == "bytes_at" and em.meta.optimize:
-      emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
-      emit(~em, ~out, value: args.at(1), depth: depth)
-    else:
-      for arg in args:
-        emit(~em, ~out, value: arg, depth: depth)
+    // Extend copies the source span immediately. As with a byte read, the
+    // helper observes its range, never the dynamic type of an immutable view.
+    let read = op == "bytes_at" and em.meta.optimize
+    let extend = op == "byte_buffer_extend" and em.meta.optimize
+    let receiver = if read: span_owner(args.at(0)) else: args.at(0)
+    let operand = if extend: span_owner(args.at(1)) else: args.at(1)
+    emit(~em, ~out, value: receiver, depth: depth)
+    emit(~em, ~out, value: operand, depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let action = if
       op == "bytes_at": rt_bytes_at()

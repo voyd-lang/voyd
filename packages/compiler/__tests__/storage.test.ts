@@ -66,6 +66,7 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
         /\((?:call \$bytes\.read|array\.get_u \$Bytes)\s/,
       );
       expect(body("view_byte")).not.toMatch(/\(call \$(?:bytes\.at|byteLen)\s/);
+      expect(body("append_view")).not.toContain("(call $text.cast");
       expect(body("relay")).toMatch(/\(loop\s/);
       expect(body("relay")).not.toMatch(/\bcall [^\s]+::relay\s/);
     });
@@ -252,6 +253,16 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const w = instance();
     const { text } = packText(w, tokens, "ABCD");
     expect(w.read_views(text)).toBe(65 + 66 + 67 + 65 + 66);
+  });
+
+  it("appends only the selected UTF-8 range and keeps the slice check", () => {
+    const w = instance();
+    const { text, bytes } = packText(w, tokens, "aéb");
+    const result = w.append_view(text);
+    w.$storeByte(bytes, 2, 0xa8);
+    expect(decode(w, result)).toBe(">é");
+    const split = packText(w, tokens, "éab").text;
+    expect(() => w.append_view(split)).toThrow(WebAssembly.RuntimeError);
   });
 
   it("checks the logical byte range at the original site on both sides", () => {

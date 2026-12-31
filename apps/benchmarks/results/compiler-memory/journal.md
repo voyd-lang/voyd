@@ -63,3 +63,33 @@ manifest in debug and linked modes, plus two ABI and storage fixtures with
 and without instrumentation. The 426 diagnostic results and all 78
 successful outputs were identical. Bootstrap and the 44 emission tests
 also passed.
+
+## Read the source span of a buffer append
+
+Like a byte read, the extend helper consumes the backing array, offset
+and length immediately. Reuse immutable string spans there. Keep slice
+checks, mutable buffer snapshotting and escaping conversions. The prototype
+saved 46,532 constructions. The storage fixture checks both a nonzero
+offset and an invalid UTF-8 boundary.
+
+## Separate the retained graphs
+
+With the original producer on the starting workload, compiled once in
+a cached SDK and collected three times after returning to the event loop.
+Each figure comes from a fresh process and a disposable producer that
+drops the named roots immediately before returning the result. Every
+variant still emitted the original digest.
+
+| Roots removed cumulatively | V8 heap used, bytes |
+| --- | ---: |
+| None | 99,350,184 |
+| Emitted image | 96,579,120 |
+| Also checked snapshot | 58,227,296 |
+| Also resolved workspace | 55,847,784 |
+| Also parse cache | 13,828,472 |
+| Also runtime | 13,533,280 |
+
+Removing only the checked snapshot left 62,921,432 bytes. Dropping the
+parse cache before the workspace after removing the image and checked
+snapshot left 56,511,064 bytes. The workspace and parse cache share most
+of the syntax. A smaller parse cache alone will not release that graph.
