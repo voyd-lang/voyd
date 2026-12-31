@@ -3670,3 +3670,30 @@ and host cases, inspection, editor and compatible runtime checks.
 All 538 diagnostics agreed and eight binaries changed. The three alias
 probes included 1,152 return cases per level with forwarding, mutual
 recursion, loops, early exits and cleanup. All matched on both engines.
+
+## Share encoded function signatures in the linker
+
+The runtime assembler already assigned duplicate signatures one index.
+Use the same byte-keyed table for the application, including accessors,
+callbacks and resumption. Lowering assigns the multi-value block indices
+first. Compute the concrete record base once the distinct function types
+are known. The recursive group still counts once in the section header.
+
+Measured 121 alternating V8 compilations of each emitted module after
+eight warmups with one module of each kind held live. These timings
+include the engine's cache and exclude the SDK. On frozen input type
+groups fell from 2,281 to 338 and the median from 0.818 to 0.671 ms.
+On merged input groups fell from 3,153 to 370, section bytes from
+24,632 to 9,040 and the median from 1.196 to 0.982 ms. Wasmtime ran
+the whole merged compile in 700 vs 706 ms. The compiler made 11,724
+additional constructions on that input. Packing short signatures in an
+integer cut some temporary work but would duplicate the encoder and
+need a fallback. The byte keys cover arbitrary arities.
+
+The new assertion on equal and distinct float signatures failed at
+both raw levels before the change. It passed afterward. Bootstrap
+reproduced both runtime objects byte for byte. All 1,329 compiler and
+conformance cases, 82 SDK and host cases and the inspection, editor,
+shape, relocation and alias probes passed. As expected, the indices
+changed all 84 comparison binaries. All 538 diagnostics agreed. For
+alternating width changes compare each stage to its own fresh outputs.

@@ -6,7 +6,7 @@ use src::runtime_schema::{ external_stub, project_signature, update_signature, d
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
 use src::artifact::artifact
-use src::binary::{ Runtime, blob, leb, section, unsigned }
+use src::binary::{ Runtime, TypeSection, blob, leb, section, signature_index, type_section, unsigned }
 use src::callbacks::{ Binding, prepare_callbacks }
 use src::callback_lanes::plan_callbacks
 use src::costs::{ Cost, explain }
@@ -88,7 +88,7 @@ pub fn generate(input: Generation) -> Emission
   let count = lowered.functions.len()
   let meta = metadata(runtime, view, optimize: optimize)
   var native = native_functions(lowered, opaque: graph.opaque, optimize: optimize,
-    instrument: runtime.instrument, packing: meta.packing, first: runtime.type_count + count + 2)
+    instrument: runtime.instrument, packing: meta.packing, first: runtime.type_count)
   for i in 0..<variants.results.len():
     native.results[view.functions.len() + i] = variants.results.at(i)
   lowered.functions = native.functions
@@ -106,9 +106,21 @@ pub fn generate(input: Generation) -> Emission
   let functions = view.functions
   let type_index = runtime.type_count
   let base = runtime.function_count
-  // Concrete GC types follow the function and trampoline signatures.
+  // Aggregate lowering already assigned the block types consecutive
+  // indices. Intern the function signatures after that fixed prefix, so
+  // record constructors know the first concrete heap index up front.
+  var types = type_section(type_index)
+  var indices = ByteBuffer()
+  for results in native.blocks:
+    types.data.extend(native_signature([], results: results))
+    types.count += 1
+  let adapter_type = function_type(~types, ["$vec", "$continuation"], results: ["$outcome"])
+  let resume_type = function_type(~types, ["$continuation", "i32", "$vec", "$answer"], results: ["$outcome"])
+  for slot in 0..<count:
+    let index = function_type(~types, native.functions.at(slot).params, results: native.results.at(slot))
+    unsigned(~indices, index)
+  em.storage.first_heap = types.count
   // Direct field accessors follow the user functions and resumption bodies.
-  em.storage.first_heap = type_index + count + 2 + native.blocks.len()
   em.storage.first_accessor = base + count
   for f in functions:
     if f.suspending:
@@ -117,8 +129,6 @@ pub fn generate(input: Generation) -> Emission
   // user program. Register their layouts before emitting field reads in
   // direct and resumable bodies. Append the adapter code after accessors.
   let prepared = prepare_callbacks(~em, view, targets: graph.host, optimize: optimize, variants: variants)
-  var types = ByteBuffer()
-  var indices = ByteBuffer()
   var code = ByteBuffer()
   var marks = Mappings { offsets: [], spans: [] }
   var names = Array<NamedFunction>()
@@ -132,8 +142,6 @@ pub fn generate(input: Generation) -> Emission
     if record:
       starts.push(code.len())
       sites.push(em.meta.sites.len())
-    native_signature(~types, f.params, results: native.results.at(i))
-    unsigned(~indices, type_index + i)
     // Scalar variants are added after building the graph. Check their
     // bodies directly for any newly retargeted recursive tail calls.
     let body = if f.suspending:
@@ -159,12 +167,6 @@ pub fn generate(input: Generation) -> Emission
     i += 1
   if record:
     starts.push(code.len())
-  // The opaque callback ABI has two references (argument vector and
-  // continuation). One shared signature serves every generated adapter.
-  signature(~types, ["$vec", "$continuation"], result: "$outcome")
-  signature(~types, ["$continuation", "i32", "$vec", "$answer"], result: "$outcome")
-  for results in native.blocks:
-    native_signature(~types, [], results: results)
   var resumed = Array<i32>()
   let first_resume = base + count
   i = 0
@@ -172,7 +174,7 @@ pub fn generate(input: Generation) -> Emission
     if f.suspending:
       names.push(NamedFunction { name: "fn." + decimal(i) + "." + f.name, index: first_resume + resumed.len() })
       resumed.push(i)
-      unsigned(~indices, type_index + count + 1)
+      unsigned(~indices, resume_type)
       let body = resumable(~em, f, graph: graph, token: table_start + i)
       if em.diagnostics.len() > 0:
         return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(em.diagnostics) }
@@ -189,8 +191,8 @@ pub fn generate(input: Generation) -> Emission
       let id = runtime.symbols[symbol.name] ?? panic("Missing runtime export")
       exports.push(NamedFunction { name: "$" + symbol.name, index: id })
   let records = em.storage
-  definitions(~types, runtime, plan: records)
-  var type_count = count + 2 + native.blocks.len() + records.layouts.len()
+  definitions(~types.data, runtime, plan: records)
+  types.count += records.layouts.len()
   var total = count + resumed.len()
   for accessor in records.accessors:
     let prefix = match accessor.kind
@@ -203,20 +205,19 @@ pub fn generate(input: Generation) -> Emission
     else:
       prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
     names.push(NamedFunction { name, index: base + total })
-    match accessor.kind
-      Read: signature(~types, ["$ref"], result: accessor.lane)
-      Write: signature(~types, ["$ref", accessor.lane], result: "void")
-      Update: signature(~types, [accessor.lane, "$ref"], result: "$ref")
-      Snapshot: signature(~types, ["$ref"], result: "$ref")
-    unsigned(~indices, type_index + type_count)
+    let index = match accessor.kind
+      Read: function_type(~types, ["$ref"], results: [accessor.lane])
+      Write: function_type(~types, ["$ref", accessor.lane], results: [])
+      Update: function_type(~types, [accessor.lane, "$ref"], results: ["$ref"])
+      Snapshot: function_type(~types, ["$ref"], results: ["$ref"])
+    unsigned(~indices, index)
     blob(~code, access_body(~em, accessor))
-    type_count += 1
     total += 1
   let first_adapter = base + total
   i = 0
   for index in surface.indirect:
     let f = functions.at(index)
-    unsigned(~indices, type_index + count)
+    unsigned(~indices, adapter_type)
     if f.suspending:
       assert(resumed.at(i) == index)
       blob(~code, enter(first_resume + i))
@@ -226,10 +227,8 @@ pub fn generate(input: Generation) -> Emission
   total += surface.indirect.len()
   for aux in prepared.entries:
     exports.push(NamedFunction { name: aux.name, index: base + total })
-    native_signature(~types, aux.params, results: aux.results)
-    unsigned(~indices, type_index + type_count)
+    unsigned(~indices, function_type(~types, aux.params, results: aux.results))
     blob(~code, aux.body)
-    type_count += 1
     total += 1
   let first_project = base + total
   var projects = Array<i32>()
@@ -250,6 +249,7 @@ pub fn generate(input: Generation) -> Emission
   let lazy = surface.indirect.is_empty() and not (surface.groups["values"] ?? false) and scalar_only(em.meta, native.functions)
   // The type section counts recursive groups. Type indices still count
   // every member of the group emitted by record_code::definitions.
+  let type_count = types.count - type_index
   let groups = if records.layouts.is_empty(): type_count else: type_count - records.layouts.len() + 1
   var tables = Dict<String, Table>()
   tables[target_table()] = Table { slots: surface.indirect, first: first_adapter }
@@ -259,7 +259,7 @@ pub fn generate(input: Generation) -> Emission
   var debug = ByteBuffer()
   record_names(~debug, runtime, plan: records)
   Assembly {
-    runtime, meta: em.meta, headers: headers(view), types, groups, indices, total, code: code.as_bytes(),
+    runtime, meta: em.meta, headers: headers(view), types: types.data, groups, indices, total, code: code.as_bytes(),
     names, exports, tables, table_start, elements: not surface.indirect.is_empty() or not projects.is_empty(),
     external, lazy, cleanup: surface.groups.contains("cleanup"), record_names: debug.as_bytes(),
     aliases, bindings: prepared.bindings, marks, sources, optimize, starts, sites, cache
@@ -410,11 +410,11 @@ fn named_index(~out: ByteBuffer, { name: String, index: i32 }) -> void
   out.push(0)
   unsigned(~out, index)
 
-fn signature(~out: ByteBuffer, params: Array<String>, { result: String }) -> void
-  let results = if has_value(result): [result] else: Array<String>()
-  native_signature(~out, params, results: results)
+fn function_type(~types: TypeSection, params: Array<String>, { results: Array<String> }) -> i32
+  signature_index(~types, native_signature(params, results: results))
 
-fn native_signature(~out: ByteBuffer, params: Array<String>, { results: Array<String> }) -> void
+fn native_signature(params: Array<String>, { results: Array<String> }) -> Bytes
+  var out = ByteBuffer()
   out.push(96)
   unsigned(~out, params.len())
   for param in params:
@@ -422,6 +422,7 @@ fn native_signature(~out: ByteBuffer, params: Array<String>, { results: Array<St
   unsigned(~out, results.len())
   for result in results:
     out.push(wasm_type(result))
+  out.as_bytes()
 
 fn adapter(rt: Runtime, f: FunctionView, { index: i32 }) -> Bytes
   var out = ByteBuffer()

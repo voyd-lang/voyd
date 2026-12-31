@@ -1,9 +1,9 @@
 //! Write a relocatable WasmGC object. The linker consumes function exports
 //! as symbols and the type-name subsection as a map of concrete heap types.
-use src::binary::{ blob, section, unsigned }
+use src::binary::{ blob, section, signature_index, unsigned }
 use src::runtime::declarations::Module
 use src::runtime::encode::{ Pool, body, encode, scope }
-use src::runtime::indices::{ Index, index_of, indices, signature_bytes, signature_index, types, value_type }
+use src::runtime::indices::{ Index, index_of, indices, signature_bytes, types, value_type }
 use src::runtime_schema::{ dispatch_tables, table_offset, metadata_start, object_version, token_section }
 use src::source::{ SourceFile, has_name, prefix }
 

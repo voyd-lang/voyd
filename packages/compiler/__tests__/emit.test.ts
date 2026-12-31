@@ -4,7 +4,11 @@ import binaryen from "binaryen";
 import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ABI_SECTION, type Artifact } from "@voyd-lang/lib/abi.js";
-import { inlineSourceMap } from "@voyd-lang/lib/wasm-sections.js";
+import {
+  inlineSourceMap,
+  WasmReader,
+  wasmSections,
+} from "@voyd-lang/lib/wasm-sections.js";
 import {
   runtimeExports,
   unsignedExports,
@@ -549,6 +553,36 @@ describe.each(levels)("raw ABI (%s)", (level) => {
     });
     const w = instantiate(result.module);
     expect(result.artifact.sites).toEqual([]);
+    if (level !== "release") {
+      // Before Binaryen runs, the linker must already use one type index
+      // per signature. This fixture has no imported functions.
+      const sections = wasmSections(result.wasm);
+      const functions = new WasmReader(
+        sections.find((s) => s.id === 3)!.payload,
+      );
+      const types = Array.from({ length: functions.u32() }, () =>
+        functions.u32(),
+      );
+      const entries = new WasmReader(sections.find((s) => s.id === 7)!.payload);
+      const signatures = new Map<string, number>();
+      for (let i = entries.u32(); i > 0; i--) {
+        const name = entries.string();
+        const kind = entries.u32();
+        const index = entries.u32();
+        if (kind === 0) signatures.set(name, types[index]!);
+      }
+      for (const type of widths) {
+        const unary = signatures.get(type + "_abs");
+        const binary = signatures.get(type + "_min");
+        expect(unary).toBeDefined();
+        expect(binary).toBeDefined();
+        expect(unary).not.toBe(binary);
+        for (const [op] of operations)
+          expect(signatures.get(type + "_" + op)).toBe(unary);
+        expect(signatures.get(type + "_max")).toBe(binary);
+      }
+      expect(signatures.get("f32_abs")).not.toBe(signatures.get("f64_abs"));
+    }
     for (const [op, input, expected] of operations) {
       expect(w["f32_" + op](input)).toBe(Math.fround(expected));
       expect(w["f64_" + op](input)).toBe(expected);
