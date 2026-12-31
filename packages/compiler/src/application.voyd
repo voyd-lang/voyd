@@ -5,7 +5,7 @@ use src::closures::lambda
 use src::codec::codec
 use src::construction::{ none_value, wrap_some }
 use src::context::{
-  Body, Local, World, as_place, binding, parameter_type, register, save, snapshot, truncate_bindings
+  Body, Local, World, as_place, binding, parameter_type, push_binding, register, save, snapshot, truncate_bindings
 }
 use src::contracts::{ check_bounds, visibility }
 use src::data::{ check_data, is_codec }
@@ -175,7 +175,7 @@ pub fn apply(~w: World, ~b: Body, {
       if root.kind is ExprKind::Name:
         let slot = binding(b, root.name)
         if slot >= 0:
-          storage = declared(b, b.vars.at(slot))
+          storage = declared(b, b.local_at(slot))
           forget(~b, w.types, index: slot)
     // A single variant only constrains its own payload. Stage the value
     // or loan now, but check its conversion after later arguments contribute.
@@ -269,7 +269,7 @@ pub fn apply(~w: World, ~b: Body, {
   var args = inputs
   if reorder or request:
     args = Array<IR>(capacity: params.len())
-    let start = b.vars.len()
+    let start = b.local_count()
     let module = b.module
     let scope = b.bindings
     try
@@ -291,7 +291,7 @@ pub fn apply(~w: World, ~b: Body, {
         // Only a later default can reference a preceding parameter.
         if i < last_default:
           let ty = if param.mutable: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
-          b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
+          push_binding(~b, Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
         args.push(value)
         i += 1
     finally:

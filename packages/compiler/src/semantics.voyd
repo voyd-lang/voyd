@@ -459,7 +459,7 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
   var fn_view = w.functions.at(index)
   fn_view.body = value
   fn_view.result = target.result
-  fn_view.locals = body.locals
+  fn_view.locals = body.local_types()
   fn_view.effects = body.effects
   w.functions[index] = fn_view
   if target.origin < 0:
@@ -540,7 +540,7 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Name:
       let index = binding(b, e.name)
       if index >= 0:
-        let local = b.vars.at(index)
+        let local = b.local_at(index)
         if w.trace.active:
           reference(~w.trace, span, name: e.name, target: local.span)
         let value = local_value(local, span)
@@ -708,7 +708,7 @@ fn element_local(~w: World, ~b: Body, { e: Expr, next: Expr, want: String }) -> 
 
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
-  let count = b.vars.len()
+  let count = b.local_count()
   let scope = w.trace.scope
   try
     b.scope = count

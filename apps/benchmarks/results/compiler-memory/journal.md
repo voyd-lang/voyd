@@ -3161,3 +3161,48 @@ successful programs produced identical bytes. Added direct and grouped
 calls with 32 side effects and a dependent default to the edit test.
 The bootstrap, integration, compiler, conformance, inspection, editor
 and inventory checks passed.
+
+## Bound the cost of extending a large scope
+
+One name lookup walked every preceding local on a miss. Branches and
+trial calls could also retain the entire array across an append.
+Keep the newest 64 bindings in a short tail and index full pages in
+declaration order, preferring the last spelling. The page number's low
+bit selects how far to look back on a miss. Cap each interval at eight
+pages. An uncapped search took 105 ms for 24,000 bindings vs 114 capped,
+but sealing the same boundary in 600 nested scopes took 46 vs 27 ms.
+Scanning separate indexes for every page took 171 ms in the long case.
+
+Keep slot types in append-only chunks of 128. Scopes restore names,
+refinements and callable aliases together. A reset of a narrowed type
+changes only the affected page. Pass the write log alone to the merge
+collector. A single growing name dictionary improved straight-line code
+but more than doubled estimated allocation volume in 3,700 branches.
+An undo log and a separate numeric-peer shortcut added little after
+paging. Using a queue for both tables added 198,000 allocations on the
+merged compiler.
+
+| Program with 3,400 bindings | Before (ms) | Paged (ms) |
+| --- | ---: | ---: |
+| Ordinary arithmetic | 69.07 | 20.56 |
+| Choose a callback | 110.43 | 30.01 |
+| Call one of two callbacks | 177.81 | 64.11 |
+| Choose a local or an increment | 137.37 | 34.24 |
+| Choose a callback result or a numeric literal | 152.86 | 47.77 |
+
+Checking 6,000 field reads took 122.35 vs 20.65 ms. Estimated volume
+for 2,200 callback choices fell from 51.68 to 25.92 MB. The merged
+input went from 6,083,711 to 6,079,481 allocations with a 0.09% rise
+in estimated payload. A capped prototype measured 272.23 vs 272.98 ms
+on the merged input in V8 and 1,168 vs 1,173 ms on Wasmtime. The
+benefit is in large functions.
+
+The bootstrap fixed point, compiler and conformance tests, integration
+tests, inspection, editor and inventory checks passed. Updated the
+checker cleanup fixture to use the binding API. The SDK edit regression
+exercises a narrowed variable on a full page, a loan and an early exit.
+Compared 274 generated programs in both optimization modes with fresh
+and reused sessions, including scope exit, shadowing, errors, captures,
+loops and parameter lists. All 1,096 comparisons agreed. The separate
+1,001-parameter SDK failure also occurs on the merged baseline and is
+tracked in [V-546](https://linear.app/voyd-lang/issue/V-546).

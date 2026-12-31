@@ -93,7 +93,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     context = child_context(~w, b, ~errors, parent: e, family: family)
     if context == "" and w.diagnostic_element != "" and family == base_name(w.diagnostic_element):
       context = w.diagnostic_element
-  let start = b.vars.len()
+  let start = b.local_count()
   let value = try
     apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
   finally:

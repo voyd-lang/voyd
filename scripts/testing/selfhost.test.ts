@@ -597,7 +597,7 @@ it("restores the checker after a partial pattern, propagation and abandonment", 
   const files = allCompilerFiles();
   // Run the actual checker against one reusable Body. A fresh analysis
   // would hide a leaked local or the wrong parent scope.
-  const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, register }
+  const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, push_binding, register }
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::modules::{ Request, link }
@@ -610,24 +610,24 @@ trait Stop
   resume fn stop(self) -> i32
 
 fn interrupted(~b: Body, ~trace: i32, input: Result<i32, i32>): Stop -> Result<i32, i32>
-  let count = b.vars.len()
+  let count = b.local_count()
   let parent = b.scope
   try
     b.scope = count
-    let saved = b.vars.at(0)
-    b.vars.push(saved)
-    let inner = b.vars.len()
+    let saved = b.local_at(0)
+    push_binding(~b, saved)
+    let inner = b.local_count()
     try
       b.scope = inner
-      b.vars.push(saved)
+      push_binding(~b, saved)
       let value = input?
       Ok { value: value + Stop::stop() }
     finally:
       leave_scope(~b, count: inner, parent: count)
-      trace = trace * 10 + b.vars.len()
+      trace = trace * 10 + b.local_count()
   finally:
     leave_scope(~b, count: count, parent: parent)
-    trace = trace * 10 + b.vars.len()
+    trace = trace * 10 + b.local_count()
 
 pub fn main() -> i32
   let file = "/src/sample.voyd"
@@ -652,24 +652,24 @@ pub fn main() -> i32
   let issue = w.types.diagnostics.at(0)
   assert(issue.code is DiagnosticCode::Match and issue.message == "Duplicate pattern binding leak")
   assert(issue.span == items.at(0).items.at(1).items.at(1).span)
-  assert(b.scope == 0 and b.vars.len() == 1 and binding(b, "leak") == -1)
+  assert(b.scope == 0 and b.local_count() == 1 and binding(b, "leak") == -1)
   w.types.diagnostics.clear()
-  let slots = b.locals.len()
+  let slots = b.local_types().len()
   check(~w, ~b, e: items.at(1), discard: true)
-  assert(b.locals.len() > slots and b.scope == 0 and b.vars.len() == 1)
+  assert(b.local_types().len() > slots and b.scope == 0 and b.local_count() == 1)
   var trace = 0
   let failure = try
     interrupted(~b, ~trace, Err { error: 17 })
   Stop::stop(resume):
     Ok { value: 0 }
   assert(failure is Err and failure.error == 17)
-  assert(trace == 21 and b.scope == 0 and b.vars.len() == 1)
+  assert(trace == 21 and b.scope == 0 and b.local_count() == 1)
   let stopped = try
     interrupted(~b, ~trace, Ok { value: 0 })
   Stop::stop(resume):
     Err { error: 19 }
   assert(stopped is Err and stopped.error == 19)
-  assert(trace == 2121 and b.scope == 0 and b.vars.len() == 1)
+  assert(trace == 2121 and b.scope == 0 and b.local_count() == 1)
   check(~w, ~b, e: items.at(2), discard: true)
   assert(binding(b, "leak") == -1)
   check(~w, ~b, e: items.at(3), discard: true)
@@ -1832,6 +1832,35 @@ pub fn main() -> i32
     });
     if (!actual.success) throw new Error("Expected a reordered call");
     expect(await actual.run({ entryName: "main" })).toBe(332);
+  }
+
+  // Both the original binding and its refinement are now in a full
+  // page. A write on an exiting arm must leave the other path intact.
+  const scoped = (exit: boolean) => ({
+    source: [
+      "obj A { priv a: i32 }",
+      "obj B { priv b: i32 }",
+      "type U = A | B",
+      "fn replace(~item: U) -> void",
+      "  item = B { b: 4 }",
+      "fn read(flag: bool) -> i32",
+      "  var item: U = A { a: 41 }",
+      "  if item is A:",
+      ...Array.from({ length: 130 }, (_, i) => `    let v${i} = ${i + 1}`),
+      "    if flag:",
+      "      replace(~item)",
+      exit ? "      return 9" : "      let x = 9",
+      "    return item.a + v0",
+      "  0",
+      "pub fn main() -> i32 = read(true) + read(false)",
+    ].join("\n"),
+  });
+  await compare(scoped(true));
+  await compare(scoped(false), false);
+  {
+    const { actual } = await compare(scoped(true));
+    if (!actual.success) throw new Error("Expected a restored refinement");
+    expect(await actual.run({ entryName: "main" })).toBe(51);
   }
 
   // Inferred results, generated targets and the first unvisited body

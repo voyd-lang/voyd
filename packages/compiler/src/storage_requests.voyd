@@ -40,9 +40,8 @@ fn replacements(w: World, b: Body, { choice: Clause, answer: String }) -> Array<
   var possible = Array<Span>()
   for plan in b.flow.handlers:
     possible.extend(plan.writes)
-  var i = -1
-  for local in b.vars:
-    i += 1
+  for i in 0..<b.local_count():
+    let local = b.local_at(i)
     if not local.mutable or binding(b, local.name) != i:
       continue
     if tracked(w.types, b, local: local) and references(expr, local.name):
@@ -91,7 +90,7 @@ pub fn track_requests(~w: World, ~b: Body, { value: IR }) -> void
   if study is None:
     unknown(~b)
     return
-  let call = Expression { value, locals: b.locals, inputs }
+  let call = Expression { value, locals: b.local_types(), inputs }
   let result = summarize(study ?? panic("Missing call effects"), w.current, checking: false, expression: call)
   for event in result.events:
     let origin = event.effect

@@ -32,14 +32,14 @@ pub fn borrowed(b: Body, value: IR) -> Place
   var path = location(value)
   let i = binding(b, path.name)
   if i >= 0 and path.field != "":
-    let local = b.vars.at(i)
+    let local = b.local_at(i)
     path.narrowed = local.ty != declared(b, local)
   path
 
 pub fn live_place(~types: Types, b: Body, { path: Place }) -> void
   if path.narrowed:
     let i = binding(b, path.name)
-    if i >= 0 and b.vars.at(i).ty == declared(b, b.vars.at(i)):
+    if i >= 0 and b.local_at(i).ty == declared(b, b.local_at(i)):
       fail(~types, path.span, code: DiagnosticCode::Access {}, message: "The variant of " + path.name + " may have changed during evaluation")
 
 pub fn check_field_store(~w: World, value: IR) -> void

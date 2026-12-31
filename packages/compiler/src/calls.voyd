@@ -138,7 +138,7 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       argument_uses(~w, e, index: candidate.index, positions: candidate.positions, dot: dot or request)
   // Argument expressions can introduce bindings, including in calls
   // with no defaults or labels. Only their slots survive the call.
-  let start = b.vars.len()
+  let start = b.local_count()
   try
     apply(~w, ~b, chosen: candidate, written: args.written, first: args.first,
       dot: dot or request, span: span, want: want, request: request, pack: args.pack)

@@ -224,7 +224,7 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
       return dead(e.span)
   let choice = Candidate { index: id, positions, bindings, score: 0, ambiguous: false, trait_id: "" }
-  let start = b.vars.len()
+  let start = b.local_count()
   try
     setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
       span: e.span, want: want, signature: decl, pack: args.pack))

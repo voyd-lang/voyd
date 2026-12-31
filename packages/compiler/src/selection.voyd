@@ -34,7 +34,7 @@ pub fn hint(body: Body, value: Expr) -> String
   if kind == ExprKind::Name {}:
     let index = binding(body, value.name)
     if index >= 0:
-      return body.vars.at(index).ty
+      return body.local_at(index).ty
   if kind == ExprKind::Number {}:
     return number_parts(value.name).ty
   if kind == ExprKind::StringLiteral {} or kind == ExprKind::Text {}:

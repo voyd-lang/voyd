@@ -64,23 +64,47 @@ pub obj World {
 
 pub obj Local { name: String, ty: String, slot: i32, mutable: bool, span: Span }
 
+// Paths snapshot the live bindings. Keep the newest ones in a short array
+// so a branch extending a large scope copies only the tail. Full pages
+// share their name indexes even when a write resets a refined type.
+let page_size = 64
+let group_size = 8
+let chunk_size = 128
+
+obj LocalPage { items: Array<Local>, names: Dict<String, i32> }
+
 pub obj Body {
-  module: String, bindings: Dict<String, String>, vars: Array<Local>, boundary: Boundary,
-  locals: Array<String>, params: i32, scope: i32, loops: i32,
+  module: String, bindings: Dict<String, String>, boundary: Boundary,
+  priv recent: Array<Local>, priv pages: Array<LocalPage>,
+  priv locals: Array<String>, priv chunks: Array<Array<String>>, params: i32, scope: i32, loops: i32,
   result: String, returned: Array<IR>, effects: Array<String>, flow: Flow
 }
 
+pub obj Path { priv recent: Array<Local>, priv pages: Array<LocalPage>, mark: i32, priv callables: Dict<i32, i32> }
+
+pub fn checkpoint(b: Body) -> Path
+  Path { recent: b.recent, pages: b.pages, mark: b.flow.writes.len(), callables: b.flow.callables }
+
+pub fn restore(~b: Body, saved: Path) -> void
+  b.recent = saved.recent
+  b.pages = saved.pages
+  b.flow.callables = saved.callables
+  if b.flow.writes.len() > saved.mark:
+    b.flow.writes.truncate(to: saved.mark)
+
 pub fn body_for(target: Target) -> Body
   var body = Body {
-    module: target.decl.module, boundary: target.boundary, bindings: target.bindings, vars: [], locals: [],
+    module: target.decl.module, boundary: target.boundary, bindings: target.bindings,
+    recent: [], pages: [], locals: [], chunks: [],
     params: target.params.len(), scope: 0, loops: 0, result: target.result, returned: [], effects: [], flow: target.flow
   }
   var i = 0
   for param in target.decl.params:
     let binding = Local { name: param.name, ty: target.params.at(i), slot: i, mutable: param.mutable, span: param.span }
-    body.vars.push(binding)
+    push_binding(~body, binding)
     i += 1
-  body.vars.extend(body.flow.refined)
+  for local in body.flow.refined:
+    push_binding(~body, local)
   body
 
 // Only names have block lifetime. Local slots, diagnostics, return types
@@ -89,17 +113,69 @@ pub fn leave_scope(~body: Body, { count: i32, parent: i32 }) -> void
   truncate_bindings(~body, count)
   body.scope = parent
 
+impl Body
+  pub fn local_count(self) -> i32 = self.pages.len() * page_size + self.recent.len()
+
+  pub fn local_at(self, index: i32) -> Local
+    let p = index / page_size
+    let offset = index % page_size
+    if p == self.pages.len(): self.recent.at(offset) else: self.pages.at(p).items.at(offset)
+
+  pub fn retype_local(~self, index: i32, ty: String) -> void
+    var value = self.local_at(index)
+    value.ty = ty
+    let p = index / page_size
+    let offset = index % page_size
+    if p == self.pages.len():
+      self.recent[offset] = value
+    else:
+      var page = self.pages.at(p)
+      page.items[offset] = value
+      self.pages[p] = page
+
+pub fn push_binding(~body: Body, local: Local) -> void
+  if body.recent.len() == page_size:
+    seal(~body)
+  body.recent.push(local)
+
+// Each index covers pages (previous_page(p), p] with one-based page
+// numbers. Clear the lowest set bit to skip the entire interval on a
+// miss. Cap the interval at a power of two so repeatedly entering a
+// nested scope never has to reindex more than one group.
+fn previous_page(p: i32) -> i32
+  if bit_and(p, group_size - 1) == 0: p - group_size else: bit_and(p, p - 1)
+
+fn seal(~body: Body) -> void
+  let p = body.pages.len() + 1
+  let count = p * page_size
+  let start = previous_page(p) * page_size
+  var names = Dict<String, i32>()
+  for i in start..<count:
+    names[body.local_at(i).name] = i
+  body.pages.push(LocalPage { items: body.recent, names })
+  body.recent = []
+
 pub fn truncate_bindings(~body: Body, count: i32) -> void
-  // Most argument lists bind no names. Test before borrowing the field.
-  if body.vars.len() > count:
-    body.vars.truncate(to: count)
+  let page = count / page_size
+  if page < body.pages.len():
+    body.recent = body.pages.at(page).items
+    body.pages.truncate(to: page)
+  let size = count - body.pages.len() * page_size
+  if body.recent.len() > size:
+    body.recent.truncate(to: size)
 
 pub fn binding(body: Body, name: String) -> i32
-  var i = body.vars.len() - 1
+  var i = body.recent.len() - 1
   while i >= 0:
-    if body.vars.at(i).name == name:
-      return i
+    if body.recent.at(i).name == name:
+      return body.pages.len() * page_size + i
     i -= 1
+  var p = body.pages.len()
+  while p > 0:
+    let index = body.pages.at(p - 1).names[name] ?? -1
+    if index >= 0:
+      return index
+    p = previous_page(p)
   -1
 
 pub fn local_value(local: Local, span: Span) -> IR
@@ -109,10 +185,25 @@ pub fn local_value(local: Local, span: Span) -> IR
     return read_place(slot, local.ty)
   slot
 
+// Slot numbers outlive their binding scopes. Append types in chunks so
+// trial calls can cheaply snapshot them, then flatten in slot order.
 pub fn allocate(~body: Body, ty: String) -> LocalSlot
-  let slot = body.params + body.locals.len()
+  if body.locals.len() == chunk_size:
+    body.chunks.push(body.locals)
+    body.locals = []
+  let slot = body.params + body.chunks.len() * chunk_size + body.locals.len()
   body.locals.push(ty)
   local_slot(slot)
+
+impl Body
+  pub fn local_types(self) -> Array<String>
+    if self.chunks.is_empty():
+      return self.locals
+    var result = Array<String>(capacity: self.chunks.len() * chunk_size + self.locals.len())
+    for chunk in self.chunks:
+      result.extend(chunk)
+    result.extend(self.locals)
+    result
 
 pub fn save(~body: Body, ~items: Array<IR>, { value: IR }) -> IR
   let slot = allocate(~body, value.ty)
@@ -209,7 +300,7 @@ pub fn declare_local(~w: World, ~body: Body, {
     body.flow.sources[slot.index] = initial
   if w.trace.active:
     record_local(~w, name, ty: ty, span: span, mutable: mutable, parameter: false, source: value.span)
-  body.vars.push(Local { name, ty, slot: slot.index, mutable, span })
+  push_binding(~body, Local { name, ty, slot: slot.index, mutable, span })
   set_slot(slot, initial)
 
 pub fn parameter_type(~types: Types, param: Parameter, {

@@ -1,6 +1,6 @@
 //! Refinements attach to a binding, not its spelling. A write through a
 //! wider loan ends the refinement. An exiting arm cannot affect its siblings.
-use src::context::{ Body, Local, binding }
+use src::context::{ Body, Local, binding, push_binding }
 use src::kinds::{ ExprKind, InstructionKind, TypeKind }
 use src::source::{ Span, has_name }
 use src::tree::Expr
@@ -20,7 +20,6 @@ pub obj Protection {
 }
 pub obj Iteration { start: i32, repeats: Array<Span>, exits: Array<Span>, can_break: bool }
 pub obj Guard { span: Span, replaced: Array<Span> }
-pub obj Path { vars: Array<Local>, mark: i32, callables: Dict<i32, i32> }
 
 // Every ordinary target starts from the same immutable value. The
 // first write in a body takes its own copy of the affected collection.
@@ -28,18 +27,10 @@ let initial_flow = Flow { writes: [], observed: [], refined: [], sources: Dict<i
 
 pub fn empty_flow() -> Flow = initial_flow
 
-pub fn checkpoint(b: Body) -> Path = Path { vars: b.vars, mark: b.flow.writes.len(), callables: b.flow.callables }
-
-pub fn restore(~b: Body, saved: Path) -> void
-  b.vars = saved.vars
-  b.flow.callables = saved.callables
-  if b.flow.writes.len() > saved.mark:
-    b.flow.writes.truncate(to: saved.mark)
-
-pub fn changed(~out: Array<Span>, b: Body, { after: i32 }) -> void
+pub fn changed(~out: Array<Span>, writes: Array<Span>, { after: i32 }) -> void
   var i = after
-  while i < b.flow.writes.len():
-    let span = b.flow.writes.at(i)
+  while i < writes.len():
+    let span = writes.at(i)
     if not out.contains(span):
       out.push(span)
     i += 1
@@ -53,22 +44,19 @@ pub fn invalidate(~b: Body, span: Span) -> void
   if not b.flow.observed.contains(span):
     b.flow.observed.push(span)
   var first = ""
-  var i = -1
-  let vars = b.vars
-  for local in vars:
-    i += 1
+  for i in 0..<b.local_count():
+    let local = b.local_at(i)
     if not local.mutable or local.span != span:
       continue
     b.flow.callables.remove(local.slot)
     if first == "":
       first = local.ty
     if first != local.ty:
-      var next = local
-      next.ty = first
-      b.vars[i] = next
+      b.retype_local(i, first)
 
 pub fn declared(b: Body, local: Local) -> String
-  for source in b.vars:
+  for i in 0..<b.local_count():
+    let source = b.local_at(i)
     if source.slot == local.slot:
       return source.ty
   local.ty
@@ -80,8 +68,8 @@ pub fn tracked(types: Types, b: Body, { local: Local }) -> bool
   kind is TypeKind::Function or kind is TypeKind::Union
 
 pub fn forget(~b: Body, types: Types, { index: i32 }) -> void
-  if index >= 0 and tracked(types, b, local: b.vars.at(index)):
-    invalidate(~b, b.vars.at(index).span)
+  if index >= 0 and tracked(types, b, local: b.local_at(index)):
+    invalidate(~b, b.local_at(index).span)
 
 pub fn changed_by(e: Expr, name: String) -> bool
   if e.kind is ExprKind::Loan or e.kind is ExprKind::Assign:
@@ -99,11 +87,8 @@ pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: 
     not (condition.kind is ExprKind::Unary and condition.name == "not") and
     not (condition.kind is ExprKind::Binary and (condition.name == "and" or condition.name == "or")):
     return
-  let vars = b.vars
-  var i = 0
-  for local in vars:
-    let index = i
-    i += 1
+  for index in 0..<b.local_count():
+    let local = b.local_at(index)
     let info = describe(types, local.ty)
     if not (info.kind is TypeKind::Union) or binding(b, local.name) != index:
       continue
@@ -115,7 +100,7 @@ pub fn narrow_test(~types: Types, ~b: Body, { condition: Expr, test: IR, truth: 
       continue
     var narrowed = local
     narrowed.ty = if remaining.len() == 1: remaining.at(0) else: compound(~types, "#union", args: remaining)
-    b.vars.push(narrowed)
+    push_binding(~b, narrowed)
 
 fn possible(condition: Expr, test: IR, { local: Local, id: String, truth: bool, guards: Array<Guard> }) -> bool
   if condition.kind is ExprKind::Is and condition.items.at(0).kind is ExprKind::Name and condition.items.at(0).name == local.name:

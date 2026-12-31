@@ -126,9 +126,9 @@ pub fn close(~w: World, ~b: Body, {
   if delimited:
     flow.loops = b.flow.loops
     flow.writes = b.flow.writes
-  var i = b.vars.len() - 1
+  var i = b.local_count() - 1
   while i >= 0:
-    let local = b.vars.at(i)
+    let local = b.local_at(i)
     i -= 1
     if has_name(seen, local.name) or not references(expr, local.name):
       continue
