@@ -315,6 +315,12 @@ pub fn write_fields(index: i32) -> i32
   row.values[0] = 7
   saved.rows.at(0).values.at(0) * 100 + grid.rows.at(0).values.at(0) * 10 + row.values.at(0)
 
+pub fn row_size(rows: Array<Row>, index: i32) -> i32
+  rows.at(index).values.len()
+
+pub fn borrowed_row(index: i32) -> i32
+  row_size([Row { values: [1, 2] }], index)
+
 pub fn checked_row() -> i32
   var rows = [Row { values: [1] }]
   rows.update(0) do(~row):
@@ -539,17 +545,22 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
   });
 
-  it("skips the checked read snapshot only for immutable elements", () => {
+  it("borrows checked reads of immutable or safely observed elements", () => {
     if (optimize) {
       // Binaryen may inline the bounds check and the raw element load.
       // Neither the snapshotting helper nor its copy should remain.
-      const product = wasmText
-        .split("\n (func ")
-        .find((body) => body.split("\n", 1)[0]!.includes("::checked_product "));
-      expect(product).toBeDefined();
-      expect(product).not.toMatch(/\(call \$(?:array\.at|copy)\s/);
+      const bodies = wasmText.split("\n (func ");
+      for (const name of ["checked_product", "row_size"]) {
+        const body = bodies.find((fn) =>
+          fn.split("\n", 1)[0]!.includes(`::${name} `),
+        );
+        expect(body).toBeDefined();
+        expect(body).not.toMatch(/\(call \$(?:array\.at|copy)\s/);
+      }
     }
     expect(w.checked_product(0)).toBe(42);
+    expect(w.borrowed_row(0)).toBe(2);
+    // A later write through the array must leave its saved row alone.
     expect(w.checked_row()).toBe(23);
   });
 
@@ -644,6 +655,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
       [() => w.checked_read(1), "values.at(index)"],
       [() => w.checked_product(-1), "products.at(index)"],
       [() => w.checked_product(1), "products.at(index)"],
+      [() => w.borrowed_row(1), "rows.at(index)"],
       [() => w.checked_insert(-1), "values.insert(4, at: index)"],
       [() => w.checked_insert(2), "values.insert(4, at: index)"],
       [() => w.checked_truncate(-1), "values.truncate(to: n)"],

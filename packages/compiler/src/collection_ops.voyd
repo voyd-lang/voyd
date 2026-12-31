@@ -109,15 +109,16 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     if packed:
       helper(~out, rt, name: rt_array_lane(if op == "array_take_last": "take" else: rt_item(), ty))
       return true
+    let borrow = op == "array_at" and (value.data.borrowed or (em.storage.immutable[ty] ?? false))
     if
       op == "array_take_last":
         constant(~out, 0)
         helper(~out, rt, name: rt_ring_take())
       vector:
         helper(~out, rt, name: rt_vector_item())
-        if op == "array_at" and not (em.storage.immutable[ty] ?? false):
+        if op == "array_at" and not borrow:
           helper(~out, rt, name: rt_copy())
-      op == "array_at" and (em.storage.immutable[ty] ?? false):
+      borrow:
         helper(~out, rt, name: rt_array_at_ref())
       else: helper(~out, rt, name: rt_array_op(if op == "array_at": "at" else: rt_item()))
     unbox(~out, rt, ty: ty)

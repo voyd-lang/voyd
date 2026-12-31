@@ -7,7 +7,7 @@ use src::definitions::definitions
 use src::kinds::InstructionKind
 use src::names::primitive
 use src::source::has_name
-use src::program::{ FunctionView, IR, ProgramCodegenView }
+use src::program::{ FunctionView, IR, ProgramCodegenView, borrowed_read }
 
 obj Scope {
   bases: Array<i32>, base: i32, params: i32, body: IR,
@@ -62,6 +62,9 @@ fn connect(~graph: Adjacency, input: i32, { sink: i32 }) -> void
 fn candidate(node: IR) -> bool
   node.kind is InstructionKind::Runtime and node.name == "copy" and node.ty == node.args.at(0).ty
 
+fn checked_read(node: IR) -> bool
+  node.kind is InstructionKind::Runtime and node.name == "array_at" and not primitive(node.ty)
+
 // A sink of -1 observes its input without retaining it. Optional getters
 // have their own snapshot at the extraction boundary.
 fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
@@ -81,6 +84,13 @@ fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink:
     sinks.push(if borrow: sink else: 0)
     receiver = -1
   else:
+    if checked_read(node):
+      // The indexed read normally snapshots the element. To skip that
+      // copy, prove the array will stay stable even if immediate_read
+      // below also removes a snapshot of the array itself.
+      let owner = node.args.at(0)
+      let safe = sink != 0 and immutable(~scope, if candidate(owner): owner.args.at(0) else: owner)
+      sinks.push(if safe: sink else: 0)
     if kind == InstructionKind::Runtime {}:
       if node.name == "field":
         receiver = if primitive(node.ty): -1 else: sink
@@ -159,13 +169,16 @@ fn retains(copies: Copies, id: i32) -> bool
 fn rewrite(~copies: Copies, node: IR) -> IR
   if node.args.is_empty():
     return node
-  if candidate(node):
+  let before = copies.removed
+  var read = false
+  if candidate(node) or checked_read(node):
     let keep_copy = retains(copies, copies.id)
     copies.id += 1
     if not keep_copy:
       copies.removed += 1
-      return rewrite(~copies, node.args.at(0))
-  let before = copies.removed
+      if candidate(node):
+        return rewrite(~copies, node.args.at(0))
+      read = true
   var items = node.args
   var i = 0
   for arg in node.args:
@@ -178,6 +191,8 @@ fn rewrite(~copies: Copies, node: IR) -> IR
     return node
   var result = node
   result.args = items
+  if read:
+    result.data = borrowed_read(node.data)
   result
 
 let observers = [

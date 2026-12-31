@@ -2791,3 +2791,32 @@ runtime objects and ran each resulting compiler on a nested array
 program using the runtime format appropriate to that tree. Public
 inspection and diagnostic comparisons include 538 conformance inputs
 and 720 editor requests.
+
+## Borrow checked elements when the array remains stable
+
+A checked read implicitly copies mutable elements. Give that snapshot
+a destination in the same retention graph as explicit copies. Check
+the array's origin, looking through a direct copy because immediate
+indexing may drop the copy of the receiver too. Keep the element
+snapshot for a mutable origin or an escaping result. A read marker
+on the optimized instruction leaves the check, panic site, evaluation
+order and source operation intact. Both the inline load and older
+runtime path respect it. Share the marker for the common empty data
+case. Allocating it each time added another 13,386 constructions.
+
+On the merged input this removed 947,928 runtime copies. The compiler
+now executes 6,308,554 instrumented constructions, up 8,157, with
+0.87 MB less estimated payload. Five rotated native timings gave
+1,207 vs 1,185 ms. Four V8 rotations gave 268.77 vs 265.63 ms merged
+and 170.92 vs 172.72 frozen. Edits were 2.74 vs 2.65 and 2.28 vs
+2.20 ms. Median pre-link peaks fell from 679,520 to 642,944 KiB
+and 610,384 to 490,624 KiB in this set.
+
+Reused the collections fixture to check borrowing for an array of
+records containing mutable arrays, the mutable owner counterexample
+and the exact panic span. Repeated the 1,185 alias cases per level
+on both engines and the four-runtime compiler checks. Looking
+through the immediate copy on already stable values saved 25,611
+more copy calls than rejecting every copied array. Classifying
+computed indices separately saved only another 2,508, so retained
+the simpler conservative rule.

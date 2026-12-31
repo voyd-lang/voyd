@@ -13,16 +13,23 @@ pub obj IR {
   row: Array<String>, data: InstructionData
 }
 
-// Most instructions have neither literal bits (or a byte offset) nor
-// an effect bound. Share one immutable default across those instructions.
-pub obj InstructionData { limit: String, bits: i64 }
-let empty_data = InstructionData { limit: "", bits: 0i64 }
+// Share one immutable default across ordinary instructions. A borrowed
+// element still needs its bounds check, but no snapshot on extraction.
+pub obj InstructionData { limit: String, bits: i64, borrowed: bool }
+let empty_data = InstructionData { limit: "", bits: 0i64, borrowed: false }
+
+let borrowed_element = InstructionData { limit: "", bits: 0i64, borrowed: true }
+
+pub fn borrowed_read(data: InstructionData) -> InstructionData
+  if data.limit == "" and data.bits == 0i64:
+    return borrowed_element
+  InstructionData { limit: data.limit, bits: data.bits, borrowed: true }
 
 pub fn ir(kind: InstructionKind, span: Span, {
   ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
   args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
 }) -> IR
-  let data = if bits == 0i64: empty_data else: InstructionData { limit: "", bits }
+  let data = if bits == 0i64: empty_data else: InstructionData { limit: "", bits, borrowed: false }
   IR { kind, ty, span, name, slot, args, labels, types, row: [], data }
 
 // Call only after a recursive rewrite changed at least one argument.
