@@ -32,7 +32,7 @@ use src::storage_requests::track_requests
 use src::tree::{ Decl, Expr, Parameter, attribute }
 use src::type_identity::same_type
 use src::type_text::type_text
-use src::types::{ fail, has_parameter, library_type, resolve_row, type_for }
+use src::types::{ fail, has_parameter, library_type, resolve_row, type_for, type_present }
 use src::program::{ IR, dead, ir, operation, read_place, sequence, unit }
 
 pub fn apply(~w: World, ~b: Body, {
@@ -44,7 +44,7 @@ pub fn apply(~w: World, ~b: Body, {
   let params = d.params
   let generics = d.generics.names
   var bindings = chosen.bindings
-  if d.kind is DeclKind::Requirement and chosen.trait_id != "" and not w.types.table.contains(chosen.trait_id):
+  if d.kind is DeclKind::Requirement and chosen.trait_id != "" and not type_present(w.types, chosen.trait_id):
     // Inferred witnesses can introduce nested types, e.g. a collection's
     // iteration item. Intern them before typing the method's result.
     type_for(~w.types, chosen.trait_id, module: d.module, span: span)

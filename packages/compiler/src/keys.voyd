@@ -1,14 +1,14 @@
 //! Derived witnesses are structural. A user implementation closes the
 //! search at that node only. Siblings still need independent witnesses.
 use src::diagnostics::{ DiagnosticCode, Issue }
-use src::ids::declaration_id
+use src::ids::{ declaration_id, type_id }
 use src::kinds::{ DeclKind, InstructionKind, TypeKind }
 use src::method_symbols::{ method, methods_for }
 use src::names::{ applied, base_name, primitive }
 use src::relations::{ Bindings, bounded, parents, receivers }
 use src::source::{ Span, has_name }
 use src::type_text::type_text
-use src::types::{ Types, describe, fail }
+use src::types::{ Types, describe, fail, type_at, type_count }
 use src::program::{ FunctionView, IR }
 use src::work_queue::WorkQueue
 
@@ -83,7 +83,8 @@ pub fn key_warnings(types: Types, functions: WorkQueue<FunctionView>) -> Array<I
 // All selected witnesses are in the type table. Walk the unpruned
 // bodies for first-use spans only if some type could trigger a warning.
 fn needs_key_check(types: Types) -> bool
-  for info in types.order:
+  for slot in 0..<type_count(types):
+    let info = type_at(types, type_id(slot))
     if info.equality >= 0 and info.hash < 0:
       return true
   false

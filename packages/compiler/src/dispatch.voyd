@@ -14,7 +14,7 @@ use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported 
 use src::semantics::check_target
 use src::source::{ Span, has_name }
 use src::type_text::{ result_text, type_text }
-use src::types::{ assignable, describe, fail, put_type, type_at, type_for }
+use src::types::{ assignable, describe, fail, put_type, type_at, type_count, type_for }
 use src::program::{ IR, dead, operation }
 use src::view::DispatchTable
 
@@ -106,7 +106,7 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
   operation("dispatch", span, ty: ty, args: args, labels: [mode], types: [trait_id], target: id)
 
 pub fn finish_tables(~w: World) -> void
-  while w.checked_keys < w.types.order.len():
+  while w.checked_keys < type_count(w.types):
     let id = type_id(w.checked_keys)
     let descriptor = type_at(w.types, id)
     w.checked_keys += 1

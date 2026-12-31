@@ -349,7 +349,7 @@ use src::semantics::world_for
 use src::source::{ SourceFile, decimal, origin }
 use src::specializations::{ remember_type, specializations, specialized }
 use src::type_identity::same_type
-use src::types::{ Types, describe, type_at, type_for, types_for }
+use src::types::{ Types, describe, for_probe, type_at, type_count, type_for, type_present, types_for }
 
 fn shared_prefix() -> void
   let owner = declaration_id(0)
@@ -397,6 +397,17 @@ pub fn main() -> i32
   let count = w.types.order.len()
   assert(resolve(~w.types, "Alias<bool>") == pair)
   assert(resolve(~w.types, "Pair<i32,bool>") == pair and w.types.order.len() == count)
+  // Template checks share the closed types. A recursive reservation
+  // and the completed descriptor must use one private slot.
+  var probe = for_probe(w.types)
+  var sibling = for_probe(w.types)
+  let temporary = resolve(~probe, "Node<bool>")
+  assert(resolve(~probe, "Node<bool>") == temporary and type_count(probe) == count + 1)
+  assert(type_at(probe, type_id(count)).fields.at(0).ty == temporary)
+  assert(resolve(~probe, "Pair<i32,bool>") == pair)
+  assert(not type_present(w.types, temporary) and not type_present(sibling, temporary))
+  let alias = resolve(~sibling, "Alias<f64>")
+  assert(type_at(sibling, type_id(count)).id == alias and not type_present(probe, alias))
   let left = resolve(~w.types, "Left")
   let right = resolve(~w.types, "Right")
   assert(left != right and same_type(w.types, left, other: right))

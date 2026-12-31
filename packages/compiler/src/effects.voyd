@@ -5,7 +5,7 @@ use src::call_graph::{
   Adjacency, Edge, Seeds, activate, body, call_edge, direct_callers, empty_seeds, has_seeds, incoming, reachable_callers
 }
 use src::diagnostics::{ DiagnosticCode, Issue }
-use src::ids::{ FunctionId, ModuleId, function_id }
+use src::ids::{ FunctionId, ModuleId, function_id, type_id }
 use src::kinds::{ Directive, DeclKind, InstructionKind, TypeKind }
 use src::program::IR
 use src::context::{ Target, World }
@@ -21,7 +21,7 @@ use src::operations::{ declared_row, effect_id }
 use src::source::{ has_name, prefix }
 use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
-use src::types::{ Types, fail }
+use src::types::{ Types, fail, type_at, type_count }
 
 // The pure prefix can skip the presence test, but still needs a separate
 // proof before reusing empty summaries. Share that proof only among probes
@@ -255,8 +255,8 @@ fn needs_analysis(w: World, pure: PurePrefix) -> bool
   for site in w.dispatches:
     if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
-  for slot in pure.types..<w.types.order.len():
-    let info = w.types.order.at(slot)
+  for slot in pure.types..<type_count(w.types):
+    let info = type_at(w.types, type_id(slot))
     // Editors also need symbolic callback events in otherwise pure programs.
     if w.trace.enabled and info.kind is TypeKind::Function:
       return true

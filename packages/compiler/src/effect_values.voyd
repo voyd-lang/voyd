@@ -2,11 +2,12 @@
 //! returns. A symbolic leaf refers to one input path. Substitution at a
 //! call site replaces just that leaf and retains operation-level masks.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
+use src::ids::type_id
 use src::kinds::TypeKind
 use src::names::{ after, base_name, field_key, primitive, row_spec, type_args }
 use src::places::Place
 use src::source::{ Span, decimal, has_name, prefix }
-use src::types::{ TypeDescriptor, Types, describe }
+use src::types::{ TypeDescriptor, Types, describe, type_at, type_count }
 
 pub obj Origin {
   field: String, input: i32, member: String, trait_id: String,
@@ -133,7 +134,8 @@ pub fn select_field(items: Array<Origin>, path: String) -> Array<Origin>
 pub fn callback_types(types: Types) -> Set<String>
   var parents = Dict<String, Array<String>>()
   var work = Array<String>()
-  for info in types.order:
+  for slot in 0..<type_count(types):
+    let info = type_at(types, type_id(slot))
     let ty = info.id
     if info.kind is TypeKind::Function or base_name(ty) == "#fn":
       work.push(ty)
@@ -239,7 +241,8 @@ pub fn parameters(types: Types, ty: String, {
 // contributes a .() projection, so only invoking it unfolds its result.
 pub fn recursive_paths(types: Types, active: Set<String>) -> Dict<String, Array<String>>
   var result = Dict<String, Array<String>>()
-  for info in types.order:
+  for slot in 0..<type_count(types):
+    let info = type_at(types, type_id(slot))
     if not active.contains(info.id) or (info.fields.is_empty() and info.variants.is_empty()):
       continue
     var paths = Array<String>()

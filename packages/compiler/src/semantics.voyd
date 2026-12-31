@@ -47,7 +47,7 @@ use src::tree::{ Decl, Expr, attribute, has_attribute, node }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{
-  Types, compound, describe, fail, field_index, instantiate, library_type, type_for,
+  Types, compound, describe, fail, field_index, for_probe, instantiate, library_type, type_for,
   types_for, value_row
 }
 use src::variants::type_test
@@ -335,6 +335,7 @@ fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [
       if not affected:
         continue
     var trial = w
+    trial.types = for_probe(w.types)
     var scope = abstract_scope(~trial.types, d, index: index)
     if d.kind is DeclKind::Requirement:
       // The implementation type is unknown. Only the declaring trait and

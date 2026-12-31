@@ -2052,3 +2052,36 @@ hosts, including equality, hashing and sliced self-append. The library
 suite, bootstrap, 1,394 focused tests and 311 inspection comparisons
 passed. The helper changed 62 of 84 binaries without changing public
 interfaces or diagnostics.
+
+## Keep temporary generic types out of the concrete table
+
+Copying the world for a template still left a large first-write cost.
+Keep its new type names and descriptors in a per-probe suffix. The
+existing concrete handles, names and specialization index stay in place.
+A recursive type sees the same logical handle before and after completing
+its fields. The normal path for arguments without concrete handles still
+matches by canonical name. Lookup, effect inference, key witnesses and
+element inference all see the suffix. The checked view only gets the
+original order.
+
+A 512-type cutoff missed gains at 350 types. With 30 types the difference
+was small in either direction. Use the suffix uniformly in template
+checks. Compared 6,000 distinct types each with a generic function,
+plus one monomorphic function to introduce each type. Median SDK
+check time in ms, three measurements after three warmups.
+
+| Template workload | Before | After |
+| --- | ---: | ---: |
+| Each identity applied to its own type | 409.16 | 178.45 |
+| Unused identity with a call to a common two-parameter helper | 647.98 | 201.24 |
+| Recursive | 712.23 | 234.67 |
+| Several shared type arguments | 817.05 | 301.38 |
+| Generic record | 691.03 | 228.34 |
+
+The full compiler input on Wasmtime measured 1,389.94 vs 1,391.82 ms.
+Three rotated V8 comparisons of the all-probe prototype gave 280.08
+vs 281.75 ms on main, 2.87 vs 2.76 ms per edit. Peak varied between
+600,912 and 824,384 KiB. Tested sibling and recursive probes directly,
+1,205 additional differential cases, 54 handler cases, 311 inspections
+and the regular bootstrap and 1,394 focused tests. All 84 comparison
+binaries matched byte for byte.
