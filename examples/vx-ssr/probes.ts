@@ -4,7 +4,7 @@ import { src } from "./host.js";
 
 const sdk = createSdk();
 const roots = { src };
-const imports = `use src::page::load
+const imports = `use std::vx::ssr::load
 use src::routes::Route
 use src::pages::{ feed, profile }
 use src::pages::profile::server::load as people

@@ -3102,6 +3102,7 @@ VX turns data into web pages. Start with a function that describes what a reader
 | I want to… | Start here |
 | --- | --- |
 | Generate a blog or a documentation site | [Render a page](#render-a-page) |
+| Serve HTML on each request and navigate in the browser | [Serve interactive pages](#serve-interactive-pages) |
 | Learn the Elm architecture by changing a running example | [Run a counter](#run-a-counter) |
 | Handle input, debounce a search or compose editors | [VX applications](#vx-applications) |
 | Use the URL, browser storage or a canvas | [VX browser services](#vx-browser-services) |
@@ -3885,6 +3886,7 @@ Choose services separately for reading, changing and observing data. For example
 
 | Mount service | Voyd effect or subscription |
 | --- | --- |
+| `api.read` | `ApiRead` for same-origin GET requests under `/api/` |
 | `time.sleep`, `time.clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
 | `timers` | `sub::every` and `sub::animation_frames` |
 | `time` | `time.sleep` and `time.clock`. Request `timers` separately for subscriptions. |
@@ -4124,6 +4126,116 @@ pub fn main(): (AppRuntime, CanvasDraw) -> void
 
 For continuous motion, subscribe to `sub::animation_frames` only while the model is animating. Compute elapsed time from consecutive timestamps so the speed is independent of the display's refresh rate. See [drawing commands](#drawing-commands) for paths, transforms, text and compositing.
 
+### Serve interactive pages
+
+A profile should open at its own URL, show its contents before JavaScript loads and let the visitor edit a draft. Use `vx-ssr` when the data comes from a server at request time. Use [static pages](#build-a-static-blog) when a build can produce all the HTML in advance, or a [browser app](#start-a-browser-project) when the first screen can wait for the client.
+
+```sh
+voyd bootstrap pages --template vx-ssr
+cd pages
+npm install
+npm run dev
+```
+
+Open `/people/ada` directly. View the page source and find Ada's bio. Type a draft and choose **Refresh data**. The bio comes from the server again and the draft stays in place. Visit Home, then go Back. The profile gets a fresh draft because it left the screen.
+
+#### Define a route once
+
+Open `src/routes.voyd`. Both programs import the same route family.
+
+<!-- example: vx-ssr/routes.voyd -->
+```voyd
+use std::vx::routing::{ Routes, route }
+
+@derive(Routes)
+pub union Route
+  @route("/")
+  Home
+  @route("/people/:user")
+  Profile { user: String }
+
+// Widen a variant to its route family before calling the derived method.
+pub fn path(route: Route) -> String = route.url()
+```
+
+`Route::parse("/people/ada")` returns a `Some` containing the profile variant with `user` set to `"ada"`. Use `path(Route::Profile { user: "ada" })` to produce the same URL for a link. A missing match returns `None`, which the starter turns into HTTP 404.
+
+Use absolute pathnames. Each capture names one `String` field. For example, `/people/:user/posts/:id` expects both `user` and `id`. Values must be nonempty ASCII letters, digits, underscores or hyphens. Validate user input before building a URL. Invalid parameters can panic during generation. Fixed paths win over captures, then declaration order breaks ties. Query strings, fragments and percent decoding are outside this parser.
+
+#### Load public data
+
+In `src/pages/profile.voyd`, `ssr::Page<Route::Profile, Data, String, Msg>` describes the route, public data, local draft and messages. Its `path` gives the page a stable identity. `init(data)` creates the draft, `update(model, msg)` edits it, and `view(data, model)` renders both sources of information.
+
+The adjacent `src/pages/profile/server/load.voyd` runs on the server.
+
+<!-- example: vx-ssr/pages/profile/server/load.voyd -->
+```voyd
+use src::pages::profile::Data
+use src::routes::Route
+
+pub fn load(route: Route::Profile) -> Data
+  let bio = if route.user == "ada": "Photographer, gardener and weekend walker." else: "New here."
+  Data { user: route.user, bio }
+```
+
+`request` in `src/server.voyd` matches the route and calls `ssr::load(profile::page(), route, people::load)`. The compiler checks the route variant and loader result against the page. A loader can require effects. Declare them on `request` and supply the corresponding grants in `vxSsr({ loaders: [...] })` in `vite.config.js`.
+
+Return only fields the visitor may see. The **seed** is the public value used to render this page. Anyone can inspect it in the HTML and request it again at `/__vx/seed?path=/people/ada`. Keep credentials and private records in server code. The SDK rejects browser imports through `server/` or `server.voyd`, including indirect imports. Run `npm run build` to check that boundary.
+
+#### Compose the screen
+
+In `src/site.voyd`, `ssr::Site<Seed>` combines three functions.
+
+| Function | Responsibility |
+| --- | --- |
+| `path(seed)` | Return the URL for this screen. |
+| `pages(next)` | Match `next.seed` and call `next.activate(page, route, data)` once per visible child. The last argument selects the child's data from the current seed. |
+| `layout(seed, children)` | Place the child views in order alongside shared navigation. |
+
+Give each active child a distinct path. For a profile with a media tab, activate the profile at `/people/ada` and the tab at `/people/ada/media`. Keep the profile active across both screens so its draft survives. A retained child uses its original data selector on each new seed. Make sure that selector works for every screen where the child stays active.
+
+The server calls `site().snapshot(seed)` to produce the initial tree without listeners. The browser rebuilds the same view with handlers in `src/browser.voyd`.
+
+<!-- example: vx-ssr/browser.voyd -->
+```voyd
+use std::vx::ssr
+use src::site::{ Seed, site }
+
+@capability(id: "app.pages")
+pub trait Pages
+  fn fetch(self, path: String) -> Result<Seed, String>
+
+pub fn restore(seed: Seed): (ssr::Runtime, Pages) -> void
+  site().hydrate(seed, (path) => Pages::fetch(path))
+```
+
+The generated `Pages` binding connects `fetch` to `fetchVxSeed` in `client/main.js`. Hydration uses the embedded seed without an extra request. `ssr::link(label, path)` produces a real link. After hydration an ordinary click requests data, pushes history on success and updates the screen. Back and Forward load the corresponding path. `ssr::SiteMsg::refresh()` reloads the current data without adding a history entry. Failed fetches leave the current view visible with an alert.
+
+#### Call an API from a page
+
+Choose **Get a tip** on Home. This interaction needs a small response without replacing the whole page. The application registers its JSON routes in `src/server/api.voyd` with the same HTTP library used by `web-ssr`.
+
+<!-- example: vx-ssr/server/api.voyd -->
+```voyd
+use pkg::web::all
+use src::pages::home::Tip
+
+type TipRequest = { params: { id: i32 } }
+
+pub fn routes(): Routes -> void
+  get("/api/status") do:
+    json({ ready: true })
+  get("/api/tips/:id") do(req: TipRequest):
+    if req.params.id == 1:
+      json(Tip { text: "Open the profile, type a draft, then refresh the data." })
+    else:
+      json(Tip { text: "Unknown tip" }, status: 404)
+```
+
+Follow `Ask` in `src/pages/home.voyd`. Inside `perform_latest`, `ssr::get<Tip>("/api/tips/1")` returns `Result<Tip, String>`. A response that fails to load, returns an unsuccessful status or fails JSON decoding gives an `Err`. The task sends an answer to the page update. The `api.read` browser service allows same-origin GETs under `/api/` and refuses redirects. The server supplies API handlers with their own `api` grants, independent of loader grants.
+
+To add a page, start with a new route variant. Copy the profile page and its loader, add a public seed case, then follow the compiler's matches through `request`, `location` and `pages`. Add a link in `layout`. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
+
 ### Hydrate a server-rendered view
 
 Hydration connects a running app to HTML that is already on the page. For the notes app, choose the public fields the browser needs and restore from them on both sides. Append these definitions to [debounced search](#debounced-search).
@@ -4205,6 +4317,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 | Module | Use it for |
 | --- | --- |
 | `markup` | [Tags and attributes](#elements-and-attributes), [document elements](#document-elements), child conversions and tree helpers |
+| `routing`, `ssr` | [Routes, pages, loaders, API calls and hydration](#serve-interactive-pages) |
 | `css` | [Classes and inline styles](#compute-attributes) |
 | `event` | [Control labels](#controls-and-events), [handler arguments](#event-handlers) and [options](#event-options) |
 | `messages` | [Posting values and handling delivery](#event-handlers) |

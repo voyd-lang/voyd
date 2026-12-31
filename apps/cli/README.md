@@ -24,7 +24,7 @@ A bare path checks the source. By default Voyd code has no access to host operat
 | `doc [path]` | Generate HTML or JSON API documentation. |
 | `generate <kind> [path]` | Generate `bindings`, an `adapter` or a browser `registry`. Use `--check` to verify existing output. |
 | `build adapter <module>` | Build a portable component and its JS bindings. |
-| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-spa` or `vx-static` project with `--template`. |
+| `bootstrap [directory]` | Start a `console`, `web-ssr`, `vx-ssr`, `vx-spa` or `vx-static` project with `--template`. |
 
 Use `--runtime node` (the default) or `--runtime native` with run, serve, test and inspection. Select the entry and pass a JSON array with `--entry plus --args '[8]'`. Encode i64 values as decimal strings and bytes as base64. Use `--opt` or `-o` for release optimization when compiling source. A Wasm file already has its compilation settings. For counters, use `run --measure` on source or on a module built with `--instrument`. Program writes go to stderr when stdout carries a measurement or JSON test report.
 
@@ -91,9 +91,25 @@ Vite builds `style.css` and copies `public/` assets without emptying `dist/`. Ke
 
 To [migrate a previous starter](../../packages/reference/docs/language.md#migrate-an-earlier-static-starter), bootstrap a sibling directory and port your content and shell into `src/journal.voyd`. Build to a fresh directory before switching over. The generator refuses to overwrite HTML files left by `render.mjs` without an ownership record.
 
+## Serve interactive pages
+
+Use `vx-ssr` for pages that need HTML on the first request and interactive navigation afterwards. For an HTTP API or a server that returns its own responses without a VX client, choose `web-ssr`.
+
+```sh
+voyd bootstrap pages --template vx-ssr
+cd pages
+npm install
+npm test
+npm run dev
+```
+
+Open the page source for `/people/ada` and look for the profile. Follow Home and choose **Get a tip**. The [page](templates/vx-ssr/src/pages/home.voyd) calls a [JSON endpoint](templates/vx-ssr/src/server/api.voyd) independently of navigation. The [walkthrough](../../packages/reference/docs/language.md#serve-interactive-pages) explains how to add another route.
+
+Use `npm run check` for both entry points. Run `npm run build` to enforce the browser import policy and produce optimized Wasm, then `npm run preview` to exercise that build locally. Only `dist/client/` contains public assets. The server also needs `dist/server.wasm` and a host for page requests and the API. See the [SDK plugin](../../packages/sdk/README.md#serve-vx-pages-with-vite).
+
 ## Style and reload VX projects
 
-Both `vx-static` and `vx-spa` include Tailwind CSS and its Typography plugin. To try the interactive counter alongside the journal, run these commands from the checkout.
+All three VX starters include Tailwind CSS and its Typography plugin. To try the interactive counter alongside the journal, run these commands from the checkout.
 
 ```sh
 node apps/cli/bin/vt.js bootstrap counter --template vx-spa
@@ -107,7 +123,7 @@ Click **Add one**. Add `h1 { letter-spacing: 0.1em; }` to `counter/style.css` an
 
 The default address is `127.0.0.1:5173`. Set persistent defaults in the `server` section of `vite.config.js`. The `--strictPort` flag makes a busy port an error. Use `npm run dev` for live edits and `npm run preview` to serve the last production build.
 
-In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA also scans its `index.html`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
+In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA and SSR starters also scan their HTML entry points. The SSR stylesheet lives in `client/`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
 
 ```voyd
 use std::vx::all

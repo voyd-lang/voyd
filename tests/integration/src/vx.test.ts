@@ -1,6 +1,6 @@
 import { sdk } from "../../sdk.js";
 import { join } from "node:path";
-import { readFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
 import { vxRenderer, type CompileSuccessResult } from "@voyd-lang/sdk";
 import {
   createVoydVxAppRuntime,
@@ -215,6 +215,74 @@ pub fn main() -> Piece
 declare const VoydProbe: typeof import("./vx-client.js");
 
 if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
+  it("serves the optimized SSR starter and navigates with public seeds in Chromium", async () => {
+    const { build, preview } = await import("vite");
+    const { launchChromium } =
+      await import("../../../scripts/testing/headless-chromium.mjs");
+    const { vxSsr } = await import("@voyd-lang/sdk/vx-ssr");
+    const { default: tailwind } = await import("@tailwindcss/vite");
+    const repo = join(import.meta.dirname, "../../..");
+    const root = await mkdtemp(join(repo, ".tmp-voyd-sdk-pages-"));
+    const browser = await launchChromium();
+    let server: Awaited<ReturnType<typeof preview>> | undefined;
+    try {
+      await cp(join(repo, "apps/cli/templates/vx-ssr"), root, {
+        recursive: true,
+      });
+      const config = () => ({
+        configFile: false as const,
+        logLevel: "error" as const,
+        plugins: [vxSsr({ root }), tailwind()],
+      });
+      await build(config());
+      server = await preview({
+        ...config(),
+        preview: { host: "127.0.0.1", port: 0 },
+      });
+      const address = server.httpServer.address();
+      if (!address || typeof address === "string")
+        throw Error("No preview port");
+      const url = "http://127.0.0.1:" + address.port;
+      expect(await (await fetch(url + "/people/ada")).text()).toContain(
+        "<h1>@ada</h1>",
+      );
+      expect((await fetch(url + "/missing")).status).toBe(404);
+      expect((await fetch(url + "/api/tips/2")).status).toBe(404);
+      expect((await fetch(url + "/server.wasm")).status).toBe(404);
+      const page = await browser.newPage();
+      const paths: string[] = [];
+      page.on("request", (req) => {
+        const request = new URL(req.url());
+        if (request.pathname === "/__vx/seed")
+          paths.push(request.searchParams.get("path")!);
+      });
+      await page.goto(url, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Get a tip" }).click();
+      await page
+        .locator("#tip")
+        .filter({ hasText: "Open the profile" })
+        .waitFor();
+      await page.locator('a[href="/people/ada"]').click();
+      const input = page.locator("input");
+      await input.fill("draft");
+      const response = page.waitForResponse((r) =>
+        r.url().includes("/__vx/seed"),
+      );
+      await page.getByRole("button", { name: "Refresh data" }).click();
+      await response;
+      expect(await input.inputValue()).toBe("draft");
+      await page.goBack();
+      await page.locator("#tip").waitFor();
+      await page.goForward();
+      expect(await input.inputValue()).toBe("");
+      expect(paths).toEqual(["/people/ada", "/people/ada", "/", "/people/ada"]);
+    } finally {
+      await browser.close();
+      await server?.close();
+      await rm(root, { recursive: true, force: true });
+    }
+  }, 60000);
+
   it("runs navigation, browser services and a high-density canvas in Chromium", async () => {
     const { launchChromium } =
       await import("../../../scripts/testing/headless-chromium.mjs");

@@ -19,6 +19,14 @@ export function exampleSources() {
   );
   for (const file of ["main.voyd", "journal.voyd"])
     paths.set("vx-static/" + file, resolve(starter, file));
+  const pages = resolve(starter, "../../vx-ssr/src");
+  for (const file of [
+    "routes.voyd",
+    "pages/profile/server/load.voyd",
+    "server/api.voyd",
+    "browser.voyd",
+  ])
+    paths.set("vx-ssr/" + file, resolve(pages, file));
   // The CLI and native suites run this program with scoped file grants.
   paths.set(
     "static-files/main.voyd",

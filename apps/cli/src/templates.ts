@@ -1,3 +1,4 @@
+import { ssrTemplate } from "./ssr-template.js";
 import { staticFiles, staticScripts } from "./static-template.js";
 import { vxInstructions } from "./vx-template.js";
 
@@ -122,6 +123,7 @@ export const templates = {
     instructions:
       "Open http://127.0.0.1:3000/ or request /api/users/7. Change ports with npm run dev -- --port 3001.",
   },
+  "vx-ssr": ssrTemplate,
   "vx-spa": {
     files: {
       "src/main.voyd": vxSource,

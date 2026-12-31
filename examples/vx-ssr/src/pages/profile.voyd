@@ -1,6 +1,6 @@
 use std::vx::all
 use src::routes::Route
-use src::page::{ Page, link }
+use std::vx::ssr::{ Page, link }
 
 pub obj Data { name: String, bio: String }
 
@@ -22,10 +22,10 @@ fn view(data: Data, model: Model) -> Html
     <p>{data.bio}</p>
     <button id="follow" on_click={() => Msg::follow()}>{label}</button>
     <nav aria_label="Profile tabs">
-      {link("Overview", Route::Profile { user: data.name })}
-      {link("Media", Route::Media { user: data.name })}
+      {link("Overview", src::routes::path(Route::Profile { user: data.name }))}
+      {link("Media", src::routes::path(Route::Media { user: data.name }))}
     </nav>
   </section>
 
 pub fn page() -> Page<Route::Profile, Data, Model, Msg>
-  Page { route: (r) => r, init, update, view }
+  Page { path: (r) => src::routes::path(r), init, update, view }

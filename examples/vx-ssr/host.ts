@@ -1,5 +1,6 @@
+import { publicVxSources as publicSources } from "@voyd-lang/sdk/vx-ssr";
 import { join } from "node:path";
-import { createSdk, type SourcePolicy, type VoydSdk } from "@voyd-lang/sdk";
+import { createSdk, type VoydSdk } from "@voyd-lang/sdk";
 import { renderVxPage } from "@voyd-lang/vx-dom";
 import { Transport, type TransportHandlers } from "./transport.generated.js";
 
@@ -33,10 +34,7 @@ export async function buildSocial(sdk: VoydSdk<unknown>, optimize = false) {
 
 type Seed = Awaited<ReturnType<TransportHandlers["fetch"]>>;
 export const src = join(import.meta.dirname, "src");
-export const publicSources: SourcePolicy = ({ file }) =>
-  file.split("/").some((part) => part === "server" || part === "server.voyd")
-    ? "Server only. Import the shared page instead."
-    : undefined;
+export { publicSources };
 
 if (process.argv[1] === import.meta.filename) {
   const app = await buildSocial(createSdk());

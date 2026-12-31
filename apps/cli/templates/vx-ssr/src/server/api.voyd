@@ -1,0 +1,13 @@
+use pkg::web::all
+use src::pages::home::Tip
+
+type TipRequest = { params: { id: i32 } }
+
+pub fn routes(): Routes -> void
+  get("/api/status") do:
+    json({ ready: true })
+  get("/api/tips/:id") do(req: TipRequest):
+    if req.params.id == 1:
+      json(Tip { text: "Open the profile, type a draft, then refresh the data." })
+    else:
+      json(Tip { text: "Unknown tip" }, status: 404)

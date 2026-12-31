@@ -12,7 +12,7 @@ pub use std::vx::component::Component
 pub use std::vx::events::map_view
 pub use std::vx::subscriptions::Sub
 pub use std::vx::tasks::{ AppRuntime, perform, perform_latest, cancel_latest, after_render, dispatch, delay, scoped }
-pub use std::vx::{ browser, canvas, css, messages, portable }
+pub use std::vx::{ browser, canvas, css, messages, portable, routing, ssr }
 
 /// Handler arguments and listener options.
 pub mod event

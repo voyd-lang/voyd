@@ -207,6 +207,22 @@ denial, async project operations look for a chain of parsed `use` declarations
 in allowed sources. For other references and synchronous editor queries the
 diagnostic can point directly to the denied file.
 
+## Serve VX pages with Vite
+
+The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxSsr()` from `@voyd-lang/sdk/vx-ssr`. Its optional `root` defaults to the working directory. The plugin compiles two programs and serves the browser assets from `client/`.
+
+| Request | Entry in `src/server.voyd` | Additional grants |
+| --- | --- | --- |
+| Page GET | `request(path)` returns an optional public seed. `page(seed)` renders its tree. | `loaders` for `request`, none for `page` |
+| `GET /__vx/seed?path=…` | `request(path)` only | `loaders` |
+| `/api/*` | `main()` registers routes with the SDK web host | `api` for request handlers |
+
+Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. Keep authorization in server code. Any client can call a page or API URL directly.
+
+`compileVxSite({ root, optimize })` applies the exported `publicVxSources` policy to `src/browser.voyd`. It rejects transitive imports through a `server/` directory or `server.voyd`. It writes `client/generated/app.wasm` and `pages.ts`, returns the compiled server module and, when optimized, writes `dist/server.wasm`. The browser transport uses a generated `Pages` binding with the same seed shape as the server. Keep the exact `<div id="app"></div>` mount in the HTML shell.
+
+Development recompiles on Voyd edits. Preview uses the built files. Both modes start a private loopback HTTP listener for API traffic. Use these servers locally. A deployment needs an SSR host, the private server module and the matching public assets.
+
 ## Inspect generated implementations
 
 The self-hosted compiler's `analyze({ entryPath })` result exposes `expansions`, the same readable [implementation templates](../reference/docs/language.md#declarative-derivations) shown by `voyd expand`. The current compiler returns an empty string when there are none. Older stages may omit the field. Use the editor analysis API for source locations, generated definitions and references.

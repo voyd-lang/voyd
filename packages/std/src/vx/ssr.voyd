@@ -1,0 +1,132 @@
+//! Typed page definitions, child lifetimes and seed-based hydration.
+//! Only the application knows the route union and its public data.
+use std::time
+use std::vx::all
+use std::vx::browser::ApiRead
+use std::json
+
+/// Shared page behavior. The path identifies a live child across refreshes.
+pub obj Page<R, D, M, E> {
+  path: fn(R): () -> String,
+  init: fn(D): () -> M,
+  update: fn(M, E): (schedule::Task<E>, time::Sleep, ApiRead) -> M,
+  view: fn(D, M): () -> Html
+}
+
+// A loader is an argument at the server call site, never a field.
+pub fn load<R, D, M, E>(page: Page<R, D, M, E>, route: R, loader: fn(R): (open) -> D): (open) -> D
+  loader(route)
+
+@derive(Messages)
+pub union SiteMsg
+  Navigate { path: String }
+  History { path: String }
+  Refresh
+  Deliver { apply: fn(): (schedule::Task<SiteMsg>, time::Sleep, ApiRead) -> void }
+
+/// Preserve the native link for modified clicks and before hydration.
+pub fn link(label: String, path: String) -> Html
+  <a href={path} internal={true}
+    on_click={() => SiteMsg::navigate(path: path)}>{label}</a>
+
+// Package the model and message type in closures before mixing children.
+type View<S> = fn(S): () -> Html
+pub obj Active<S> { path: String, view: View<S>, read: fn(): () -> View<S> }
+
+impl<S> Active<S>
+  fn snapshot(self) -> Active<S>
+    Active<S> { ...self, view: self.read() }
+
+pub obj Transition<S> { seed: S, previous: Array<Active<S>> }
+
+impl<S> Transition<S>
+  fn activate<R, D, M, E>(self, page: Page<R, D, M, E>, route: R, data: fn(S): () -> D) -> Active<S>
+    let key = page.path(route)
+    for child in self.previous:
+      if child.path == key:
+        return child
+    // All deliveries, including an older frame's handlers, read the current
+    // model. Only the managed update below writes it. Data comes from the seed.
+    let state = Ref(page.init(data(self.seed)))
+    let send = (message: E) => delivery(page, state, key: key, message: message)
+    // Freeze the value for this frame. No view needs to read mutable storage.
+    let read = () =>
+      let model = state.get()
+      (current: S) => map_view<E, SiteMsg>(page.view(data(current), model), send, scope: key)
+    Active<S> { path: key, view: read(), read }
+
+fn delivery<R, D, M, E>(page: Page<R, D, M, E>, state: Ref<M>, { key: String, message: E }) -> SiteMsg
+  SiteMsg::Deliver { apply: () =>
+    let send = (next: E) => delivery(page, state, key: key, message: next)
+    let changed = scoped<E, SiteMsg, M>(key, send) do:
+      page.update(state.get(), message)
+    // The exclusive loan cannot span a suspending child update.
+    state.update() do(~model):
+      model = changed
+  }
+
+/// Decode the successful response of a same-origin GET as the requested type.
+pub fn get<T>(path: String): ApiRead -> Result<T, String>
+  let body = ApiRead::get(path)?
+  match json::decode<T>(body)
+    Ok { value }: Ok { value }
+    Err: Err { error: "Unexpected API response" }
+
+/// A layout receives the current public data and the visible child views.
+pub obj Site<S> {
+  path: fn(S): () -> String,
+  pages: fn(Transition<S>): () -> Array<Active<S>>,
+  layout: fn(S, Array<Html>): () -> Html
+}
+
+obj Model<S> { seed: S, children: Array<Active<S>>, problem?: String }
+
+impl<S> Site<S>
+  priv fn compose(self, seed: S, previous: Array<Active<S>>) -> Model<S>
+    let children = self.pages(Transition { seed, previous })
+    Model<S> { seed, children }
+
+  priv fn view(self, model: Model<S>) -> Html
+    let children = model.children.map<Html>((child) => child.view(model.seed))
+    let body = self.layout(model.seed, children)
+    match model.problem
+      None: body
+      Some { value }: fragment([body, <p role="alert">{value}</p>])
+
+  /// Produce public, listener-free markup with the same layout as the first frame.
+  fn snapshot(self, seed: S) -> portable::Html<void>
+    portable::snapshot(self.view(self.compose(seed, [])))
+
+  /// The initial frame uses the embedded seed. Later visits fetch data only.
+  fn hydrate(self, seed: S, fetch: fn(String): (open) -> Result<S, String>): (Runtime, open) -> void
+    run<Model<S>, SiteMsg>(
+      init: () => self.compose(seed, []),
+      update: (model, msg) => change(self, model, msg: msg, fetch: fetch),
+      view: (model) => self.view(model),
+      subscriptions: (model) => sub::location_changes<SiteMsg>("vx-location", (where) => SiteMsg::History { path: where.path })
+    )
+
+pub type Runtime = AppRuntime & time::Sleep & ApiRead & browser::Navigation
+
+fn change<S>(site: Site<S>, model: Model<S>, {
+  msg: SiteMsg, fetch: fn(String): (open) -> Result<S, String>
+}): (schedule::Task<SiteMsg>, time::Sleep, ApiRead, browser::Navigation, open) -> Model<S>
+  let current = site.path(model.seed)
+  let path = match msg
+    Deliver { apply }:
+      apply()
+      let children = model.children.map<Active<S>>((child) => child.snapshot())
+      return Model<S> { ...model, children }
+    History { path }:
+      if current == path:
+        return model
+      path
+    Refresh: current
+    Navigate { path }: path
+  match fetch(path)
+    Err { error }: Model<S> { ...model, problem: error }
+    Ok { value }:
+      if msg is SiteMsg::Navigate and current != path:
+        if browser::Navigation::push(path) is Err:
+          return Model<S> { ...model, problem: "Could not update the address" }
+      site.compose(value, model.children)

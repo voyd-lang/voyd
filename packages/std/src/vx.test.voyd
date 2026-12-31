@@ -93,3 +93,26 @@ test "static rendering bounds nesting and keeps the original listener check"
   for i in 0..130:
     nested = fragment([nested])
   assert(render_static(nested) is Err)
+
+use std::vx::routing::{ Routes, route }
+
+@derive(Routes)
+pub union TestRoute
+  @route("/people/:user/posts/:id")
+  PostPage { id: String, user: String }
+  @route("/people/:user")
+  Person { user: String }
+  @route("/people/new")
+  CreatePerson
+  @route("/")
+  HomePage
+
+test "derived paths follow field names and give literal routes priority"
+  let item: TestRoute = TestRoute::PostPage { id: "42", user: "Ada_L" }
+  assert(item.url() == "/people/Ada_L/posts/42")
+  assert(TestRoute::parse(item.url()) == Some { value: item })
+  assert(TestRoute::parse("/people/new") == Some { value: TestRoute::CreatePerson {} })
+  assert(TestRoute::parse("/people/") is None)
+  assert(TestRoute::parse("/people/../posts/a") is None)
+  assert(TestRoute::parse("/people/ada/posts") is None)
+  assert(TestRoute::parse("/") == Some { value: TestRoute::HomePage {} })

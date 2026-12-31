@@ -1,0 +1,41 @@
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { headline: String, intro: String }
+pub obj Tip { text: String }
+
+obj Model { tip: String, loading: bool }
+
+@derive(Messages)
+union Msg
+  Ask
+  Answer { text: String }
+
+pub fn page() -> ssr::Page<Route::Home, Data, Model, Msg>
+  ssr::Page { path: (r) => path(r), init: (data) => Model { tip: "Request a tip from the Voyd API.", loading: false }, update, view }
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Ask:
+      perform_latest<Msg>("tip") do:
+        let answer = ssr::get<Tip>("/api/tips/1")
+        let text = answer.map((tip) => tip.text) ?? "Could not load the tip. Try again."
+        Msg::Answer { text }
+      Model { ...model, loading: true }
+    Answer { text }: Model { tip: text, loading: false }
+
+fn view(data: Data, model: Model) -> Html
+  <section>
+    <article class="prose prose-slate">
+      <h1>{data.headline}</h1>
+      <p>{data.intro}</p>
+    </article>
+    <div class="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
+      <p class="text-sm font-semibold text-teal-800">From the server</p>
+      <p class="mt-2 min-h-12" id="tip">{model.tip}</p>
+      <button class="mt-4 rounded-full bg-teal-800 px-5 py-2 font-medium text-white hover:bg-teal-950 disabled:opacity-60"
+        disabled={model.loading} on_click={() => Msg::ask()}>
+        {if model.loading: "Loading…" else: "Get a tip"}
+      </button>
+    </div>
+  </section>

@@ -5,6 +5,7 @@ import {
   type CapabilityGrant,
 } from "@voyd-lang/js-host";
 import {
+  ApiRead,
   Channels,
   ClipboardRead,
   ClipboardWrite,
@@ -27,6 +28,7 @@ import {
 import { canvasDrawGrant, canvasMeasureGrant } from "./canvas.js";
 
 type IndividualService =
+  | "api.read"
   | "time.clock"
   | "time.sleep"
   | "timers"
@@ -84,6 +86,31 @@ export function browserGrants({
   const grants: CapabilityGrant[] = [];
   const element = (target: { id: string }) =>
     resolveElement(container, target.id);
+  if (services.has("api.read"))
+    grants.push(
+      grant.capability(ApiRead, {
+        async get(path) {
+          try {
+            const url = address(win, path);
+            if (
+              url.origin !== win.location.origin ||
+              !url.pathname.startsWith("/api/")
+            )
+              throw new Error("Expected a same-origin /api/ path");
+            const response = await win.fetch(url.href, {
+              mode: "same-origin",
+              redirect: "error",
+              headers: { Accept: "application/json" },
+            });
+            if (!response.ok)
+              throw new Error("API request failed (" + response.status + ")");
+            return { $variant: "Ok" as const, value: await response.text() };
+          } catch (error) {
+            return failure(error);
+          }
+        },
+      }),
+    );
   if (services.has("time.clock"))
     grants.push(grant.clock(clock ?? systemClock));
   if (services.has("time.sleep"))

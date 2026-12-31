@@ -14,7 +14,7 @@ const browser = await createSdk().compile({
   files: {
     "main.voyd": `pub use std::vx::Ui
 pub use std::vx::browser::{ LocationRead, Navigation, ExternalNavigation, Document,
-  StorageRead, StorageWrite, ClipboardRead, ClipboardWrite, Channels }
+  StorageRead, StorageWrite, ClipboardRead, ClipboardWrite, Channels, ApiRead }
 pub use std::vx::canvas::{ CanvasDraw, CanvasMeasure }`,
   },
 });

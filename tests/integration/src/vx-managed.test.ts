@@ -286,7 +286,7 @@ it.each([false, true])(
       version: 1,
       clock,
       grants: [transport],
-      services: ["time.sleep", "navigation.history"],
+      services: ["time.sleep", "routing"],
       onHydrationMismatch: mismatch,
     });
     const click = async (selector: string) => {

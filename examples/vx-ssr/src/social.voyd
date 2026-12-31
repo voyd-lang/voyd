@@ -1,13 +1,14 @@
 use std::vx::all
 use src::pages::{ feed, profile, media }
-use src::page::{ Active, Event, Transition, link }
+use std::vx::ssr::{ Site, Active, SiteMsg, Transition, link }
 use src::routes::Route
 
 pub union Seed
   Feed { posts: feed::Data }
   Profile { person: profile::Data, tab?: media::Data }
 
-pub obj Model { seed: Seed, children: Array<Active<Seed>> }
+pub fn site() -> Site<Seed>
+  Site { path: (seed) => location(seed).url(), pages, layout }
 
 pub fn location(seed: Seed) -> Route
   match seed
@@ -31,8 +32,8 @@ fn media_data(seed: Seed) -> media::Data
     Profile { tab }: tab ?? panic("Inactive tab")
     else: panic("Inactive profile")
 
-pub fn reconcile(seed: Seed, previous: Array<Active<Seed>>) -> Model
-  let next = Transition { seed, previous }
+fn pages(next: Transition<Seed>) -> Array<Active<Seed>>
+  let seed = next.seed
   var children = Array<Active<Seed>>()
   match seed
     Feed: children.push(next.activate(feed::page(), Route::Feed {}, feed_data))
@@ -41,18 +42,17 @@ pub fn reconcile(seed: Seed, previous: Array<Active<Seed>>) -> Model
       children.push(next.activate(profile::page(), Route::Profile { user }, profile_data))
       if tab is Some:
         children.push(next.activate(media::page(), Route::Media { user }, media_data))
-  Model { seed, children }
+  children
 
-pub fn view(model: Model): () -> Html
-  let featured = match model.seed
-    Feed: link("Ada", Route::Profile { user: "ada" })
+fn layout(seed: Seed, children: Array<Html>): () -> Html
+  let featured = match seed
+    Feed: link("Ada", src::routes::path(Route::Profile { user: "ada" }))
     Profile: fragment([])
-  let children = model.children.map<Html>((child) => child.view(model.seed))
   <main>
     <nav>
-      {link("Feed", Route::Feed {})}
+      {link("Feed", src::routes::path(Route::Feed {}))}
       {featured}
-      <button id="refresh" on_click={() => Event::refresh()}>Refresh</button>
+      <button id="refresh" on_click={() => SiteMsg::refresh()}>Refresh</button>
     </nav>
     {children}
   </main>

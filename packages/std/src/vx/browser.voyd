@@ -15,6 +15,11 @@ pub fn element_ref(id: String, { scope?: String }) -> ElementRef
 /// Failures include unavailable elements, browser restrictions and invalid arguments.
 pub type Status = Result<Unit, String>
 
+/// Read same-origin JSON endpoints under /api/. No cross-origin or redirect access.
+@capability(id: "voyd.std.vx.api_read")
+pub trait ApiRead
+  fn get(self, path: String) -> Result<String, String>
+
 /// Read and change the current route. Leaving the application is a separate effect.
 pub type Routing = LocationRead & Navigation
 

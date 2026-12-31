@@ -1,6 +1,6 @@
 use std::vx::all
 use src::routes::Route
-use src::page::Page
+use std::vx::ssr::Page
 
 pub obj Data { headline: String }
 
@@ -22,4 +22,4 @@ fn view(data: Data, model: Model) -> Html
   </article>
 
 pub fn page() -> Page<Route::Feed, Data, Model, Msg>
-  Page { route: (r) => r, init, update, view }
+  Page { path: (r) => src::routes::path(r), init, update, view }

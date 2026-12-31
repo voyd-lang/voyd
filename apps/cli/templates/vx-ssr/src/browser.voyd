@@ -1,0 +1,9 @@
+use std::vx::ssr
+use src::site::{ Seed, site }
+
+@capability(id: "app.pages")
+pub trait Pages
+  fn fetch(self, path: String) -> Result<Seed, String>
+
+pub fn restore(seed: Seed): (ssr::Runtime, Pages) -> void
+  site().hydrate(seed, (path) => Pages::fetch(path))

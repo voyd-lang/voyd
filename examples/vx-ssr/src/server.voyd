@@ -3,9 +3,9 @@ use src::pages::{ feed, profile, media }
 use src::pages::feed::server::load as posts
 use src::pages::profile::server::load as people
 use src::pages::media::server::load as photos
-use src::page::load
+use std::vx::ssr::load
 use src::routes::Route
-use src::social::{ Seed, reconcile, view }
+use src::social::{ Seed, site }
 
 obj Fixture { revision: i32 }
 impl people::Directory for Fixture
@@ -31,4 +31,4 @@ pub fn request(path: String, revision: i32) -> Seed
     resolve(route)
 
 pub fn page(seed: Seed) -> portable::Html<void>
-  portable::snapshot(view(reconcile(seed, [])))
+  site().snapshot(seed)

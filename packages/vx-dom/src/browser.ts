@@ -1,5 +1,5 @@
 import { createVxDomRenderer, type RenderOptions } from "./dom.js";
-import { decodeHydrationData } from "./payload.js";
+import { decodeHydrationData, decodeVxSeed } from "./payload.js";
 import type { VxAppRuntime, VxInput, VxRenderFrame } from "./types.js";
 
 export { createVoydVxAppRuntime } from "./app-runtime.js";
@@ -140,3 +140,26 @@ export type {
   MountedVxProgram,
 } from "./managed/mount.js";
 export type { Service as VxService } from "./managed/services.js";
+
+/** Read a subsequent page with the same value codec as the initial seed. */
+export async function fetchVxSeed(path: string) {
+  try {
+    const response = await fetch(
+      "/__vx/seed?path=" + encodeURIComponent(path),
+      {
+        mode: "same-origin",
+        redirect: "error",
+      },
+    );
+    if (!response.ok)
+      throw new Error("Page request failed (" + response.status + ")");
+    const seed = decodeVxSeed(await response.text());
+    if (seed.version !== 1) throw new Error("Reload to update this page");
+    return { $variant: "Ok" as const, value: seed.value };
+  } catch (error) {
+    return {
+      $variant: "Err" as const,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
+}

@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createServer } from "vite";
 import { installGlobalCli } from "../release/global-cli.mjs";
 import { installArchives, offlineNpm } from "../release/local-packages.mjs";
@@ -49,7 +49,7 @@ run("turbo", [
 const { componentParts } = await import("@voyd-lang/package-adapter");
 const root = mkdtempSync(join(realpathSync(tmpdir()), "voyd-distribution-"));
 try {
-  checkGlobalCli();
+  await checkGlobalCli();
   installArchives(root, products);
   assert(
     !existsSync(join(root, "node_modules/@voyd-lang/compiler")),
@@ -65,7 +65,7 @@ try {
   rmSync(root, { recursive: true, force: true });
 }
 
-function checkGlobalCli() {
+async function checkGlobalCli() {
   // Run before populating the consumer. A missing bundled dependency must
   // never be resolved by walking up to the consumer's node_modules.
   const prefix = join(root, "global install");
@@ -133,6 +133,25 @@ function checkGlobalCli() {
     );
   }
   cli("voyd", ["check", "src"], app);
+  // Exercise the actual packaged starter with the installed SDK. The compiler
+  // and generated transport must work without a checkout or a Vite server.
+  cli("voyd", ["bootstrap", "pages", "--template", "vx-ssr"]);
+  const pages = join(root, "pages");
+  const bootstrap = readJson(join(pages, "package.json"));
+  const sdk = fileURLToPath(bootstrap.devDependencies["@voyd-lang/sdk"]);
+  const entry = join(sdk, "dist/vx-ssr.js");
+  const { compileVxSite } = await import(pathToFileURL(entry).href);
+  const server = await compileVxSite({ root: pages });
+  assert(server instanceof WebAssembly.Module);
+  assert(
+    WebAssembly.validate(
+      readFileSync(join(pages, "client/generated/app.wasm")),
+    ),
+  );
+  assert.match(
+    readFileSync(join(pages, "client/generated/pages.ts"), "utf8"),
+    /Pages/,
+  );
   // Exercise both the shipped Voyd files and the lazy filesystem worker
   // before any parent node_modules can mask an incomplete installation.
   cli("voyd", ["bootstrap", "journal", "--template", "vx-static"]);

@@ -32,7 +32,7 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
     !checkout &&
     !options.published &&
     pkg.voydGitDir &&
-    (template === "vx-spa" || template === "vx-static")
+    template.startsWith("vx-")
       ? fileURLToPath(new URL("../", import.meta.url))
       : undefined;
   const setup = checkout
@@ -52,6 +52,7 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
       "node_modules/",
       "dist/",
       "app.wasm",
+      ...(template === "vx-ssr" ? ["client/generated/"] : []),
       ...(template === "vx-static" ? [".voyd-dev/"] : []),
       ".env",
       ".env.*",
@@ -137,11 +138,11 @@ const manifest = ({
       },
       devDependencies: {
         "@voyd-lang/cli": spec("cli"),
-        ...(template === "vx-spa" && {
+        ...((template === "vx-spa" || template === "vx-ssr") && {
           "@voyd-lang/sdk": spec("sdk"),
           "@voyd-lang/vx-dom": spec("vx-dom"),
         }),
-        ...((template === "vx-spa" || template === "vx-static") && {
+        ...(template.startsWith("vx-") && {
           vite: "^7.3.8",
           tailwindcss: "^4.3.1",
           "@tailwindcss/vite": "^4.3.1",
