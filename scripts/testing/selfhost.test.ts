@@ -343,17 +343,44 @@ function functionBody(wat: string, name: string) {
 it("interns recursive types and ordered specializations within one analysis", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
   const source = String.raw`use src::context::register
-use src::ids::{ declaration_id, type_id }
+use src::ids::{ TypeId, declaration_id, type_id }
 use src::modules::{ Request, link }
 use src::semantics::world_for
-use src::source::{ SourceFile, origin }
+use src::source::{ SourceFile, decimal, origin }
+use src::specializations::{ remember_type, specializations, specialized }
 use src::type_identity::same_type
 use src::types::{ Types, describe, type_at, type_for, types_for }
+
+fn shared_prefix() -> void
+  let owner = declaration_id(0)
+  let other = declaration_id(1)
+  var index = specializations<TypeId>()
+  var names = Dict<String, i32>().set("i32", 0)
+  let pending = ["i32", "Node"]
+  remember_type(~index, owner, args: pending, names: names, target: type_id(90))
+  remember_type(~index, owner, args: ["Node"], names: names, target: type_id(91))
+  names["Node"] = 1
+  for i in 0..<32:
+    let name = "T" + decimal(i)
+    names[name] = i + 2
+    let args = ["i32", name, "i32"]
+    remember_type(~index, owner, args: args, names: names, target: type_id(i))
+    remember_type(~index, other, args: args, names: names, target: type_id(i + 32))
+  for i in 0..<32:
+    let name = "T" + decimal(i)
+    let args = ["i32", name, "i32"]
+    assert(specialized(index, owner, args: args, names: names) == i)
+    assert(specialized(index, other, args: args, names: names) == i + 32)
+    assert(specialized(index, owner, args: ["i32", name], names: names) == -1)
+    assert(specialized(index, owner, args: ["i32", "i32", name], names: names) == -1)
+  assert(specialized(index, owner, args: pending, names: names) == 90)
+  assert(specialized(index, owner, args: ["Node"], names: names) == 91)
 
 fn resolve(~types: Types, spelling: String) -> String
   type_for(~types, spelling, module: types.graph.entry, span: origin("/src/model.voyd"))
 
 pub fn main() -> i32
+  shared_prefix()
   let file = "/src/model.voyd"
   let source = "#!no_prelude\nobj Node<T> { next: Node<T> }\nobj Pair<A, B> { x: A, y: B }\nobj Other<A, B> { x: A, y: B }\ntype Alias<T> = Pair<i32, T>\ntype Left = { x: i32, y: bool }\ntype Right = { y: bool, x: i32 }\nfn first<A, B>(a: A, b: B) -> A = a"
   let graph = link(Request { entry: file, root: "/src", files: [SourceFile { file, source }],

@@ -1833,3 +1833,35 @@ Four combinations saved 128,000–203,000 constructions and at most
 4.5 ms on main. Frozen peak rose from 512,368 to 677,312–690,512
 KiB in all four, reproducing an earlier rise on the same input.
 Discarded those changes.
+
+## Bound the specialization index
+
+The first type argument was the only bucket selector. Many applications
+of the same declaration with a common first parameter gave a quadratic
+scan, as did unrelated declarations sharing that parameter. Keeping
+a dictionary for every lookup raised the 4,096-lookup identity kernel
+from 201 to 853 µs on V8 and 581 to 4,646 µs on Wasmtime. Integer hash
+buckets required collision checks and left a separate unbounded list
+for unresolved arguments.
+
+Keep up to eight entries per first handle, storing only the ordered
+suffix. Use a dictionary of declaration and ordered canonical names
+for overflow and signatures waiting on recursive type handles. Always
+probe that dictionary on a miss. Bounds of four and sixteen gave
+similar results. The integrated kernel took 188 and 573 µs with one
+additional record and two additional dynamic arrays for setup.
+
+For 3,600 checked functions, calling a two-parameter generic with a
+common first argument went from 150.57 to 100.70 ms. Varying only
+the middle of three arguments went from 151.54 to 103.31 ms. Building
+a generic object went from 147.95 to 94.21 ms. The distinct first
+argument control took 99.82 vs 95.55 ms. All four binaries matched.
+The compiler, SDK, conformance and host tests passed. Extended the
+existing interning fixture with two declarations sharing 32 signatures,
+argument order, arity and late registration in two positions.
+
+Full main builds took 281.61 vs 281.03 ms on V8, 1,400.33 vs 1,550.51
+ms on Wasmtime. The native change repeated in three independent
+comparisons. The frozen V8 median was 179.33 vs 177.52 ms, edit 2.26
+vs 2.24 ms and peak 514,992 vs 503,216 KiB. Main peaks spanned
+614,240–828,416 KiB across the two variants.

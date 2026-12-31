@@ -1,19 +1,24 @@
 //! One analysis owns this index. Only the declaration and the ordered
-//! argument handles identify an application. Source order and spelling
-//! are kept separately for reflection, diagnostics and serialization.
+//! argument types identify an application. The first handle selects a
+//! short chain so common lookups need no composite key.
 use src::ids::{ DeclarationId, FunctionId, TypeId }
 
+// A common first argument such as i32 can occur in thousands of calls.
+// Bound the scan even when only the last argument distinguishes them.
+let chain_limit = 8
+
 pub obj Specializations<T> {
-  priv heads: Array<i32>, priv entries: Array<Specialization>, priv pending: Array<Pending>
+  priv heads: Array<i32>, priv entries: Array<Specialization>,
+  priv overflow: Dict<Application, i32>
 }
 
 // Store indices directly. Retaining wrappers in each entry would force
 // every caller of the handle constructors to allocate a record.
-obj Specialization { owner: i32, arguments: Array<i32>, target: i32, previous: i32 }
-obj Pending { owner: i32, arguments: Array<String>, target: i32 }
+obj Specialization { owner: i32, suffix: Array<i32>, target: i32, previous: i32, depth: i32 }
+obj Application { owner: i32, args: Array<String> }
 
 pub fn specializations<T>() -> Specializations<T>
-  Specializations<T> { heads: [], entries: [], pending: [] }
+  Specializations<T> { heads: [], entries: [], overflow: Dict<Application, i32>() }
 
 // A miss is -1. Only successful results can become a function or type
 // handle. Monomorphic declarations bypass the argument index entirely.
@@ -26,15 +31,14 @@ pub fn specialized<T>(cache: Specializations<T>, owner: DeclarationId, {
   var pos = if first < 0: -1 else: cache.heads[first] ?? -1
   while pos >= 0:
     let entry = cache.entries.at(pos)
-    if entry.owner == owner.index and matches(entry.arguments, args, names: names):
+    if entry.owner == owner.index and matches(entry.suffix, args, names: names):
       return entry.target
     pos = entry.previous
-  // A probe may have enqueued this signature before a recursive type
-  // acquired a handle. Compare its entire argument list in that case.
-  for entry in cache.pending:
-    if entry.owner == owner.index and entry.arguments == args:
-      return entry.target
-  -1
+  // A recursive type can acquire its handle after registration. Probe
+  // the canonical names on a miss even if every handle exists now.
+  if cache.overflow.is_empty():
+    return -1
+  cache.overflow[Application { owner: owner.index, args }] ?? -1
 
 pub fn remember_type(~cache: Specializations<TypeId>, owner: DeclarationId, {
   args: Array<String>, names: Dict<String, i32>, target: TypeId
@@ -50,29 +54,33 @@ fn remember<T>(~cache: Specializations<T>, owner: DeclarationId, {
   args: Array<String>, names: Dict<String, i32>, target: i32
 }) -> void
   assert(not args.is_empty())
-  var arguments = Array<i32>(capacity: args.len())
-  for arg in args:
-    let index = names[arg] ?? -1
+  let first = names[args.at(0)] ?? -1
+  let previous = if first < 0: -1 else: cache.heads[first] ?? -1
+  let depth = if previous < 0: 1 else: cache.entries.at(previous).depth + 1
+  if first < 0 or depth > chain_limit:
+    cache.overflow[Application { owner: owner.index, args }] = target
+    return
+  var suffix = Array<i32>(capacity: args.len() - 1)
+  for i in 1..<args.len():
+    let index = names[args.at(i)] ?? -1
     if index < 0:
-      cache.pending.push(Pending { owner: owner.index, arguments: args, target })
+      cache.overflow[Application { owner: owner.index, args }] = target
       return
-    arguments.push(index)
-  let first = arguments.at(0)
+    suffix.push(index)
   while cache.heads.len() <= first:
     cache.heads.push(-1)
-  let previous = cache.heads.at(first)
   cache.heads[first] = cache.entries.len()
-  cache.entries.push(Specialization { owner: owner.index, arguments, target, previous })
+  cache.entries.push(Specialization { owner: owner.index, suffix, target, previous, depth })
 
 // The index selects the first argument. Check arity and every other
 // argument in order, including repeated arguments.
 fn matches(stored: Array<i32>, args: Array<String>, { names: Dict<String, i32> }) -> bool
-  if stored.len() != args.len():
+  if stored.len() + 1 != args.len():
     return false
   var i = 1
   while i < args.len():
     let value = names[args.at(i)] ?? -1
-    if stored.at(i) != value:
+    if stored.at(i - 1) != value:
       return false
     i += 1
   true
