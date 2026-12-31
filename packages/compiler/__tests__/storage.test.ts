@@ -65,6 +65,7 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       expect(body("advance_signal")).toContain("(call $array.append.i32");
       expect(body("advance_signal")).toContain("(call $array.item.i32");
       expect(body("advance_signal")).toContain("(call $variant.empty");
+      expect(body("zero_code")).toContain("(call $variant.empty");
       expect(body("classify").match(/\(call \$type\s/g)).toHaveLength(1);
       expect(body("classify_pair").match(/\(call \$type\s/g)).toHaveLength(2);
       expect(body("is_here")).toMatch(/\(call \$isType\s/);
@@ -232,6 +233,15 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
 
   it("distinguishes equal layouts and accepts canonical and erased host tags", () => {
     const w = instance();
+    const zero = w.zero_code();
+    expect(tokens[Number(w.$type(zero))]).toMatch(/::Code::Zero$/);
+    expect(w.$len(w.$values(zero))).toBe(0);
+    expect(w.classify(zero)).toBe(0);
+    const missing = w.missing_number();
+    expect(w.present(missing)).toBe(0);
+    // These are implementation checks on the instance's WasmGC helpers.
+    expect(w.missing_number()).toBe(missing);
+    if (optimize) expect(w.zero_code()).toBe(zero);
     for (const negative of [false, true]) {
       const code = w.code(negative);
       const raw = w.$record(w.$type(code), w.$keys(code), w.$values(code));

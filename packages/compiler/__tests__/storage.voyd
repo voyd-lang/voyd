@@ -224,6 +224,12 @@ pub fn code(negative: bool) -> Code
     return Code::Negative { amount: 7 }
   Code::Positive { amount: 7 }
 
+pub fn zero_code() -> Code = Code::Zero {}
+
+pub fn missing_number() -> Optional<i32>
+  let items = Array<i32>()
+  items[0]
+
 pub fn classify(value: Code) -> i32
   match value
     Negative { amount }: -amount

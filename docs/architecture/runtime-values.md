@@ -8,6 +8,13 @@ A closure pairs a function token with its capture vector. Dynamic calls put capt
 
 The common Wasm object header contains the kind, type and sharing state. Runtime object format 3 uses packed bytes for the kind and sharing flag and reads them with `struct.get_u`. The type token stays a full `i32`. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
 
+An empty record has no fields to detach. Optimized constructors reuse
+one boxed record per declared type, including empty members of unions
+that also have payloads. A missing collection lookup reuses a separate
+instance-local `None`. Both caches are lazy. Use the type token and
+fields to interpret host values, since other producers can create
+equivalent records.
+
 ## When a read can borrow storage
 
 The [argument planner](../../packages/compiler/src/arguments.voyd) compares the paths of ordinary arguments with exclusive loans on fully supplied calls in parameter order. A parent conflicts with a loan of its child. Sibling fields and independent roots can be read separately. An ordinary parameter can also be forwarded through recursion because the caller already protected it against overlapping loans. Calls with grouped, reordered or defaulted arguments retain the conservative loan check.

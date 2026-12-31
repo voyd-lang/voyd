@@ -1428,3 +1428,41 @@ tests. Matched 538 diagnostic cases, 84 public interfaces and 311
 inspections. Checked signed and unsigned tags on V8 and Wasmtime in
 all three modes with and without instrumentation. Also checked the
 fallback with three older runtime pairs on V8.
+
+## Cache empty records at the boxed boundary
+
+Avoiding a dummy IR node with an explicit Optional revealed a separate
+cost. Each None initializer built an empty argument vector, a key
+vector, a record and its header. Even empty members of mixed unions
+can use the existing tag cache if the metadata has a type entry. Keep
+the general constructor for undeclared types. Misses produced inside
+the runtime have one known token. Store that value separately so a
+lookup needs neither a type-table entry nor a table-sized allocation.
+
+On main the constructor change removed 447,142 constructions. In three
+process pairs the median full build measured 311.00 to 310.10 ms, the
+edit 3.82 to 3.65 ms and peak RSS 625,568 to 623,216 KiB. The frozen
+input measured 196.87 to 192.94 ms, 3.56 to 2.77 ms and 527,056 to
+517,360 KiB. Caching the runtime miss brought main down to 7,644,029
+constructions and 290.88 MB estimated payload. A trial routing all
+runtime unit values through a bounds check and type table saved seven
+more constructions but added 132 and 163 bytes to two release programs
+and ran more slowly. The single cached miss left all three sizes fixed.
+
+Medians in ms on 262,144 items, 11 V8 and nine Wasmtime samples. Mixed
+builds a vector alternating two empty variants of a union with a third
+data-bearing variant. Missing indexes an empty array. Optional stores
+alternating None and Some integers. Each loop counts matches.
+
+| Engine | Mode | Mixed before → after | Missing before → after | Optional before → after |
+| --- | --- | --- | --- | --- |
+| V8 | Voyd | 8.15 → 1.78 | 1.13 → 0.43 | 3.94 → 2.28 |
+| V8 | release | 8.03 → 0.82 | 1.36 → 0.77 | 4.61 → 1.97 |
+| Wasmtime | Voyd | 6.29 → 2.67 | 4.47 → 2.46 | 7.93 → 4.64 |
+| Wasmtime | release | 3.89 → 2.44 | 2.49 → 1.47 | 5.24 → 3.06 |
+
+Reproduced both runtimes and the compiler. Passed 1,312 compiler and
+conformance tests and 77 SDK and host tests. Matched 538 diagnostic
+cases, 84 public surfaces and 311 inspections. Verified 480 edits and
+24 section width cases. The storage fixture also passed on three
+older runtime pairs in all three modes with and without instrumentation.

@@ -302,7 +302,16 @@ pub fn define_records(~m: Module) -> void
     ]
   )
 
-  define(~m, rt_none(), results: ["eqref"], body: [call("unit", [token("None")])])
+  // A missing lookup can produce None even when no expression constructs
+  // it. Keep one value per instance without requiring a type table entry.
+  variable(~m, "noneValue", ty: "eqref", init: null_ref("eq"))
+  define(~m, rt_none(),
+    results: ["eqref"],
+    body: [
+      when_true(is_null(global("noneValue")), [set_global("noneValue", call("unit", [token("None")]))]),
+      global("noneValue")
+    ]
+  )
 
   define(~m, "some",
     params: [slot("s", "i32"), slot("value", "eqref")],

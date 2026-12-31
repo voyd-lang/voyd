@@ -342,6 +342,12 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     helper(~out, rt, name: if op == "box_tag": rt_empty_variant() else: rt_type())
     return
   if op == "record" and em.meta.optimize:
+    // Empty members of mixed unions and ordinary empty records can use
+    // the same cache as tags. Only declared types index its type table.
+    if args.is_empty() and em.storage.types.contains(ty) and rt.symbols.contains(rt_empty_variant()):
+      constant(~out, intern(~em.meta, ty))
+      helper(~out, rt, name: rt_empty_variant())
+      return
     let id = constructor(em.storage, value)
     if id >= 0:
       let layout = em.storage.layouts.at(id)
