@@ -70,15 +70,24 @@ the transition. Only update writes the cell. Views receive frozen values.
 across new data. Closing media cancels its preview while the profile stays
 active. Reopening creates a fresh draft.
 
-An earlier `snapshot: fn(): () -> Active<S>` field stalled checking the full
-app. Small recursive examples still checked. The working version returns
-only a view from the stored callback and rebuilds the snapshot in a method.
+## Effects and snapshots
 
-**Effect limit (V-542).** An inferred update passed through an open callback
-can lose a stored callback's `Sleep` requirement. The probe shows empty
-inspection and a runtime request. Child updates and delivery explicitly
-allow VX scheduling and sleep. The root also names transport and navigation.
-Keep those bounds until effect inference is fixed.
+The private [browser update](src/browser.voyd) infers its effects. When
+it calls `apply()`, the compiler forwards the stored callback's requirements
+through `run`. The public `restore` entry declares the services the host
+provides. The probes check that a caller omitting `Sleep` is rejected and
+that ignoring the callback needs no timer.
+
+The page contract currently gives every child the same upper bound of
+`schedule::Task<E>` and `time::Sleep`. The loader has an open row, so
+each server call follows the requirements of the loader it supplies.
+The shell has to know which services its children may use.
+
+A recursive `snapshot: fn(): () -> Active<S>` field also type-checks.
+Here the stored callback returns only the view. The snapshot method
+keeps the existing route and reader and replaces the view for the new frame.
+
+## Remaining work
 
 The shell still enumerates public seed shapes and manually pairs routes
 with projections. A wrong projection can panic. Next, derive those pairs

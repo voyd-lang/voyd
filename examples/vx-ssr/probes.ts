@@ -63,7 +63,7 @@ await probe(
   /Invalid arguments .*\.init/,
 );
 
-// V-542. Report both outcomes so a future fix doesn't require preserving the bug.
+// V-542. The caller must account for Sleep with either update signature.
 const example = `use std::time
 union Event
   Deliver { apply: fn(): time::Sleep -> void }
@@ -73,17 +73,15 @@ fn update(msg: Event) -> void
   match msg
     Deliver { apply }: apply()
 pub fn main(): () -> void = collect(update)`;
-const result = await sdk.compile({ source: example });
-if (result.success) {
-  console.log(
-    "inferred update accepted, inspected capabilities",
-    result.inspect().capabilities,
-  );
-  await assert.rejects(result.run({ entryName: "main" }), /Sleep::sleep/);
-  console.log("runtime requested Sleep");
-} else {
-  console.log("inferred update rejected", result.diagnostics);
-}
+await probe("inferred update", example, /Sleep is outside/);
+await probe(
+  "declared caller",
+  example.replace("main(): ()", "main(): time::Sleep"),
+);
+await probe(
+  "unused field",
+  example.replace("Deliver { apply }: apply()", "Deliver: void"),
+);
 await probe(
   "explicit update",
   example.replace("msg: Event)", "msg: Event): time::Sleep"),

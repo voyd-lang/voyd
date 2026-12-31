@@ -7,7 +7,7 @@ use src::page::{ Active, Event }
 pub trait Transport
   fn fetch(self, path: String) -> Seed
 
-fn update(model: Model, msg: Event): (schedule::Task<Event>, time::Sleep, Transport, browser::Navigation) -> Model
+fn update(model: Model, msg: Event) -> Model
   match msg
     Deliver { apply }:
       apply()
