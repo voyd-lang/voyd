@@ -127,6 +127,8 @@ pub fn snapshot(value: IR) -> IR
   operation("copy", value.span, ty: value.ty, args: [value])
 
 fn fresh(value: IR) -> bool
+  if value.kind is InstructionKind::If:
+    return fresh(value.args.at(1)) and fresh(value.args.at(2))
   if value.kind is InstructionKind::Block and not value.args.is_empty():
     return fresh(value.args.at(value.args.len() - 1))
   if value.kind is InstructionKind::Runtime:

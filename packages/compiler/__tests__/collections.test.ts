@@ -172,6 +172,16 @@ pub fn pop_optional() -> Optional<i32>
   var stack = [4]
   stack.pop()
 
+pub fn conditional(reuse: bool) -> i32
+  var original = if reuse: [40] else: Array<i32>(capacity: 2)
+  if original.is_empty():
+    original.push(40)
+  var selected = if reuse: original else: [1]
+  selected[0] = 2
+  var reversed = if reuse: [3] else: original
+  reversed[0] = 4
+  original.at(0) + selected.at(0) + reversed.at(0)
+
 pub fn narrow(n: f32) -> f32
   var values = Array<f32>()
   values.push(n)
@@ -332,6 +342,19 @@ describe.each(levels)("collection storage (%s)", (level) => {
     expect(copies).toContain(source.indexOf("dirty[resize"));
     expect(copies).not.toContain(source.indexOf("clean[1..]"));
     expect(w.ranges()).toBe(10);
+  });
+
+  it("moves a conditional array only when both arms create independent values", () => {
+    const copies = artifact.sites
+      .filter(
+        (s) => s.op === "copy" && s.span.file.endsWith("src/collections.voyd"),
+      )
+      .map(({ span }) => span.start);
+    expect(copies).not.toContain(source.indexOf("if reuse: [40]"));
+    expect(copies).toContain(source.indexOf("if reuse: original"));
+    expect(copies).toContain(source.indexOf("if reuse: [3]"));
+    expect(w.conditional(0)).toBe(46);
+    expect(w.conditional(1)).toBe(46);
   });
 
   it("fuses a consumed pop and preserves shared, empty and escaping values", () => {

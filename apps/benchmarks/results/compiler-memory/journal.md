@@ -1009,3 +1009,22 @@ Also tested retaining a weak or strong reference to the previous
 metadata section to avoid one custom section extraction per edit.
 p95 improved to 3.64–3.89 ms but process peak rose to 755–842 MiB
 from 469 MiB. Leave the section comparison as it was.
+
+## Move fresh conditional results
+
+A conditional produces an independent value if both alternatives
+do. The previous unconditional snapshot forced a second allocation
+when adding the first child to a newly reserved syntax array.
+With just this change the merged input fell from 9,662,511 to
+9,492,991 constructions. The test checks both branch orders when
+one branch still aliases an array, checks the emitted copy sites
+and runs both paths. It failed in all three modes on the previous
+stage and passed on the revised one. Three comparable frozen runs
+gave 524,544 vs 521,360 KiB and 202.59 vs 204.03 ms.
+
+Together with the two name resolution experiments below, all
+1,297 compiler and conformance tests passed. Both runtime objects,
+the compiler and the analyzer reproduced. Of 84 program builds,
+six binaries changed. All public entries, tests, requirements,
+diagnostics and instrumentation settings matched. Compared 311
+programs with fresh and cached inspections.
