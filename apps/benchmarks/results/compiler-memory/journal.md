@@ -2758,3 +2758,36 @@ repeated effects, nested calls, callback masks, recursion and mutable
 loans. All 224 runnable programs and 136 expected failures agreed
 with the previous compiler. Comparisons also covered 495 template
 and effect combinations, 132 successful.
+
+## Stop retention at the last protecting snapshot
+
+A value passed through a local, a call and a closure used to carry
+retention all the way back to the original alias. A required snapshot
+already protects its own consumers. When it is removable, those
+consumers either observe the value or take their own snapshot. Stop
+that edge at the snapshot in both cases. Still protect any unstable
+input at its original evaluation point. Collect the local definition
+map on its first lookup, including writes on loop back edges.
+
+On the merged compiler input this reduced calls to the runtime copy
+helper from 15,030,822 to 11,701,011. The extra IR rewrites cost
+11,443 instrumented constructions on their own. Deferring definitions
+recovered 8,757 of those, leaving 6,300,397 and a slightly smaller
+payload estimate. Three rotated native samples gave medians of
+1,302 ms before, 1,210 with the shorter paths, 1,296 with deferred
+definitions alone and 1,206 combined. Five rotated V8 processes gave
+172.56 vs 171.73 ms full and 2.25 vs 2.22 edit on the frozen input,
+269.55 vs 269.31 and 2.71 vs 2.68 on the merged input. The median
+pre-link peaks were higher in this set (596,096 vs 676,032 KiB frozen,
+678,848 vs 746,272 merged), opposite to the initial three runs.
+Use the full regression runner to judge peak memory.
+
+The storage fixture checks both the removed alias and retained capture
+by source span. Compared 395 functions at three inputs across all
+three optimization levels on V8 and Wasmtime, including overlapping
+arguments, mutable projections, staged defaults, recursive calls and
+deferred reads. Also compiled three compiler trees against four
+runtime objects and ran each resulting compiler on a nested array
+program using the runtime format appropriate to that tree. Public
+inspection and diagnostic comparisons include 538 conformance inputs
+and 720 editor requests.

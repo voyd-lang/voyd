@@ -1,6 +1,7 @@
 //! Track the consumers of every slot and snapshot across direct calls.
-//! Vertex zero represents retention. A path to it means that the copy
-//! must survive. Read-only recursive components need no depth limit.
+//! Vertex zero represents retention. A path to it without an intervening
+//! snapshot means that the copy must survive. Read-only recursive
+//! components need no depth limit.
 use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, empty_seeds, reachable_callers, synthetic }
 use src::definitions::definitions
 use src::kinds::InstructionKind
@@ -9,7 +10,8 @@ use src::source::has_name
 use src::program::{ FunctionView, IR, ProgramCodegenView }
 
 obj Scope {
-  bases: Array<i32>, base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
+  bases: Array<i32>, base: i32, params: i32, body: IR,
+  definitions: Optional<Dict<i32, IR>>, stable: Dict<i32, bool>
 }
 obj Copies { id: i32, sinks: Array<i32>, retained: Array<bool>, removed: i32 }
 
@@ -27,7 +29,7 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
   for f in view.functions:
     var scope = Scope {
       bases, base: bases.at(index), params: f.params.len(),
-      definitions: definitions(f.body), stable: Dict<i32, bool>()
+      body: f.body, definitions: None {}, stable: Dict<i32, bool>()
     }
     visit(~graph, ~sinks, ~scope, node: f.body, sink: 0)
     ends.push(sinks.len())
@@ -71,11 +73,13 @@ fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink:
     return
   var receiver = 0
   if candidate(node):
-    // Each candidate has one destination. Pass it straight through
-    // to its input, and remember the destination for the rewrite.
-    if sink != 0 and (immediate or immutable(~scope, node.args.at(0))):
-      receiver = sink
-    sinks.push(receiver)
+    // A retained snapshot protects its own consumers. If it can be
+    // removed, those consumers only observe or take a later snapshot.
+    // Either way retention stops here. An unstable source must still
+    // be protected at the original evaluation point.
+    let borrow = sink != 0 and (immediate or immutable(~scope, node.args.at(0)))
+    sinks.push(if borrow: sink else: 0)
+    receiver = -1
   else:
     if kind == InstructionKind::Runtime {}:
       if node.name == "field":
@@ -129,7 +133,15 @@ fn immutable(~scope: Scope, node: IR) -> bool
       return true
     if not scope.stable.contains(node.slot):
       scope.stable[node.slot] = false
-      match scope.definitions[node.slot]
+      // Only a local origin needs this walk. Still collect every
+      // definition, including any write after the use on a back edge.
+      let values = match scope.definitions
+        Some { value }: value
+        None:
+          let entries = definitions(scope.body)
+          scope.definitions = Some { value: entries }
+          entries
+      match values[node.slot]
         Some { value }:
           if not (value.kind is InstructionKind::Unreachable):
             let stable = immutable(~scope, value)

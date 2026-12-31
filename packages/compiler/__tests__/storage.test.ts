@@ -13,6 +13,7 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
   let hereShape: number;
   let byteSite: number;
   let sliceSite: number;
+  let copySites: number[];
 
   beforeAll(async () => {
     const result = await compile({
@@ -25,6 +26,11 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     module = result.module;
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     tokens = result.artifact.strings;
+    copySites = result.artifact.sites
+      .filter(
+        (site) => site.op === "copy" && site.span.file.endsWith("storage.voyd"),
+      )
+      .map((site) => site.span.start);
     const alias = Object.entries(result.artifact.types).find(([, t]) =>
       t.canonical?.endsWith("::Seen::Here"),
     );
@@ -132,6 +138,12 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const retained = instance();
     expect(retained.retain()).toBe(98);
     expect(retained["$metric.fullTableCopies"]()).toBe(1);
+    // The closure protects its capture. The alias used to construct it
+    // only needs a separate snapshot without optimization.
+    const reader = source.indexOf("fn save_reader(");
+    const alias = source.indexOf("let view = d", reader) + "let view = ".length;
+    expect(copySites.includes(alias)).toBe(!optimize);
+    expect(copySites).toContain(source.indexOf("view[0]", reader));
   });
 
   it("reuses the tail frame and snapshots a returned table at its destination", () => {
