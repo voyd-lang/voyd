@@ -13,7 +13,7 @@ use src::program::{ FunctionView, ProgramCodegenView, Replacement }
 use src::relocations::{ References, references }
 use src::runtime_link::{ Layout, append_relocated }
 use src::source::{ SourceFile, Span }
-use src::source_map::{ LineIndex, Locations, Mappings, WasmOffset, locations, source_map, update_lines }
+use src::source_map::{ LineIndex, Locations, MapEdit, Mappings, WasmOffset, locations, source_map, update_lines }
 use src::storage::storage
 use src::wasm::Emitter
 
@@ -56,16 +56,16 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     return None {}
   // Even a whitespace edit with unchanged offsets can move a source
   // position to another line. A new map can reuse the whole code section.
-  var remap = false
   var lines = image.lines
+  var map_edit = MapEdit { wasm: image.wasm, prefix: 0, suffix: 0, line_changes: Dict<String, i32>() }
   for i in 0..<sources.len():
     let old = image.sources.at(i)
     let file = sources.at(i)
     if file.file != old.file:
       return None {}
-    if file.source != old.source:
-      let moved = update_lines(~lines, file, id: i)?
-      remap = remap or moved
+    if file.source != old.source and not update_lines(~lines, ~map_edit, source: file, id: i):
+      return None {}
+  var remap = not map_edit.line_changes.is_empty()
   if image.pending.is_empty() and not remap and (send_writes or image.overlay.is_empty()):
     var next = image
     next.sources = sources
@@ -119,7 +119,8 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
       writes.push(Overwrite { offset: image.base + image.starts.at(patch.index), bytes: patch.bytes })
       next.overlay[patch.index] = patch.bytes
     return Some { value: Relink { image: next, writes } }
-  let next = splice(image, patches, sources: sources, lines: lines, remap: remap, delta: delta, changes: changes)?
+  let next = splice(image, patches, sources: sources, lines: lines, map_edit: map_edit,
+    remap: remap, delta: delta, changes: changes)?
   Some { value: Relink { image: next } }
 
 // The private runtime table omits source positions. Its remaining
@@ -158,7 +159,8 @@ fn same_calls(old: Bytes, new: Bytes, { image: Image, before: References, after:
 obj Patch { index: i32, bytes: Bytes, before: Locations, after: Locations }
 
 fn splice(image: Image, patches: Array<Patch>, {
-  sources: Array<SourceFile>, lines: LineIndex, remap: bool, delta: i32, changes: Dict<i32, Movement>
+  sources: Array<SourceFile>, lines: LineIndex, map_edit: MapEdit,
+  remap: bool, delta: i32, changes: Dict<i32, Movement>
 }) -> Optional<Image>
   var next = image
   next.pending = []
@@ -166,6 +168,7 @@ fn splice(image: Image, patches: Array<Patch>, {
   next.lines = lines
   var out = ByteBuffer()
   var pos = 0
+  var range = map_edit
   if remap:
     // Account for both the new body lengths and the width of the code
     // section's own length prefix. Offsets in marks are relative to base.
@@ -174,8 +177,10 @@ fn splice(image: Image, patches: Array<Patch>, {
     let length = leb(image.wasm, ~pos)
     unsigned(~out, length + delta)
     next.base += out.len() - pos
-    if not move_offsets(~next, patches):
+    if not move_offsets(~next, patches, ~range):
       return None {}
+    if next.base != image.base:
+      range.prefix = 0
   // Flush earlier overwrites together with this link. Only the current
   // patches can move offsets, and they take precedence over older bytes.
   var bodies = image.overlay
@@ -198,7 +203,10 @@ fn splice(image: Image, patches: Array<Patch>, {
   if remap:
     next.map_start = out.len()
     if not next.marks.offsets.is_empty():
-      section(~out, id: 0, payload: source_map(next.marks, lines, base: WasmOffset { index: next.base }))
+      section(~out, id: 0, payload: source_map(~next.marks, lines, base: WasmOffset { index: next.base },
+        map_edit: Some { value: range }))
+    else:
+      next.marks.encoded = None {}
   next.wasm = out.as_bytes()
   Some { value: next }
 
@@ -206,8 +214,9 @@ fn splice(image: Image, patches: Array<Patch>, {
 // a changed body require the same source marks at their old positions
 // before substituting new instruction offsets. The size field excludes
 // local declarations and the prefix, as in source_map::relocate.
-fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
+fn move_offsets(~image: Image, patches: Array<Patch>, ~map_edit: MapEdit) -> bool
   if patches.is_empty():
+    map_edit.prefix = image.marks.offsets.len()
     return true
   let marks = image.marks
   var count = marks.offsets.len()
@@ -231,6 +240,8 @@ fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
       shifted.push(marks.offsets.at(cursor) + delta)
       spans.push(marks.spans.at(cursor))
       cursor += 1
+    if patch.index == patches.at(0).index:
+      map_edit.prefix = cursor
     // First consume the exact old interval. A replacement may have
     // more or fewer marks even with the same targets and panic sites.
     for old in patch.before.body:
@@ -247,6 +258,7 @@ fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
   if delta != 0:
     for i in slot..<image.starts.len():
       image.starts[i] = image.starts.at(i) + delta
+  map_edit.suffix = marks.offsets.len() - cursor
   while cursor < marks.offsets.len():
     shifted.push(marks.offsets.at(cursor) + delta)
     spans.push(marks.spans.at(cursor))

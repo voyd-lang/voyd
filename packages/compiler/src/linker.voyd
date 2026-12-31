@@ -266,7 +266,7 @@ pub fn assemble(result: Emission) -> Compilation
     Assembly: result
   let runtime = input.runtime
   let sections = runtime.sections
-  let marks = input.marks
+  var marks = input.marks
   let sources = input.sources
   var meta = input.meta
   let linked = link_runtime(runtime, ~meta, view: input.headers, program: input.code,
@@ -326,7 +326,7 @@ pub fn assemble(result: Emission) -> Compilation
   let map_start = out.len()
   let lines = line_index(if input.cache is Some or not marks.offsets.is_empty(): sources else: [])
   if not marks.offsets.is_empty():
-    section(~out, id: 0, payload: source_map(marks, lines, base: WasmOffset { index: code_start }))
+    section(~out, id: 0, payload: source_map(~marks, lines, base: WasmOffset { index: code_start }, record: input.cache is Some))
   let wasm = out.as_bytes()
   match input.cache
     Some { value }:

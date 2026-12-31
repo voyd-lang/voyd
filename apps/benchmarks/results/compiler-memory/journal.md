@@ -2497,3 +2497,39 @@ to 284.48 ms. Kept the smaller arrays. Passing an already resolved
 base name to variant lookup and a separate direct path for generic
 bodies each saved fewer than 6,000 constructions with little time
 difference and more calling conventions.
+
+## Reuse unchanged source map segments
+
+A profile of 283 alternating arithmetic edits on the merged input
+spent 18% in mapping offsets, original lines and URI escapes. Keep
+one packed byte end per mapped position on cached links only. Copy
+the prefix that precedes the first patch and the suffix that follows
+the last from the old module. Clip both at affected UTF-16 line
+starts. A shift of the code section base invalidates the prefix.
+The first mark of a suffix always needs its new relative fields.
+A missing source disables reuse of the encoded sequence. Encode
+the two reserved base64 digits and separators directly.
+
+Earlier versions discarded all segments on any newline change or
+tracked the highest original position seen in each file. Both
+repeated work after shortening an expression near a trailing
+newline. Use the earliest changed line start in either version.
+Median of 13 shifted edits was 10.76 vs 7.92 ms. In separate
+profiles with hashing outside the loop, swapping operands went
+from 5.25 to 2.94 ms and moving arithmetic from 9.69 to 7.55 ms.
+After 21 edits and diagnostic collections the live heap was
+64.13 vs 64.23 MB. Estimated allocation payload in a complete
+uncached compile dropped by 0.28 MB. Three rotated Wasmtime
+samples measured 1,341.16 vs 1,342.58 ms. Three intermediate
+V8 comparisons measured 183.73 vs 182.59 ms on frozen and
+268.93 vs 270.82 on main. Peak medians were 497,792 vs 499,392
+and 762,224 vs 776,288 KiB. No reliable full build gain.
+
+The cache regression now moves a caller's line independently
+of a callee's width. Checked 1,892 further valid builds of 53
+functions in one file, including 268 line-only changes, 221 edits
+with several bodies emitted, 36 failures, 172 intervening checks,
+100 inspections and 144 mutated result buffers. All agreed with
+fresh builds. Another 3,060 mixed expression builds, 960 resizes,
+the position, call, folded call and boundary suites, bootstrap and
+the full set of targeted checks also passed.

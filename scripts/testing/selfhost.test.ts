@@ -1610,6 +1610,7 @@ pub fn later(x: i32) -> i32 = 42 / x`,
     source: [
       `fn one(n: i32) -> i32 = n + ${a} + ${b} + 1 + 1 + 1`,
       `fn two(n: i32) -> i32 = n + ${c}`,
+      "//x",
       "pub fn main() -> i32 = one(1) + two(2)",
     ].join("\n"),
     optimizationLevel: "voyd" as const,
@@ -1622,6 +1623,15 @@ pub fn later(x: i32) -> i32 = 42 / x`,
     reusedEmission: 1,
   });
   expect((await compare(resize(63, 64, 64))).stats?.reusedEmission).toBe(1);
+  // Only the caller's original line moved. Next, change a callee's
+  // encoded width while moving the caller back to its previous line.
+  const movedLine = resize(63, 64, 64);
+  movedLine.source = movedLine.source.replace("//x", "//\n");
+  expect((await compare(movedLine)).stats).toMatchObject({
+    emitted: 0,
+    reusedEmission: 3,
+  });
+  expect((await compare(resize(64, 63, 64))).stats?.reusedEmission).toBe(2);
   await compare({ ...local(5, 7), instrument: true });
   await compare({ ...local(5, 8), instrument: true });
   await compare({ ...local(5, 8), optimizationLevel: "none" });

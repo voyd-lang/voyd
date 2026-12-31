@@ -9,8 +9,16 @@ pub obj WasmOffset { index: i32 }
 
 // Stored marks and line tables retain packed integer offsets.
 pub obj Mark { offset: i32, span: Span }
-pub obj Mappings { offsets: Array<i32>, spans: Array<Span> }
+pub obj Mappings { offsets: Array<i32>, spans: Array<Span>, encoded?: SegmentIndex }
 pub obj Locations { body: Array<Mark>, size: i32, has_call: bool }
+
+// The map URL is the final payload in the module. Keep byte ends,
+// never another copy of the URL or a chain of earlier modules.
+obj SegmentIndex { size: i32, ends: Array<i32> }
+
+// Only for the duration of one link. The counts exclude the patched
+// bodies. A line edit can shorten either run of unchanged marks.
+pub obj MapEdit { wasm: Bytes, prefix: i32, suffix: i32, line_changes: Dict<String, i32> }
 
 pub fn locations() -> Locations = Locations { body: [], size: 0, has_call: false }
 
@@ -45,51 +53,103 @@ pub fn line_index(sources: Array<SourceFile>) -> LineIndex
     files[source.file] = Lines { id, starts: line_starts(source.source) }
   LineIndex { paths, files }
 
-pub fn update_lines(~index: LineIndex, source: SourceFile, { id: i32 }) -> Optional<bool>
-  let prior = index.files[source.file]?
+pub fn update_lines(~index: LineIndex, ~map_edit: MapEdit, { source: SourceFile, id: i32 }) -> bool
+  let prior = match index.files[source.file]
+    Some { value }: value
+    None: return false
   if prior.id != id:
-    return None {}
+    return false
   let starts = line_starts(source.source)
-  if starts == prior.starts:
-    return Some { value: false }
+  // Earlier positions still have the same original line and column.
+  var i = 0
+  while i < prior.starts.len() and i < starts.len() and prior.starts.at(i) == starts.at(i):
+    i += 1
+  if i == starts.len() and i == prior.starts.len():
+    return true
+  var first = if i < starts.len(): starts.at(i) else: prior.starts.at(i)
+  if i < prior.starts.len() and prior.starts.at(i) < first:
+    first = prior.starts.at(i)
+  map_edit.line_changes[source.file] = first
   index.files[source.file] = Lines { id, starts }
-  Some { value: true }
+  true
 
-pub fn source_map(map: Mappings, index: LineIndex, { base: WasmOffset }) -> Bytes
+obj Segments { prefix: i32, suffix: i32, ends: Array<i32>, data: Bytes }
+
+// A constant shift cancels out of the internal deltas of a suffix.
+// Re-encode its first mark relative to its new predecessor.
+fn unchanged_segments(map: Mappings, map_edit: Optional<MapEdit>) -> Optional<Segments>
+  let range = map_edit?
+  let encoded = map.encoded?
+  var prefix = range.prefix
+  var suffix = range.suffix
+  if not range.line_changes.is_empty():
+    for i in 0..<prefix:
+      if moved_line(range, map.spans.at(i)):
+        prefix = i
+        break
+    for i in 0..<suffix:
+      if moved_line(range, map.spans.at(map.spans.len() - 1 - i)):
+        suffix = i
+        break
+  if suffix > 0:
+    suffix -= 1
+  let data = range.wasm.slice(from: range.wasm.len() - encoded.size, len: encoded.size)
+  Some { value: Segments { prefix, suffix, ends: encoded.ends, data } }
+
+fn moved_line(range: MapEdit, span: Span) -> bool
+  match range.line_changes[span.file]
+    None: false
+    Some { value }: span.start >= value
+
+pub fn source_map(~map: Mappings, index: LineIndex, {
+  base: WasmOffset, record: bool = true, map_edit?: MapEdit
+}) -> Bytes
   let files = index.files
-  var json = ByteBuffer()
-  json.extend("{\"version\":3,\"sources\":".to_bytes())
-  write_names(~json, index.paths)
-  json.extend(",\"names\":[],\"mappings\":\"".to_bytes())
+  var ends = if record: Array<i32>(capacity: map.spans.len()) else: []
+  let parts = unchanged_segments(map, map_edit) ?? Segments { prefix: 0, suffix: 0, ends: [], data: "".to_bytes() }
+  var url = if parts.prefix == 0: header(index.paths) else: ByteBuffer()
+  if parts.prefix > 0:
+    copy_segments(~url, ~ends, parts, from: 0, to: parts.prefix)
   var last_offset = 0
   var last_file = 0
   var last_line = 0
   var last_column = 0
-  var i = -1
-  for span in map.spans:
-    i += 1
+  // Read the last prefix position to seed the four relative fields.
+  let start = if parts.prefix > 0: parts.prefix - 1 else: 0
+  for i in start..<(map.spans.len() - parts.suffix):
+    let span = map.spans.at(i)
     let lines = match files[span.file]
       Some { value }: value
       None: continue
     let line = find_line(lines.starts, Utf16Offset { index: span.start })
     let column = span.start - lines.starts.at(line)
     let offset = map.offsets.at(i) + base.index
-    if last_offset > 0:
-      // Preserve distinct calls at the same source position. A post-link
-      // optimizer can move one of them to a different instruction range.
-      json.push(44)
-    vlq(~json, offset - last_offset)
-    vlq(~json, lines.id - last_file)
-    vlq(~json, line - last_line)
-    vlq(~json, column - last_column)
+    if i >= parts.prefix:
+      if last_offset > 0:
+        // Preserve distinct calls at the same source position. A post-link
+        // optimizer can move one of them to a different instruction range.
+        url.extend("%2C".to_bytes())
+      vlq(~url, offset - last_offset)
+      vlq(~url, lines.id - last_file)
+      vlq(~url, line - last_line)
+      vlq(~url, column - last_column)
+      if record:
+        ends.push(url.len())
     last_offset = offset
     last_file = lines.id
     last_line = line
     last_column = column
-  json.extend("\"}".to_bytes())
+  if parts.suffix > 0:
+    copy_segments(~url, ~ends, parts, from: parts.ends.len() - parts.suffix, to: parts.ends.len())
+  url.extend("%22%7D".to_bytes())
+  // An unmapped span has no encoded position. Do not reuse across it.
+  map.encoded = if record and ends.len() == map.spans.len():
+    Some { value: SegmentIndex { size: url.len(), ends } }
+  else:
+    None {}
   var out = ByteBuffer()
   blob(~out, "sourceMappingURL".to_bytes())
-  blob(~out, inline_url(json.as_bytes()))
+  blob(~out, url.as_bytes())
   out.as_bytes()
 
 pub fn line_starts(source: String) -> Array<i32>
@@ -117,22 +177,41 @@ fn find_line(starts: Array<i32>, offset: Utf16Offset) -> i32
   low
 
 fn vlq(~out: ByteBuffer, delta: i32) -> void
-  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".to_bytes()
   // Keep the checked sign and magnitude conversion. Each base64 digit
   // carries five payload bits and a continuation bit.
   var value = if delta < 0: 1 - delta * 2 else: delta * 2
   while value >= 32:
-    out.push(alphabet.at(bit_or(32, bit_and(value, 31))))
+    digit(~out, bit_or(32, bit_and(value, 31)))
     value = shift_right_logical(value, 5)
-  out.push(alphabet.at(value))
+  digit(~out, value)
 
-fn inline_url(json: Bytes) -> Bytes
+// The segment alphabet has just two non-alphanumeric digits. Write
+// their URI spellings directly instead of escaping the complete map.
+fn digit(~out: ByteBuffer, n: i32) -> void
+  if
+    n == 62: out.extend("%2B".to_bytes())
+    n == 63: out.extend("%2F".to_bytes())
+    else: out.push("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789".to_bytes().at(n))
+
+fn copy_segments(~url: ByteBuffer, ~ends: Array<i32>, parts: Segments, { from: i32, to: i32 }) -> void
+  let start = if from == 0: 0 else: parts.ends.at(from - 1)
+  let delta = url.len() - start
+  url.extend(parts.data.slice(from: start, len: parts.ends.at(to - 1) - start))
+  for i in from..<to:
+    ends.push(parts.ends.at(i) + delta)
+
+fn header(paths: Array<String>) -> ByteBuffer
+  var json = ByteBuffer()
+  json.extend("{\"version\":3,\"sources\":".to_bytes())
+  write_names(~json, paths)
+  json.extend(",\"names\":[],\"mappings\":\"".to_bytes())
+  let data = json.as_bytes()
   let hex = "0123456789ABCDEF".to_bytes()
   var out = ByteBuffer()
   out.extend("data:application/json;charset=utf-8,".to_bytes())
   var i = 0
-  while i < json.len():
-    let c = json.at(i)
+  while i < data.len():
+    let c = data.at(i)
     if (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 45 or c == 46 or c == 95:
       out.push(c)
     else:
@@ -140,4 +219,4 @@ fn inline_url(json: Bytes) -> Bytes
       out.push(hex.at(shift_right_logical(c, 4)))
       out.push(hex.at(bit_and(c, 0xf)))
     i += 1
-  out.as_bytes()
+  out
