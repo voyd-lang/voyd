@@ -122,6 +122,8 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Optional<Array<i32>>
   if i < labels.len() and i + 1 == d.params.len():
     return None {}
   let prefix_count = i
+  if labels.len() - prefix_count > 16:
+    return bind_wide(d, labels, start: prefix_count)
   var positions = Array<i32>(capacity: d.params.len())
   for j in 0..<d.params.len():
     positions.push(if j < prefix_count: j else: -1)
@@ -146,6 +148,34 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Optional<Array<i32>>
       return None {}
     i += 1
   Some { value: positions }
+
+// Prepend from right to left so the first argument for each label
+// comes first. Store next links in reverse order. Each positional
+// parameter consumes one occurrence of the empty label.
+fn bind_wide(d: Decl, labels: Array<String>, { start: i32 }) -> Optional<Array<i32>>
+  var first = Dict<String, i32>()
+  var next = Array<i32>(capacity: labels.len() - start)
+  var i = labels.len()
+  while i > start:
+    i -= 1
+    let key = labels.at(i)
+    next.push(first[key] ?? -1)
+    first[key] = i
+  var order = Array<i32>(capacity: d.params.len())
+  for j in 0..<start:
+    order.push(j)
+  var consumed = start
+  for j in start..<d.params.len():
+    let param = d.params.at(j)
+    let index = first[param.label] ?? -1
+    if index >= 0:
+      first[param.label] = next.at(labels.len() - index - 1)
+      consumed += 1
+    else:
+      if not param.optional and param.initial.kind is ExprKind::Missing:
+        return None {}
+    order.push(index)
+  if consumed == labels.len(): Some { value: order } else: None {}
 
 pub obj Receiver { bindings: Bindings, rank: i32, trait_id: String }
 

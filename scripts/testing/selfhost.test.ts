@@ -1813,6 +1813,27 @@ pub fn main() -> i32
   }
   await compare(record(fields, true), false);
 
+  // Check both argument mapping directions. Evaluate writes left to
+  // right, then bind the final default to the declared parameter names.
+  const args = fields
+    .toReversed()
+    .map((k) => k + ": step(~n)")
+    .join(", ");
+  for (const supplied of [args, `{ ${args} }`]) {
+    const { actual } = await compare({
+      source: `fn step(~n: i32) -> i32
+  n += 1
+  n
+fn pick(a: i32, { ${fields.map((k) => k + ": i32").join(", ")}, end: i32 = k31 + a }) -> i32
+  end * 100 + k0
+pub fn main() -> i32
+  var n = 0
+  pick(2, ${supplied})`,
+    });
+    if (!actual.success) throw new Error("Expected a reordered call");
+    expect(await actual.run({ entryName: "main" })).toBe(332);
+  }
+
   // Inferred results, generated targets and the first unvisited body
   // on failure must be the same as a new queue, including shifted spans.
   const inferred = (body: string) => ({

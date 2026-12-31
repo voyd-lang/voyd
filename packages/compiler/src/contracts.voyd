@@ -17,7 +17,7 @@ use src::names::{
 }
 use src::relations::{ Bindings, bounded, pattern, receivers, supported }
 use src::source::{ Span, before, decimal, has_name, join_text, prefix }
-use src::tree::Decl
+use src::tree::{ Decl, Parameter, duplicate_label }
 use src::type_identity::same_type
 use src::type_text::type_text
 use src::types::{ Types, fail }
@@ -65,25 +65,25 @@ pub fn validate(~w: World) -> void
     if d.missing_body() and d.result == "":
       fail(~w.types, d.span, message: "A bodyless function needs a result type")
       return
-    var names = Array<String>()
-    var labels = Array<String>()
+    let duplicate_name = repeated(d.params)
+    let repeated_label = repeated(d.params, label: true)
+    var position = -1
     var pending = Array<String>()
     for param in d.params:
-      if param.name != "_" and has_name(names, param.name):
+      position += 1
+      if position == duplicate_name:
         fail(~w.types, param.span, message: "Duplicate parameter " + param.name)
         return
-      if param.label != "" and has_name(labels, param.label):
+      if position == repeated_label:
         fail(~w.types, param.span, message: "Duplicate parameter label " + param.label)
         return
       if d.owner != "" and param.name == "self":
-        if names.len() > 0 or param.label != "" or param.optional or not (param.initial.kind is ExprKind::Missing):
+        if position > 0 or param.label != "" or param.optional or not (param.initial.kind is ExprKind::Missing):
           fail(~w.types, param.span, message: "The self receiver must be the first positional parameter")
           return
         if param.ty != "" and pattern(g, d, raw: param.ty) != header(w.types.methods, declaration_id(index)).owner:
           fail(~w.types, param.span, message: "The self receiver must have the implementation type")
           return
-      names.push(param.name)
-      labels.push(param.label)
       if not (param.initial.kind is ExprKind::Missing):
         if param.mutable:
           fail(~w.types, param.span, code: DiagnosticCode::Access {},
@@ -107,6 +107,14 @@ pub fn validate(~w: World) -> void
     if not signatures.try_insert(key, true):
       fail(~w.types, d.name_span, code: DiagnosticCode::Overload {}, message: "Duplicate overload for " + d.name)
       return
+
+fn repeated(params: Array<Parameter>, { label: bool = false }) -> i32
+  if params.len() < 2:
+    return -1
+  var keys = Array<String>(capacity: params.len())
+  for param in params:
+    keys.push(if label: param.label else: param.name)
+  duplicate_label(keys, ignore: if label: "" else: "_")
 
 fn signature(g: Graph, d: Decl) -> String
   var substitutions = Dict<String, String>()

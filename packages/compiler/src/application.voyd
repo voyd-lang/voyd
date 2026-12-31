@@ -75,11 +75,19 @@ pub fn apply(~w: World, ~b: Body, {
   var setup = Array<IR>()
   let group_index = pack?.index ?? -1
   var reorder = group_index >= 0
+  var last_default = -1
   var i = 0
   while i < params.len():
-    if chosen.positions.at(i) != i:
+    let argument = chosen.positions.at(i)
+    if argument != i:
       reorder = true
+    if argument < 0 and not params.at(i).optional:
+      last_default = i
     i += 1
+  let order = if reorder and written.len() > 16:
+    parameters_by_argument(chosen.positions, written.len())
+  else:
+    []
   i = 0
   var group_value: Optional<IR> = None {}
   while i < written.len() or i == group_index:
@@ -97,9 +105,12 @@ pub fn apply(~w: World, ~b: Body, {
         break
     var pos = i
     if reorder:
-      pos = 0
-      while chosen.positions.at(pos) != i:
-        pos += 1
+      if order.is_empty():
+        pos = 0
+        while chosen.positions.at(pos) != i:
+          pos += 1
+      else:
+        pos = order.at(i)
     let param = params.at(pos)
     if request and i == 0:
       inputs.push(first)
@@ -277,7 +288,8 @@ pub fn apply(~w: World, ~b: Body, {
             b.bindings = bindings
             snapshot(check(~w, ~b, e: param.initial, want: ty))
           save(~b, ~setup, value: initial)
-        if reorder:
+        // Only a later default can reference a preceding parameter.
+        if i < last_default:
           let ty = if param.mutable: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
           b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
         args.push(value)
@@ -378,3 +390,16 @@ pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR
   if ty == "~self":
     return operation(op, span, ty: "void", args: args)
   operation(op, span, ty: ty, args: args)
+
+// Binding maps parameters to arguments. During evaluation we need the
+// opposite direction, including the source order of a grouped record.
+fn parameters_by_argument(positions: Array<i32>, count: i32) -> Array<i32>
+  var indices = Array<i32>(capacity: count)
+  for _ in 0..<count:
+    indices.push(-1)
+  var parameter = 0
+  for index in positions:
+    if index >= 0:
+      indices[index] = parameter
+    parameter += 1
+  indices

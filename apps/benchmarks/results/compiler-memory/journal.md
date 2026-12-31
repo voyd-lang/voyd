@@ -3128,3 +3128,36 @@ private fields, missing names, conflicting labels, structural aliases
 and generic layouts. Added a cached edit that reverses the fields and
 checks a duplicate across a spread. Bootstrap, compiler, conformance,
 SDK, host, inspection and editor tests passed.
+
+## Bind wide calls in argument order
+
+With 4,500 labels supplied in reverse, argument binding, declaration
+validation and call application each used over 20% of CPU samples.
+Check parameter and label uniqueness with the first-duplicate helper
+and keep their original diagnostic precedence. For a long reordered
+tail, link arguments of each spelling in source order. This also
+handles repeated empty labels. Invert the selected mapping once for
+wide calls so argument evaluation and defaults retain their respective
+source and declaration orders. Only a later default needs the earlier
+names in its temporary scope.
+
+A final record can fill every remaining named parameter. Match against
+the set of available labels, checking positional counts first. Building
+the set even for incompatible positional counts added 12,457
+constructions. With the precheck the whole change saved 6,985
+constructions and about 0.32 MB on the merged input. Its binary
+remained identical. On 2,300 reversed labels, checking dropped from
+40.85 to 11.46 ms, and from 39.93 to 11.92 ms with a final default.
+At 6,000 labels grouping a record further improved from 64.01 to
+23.22 ms, and from 63.97 to 24.70 ms with an object constructor.
+Repeated full timings on the merged input were 256.26 vs 259.29 ms,
+frozen 165.19 vs 164.20 ms. The frozen memory peak remained high at
+654,944 KiB in the short comparison.
+
+Both cache modes agreed with the preceding compiler on another 500
+combinations of named, positional, grouped, overloaded and indirect
+calls, and 511 generated initializer and argument cases. All 667
+successful programs produced identical bytes. Added direct and grouped
+calls with 32 side effects and a dependent default to the edit test.
+The bootstrap, integration, compiler, conformance, inspection, editor
+and inventory checks passed.

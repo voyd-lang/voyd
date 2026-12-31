@@ -36,7 +36,8 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> G
   let item = args.written.at(pos)
   if item.kind is ExprKind::Loan or item.kind is ExprKind::Lambda:
     return Grouping::Unchanged {}
-  if not accepts_pack(decl, args.labels):
+  let open_labels = remaining_labels(decl, args.labels)
+  if open_labels.is_empty():
     return Grouping::Unchanged {}
   var labels = args.labels
   labels.truncate(to: pos)
@@ -48,7 +49,7 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> G
     var i = -1
     for key in item.labels:
       i += 1
-      if accepts_field(decl, key, used: labels):
+      if open_labels.contains(key):
         let value = item.items.at(i)
         expanded.labels.push(key)
         expanded.written.push(value)
@@ -64,14 +65,18 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> G
       return Grouping::Invalid { error: [error(item.span, code: DiagnosticCode::Overload {},
         message: "A group of labeled arguments requires a record or object")] }
     for field in info.fields:
-      if accepts_field(decl, field.name, used: labels):
+      if open_labels.contains(field.name):
         expanded.labels.push(field.name)
         expanded.written.push(node(ExprKind::GroupField {}, item.span, name: field.name))
         expanded.hints.push(field.ty)
   if bind_arguments(decl, expanded.labels) is None:
     var missing = ""
+    var provided = Set<String>()
+    for key in expanded.labels:
+      provided.insert(key)
     for param in decl.params:
-      if param.label != "" and not param.optional and param.initial.kind is ExprKind::Missing and not has_name(expanded.labels, param.label):
+      if param.label != "" and not param.optional and
+        param.initial.kind is ExprKind::Missing and not provided.contains(param.label):
         missing = param.label
     if missing != "":
       let issue = error(item.span, code: DiagnosticCode::Overload {}, message: "Missing argument label " + missing)
@@ -80,32 +85,30 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> G
   expanded.pack = Some { value: Pack { index: pos, item } }
   Grouping::Expanded { value: expanded }
 
-fn accepts_pack(d: Decl, labels: Array<String>) -> bool
-  var positional = 0
-  var remaining = false
+let no_labels = Set<String>()
+
+// Only the last positional argument may be a group. Its fields can
+// fill any still-unbound label, in the record's original order.
+fn remaining_labels(d: Decl, labels: Array<String>) -> Set<String>
+  var count = 0
   for param in d.params:
     if param.label == "":
-      positional += 1
-    else:
-      if not has_name(labels, param.label):
-        remaining = true
-  // The last unlabelled argument is the prospective group.
+      count += 1
+  if count == d.params.len() or count >= labels.len():
+    return no_labels
   for i in 0..<(labels.len() - 1):
-    let label = labels.at(i)
-    if label == "":
-      positional -= 1
-    else:
-      if not accepts_field(d, label, used: []):
-        return false
-  positional == 0 and remaining
-
-fn accepts_field(d: Decl, key: String, { used: Array<String> }) -> bool
-  if has_name(used, key):
-    return false
+    if labels.at(i) == "":
+      count -= 1
+  if count != 0:
+    return no_labels
+  var available = Set<String>()
   for param in d.params:
-    if param.label == key:
-      return true
-  false
+    if param.label != "":
+      available.insert(param.label)
+  for label in labels:
+    if label != "" and not available.remove(label):
+      return no_labels
+  available
 
 pub fn check_group(~w: World, ~b: Body, {
   pack: Pack, decl: Decl, bindings: Bindings, positions: Array<i32>
