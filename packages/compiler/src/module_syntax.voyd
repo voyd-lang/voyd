@@ -14,14 +14,14 @@ pub obj ModuleSyntax {
 pub obj ParseStats { parsed: i32, reused: i32, reused_declarations: i32 }
 
 pub obj ParseCache {
-  editor: bool, recovered: Array<Issue>,
+  compact_spans: bool, editor: bool, recovered: Array<Issue>,
   previous: Dict<String, ModuleSyntax>, current: Dict<String, ModuleSyntax>,
   unchanged: Array<String>, changed: Array<Document>, stats: ParseStats
 }
 
 pub fn empty_cache() -> ParseCache
   ParseCache {
-    editor: false, recovered: [], previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
+    compact_spans: false, editor: false, recovered: [], previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
     unchanged: [], changed: [], stats: ParseStats { parsed: 0, reused: 0, reused_declarations: 0 }
   }
 
@@ -53,7 +53,6 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
   var paths = Array<Reference>()
   var offsets = Array<i32>()
   if parsed.diagnostics.is_empty():
-    cache.changed.push(document)
     // Keep unresolved paths in declaration order. The loader resolves
     // them against the current workspace, even for a reused declaration.
     let first = document.reused_prefix
@@ -67,7 +66,11 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
       offsets.push(paths.len())
       if d.kind is DeclKind::Import:
         paths.push(Reference { module: d.module, path: absolute(d.module, d.result, root: root) })
-      load_declaration(~paths, d, module: d.module, root: root)
+      let estimate = load_declaration(~paths, d, module: d.module, root: root)
+      // The editor reads syntax on each query. Elsewhere, amortize the
+      // per-column arrays over at least sixteen expressions.
+      if not cache.editor and estimate >= 16 and d.kind is DeclKind::Function:
+        document.parsed.declarations[i] = d.archived(estimate, compact: cache.compact_spans)
     if suffix > 0:
       let old = cache.previous[module] ?? panic("Missing parsed suffix")
       let start = old.offsets.len() - 1 - suffix
@@ -77,6 +80,7 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
       for i in start..<(old.offsets.len() - 1):
         offsets.push(old.offsets.at(i) + delta)
     offsets.push(paths.len())
+    cache.changed.push(document)
   let result = ModuleSyntax { root, document, references: paths, offsets }
   cache.stats.reused_declarations += document.reused
   cache.stats.parsed += 1
@@ -120,23 +124,27 @@ fn qualified(ty: String) -> bool
       return true
   false
 
-fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> void
+// Count visited expressions to size the syntax columns. Metadata
+// children do not take part in path discovery, so this is a lower bound.
+fn load_expr(~paths: Array<Reference>, module: String, { value: Expr, root: String }) -> i32
   let kind = value.kind
   if kind is ExprKind::Metadata:
     load_type(~paths, module, ty: value.name, root: root)
-    return
+    return 1
   if kind is ExprKind::Each and value.labels.len() > 1:
     load_type(~paths, module, ty: value.labels.at(1), root: root)
   if kind == ExprKind::Name {} or kind == ExprKind::Record {} or kind == ExprKind::Is {} or kind == ExprKind::Variant {}:
     load_type(~paths, module, ty: value.name, root: root)
   if value.annotation != "":
     load_type(~paths, module, ty: value.annotation, root: root)
+  var size = 1
   for child in value.items:
-    load_expr(~paths, module, value: child, root: root)
+    size += load_expr(~paths, module, value: child, root: root)
+  size
 
-fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: String }) -> void
+fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: String }) -> i32
   if d.kind is DeclKind::Attribute:
-    return
+    return 0
   for attr in d.metadata:
     load_type(~paths, module, ty: attr.name, root: root)
   for effect in d.row:
@@ -151,7 +159,7 @@ fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: S
       load_type(~paths, module, ty: attr.name, root: root)
     load_type(~paths, module, ty: param.ty, root: root)
     load_expr(~paths, module, value: param.initial, root: root)
-  load_expr(~paths, module, value: d.body, root: root)
+  let count = load_expr(~paths, module, value: d.expression(), root: root)
   match d.template
     Some { value }:
       load_type(~paths, module, ty: value.requirement, root: root)
@@ -160,3 +168,4 @@ fn load_declaration(~paths: Array<Reference>, d: Decl, { module: String, root: S
     None: void
   for member in d.members:
     load_declaration(~paths, member, module: module, root: root)
+  count

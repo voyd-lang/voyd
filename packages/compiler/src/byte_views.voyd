@@ -1,10 +1,12 @@
-//! An immutable Bytes local used only for reads can hold the backing
-//! array, start and length. Never cache the bytes themselves. The host
+//! Cache the backing array, start and length of an immutable Bytes
+//! parameter or local. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
-use src::ids::local_slot
+use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, body, empty_seeds, reachable_callers }
+use src::ids::{ function_id, local_slot }
 use src::kinds::InstructionKind
+use src::program::{ FunctionView, IR, get_slot, ir, sequence }
 use src::source::has_name
-use src::program::{ FunctionView, IR, get_slot }
+use src::wasm::Emitter
 
 // Immediate reads of an immutable span observe the same storage, offset
 // and length through all three conversions. Preserve the conversion when
@@ -15,63 +17,111 @@ pub fn span_owner(node: IR) -> IR
     return span_owner(node.args.at(0))
   node
 
+// Slices and appends need the immutable span, but still observe
+// only its byte range. An escaping load must retain its dynamic type.
+obj Reads { count: i32, keep_owner: bool }
+let unseen = Reads { count: -1, keep_owner: false }
+
+// Offset and length use consecutive locals. Storage normally replaces
+// the Bytes local. A slice or append still needs the owner in that
+// local, so its backing storage follows the two integers instead. A
+// parameter must keep its original Wasm type and can escape unchanged.
+pub fn byte_storage(em: Emitter, slot: i32, { offset: i32 }) -> i32
+  if slot < em.params or em.locals.at(slot - em.params) == "Bytes": offset + 2 else: slot
+
 pub fn cache_views(f: FunctionView) -> FunctionView
-  if f.suspending or not has_name(f.locals, "Bytes"):
+  if f.suspending or not (has_name(f.locals, "Bytes") or has_name(f.params, "Bytes")):
     return f
-  var reads = Dict<i32, i32>()
-  var slot = f.params.len()
+  var reads = Dict<i32, Reads>()
+  var slot = 0
+  for ty in f.params:
+    if ty == "Bytes":
+      reads[slot] = Reads { count: 0, keep_owner: true }
+    slot += 1
   for ty in f.locals:
     if ty == "Bytes":
-      reads[slot] = -1
+      reads[slot] = unseen
     slot += 1
-  inspect(~reads, f.body)
+  inspect(~reads, f.body, params: f.params.len())
   var next = f
   var offsets = Dict<i32, i32>()
+  var prefix = Array<IR>()
   for entry in reads:
-    if entry.value >= 2:
-      next.locals[entry.key - f.params.len()] = "$byte_storage"
-      offsets[entry.key] = f.params.len() + next.locals.len()
+    if entry.value.count >= 2:
+      let offset = f.params.len() + next.locals.len()
       next.locals.push("i32")
       next.locals.push("i32")
+      if entry.value.keep_owner:
+        next.locals.push("$byte_storage")
+      else:
+        next.locals[entry.key - f.params.len()] = "$byte_storage"
+      offsets[entry.key] = offset
+      if entry.key < f.params.len():
+        // Put this inside the function body so a self tail call that
+        // rewrites the parameters also refreshes their cached ranges.
+        let load = get_slot(f.span, local_slot(entry.key), ty: "Bytes")
+        prefix.push(ir(InstructionKind::ByteView {}, f.span, slot: entry.key, bits: to_i64(offset), args: [load]))
   if not offsets.is_empty():
     next.body = rewrite(offsets, f.body)
+    if not prefix.is_empty():
+      prefix.push(next.body)
+      next.body = sequence(prefix, f.span)
   next
 
-fn reading(node: IR) -> bool
-  node.kind is InstructionKind::Runtime and (node.name == "bytes_at" or node.name == "bytes_len") and
-    node.args.at(0).kind is InstructionKind::Load and node.args.at(0).ty == "Bytes"
+fn direct_read(name: String) -> bool = name == "bytes_at" or name == "bytes_len"
 
-fn inspect(~reads: Dict<i32, i32>, node: IR) -> void
+fn input_index(node: IR) -> i32
+  if node.kind is InstructionKind::Runtime:
+    if node.name == "bytes_slice" or direct_read(node.name):
+      return 0
+    if node.name == "byte_buffer_extend":
+      return 1
+  -1
+
+fn inspect(~reads: Dict<i32, Reads>, node: IR, { params: i32, looped: bool = false }) -> void
   if reads.is_empty():
     return
+  if node.kind is InstructionKind::StoreLanes:
+    for i in 0..<node.types.len():
+      reads.remove(node.slot + i)
   if node.kind is InstructionKind::Store and reads.contains(node.slot):
     let init = node.args.at(0)
-    inspect(~reads, init)
-    if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot] ?? -2) == -1:
+    inspect(~reads, init, params: params, looped: looped)
+    if node.ty == "void" and init.ty == "Bytes" and (reads[node.slot]?.count ?? -2) == -1:
       // A single syntactic read can execute on every loop iteration.
       // Eliminating a span conversion already pays for the cached view.
-      reads[node.slot] = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes": 1 else: 0
+      let count = if init.kind is InstructionKind::Runtime and init.name == "string_to_bytes": 1 else: 0
+      reads[node.slot] = Reads { count, keep_owner: false }
     else:
       reads.remove(node.slot)
     return
-  if reading(node):
-    let slot = node.args.at(0).slot
-    let count = reads[slot] ?? -1
-    if count >= 0:
-      reads[slot] = count + 1
-      if node.args.len() > 1:
-        inspect(~reads, node.args.at(1))
-      return
-  if node.kind is InstructionKind::Load:
+  let index = input_index(node)
+  if index >= 0:
+    let input = node.args.at(index)
+    if input.kind is InstructionKind::Load and input.ty == "Bytes":
+      let seen = reads[input.slot] ?? unseen
+      if seen.count >= 0:
+        if direct_read(node.name):
+          let count = if looped and input.slot < params: 2 else: seen.count + 1
+          reads[input.slot] = Reads { count, keep_owner: seen.keep_owner }
+        else:
+          reads[input.slot] = Reads { count: seen.count, keep_owner: true }
+        for i in 0..<node.args.len():
+          if i != index:
+            inspect(~reads, node.args.at(i), params: params, looped: looped)
+        return
+  if node.kind is InstructionKind::Load and node.slot >= params:
     reads.remove(node.slot)
+  let repeated = looped or node.kind is InstructionKind::While
   for child in node.args:
-    inspect(~reads, child)
+    inspect(~reads, child, params: params, looped: repeated)
 
 fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
   if node.args.is_empty():
     return node
   var value = node
-  if reading(node):
+  if node.kind is InstructionKind::Runtime and direct_read(node.name) and
+    node.args.at(0).kind is InstructionKind::Load and node.args.at(0).ty == "Bytes":
     let offset = offsets[node.args.at(0).slot] ?? -1
     if offset >= 0:
       if node.name == "bytes_len":
@@ -79,9 +129,63 @@ fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
       value.slot = offset
   if node.kind is InstructionKind::Store and offsets.contains(node.slot):
     value.kind = InstructionKind::ByteView {}
-    value.bits = to_i64(offsets[node.slot] ?? -1)
-  var args = Array<IR>()
+    value.data.bits = to_i64(offsets[node.slot] ?? -1)
+  var args = Array<IR>(capacity: node.args.len())
   for arg in node.args:
     args.push(rewrite(offsets, arg))
   value.args = args
   value
+
+// A direct call can pass the original text to a Bytes reader when all
+// its byte parameters and all forwarded uses observe only their ranges.
+// Propagate escapes backwards through forwarding calls, including cycles.
+// Use the lowered signature so a call with expanded lanes can opt out.
+pub fn byte_readers(functions: Array<FunctionView>) -> Dict<i32, Array<String>>
+  var callers = adjacency_list(functions.len(), links: 0)
+  var escapes = empty_seeds()
+  var readers = Dict<i32, Array<String>>()
+  for i in 0..<functions.len():
+    let f = functions.at(i)
+    if has_name(f.params, "Bytes"):
+      if f.suspending or not reads_bytes(~callers, f.body, caller: i, functions: functions):
+        activate(~escapes, body(function_id(i)))
+      else:
+        readers[i] = f.params
+  let blocked = reachable_callers(callers, escapes)
+  for i in 0..<functions.len():
+    if blocked.at(i):
+      readers.remove(i)
+  readers
+
+fn reads_bytes(~callers: Adjacency, node: IR, { caller: i32, functions: Array<FunctionView> }) -> bool
+  let inputs = functions.at(caller).params
+  if node.kind is InstructionKind::Load:
+    return node.slot >= inputs.len() or inputs.at(node.slot) != "Bytes"
+  if node.args.is_empty():
+    return true
+  let index = input_index(node)
+  for i in 0..<node.args.len():
+    let arg = node.args.at(i)
+    if arg.kind is InstructionKind::Load and arg.slot < inputs.len() and inputs.at(arg.slot) == "Bytes":
+      if arg.ty != "Bytes":
+        return false
+      if i == index:
+        continue
+      if not (node.kind is InstructionKind::Call):
+        return false
+      if node.slot < 0 or node.slot >= functions.len():
+        return false
+      let dest = functions.at(node.slot).params
+      if dest.len() != node.args.len() or dest.at(i) != "Bytes":
+        return false
+      add_caller(~callers, body(function_id(caller)), target: body(function_id(node.slot)))
+      continue
+    if not reads_bytes(~callers, arg, caller: caller, functions: functions):
+      return false
+  true
+
+pub fn call_owner(em: Emitter, node: IR, { arg: IR, index: i32 }) -> IR
+  let params = em.byte_inputs[node.slot] ?? []
+  if params.len() != node.args.len() or params.at(index) != "Bytes":
+    return arg
+  span_owner(arg)

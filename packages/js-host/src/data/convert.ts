@@ -60,6 +60,8 @@ export function projectOutput(
     root: unknown;
     unpack: (value: unknown) => unknown;
     array: (value: unknown) => unknown[] | undefined;
+    // Each read returns an owned copy of a verified guest Bytes value.
+    bytes?: (value: unknown) => Uint8Array | undefined;
     records?: {
       type: (value: unknown) => string | undefined;
       someValue: (value: unknown) => unknown;
@@ -73,11 +75,31 @@ export function projectOutput(
     { path, depth }: Pick<Cursor, "path" | "depth">,
   ): unknown {
     checkDepth(depth, path);
-    if (plan.kind === "primitive")
+    if (plan.kind === "primitive") {
+      if (plan.scalar === "Bytes") {
+        const bytes = guest.bytes?.(ref);
+        if (bytes) return bytes;
+      }
       return scalar(plan.scalar, guest.unpack(ref), path);
+    }
     if (plan.kind === "array") {
       const items = guest.array(ref);
       if (items) {
+        // Every string is a leaf at the same depth. Large indexes can
+        // contain many thousands of them. Check the first depth once
+        // and build subsequent paths only for an invalid element.
+        if (
+          plan.element.kind === "primitive" &&
+          plan.element.scalar === "String"
+        ) {
+          if (items.length) checkDepth(depth + 1, `${path}[0]`);
+          for (let i = 0; i < items.length; i++) {
+            const value = guest.unpack(items[i]);
+            if (!validString(value)) mismatch(`${path}[${i}]`, "String", value);
+            items[i] = value;
+          }
+          return items;
+        }
         for (let i = 0; i < items.length; i++) {
           items[i] = read(plan.element, items[i], {
             path: `${path}[${i}]`,
@@ -101,20 +123,26 @@ export function projectOutput(
         const result: Record<string, unknown> = member
           ? { $variant: member.tag, ...template }
           : { ...template };
-        for (const { name, type, optional, get, suffix } of fields) {
+        for (const { name, type, optional, get, suffix, append } of fields) {
           const at = path + suffix;
           let item = get(ref);
           if (optional) {
             const kind = records.type(item)?.split("<", 1)[0];
-            if (kind === "None") {
-              delete result[name];
-              continue;
-            }
+            if (kind === "None") continue;
             if (kind !== "Some")
               mismatch(at, "Some or None", guest.unpack(item));
             item = records.someValue(item);
           }
-          result[name] = read(type, item, { path: at, depth: depth + 1 });
+          const value = read(type, item, { path: at, depth: depth + 1 });
+          // A later key may shadow an inherited setter such as __proto__.
+          if (append && name in result) {
+            Object.defineProperty(result, name, {
+              value,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+          } else result[name] = value;
         }
         return result;
       }
@@ -133,17 +161,20 @@ export function projectOutput(
   });
 }
 
-/** Bind field access and the diagnostic path once per record layout.
- * Spreading the template defines own keys in declaration order, even for
- * a field named "__proto__". */
+/** Bind accessors and predeclare the required prefix. Append the remaining
+ * fields in order as we read them. Deleting absent optionals from a full
+ * template can put every record into dictionary mode on V8. */
 export function prepareFields(
   plan: RecordPlan,
   bind: (name: string) => (ref: unknown) => unknown,
 ) {
+  const first = plan.fields.findIndex((field) => field.optional);
+  const prefix = first < 0 ? plan.fields : plan.fields.slice(0, first);
   const template = Object.fromEntries(
-    plan.fields.map(({ name }) => [name, undefined]),
+    prefix.map(({ name }) => [name, undefined]),
   );
-  const fields = plan.fields.map(({ name, type, optional }) => ({
+  const fields = plan.fields.map(({ name, type, optional }, index) => ({
+    append: index >= prefix.length,
     name,
     type,
     optional,
@@ -333,6 +364,10 @@ function fields(plan: RecordPlan, step: Step, tag?: string) {
     : Object.setPrototypeOf(result, Object.prototype);
 }
 
+function validString(value: unknown): value is string {
+  return typeof value === "string" && !/[\ud800-\udfff]/u.test(value);
+}
+
 function scalar(type: Scalar, value: unknown, path: string): unknown {
   switch (type) {
     case "void":
@@ -371,9 +406,7 @@ function scalar(type: Scalar, value: unknown, path: string): unknown {
       if (typeof value !== "number") mismatch(path, type, value);
       return type === "f32" ? Math.fround(value) : value;
     case "String":
-      return typeof value === "string" && !/[\ud800-\udfff]/u.test(value)
-        ? value
-        : mismatch(path, type, value);
+      return validString(value) ? value : mismatch(path, type, value);
     case "Bytes":
       if (!ArrayBuffer.isView(value) || !(value instanceof Uint8Array))
         mismatch(path, type, value);

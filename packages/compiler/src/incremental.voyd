@@ -2,21 +2,23 @@
 //! Syntax has a separate lifetime. Never keep a source reader, task or
 //! grant in this record, and never promote an unsuccessful check.
 use src::source::Span
+use src::checked_cache::{ Checked, checked, editable_function, replace_live, retain_program }
 use src::context::World
-use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated }
+use src::dependencies::{ Dependencies, count_replay, dependencies, include_literal_users, invalidated, isolated, retained_body }
 use src::diagnostics::is_error
 use src::ids::function_id
-use src::kinds::{ DeclKind, InstructionKind }
-use src::local_edits::local_edit
+use src::kinds::DeclKind
+use src::local_edits::{ local_edit, project_edit, scalar_replacement }
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
-use src::observations::{ Trace, observations, replace_frame, same_names }
-use src::program::{ Replacement, unit }
+use src::observations::{ Trace, observations, relocate_calls, replace_frame, same_names }
+use src::program::{ IR, Replacement, unit }
+use src::reachable::foldable
 use src::revisions::{ Revision, changes, matching_functions }
 use src::semantics::{ Analysis, check_target, checked_analysis, signatures, world_for }
 
 pub obj Update {
-  analysis: Analysis, local: bool, edits: Array<Replacement>,
+  analysis: Checked, local: bool, edits: Array<Replacement>,
   replayed?: Replay
 }
 
@@ -37,7 +39,7 @@ pub fn empty_stats() -> Stats
   }
 
 obj Snapshot {
-  settings: Settings, initial: World, deps: Dependencies, analysis: Analysis
+  settings: Settings, initial: World, deps: Dependencies, analysis: Checked
 }
 
 let previous = Ref<Optional<Snapshot>>(None {})
@@ -109,14 +111,13 @@ fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) 
           previous = Some { value: value.analysis.trace }
         stats.invalidated_bodies = value.deps.origins.len()
         let matches = matching_functions(value.initial.types.graph, graph)
-        var i = -1
-        for target in initial.targets:
-          i += 1
+        for i in 0..<initial.targets.len():
+          let target = initial.targets.at(i)
           if target.origin < 0:
             continue
           let id = value.initial.monomorphic[matches.at(target.origin)] ?? -1
           if id >= 0 and value.deps.independent.at(id):
-            replay.push(Replacement { index: i, previous: value.deps.functions.at(id) })
+            replay.push(Replacement { index: i, previous: retained_body(value.deps, id) })
             if initial.trace.enabled:
               count_replay(~counts, target.decl)
             stats.invalidated_bodies -= 1
@@ -177,7 +178,7 @@ fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision, s
     let span = initial.targets.at(i).decl.span
     let requested = query.file == span.file and query.start >= span.start and query.start < span.end
     if not changed.at(i) and not requested:
-      replay.push(Replacement { index: i, previous: saved.deps.functions.at(i) })
+      replay.push(Replacement { index: i, previous: retained_body(saved.deps, i) })
     else:
       if initial.trace.enabled:
         count_replay(~counts, initial.targets.at(i).decl, amount: -1)
@@ -199,25 +200,33 @@ fn commit(~stats: Stats, w: World, {
     stats.reused_bodies = replay.len()
     stats.checked_bodies = w.targets.len() - stats.reused_bodies
     let deps = dependencies(w, analysis.view, fixed: stats.signatures)
-    retain(Snapshot { settings, initial, deps, analysis })
+    retain(Snapshot { settings, initial, deps, analysis: retain_program(analysis, deps) })
   else:
     var complete = 0
-    for target in w.targets:
+    for slot in 0..<w.targets.len():
+      let target = w.targets.at(slot)
       if target.state == 2:
         complete += 1
     for entry in replay:
       if w.targets.at(entry.index).state == 2:
         stats.reused_bodies += 1
     stats.checked_bodies = complete - stats.reused_bodies
-  Update { analysis, local: false, edits: [] }
+  Update { analysis: checked(analysis), local: false, edits: [] }
+
+// Only the closed primitive replay proof licenses direct calls.
+// Editor replay also admits nominal readers and uses separate frames.
+fn closed_primitive(saved: Snapshot, slot: i32) -> bool
+  not saved.initial.trace.enabled and saved.deps.reusable.at(slot)
 
 fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision }) -> Optional<Update>
   var current = saved
   current.initial = initial
-  var edits = Array<Replacement>()
+  var slots = Array<i32>()
+  var literals = Dict<i32, IR>()
   var w = initial
   var checked = 0
   var trace = saved.analysis.trace
+  var names = Dict<Span, Span>()
   for index in revision.changed:
     let slot = initial.monomorphic[index] ?? -1
     if slot < 0:
@@ -229,32 +238,58 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let prior = saved.initial.targets.at(slot).decl
     let moved = prior.span != d.span or prior.params != d.params
     let reusable = initial.trace.enabled and initial.trace.member.file == "" and saved.deps.reusable.at(slot)
-    if moved and not reusable:
+    let closed = closed_primitive(saved, slot)
+    // With a fixed start, the revision check already matched the entire
+    // signature. A compiler body can move internally without invalidating
+    // stored source positions. The editor must also update its use sites.
+    let movable = closed or (not initial.trace.enabled and prior.span.start == d.span.start)
+    if moved and not reusable and not movable:
       return None {}
-    let before = prior.body
-    if not moved and before == d.body:
+    let before = prior.expression()
+    let after = d.expression()
+    if not moved and before == after:
       continue
-    let old = saved.deps.functions.at(slot)
-    // A folded constant also changes every direct user. Let normal
-    // reachability rewrite those users from the original bodies.
-    if saved.settings.fold_literals and old.params.is_empty() and old.body.kind is InstructionKind::Literal:
+    let stored = saved.deps.body_slots.at(slot)
+    if stored < 0:
       return None {}
+    let old = saved.deps.bodies.at(stored)
     checked += 1
     check_target(~w, function_id(slot))
     if not w.types.diagnostics.is_empty() or w.targets.len() != initial.targets.len() or
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if moved or not local_edit(old, next, before: before, after: d.body) or
-      (initial.trace.enabled and not same_names(before, d.body)):
-      if not reusable or not isolated(w, slot, prior: prior) or
-        not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
+    if (moved and not movable) or not local_edit(old, next, before: before, after: after, closed: closed, movable: movable) or
+      (initial.trace.enabled and not same_names(before, after)):
+      // A different tree cannot be projected onto old calls. Require
+      // an independent body on both sides or a replaceable editor frame.
+      let scalar = closed and saved.deps.independent.at(slot) and scalar_replacement(old, next)
+      if not (scalar or reusable) or not isolated(w, slot, prior: prior):
         return None {}
-    current.deps.functions[slot] = next
+      if reusable and not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
+        return None {}
+      if reusable and prior.name_span != d.name_span:
+        names[prior.name_span] = d.name_span
+    current.deps.bodies[stored] = next
+    if saved.settings.fold_literals and foldable(old):
+      literals[slot] = next.body
+    if saved.deps.live.at(slot) >= 0:
+      slots.push(slot)
+  if not names.is_empty():
+    relocate_calls(~trace, saved.analysis.trace, moved: names)
+  if not literals.is_empty() and not include_literal_users(~slots, saved.deps, literals: literals):
+    return None {}
+  // Apply all edits before projecting callers. A caller can change in
+  // the same revision as any number of its folded targets.
+  var edits = Array<Replacement>()
+  for slot in slots:
     let live = saved.deps.live.at(slot)
-    if live >= 0:
-      edits.push(Replacement { index: live, previous: old })
-      current.analysis.view.functions[live] = next
+    let previous = editable_function(saved.analysis, live)
+    edits.push(Replacement { index: live, previous })
+    var body = retained_body(current.deps, slot)
+    if closed_primitive(saved, slot) and not saved.deps.independent.at(slot):
+      body.body = project_edit(previous.body, body.body, literals: literals)
+    replace_live(~current.analysis, live, body: body)
   stats.checked_bodies = checked
   stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
   stats.invalidated_bodies = stats.checked_bodies

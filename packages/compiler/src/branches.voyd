@@ -1,7 +1,10 @@
 use src::application::apply
 use src::construction::{ none_value, wrap_some }
-use src::context::{ Body, Local, World, declare_local, leave_scope, local_value, return_type, returning, save, truncate_bindings }
-use src::flow::{ changed, checkpoint, merge_paths, narrow_test, restore }
+use src::context::{
+  Body, World, checkpoint, declare_local, leave_scope, local_value, new_local, push_binding, restore,
+  return_type, returning, save, truncate_bindings
+}
+use src::flow::{ changed, merge_paths, narrow_test }
 use src::joins::join_values
 use src::literals::check_peer
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
@@ -49,13 +52,13 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
     fail(~w.types, e.span, message: "An if expression returning " + type_text(want) + " needs an else clause")
     return dead(e.span)
   var ty = if ignore: "void" else: want
-  let before = checkpoint(b)
+  let before = checkpoint(~b)
   var writes = Array<Span>()
   var remaining = true
   var i = 0
   try
     while i < e.items.len():
-      var prior = checkpoint(b)
+      var prior = checkpoint(~b)
       var reachable = remaining
       if i + 1 < e.items.len():
         let condition = e.items.at(i)
@@ -66,13 +69,13 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
             remaining = false
           else:
             reachable = false
-        prior = checkpoint(b)
+        prior = checkpoint(~b)
         narrow_test(~w.types, ~b, condition: condition, test: test)
         i += 1
       let arm = e.items.at(i)
       let value = check_peer(~w, ~b, group: e, e: arm, want: want, discard: ignore)
       if reachable and value.ty != "never":
-        changed(~writes, b, after: before.mark)
+        changed(~writes, b.flow.writes, after: before.mark)
       // The next test starts on the false path of this arm.
       restore(~b, prior)
       if i + 1 < e.items.len():
@@ -81,7 +84,7 @@ pub fn branches(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -
       values.push(value)
       i += 1
     if not otherwise and remaining:
-      changed(~writes, b, after: before.mark)
+      changed(~writes, b.flow.writes, after: before.mark)
   finally:
     restore(~b, before)
   merge_paths(~b, writes)
@@ -126,7 +129,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   let place = save(~b, ~setup, value: operation("cell", span, ty: "$place", args: [cursor]))
   var next = operation("next", span, ty: next_type, args: [place])
   if not direct:
-    let slot = Local { name: "$cursor", ty: cursor.ty, slot: place.slot, mutable: true, span }
+    let slot = new_local("$cursor", span, ty: cursor.ty, slot: place.slot, mutable: true)
     let chosen = choose(w.types, b, name: "next", receiver: cursor.ty, static: false, hints: [cursor.ty],
       labels: [""], written: [input], explicit: [])
     if chosen.index < 0:
@@ -139,7 +142,7 @@ pub fn loop_over(~w: World, ~b: Body, { e: Expr }) -> IR
   items.push(select(done, span, yes: ir(InstructionKind::Break {}, span, ty: "never"), no: unit(span), ty: "void"))
   let value = project(item, "value", ty: ty, span: span)
   let parent = b.scope
-  let count = b.vars.len()
+  let count = b.local_count()
   let scope = w.trace.scope
   try
     b.scope = count
@@ -173,12 +176,12 @@ pub fn optional_access(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     inspect_receiver(~w, member, ty: info.args.at(0), module: b.module, call: method)
   if method:
     // The receiver and all arguments after ?. are evaluated only in Some.
-    let count = b.vars.len()
+    let count = b.local_count()
     var setup = Array<IR>()
     let saved = save(~b, ~setup, value: payload)
     let ref = node(ExprKind::Name {}, e.span, name: "$payload")
     try
-      b.vars.push(Local { name: ref.name, slot: saved.slot, ty: saved.ty, span: e.span, mutable: false })
+      push_binding(~b, new_local(ref.name, e.span, ty: saved.ty, slot: saved.slot, mutable: false))
       var application = e
       application.items[0] = node(ExprKind::Field {}, member.span, name: member.name, items: [ref])
       setup.push(check(~w, ~b, e: application))

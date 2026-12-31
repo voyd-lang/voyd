@@ -3,7 +3,7 @@
 use src::diagnostics::Issue
 use src::kinds::{ ContinuationMode, DeclKind, Directive, ExprKind }
 use src::syntax::{ AttributeArgument, Generics }
-use src::source::Span
+use src::source::{ Span, original_span, position_word }
 
 pub obj Expr {
   kind: ExprKind, span: Span, name: String, annotation: String,
@@ -15,6 +15,27 @@ pub fn node(kind: ExprKind, span: Span, {
   items: Array<Expr> = [], labels: Array<String> = [], label_spans: Array<Span> = []
 }) -> Expr
   Expr { kind, span, name, annotation, items, labels, label_spans }
+
+// Empty labels denote positional arguments or spreads. Report only
+// the first repeat, preserving diagnostic order at the use site.
+pub fn duplicate_label(labels: Array<String>, { ignore: String = "" }) -> i32
+  if labels.len() < 2:
+    return -1
+  if labels.len() <= 16:
+    for i in 1..<labels.len():
+      let key = labels.at(i)
+      if key != ignore:
+        for j in 0..<i:
+          if labels.at(j) == key:
+            return i
+    return -1
+  var seen = Set<String>()
+  var i = 0
+  for key in labels:
+    if key != ignore and not seen.insert(key):
+      return i
+    i += 1
+  -1
 
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
@@ -57,7 +78,96 @@ pub obj Decl {
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   params_end: i32, row: Array<String>, row_site?: RowSite, explicit_row: bool, mode: ContinuationMode,
-  body: Expr, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
+  body: SyntaxBody, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }
+
+// A module must retain the exact syntax for rechecking. Large function
+// bodies can release their child arrays between visits. The parser and
+// editor work with ordinary expressions, as do all semantic consumers.
+pub type SyntaxBody = Expr | PackedBody
+
+// A one-shot build can share the original spans with checked instructions.
+// Only retained bodies have a positions column and sparse fallback spans.
+pub obj PackedBody {
+  priv kinds: Array<ExprKind>, priv base: Span, priv positions: Array<i32>, priv spans: Array<Span>, priv names: Array<String>,
+  priv arities: Array<i32>, priv extra: Array<Detail>
+}
+
+impl Decl
+  pub fn expression(self) -> Expr
+    let root = self.body
+    match root
+      Expr: root
+      PackedBody:
+        var index = 0
+        var details = 0
+        let result = expand(~index, ~details, root)
+        assert(index == root.arities.len() and details == root.extra.len())
+        result
+
+  pub fn missing_body(self) -> bool
+    match self.body
+      Expr { kind }: kind is ExprKind::Missing
+      PackedBody: false
+
+  pub fn archived(self, capacity: i32, { compact: bool }) -> Decl
+    let body = self.body
+    let root = match body
+      Expr: body
+      PackedBody: return self
+    assert(not (root.kind is ExprKind::Missing))
+    var data = PackedBody {
+      kinds: Array<ExprKind>(capacity: capacity), base: root.span,
+      positions: if compact: Array<i32>(capacity: capacity) else: [],
+      spans: if compact: [] else: Array<Span>(capacity: capacity),
+      names: Array<String>(capacity: capacity), arities: Array<i32>(capacity: capacity), extra: []
+    }
+    store(~data, root, compact: compact)
+    var result = self
+    result.body = data
+    result
+
+// Store nodes in preorder. The same arity convention as the checked
+// cache lets a leaf with extra metadata use -1 and an ordinary leaf 0.
+obj Detail { annotation: String, labels: Array<String>, spans: Array<Span> }
+
+fn store(~data: PackedBody, e: Expr, { compact: bool }) -> void
+  data.kinds.push(e.kind)
+  data.names.push(e.name)
+  if compact:
+    let word = position_word(e.span, data.base, fallback: data.spans.len())
+    if word < 0:
+      data.spans.push(e.span)
+    data.positions.push(word)
+  else:
+    data.spans.push(e.span)
+  if e.annotation == "" and e.labels.is_empty() and e.label_spans.is_empty():
+    data.arities.push(e.items.len())
+  else:
+    data.arities.push(-1 - e.items.len())
+    data.extra.push(Detail { annotation: e.annotation, labels: e.labels, spans: e.label_spans })
+  for child in e.items:
+    store(~data, child, compact: compact)
+
+fn expand(~index: i32, ~details: i32, data: PackedBody) -> Expr
+  let i = index
+  index += 1
+  let span = if data.positions.is_empty():
+    data.spans.at(i)
+  else:
+    original_span(data.positions.at(i), data.base, data.spans)
+  let size = data.arities.at(i)
+  let extra = details
+  if size < 0:
+    details += 1
+  let n = if size < 0: -1 - size else: size
+  var items = if n == 0: [] else: Array<Expr>(capacity: n)
+  for _ in 0..<n:
+    items.push(expand(~index, ~details, data))
+  if size < 0:
+    let fields = data.extra.at(extra)
+    return node(data.kinds.at(i), span, name: data.names.at(i), items: items,
+      annotation: fields.annotation, labels: fields.labels, label_spans: fields.spans)
+  node(data.kinds.at(i), span, name: data.names.at(i), items: items)

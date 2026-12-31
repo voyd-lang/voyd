@@ -2,26 +2,28 @@
 //! a polymorphic runtime operation or a dynamic callback needs a boxed vector.
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
-  rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
-  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
+  rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
+  rt_bytes_view, rt_cell_i32, rt_constant_read, rt_enter, rt_empty_variant, rt_field, rt_field_lens,
+  rt_guard_finally, rt_is_type,
   rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
-  rt_unique_record, rt_write_field, rt_write_i32
+  rt_update_local, rt_unique_record, rt_write_field, rt_write_i32
 }
 use src::runtime_schema::{ bytes_type }
 use src::binary::{ float_bytes, signed, unsigned }
-use src::byte_views::{ cache_views, span_owner }
+use src::byte_views::{ byte_storage, cache_views, call_owner, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
-use src::storage::{ constructor, direct_tag, accessor, skip_snapshot }
+use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
-use src::names::integer_type
+use src::text_equality::{ compare_text, literal_choices }
+use src::names::{ integer_type, text_span }
 use src::source_map::{ WasmOffset, mark }
 use src::program::{ FunctionView, IR }
 use src::wasm::{
-  Emitter, boxed, checked, constant, failed, has_value, helper, local, long, opcode, store, temporary,
-  unbox, wasm_type
+  Emitter, boxed, checked, constant, copy_value, failed, has_value, helper, local, long, opcode, store,
+  temporary, unbox, wasm_type
 }
 
 pub fn function_body(~em: Emitter, input: FunctionView, { index: i32, self_call: bool }) -> Bytes
@@ -162,11 +164,14 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
         local(~out, selected)
     ByteView:
       emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
+      let offset = to_i32(value.data.bits)
+      let storage = byte_storage(em, value.slot, offset: offset)
+      if value.slot >= em.params and storage != value.slot:
+        opcode(~out, 34, operand: value.slot) // local.tee the owner
       helper(~out, em.runtime, name: rt_bytes_view())
-      let offset = to_i32(value.bits)
       store(~out, offset + 1)
       store(~out, offset)
-      store(~out, value.slot)
+      store(~out, storage)
     Store:
       let input = args.at(0)
       emit(~em, ~out, value: input, depth: depth)
@@ -212,8 +217,13 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       out.push(15)
     Unreachable: out.push(0)
     Call:
-      for arg in args:
-        emit(~em, ~out, value: arg, depth: depth)
+      for position in 0..<args.len():
+        let arg = args.at(position)
+        let input = if arg.kind is InstructionKind::Runtime and arg.ty == "Bytes" and arg.name == "string_to_bytes":
+          call_owner(em, value, arg: arg, index: position)
+        else:
+          arg
+        emit(~em, ~out, value: input, depth: depth)
         // Unit expressions have effects but leave the stack empty. A
         // parameter still occupies a position in the function signature.
         if arg.ty == "void":
@@ -240,7 +250,7 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       let right = args.at(1)
       emit(~em, ~out, value: left, depth: depth)
       if em.meta.optimize and left.ty == "i32" and right.kind is InstructionKind::Literal and (value.name == "+" or value.name == "-"):
-        checked_offset(~em, ~out, value: value, amount: right.bits)
+        checked_offset(~em, ~out, value: value, amount: right.data.bits)
         return
       emit(~em, ~out, value: right, depth: depth)
       // Checked arithmetic and conversions mark their panic calls separately.
@@ -281,8 +291,11 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
 fn conditional(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool, lanes: bool }) -> void
   let ty = value.ty
   let args = value.args
-  if not lanes and em.meta.optimize and tag_chain(~em, ~out, value: value, depth: depth, tail: tail):
-    return
+  if not lanes and em.meta.optimize:
+    if ty == "bool" and literal_choices(~em, ~out, value: value, depth: depth):
+      return
+    if tag_chain(~em, ~out, value: value, depth: depth, tail: tail):
+      return
   emit(~em, ~out, value: args.at(0), depth: depth)
   out.push(4)
   if lanes and value.types.len() > 1:
@@ -305,7 +318,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     return
   if integer_type(ty):
     out.push(if wasm_type(ty) == 127: 65 else: 66)
-    signed(~out, value.bits)
+    signed(~out, value.data.bits)
     return
   if ty == "String":
     let id = intern(~em.meta, value.name)
@@ -315,7 +328,7 @@ fn literal(~em: Emitter, ~out: ByteBuffer, { value: IR }) -> void
     return
   if ty == "f32" or ty == "f64":
     out.push(if ty == "f32": 67 else: 68)
-    float_bytes(~out, value.bits, single: ty == "f32", negative: prefix(value.name, "-"))
+    float_bytes(~out, value.data.bits, single: ty == "f32", negative: prefix(value.name, "-"))
     return
   failed(~em, value.span, message: "Unknown literal type " + ty)
 
@@ -342,10 +355,16 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     helper(~out, rt, name: if op == "box_tag": rt_empty_variant() else: rt_type())
     return
   if op == "record" and em.meta.optimize:
+    // Empty members of mixed unions and ordinary empty records can use
+    // the same cache as tags. Only declared types index its type table.
+    if args.is_empty() and em.storage.types.contains(ty) and rt.symbols.contains(rt_empty_variant()):
+      constant(~out, intern(~em.meta, ty))
+      helper(~out, rt, name: rt_empty_variant())
+      return
     let id = constructor(em.storage, value)
     if id >= 0:
       let layout = em.storage.layouts.at(id)
-      header(~em, ~out, layout: layout)
+      header(~em, ~out, layout: layout, ty: ty)
       for arg in args:
         emit(~em, ~out, value: arg, depth: depth)
         if arg.ty == "void":
@@ -358,28 +377,9 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     let access = site(~em.meta, value)
     checked(~em, ~out, site: access, span: value.span, message: "Assertion failed")
     return
-  if op == "equal" and args.at(0).ty == "String" and args.at(1).ty == "String":
-    let left = args.at(0)
-    let right = args.at(1)
-    if em.meta.optimize and (left.kind is InstructionKind::Literal or
-      right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
-      if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
-        constant(~out, if left.name == right.name: 1 else: 0)
-        return
-      let text = if right.kind is InstructionKind::Literal: right.name else: left.name
-      emit(~em, ~out, value: if right.kind is InstructionKind::Literal: left else: right, depth: depth)
-      if text == "":
-        helper(~out, rt, name: rt_byte_len())
-        out.push(69)
-        return
-      let id = intern(~em.meta, text)
-      constant(~out, em.meta.offsets.at(id))
-      constant(~out, text.byte_len())
-      helper(~out, rt, name: rt_key_same_literal())
-      return
-    emit(~em, ~out, value: left, depth: depth)
-    emit(~em, ~out, value: right, depth: depth)
-    helper(~out, rt, name: rt_key_same_text())
+  if op == "equal" and args.at(0).ty == args.at(1).ty and
+    (args.at(0).ty == "String" or (em.meta.optimize and text_span(args.at(0).ty))):
+    compare_text(~em, ~out, args: args, depth: depth)
     return
   if op == "trait_receiver":
     constant(~out, site(~em.meta, value))
@@ -406,7 +406,10 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       helper(~out, rt, name: rt_read_i32())
       return
     boxed(~out, rt, ty: first.ty)
-    helper(~out, rt, name: if op == "cell": rt_cell() else: if op == "read": rt_read() else: rt_copy())
+    if op == "copy" and ty == first.ty:
+      copy_value(~em, ~out, ty: ty)
+    else:
+      helper(~out, rt, name: if op == "cell": rt_cell() else: if op == "read": rt_read() else: rt_copy())
     unbox(~out, rt, ty: ty)
     return
   if op == "concat":
@@ -429,6 +432,18 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     emit(~em, ~out, value: args.at(1), depth: depth)
     helper(~out, rt, name: name)
     return
+  if op == "update_local":
+    let target = accessor(~em.storage, value.ty, key: value.labels.at(0), result: args.at(0).ty, kind: AccessKind::Update {})
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    if target >= 0:
+      emit(~em, ~out, value: args.at(1), depth: depth)
+      opcode(~out, 16, operand: target)
+      return
+    boxed(~out, rt, ty: args.at(0).ty)
+    emit(~em, ~out, value: args.at(1), depth: depth)
+    constant(~out, intern(~em.meta, value.labels.at(0)))
+    helper(~out, rt, name: rt_update_local())
+    return
   if op == "write":
     let place = args.at(0)
     // An immediate assignment only needs the parent and field key.
@@ -436,7 +451,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     if em.meta.optimize and place.kind is InstructionKind::Runtime and place.name == "lens" and rt.symbols.contains(rt_write_field()):
       emit(~em, ~out, value: place.args.at(0), depth: depth)
       if not place.types.is_empty() and rt.symbols.contains(rt_unique_record()):
-        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, write: true)
+        let target = accessor(~em.storage, place.types.at(0), key: place.labels.at(0), result: args.at(1).ty, kind: AccessKind::Write {})
         if target >= 0:
           emit(~em, ~out, value: args.at(1), depth: depth)
           opcode(~out, 16, operand: target)
@@ -506,12 +521,19 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   let index = site(~em.meta, value)
   constant(~out, index)
-  if not rt.symbols.contains("op." + op):
-    failed(~em, value.span, message: "Unsupported runtime operation " + op)
-    return
-  pack(~em, ~out, args: args, depth: depth)
+  // Keep the site for initializer diagnostics. A direct read also knows
+  // the function token stored in the site's name column.
+  let direct = op == "constant" and value.slot >= 0 and args.is_empty() and rt.symbols.contains(rt_constant_read())
+  let name = if direct: rt_constant_read() else: rt_operation(op)
+  if direct:
+    constant(~out, intern(~em.meta, em.meta.functions.at(value.slot)))
+  else:
+    if not rt.symbols.contains(name):
+      failed(~em, value.span, message: "Unsupported runtime operation " + op)
+      return
+    pack(~em, ~out, args: args, depth: depth)
   mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
-  helper(~out, rt, name: rt_operation(op))
+  helper(~out, rt, name: name)
   unbox(~out, rt, ty: ty)
 
 // Load the tag once along an uninterrupted sequence of tests on the

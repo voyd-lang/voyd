@@ -24,6 +24,18 @@ pub fn lazy(read: bool) -> i32
   let p = if read: guarded else: origin
   p.x
 
+obj Fragment { text: String, index: i32, data: Bytes, part: StringSlice }
+
+fn choose_part(p: Fragment, change: bool) -> Fragment
+  if not change:
+    return p
+  Fragment { part: "🍐".as_slice(), data: p.text.to_bytes(), index: p.index + 1, text: "ok" }
+
+pub fn fragment(change: bool) -> i32
+  let p = Fragment { text: "one", index: 1, data: "abcd".to_bytes(), part: "x".as_slice() }
+  let q = choose_part(p, change)
+  q.text.byte_len() * 1000 + q.index * 100 + q.data.len() * 10 + q.part.byte_len()
+
 fn rotate(p: Pair, n: i32) -> Pair
   if n == 0:
     return p
@@ -44,6 +56,33 @@ pub fn ordered() -> i32
   var state = 0
   score(Pair { y: step(~state, 3), x: step(~state, 4) })
 
+pub fn compare(n: i32) -> i32
+  var state = 0
+  let equal = Pair { y: step(~state, 1), x: step(~state, 2) } ==
+    Pair { x: step(~state, 3), y: step(~state, 4) / n }
+  if equal: 0 else: state
+
+pub fn replaced(change: bool) -> bool
+  var a = pair(1, 2)
+  a != (if change:
+    a = pair(3, 4)
+    a
+  else:
+    a)
+
+pub fn matches(weight: f64) -> bool
+  let value = Mixed { weight, present: true, count: 9007199254740993i64 }
+  value == seed
+
+pub fn same_bytes(same: bool) -> bool
+  let text = if same: "🍐" else: "🍏"
+  let a = Fragment {
+    text: "word", index: 1, data: "123".to_bytes().slice(from: 1, len: 2),
+    part: "x🍐y".slice(bytes: 1, len: 4)
+  }
+  let b = Fragment { index: 1, text: "word", data: "23".to_bytes(), part: text.as_slice() }
+  a == b
+
 pub fn trap(n: i32) -> i32
   let p = pair(42, 1 / n)
   p.x
@@ -55,6 +94,13 @@ pub fn capture(n: i32) -> i32
   let p = pair(n, 1)
   let saved = () => p.x
   saved() + p.y
+
+obj Count { value: i32 }
+fn next_count(n: i32) -> i32 = n + 1
+
+pub fn packed_call(n: i32) -> i32
+  let values = [Count { value: n }]
+  next_count(values.at(0).value)
 
 trait Fetch
   resume fn read(self) -> i32
@@ -93,6 +139,16 @@ describe.each(levels)("record scalar replacement (%s)", (level) => {
     const w = instance();
     expect(w.run(0)).toBe(-4);
     expect(w.run(100_001)).toBe(-99_999);
+    // The caller runs both flow passes. The scalar callee has no
+    // aggregate slots, but its argument still needs a destination.
+    expect(w.packed_call(41)).toBe(42);
+    const mixed = text
+      .split("\n")
+      .find((line) => line.includes("::choose_part "));
+    expect(mixed).toBeDefined();
+    expect(mixed!.includes("(result eqref i32 eqref eqref)")).toBe(optimize);
+    expect(w.fragment(0)).toBe(3141);
+    expect(w.fragment(1)).toBe(2234);
   });
 
   it("preserves mixed scalar widths, signed zero and guarded initialization", () => {
@@ -112,6 +168,23 @@ describe.each(levels)("record scalar replacement (%s)", (level) => {
     expect(() => w.trap(0)).toThrow(WebAssembly.RuntimeError);
     const { span } = artifact.sites[Number(w.$panicSite())]!;
     expect(source.slice(span.start, span.end)).toBe("1 / n");
+  });
+
+  it("evaluates both records before comparing their declared fields", () => {
+    const w = instance();
+    expect(w.compare(1)).toBe(1234);
+    expect(() => w.compare(0)).toThrow(WebAssembly.RuntimeError);
+    expect(w.replaced(0)).toBe(0);
+    expect(w.replaced(1)).toBe(1);
+    expect(w.matches(0)).toBe(1);
+    expect(w.matches(NaN)).toBe(0);
+    expect(w.same_bytes(1)).toBe(1);
+    expect(w.same_bytes(0)).toBe(0);
+    const body = text
+      .split("\n (func ")
+      .find((fn) => fn.includes("::compare "));
+    expect(body).toBeDefined();
+    expect(body!.includes("call $op.equal")).toBe(!optimize);
   });
 
   it("keeps records boxed across exports, captures and a suspended argument", () => {

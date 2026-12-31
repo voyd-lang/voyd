@@ -2,37 +2,80 @@
 //! Keep one layout from the last successful link. Even for a proven local
 //! edit we require exact agreement with the old relocated bytes and all
 //! their side tables. On any mismatch the caller runs the ordinary linker.
-use src::binary::{ Runtime, blob, leb }
+use src::artifact::{ Movement, SpanIndex, move_spans }
+use src::binary::{ Runtime, leb, section, unsigned }
 use src::emit::function_body
 use src::kinds::InstructionKind
 use src::metadata::{ Site, metadata }
-use src::names::primitive
-use src::optimize::optimize_functions
+use src::names::{ primitive, scalar }
+use src::optimize::promote_locals
 use src::program::{ FunctionView, ProgramCodegenView, Replacement }
-use src::relocations::references
-use src::runtime_link::{ Layout, relocate }
-use src::source::SourceFile
-use src::source_map::{ Locations, line_starts, locations }
+use src::relocations::{ References, references }
+use src::runtime_link::{ Layout, append_relocated }
+use src::source::{ SourceFile, Span }
+use src::source_map::{ LineIndex, Locations, MapEdit, Mappings, WasmOffset, locations, source_map, update_lines }
 use src::storage::storage
 use src::wasm::Emitter
 
+pub obj Overwrite { offset: i32, bytes: Bytes }
+pub obj Relink { image: Image, writes?: Array<Overwrite> }
+
 pub obj Image {
-  wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
-  base: i32, starts: Array<i32>, sites: Array<i32>
+  wasm: Bytes, sources: Array<SourceFile>, lines: LineIndex, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
+  base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>,
+  // Only the latest fixed-length replacement for each changed body.
+  // All offsets and marks still address the original byte sequence.
+  overlay: Dict<i32, Bytes>,
+  artifact_start: i32, positions: SpanIndex,
+  size_offset: i32, map_start: i32, marks: Mappings
 }
 
-pub fn relink(image: Image, view: ProgramCodegenView, {
-  runtime: Runtime, optimize: bool, sources: Array<SourceFile>, edits: Array<Replacement>
-}) -> Optional<Image>
-  if image.optimize != optimize or not same_lines(image.sources, sources):
-    return None {}
-  var next = image
-  next.sources = sources
+// A check advances the semantic snapshot without emitting code. Preserve
+// the body that actually produced the bytes, even after repeated edits to
+// one function. The next compile compares it with the latest checked body.
+pub fn queue_edits(image: Image, edits: Array<Replacement>) -> Image
   if edits.is_empty():
-    return Some { value: next }
-  var out = ByteBuffer()
-  var pos = 0
+    return image
+  var next = image
+  if image.pending.is_empty():
+    next.pending = edits
+    return next
+  var seen = Set<i32>()
+  for edit in image.pending:
+    seen.insert(edit.index)
   for edit in edits:
+    if seen.insert(edit.index):
+      next.pending.push(edit)
+  next.pending = next.pending.sorted(by: (a, b) => a.index < b.index)
+  next
+
+pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
+  runtime: Runtime, optimize: bool, sources: Array<SourceFile>, send_writes: bool
+}) -> Optional<Relink>
+  if image.optimize != optimize or image.sources.len() != sources.len():
+    return None {}
+  // Even a whitespace edit with unchanged offsets can move a source
+  // position to another line. A new map can reuse the whole code section.
+  var lines = image.lines
+  var map_edit = MapEdit { wasm: image.wasm, prefix: 0, suffix: 0, line_changes: Dict<String, i32>() }
+  for i in 0..<sources.len():
+    let old = image.sources.at(i)
+    let file = sources.at(i)
+    if file.file != old.file:
+      return None {}
+    if file.source != old.source and not update_lines(~lines, ~map_edit, source: file, id: i):
+      return None {}
+  var remap = not map_edit.line_changes.is_empty()
+  if image.pending.is_empty() and not remap and (send_writes or image.overlay.is_empty()):
+    var next = image
+    next.sources = sources
+    let writes = if send_writes: Some { value: Array<Overwrite>() } else: None {}
+    return Some { value: Relink { image: next, writes } }
+  var patches = Array<Patch>()
+  var changes = Dict<i32, Movement>()
+  var delta = 0
+  var pos = 0
+  for edit in image.pending:
     let index = edit.index
     let start = image.base + image.starts.at(index)
     let end = image.base + image.starts.at(index + 1)
@@ -40,44 +83,193 @@ pub fn relink(image: Image, view: ProgramCodegenView, {
       return None {}
     let base = image.sites.at(index)
     let old = encode(edit.previous, runtime, index: index, image: image, base: base)
-    let new = encode(view.functions.at(index), runtime, index: index, image: image, base: base)
-    if not old.valid or not new.valid or old.bytes.len() != new.bytes.len() or
-      old.locations != new.locations or old.sites != new.sites or old.locals != new.locals:
+    let f = current(index)
+    let new = encode(f, runtime, index: index, image: image, base: base)
+    if not old.valid or not new.valid or old.locations.has_call != new.locations.has_call or
+      old.sites.len() != new.sites.len():
       return None {}
+    // Scratch locals for checked arithmetic are private to the body.
+    // Their groups and all references are part of the replacement bytes.
+    if old.locals != new.locals and not (scalar_locals(old.locals) and scalar_locals(new.locals)):
+      return None {}
+    if not match_sites(~changes, base, before: old.sites, after: new.sites):
+      return None {}
+    if f.span != edit.previous.span:
+      changes[image.positions.first_signature + index] = Movement { prior: edit.previous.span, current: f.span }
     let calls = references(old.bytes, program: false)
-    if calls != references(new.bytes, program: false):
+    let replacements = references(new.bytes, program: false)
+    if not same_calls(old.bytes, new.bytes, image: image, before: calls, after: replacements):
       return None {}
-    for offset in calls.calls:
-      var a = offset
-      var b = offset
-      let id = leb(old.bytes, ~a)
-      if id != leb(new.bytes, ~b) or a != b or id >= image.layout.indices.len() or image.layout.indices.at(id) < 0:
-        return None {}
     let previous = encoded(old.bytes, image.layout, calls: calls.calls)
-    if previous != image.wasm.slice(from: start, len: end - start):
+    if previous != (image.overlay[index] ?? image.wasm.slice(from: start, len: end - start)):
       return None {}
-    out.extend(image.wasm.slice(from: pos, len: start - pos))
-    out.extend(encoded(new.bytes, image.layout, calls: calls.calls))
+    let bytes = encoded(new.bytes, image.layout, calls: replacements.calls)
+    if bytes.len() != previous.len() or old.locations != new.locations:
+      remap = true
+    delta += bytes.len() - previous.len()
+    patches.push(Patch { index, bytes, before: old.locations, after: new.locations })
     pos = end
-  out.extend(image.wasm.slice(from: pos, len: image.wasm.len() - pos))
+  remap = remap or not changes.is_empty()
+  if send_writes and not remap:
+    var next = image
+    next.pending = []
+    next.sources = sources
+    var writes = Array<Overwrite>()
+    for patch in patches:
+      writes.push(Overwrite { offset: image.base + image.starts.at(patch.index), bytes: patch.bytes })
+      next.overlay[patch.index] = patch.bytes
+    return Some { value: Relink { image: next, writes } }
+  let next = splice(image, patches, sources: sources, lines: lines, map_edit: map_edit,
+    remap: remap, delta: delta, changes: changes)?
+  Some { value: Relink { image: next } }
+
+// The private runtime table omits source positions. Its remaining
+// fields, order and site numbers must all survive unchanged.
+fn match_sites(~changes: Dict<i32, Movement>, base: i32, { before: Array<Site>, after: Array<Site> }) -> bool
+  for i in 0..<before.len():
+    let prior = before.at(i)
+    let actual = after.at(i)
+    if prior == actual:
+      continue
+    var expected = prior
+    expected.span = actual.span
+    if expected != actual:
+      return false
+    changes[base + i] = Movement { prior: prior.span, current: actual.span }
+  true
+
+// An edit may move calls, but each target and operand width must
+// match. The linker prunes runtime functions individually and shifts
+// every program function by the same base.
+fn same_calls(old: Bytes, new: Bytes, { image: Image, before: References, after: References }) -> bool
+  let layout = image.layout
+  let functions = image.starts.len() - 1
+  if before.segments != after.segments or before.calls.len() != after.calls.len():
+    return false
+  for i in 0..<before.calls.len():
+    var a = before.calls.at(i)
+    var b = after.calls.at(i)
+    let id = leb(old, ~a)
+    if id != leb(new, ~b) or a - before.calls.at(i) != b - after.calls.at(i) or
+      (id < layout.indices.len() and layout.indices.at(id) < 0) or
+      id >= layout.indices.len() + functions:
+      return false
+  true
+
+obj Patch { index: i32, bytes: Bytes, before: Locations, after: Locations }
+
+fn splice(image: Image, patches: Array<Patch>, {
+  sources: Array<SourceFile>, lines: LineIndex, map_edit: MapEdit,
+  remap: bool, delta: i32, changes: Dict<i32, Movement>
+}) -> Optional<Image>
+  var next = image
+  next.pending = []
+  next.sources = sources
+  next.lines = lines
+  var out = ByteBuffer()
+  var pos = 0
+  var range = map_edit
+  if remap:
+    // Account for both the new body lengths and the width of the code
+    // section's own length prefix. Offsets in marks are relative to base.
+    pos = image.size_offset
+    out.extend(image.wasm.slice(from: 0, len: pos))
+    let length = leb(image.wasm, ~pos)
+    unsigned(~out, length + delta)
+    next.base += out.len() - pos
+    if not move_offsets(~next, patches, ~range):
+      return None {}
+    if next.base != image.base:
+      range.prefix = 0
+  // Flush earlier overwrites together with this link. Only the current
+  // patches can move offsets, and they take precedence over older bytes.
+  var bodies = image.overlay
+  for patch in patches:
+    bodies[patch.index] = patch.bytes
+  for index in bodies.keys().sorted(by: (a, b) => a < b):
+    let start = image.base + image.starts.at(index)
+    out.extend(image.wasm.slice(from: pos, len: start - pos))
+    out.extend(bodies[index] ?? panic("Missing body"))
+    pos = image.base + image.starts.at(index + 1)
+  next.overlay = Dict<i32, Bytes>()
+  next.artifact_start += next.base - image.base + delta
+  if not changes.is_empty():
+    out.extend(image.wasm.slice(from: pos, len: image.artifact_start - pos))
+    pos = match move_spans(~out, ~next.positions, wasm: image.wasm, start: image.artifact_start, changes: changes)
+      Some { value }: value
+      None: return None {}
+  let end = if remap: image.map_start else: image.wasm.len()
+  out.extend(image.wasm.slice(from: pos, len: end - pos))
+  if remap:
+    next.map_start = out.len()
+    if not next.marks.offsets.is_empty():
+      section(~out, id: 0, payload: source_map(~next.marks, lines, base: WasmOffset { index: next.base },
+        map_edit: Some { value: range }))
+    else:
+      next.marks.encoded = None {}
   next.wasm = out.as_bytes()
   Some { value: next }
 
-// Source maps contain UTF-16 positions, not the source text itself.
-fn same_lines(previous: Array<SourceFile>, current: Array<SourceFile>) -> bool
-  if previous.len() != current.len():
+// Move every later function, including helpers and resumptions. Within
+// a changed body require the same source marks at their old positions
+// before substituting new instruction offsets. The size field excludes
+// local declarations and the prefix, as in source_map::relocate.
+fn move_offsets(~image: Image, patches: Array<Patch>, ~map_edit: MapEdit) -> bool
+  if patches.is_empty():
+    map_edit.prefix = image.marks.offsets.len()
+    return true
+  let marks = image.marks
+  var count = marks.offsets.len()
+  for patch in patches:
+    count += patch.after.body.len() - patch.before.body.len()
+  if count < 0:
     return false
-  var i = 0
-  for file in current:
-    let old = previous.at(i)
-    if file.file != old.file or (file.source != old.source and line_starts(file.source) != line_starts(old.source)):
+  var shifted = Array<i32>(capacity: count)
+  var spans = Array<Span>(capacity: count)
+  var cursor = 0
+  var slot = 0
+  var delta = 0
+  for patch in patches:
+    let start = image.starts.at(patch.index)
+    let end = image.starts.at(patch.index + 1)
+    if delta != 0:
+      for i in slot..=patch.index:
+        image.starts[i] = image.starts.at(i) + delta
+    slot = patch.index + 1
+    while cursor < marks.offsets.len() and marks.offsets.at(cursor) < start:
+      shifted.push(marks.offsets.at(cursor) + delta)
+      spans.push(marks.spans.at(cursor))
+      cursor += 1
+    if patch.index == patches.at(0).index:
+      map_edit.prefix = cursor
+    // First consume the exact old interval. A replacement may have
+    // more or fewer marks even with the same targets and panic sites.
+    for old in patch.before.body:
+      if cursor >= marks.offsets.len() or marks.spans.at(cursor) != old.span or
+        marks.offsets.at(cursor) != end - patch.before.size + old.offset:
+        return false
+      cursor += 1
+    if cursor < marks.offsets.len() and marks.offsets.at(cursor) < end:
       return false
-    i += 1
+    delta += patch.bytes.len() - (end - start)
+    for point in patch.after.body:
+      shifted.push(end + delta - patch.after.size + point.offset)
+      spans.push(point.span)
+  if delta != 0:
+    for i in slot..<image.starts.len():
+      image.starts[i] = image.starts.at(i) + delta
+  map_edit.suffix = marks.offsets.len() - cursor
+  while cursor < marks.offsets.len():
+    shifted.push(marks.offsets.at(cursor) + delta)
+    spans.push(marks.spans.at(cursor))
+    cursor += 1
+  image.marks.offsets = shifted
+  image.marks.spans = spans
   true
 
-// A local edit already excludes calls, closures, nominal instructions
-// and any change to spans or effects. Exclude aggregate signatures and
-// observer wrappers too. Both can change code in the caller.
+// Local edits exclude closures, nominal instructions, changes to
+// effects and any new call target. Exclude aggregate signatures
+// and observer wrappers too. Both can change code in the caller.
 fn isolated(f: FunctionView) -> bool
   if f.body.kind is InstructionKind::Runtime or not primitive(f.result):
     return false
@@ -89,13 +281,23 @@ fn isolated(f: FunctionView) -> bool
       return false
   true
 
+fn scalar_locals(locals: Array<String>) -> bool
+  for ty in locals:
+    if not scalar(ty):
+      return false
+  true
+
 obj Body { bytes: Bytes, valid: bool, sites: Array<Site>, locations: Locations, locals: Array<String> }
 
 fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i32 }) -> Body
   let optimize = image.optimize
-  var view = ProgramCodegenView { functions: [f], types: [], tables: [], operations: [], tests: [], requirements: [] }
-  optimize_functions(~view, optimize: optimize, local_arrays: false)
+  // A singleton view has no callees for whole-program analysis.
+  // Apply the local pass shared by both optimization levels. The old
+  // body must still reproduce the linked bytes exactly.
+  let promoted = promote_locals(f, functions: [], wrappers: Set<i32>())
+  let view = ProgramCodegenView { functions: [promoted], types: [], tables: [], operations: [], tests: [], requirements: [] }
   var em = Emitter {
+    byte_inputs: Dict<i32, Array<String>>(),
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(view, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
@@ -104,12 +306,13 @@ fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i
   em.meta.indices = image.tokens
   em.meta.site_base = base
   let strings = em.meta.strings.len()
-  let bytes = function_body(~em, view.functions.at(0), index: index, self_call: false)
-  let valid = em.diagnostics.is_empty() and em.meta.strings.len() == strings and em.meta.literals.is_empty() and
+  let bytes = function_body(~em, promoted, index: index, self_call: true)
+  let valid = em.diagnostics.is_empty() and em.meta.strings.len() == strings and em.meta.pool_size == 0 and
     em.storage.accessors.is_empty() and em.storage.layouts.is_empty()
   Body { bytes, valid, sites: em.meta.sites, locations: em.locations, locals: em.locals }
 
 fn encoded(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> Bytes
   var out = ByteBuffer()
-  blob(~out, relocate(bytes, layout, calls: calls).as_bytes())
+  unsigned(~out, bytes.len())
+  append_relocated(~out, bytes, layout: layout, calls: calls)
   out.as_bytes()

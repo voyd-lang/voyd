@@ -12,6 +12,8 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
   let wasmText: string;
   let hereShape: number;
   let byteSite: number;
+  let sliceSite: number;
+  let copySites: number[];
 
   beforeAll(async () => {
     const result = await compile({
@@ -24,6 +26,11 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     module = result.module;
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     tokens = result.artifact.strings;
+    copySites = result.artifact.sites
+      .filter(
+        (site) => site.op === "copy" && site.span.file.endsWith("storage.voyd"),
+      )
+      .map((site) => site.span.start);
     const alias = Object.entries(result.artifact.types).find(([, t]) =>
       t.canonical?.endsWith("::Seen::Here"),
     );
@@ -32,6 +39,12 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       (s) =>
         s.op === "bytes_at" &&
         source.slice(s.span.start, s.span.end) === "view.at(index)",
+    );
+    sliceSite = result.artifact.sites.findIndex(
+      (s) =>
+        s.op === "bytes_slice" &&
+        source.slice(s.span.start, s.span.end) ===
+          "window.slice(from: start, len: count)",
     );
     wasmText = result.wasmText!;
   });
@@ -58,14 +71,32 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       expect(body("advance_signal")).toContain("(call $array.append.i32");
       expect(body("advance_signal")).toContain("(call $array.item.i32");
       expect(body("advance_signal")).toContain("(call $variant.empty");
+      expect(body("zero_code")).toContain("(call $variant.empty");
       expect(body("classify").match(/\(call \$type\s/g)).toHaveLength(1);
       expect(body("classify_pair").match(/\(call \$type\s/g)).toHaveLength(2);
+      const layouts = body("distance").match(/struct\.new \$Record\.\d+/g);
+      expect(layouts).toHaveLength(6);
+      expect(new Set(layouts).size).toBeLessThan(6);
       expect(body("is_here")).toMatch(/\(call \$isType\s/);
       expect(body("view_byte")).toMatch(/\(call \$bytes\.view\s/);
       expect(body("view_byte")).toMatch(
         /\((?:call \$bytes\.read|array\.get_u \$Bytes)\s/,
       );
       expect(body("view_byte")).not.toMatch(/\(call \$(?:bytes\.at|byteLen)\s/);
+      expect(body("alternate_bytes")).toMatch(/\(call \$bytes\.view\s/);
+      expect(body("alternate_bytes")).not.toMatch(
+        /\(call \$(?:bytes\.at|byteLen)\s/,
+      );
+      expect(body("alternate_views")).not.toContain("(call $text.cast");
+      expect(body("escaping_call")).toContain("(call $text.cast");
+      expect(body("append_view")).not.toContain("(call $text.cast");
+      expect(body("mixed_views")).not.toMatch(
+        /\(call \$(?:bytes\.at|text\.cast)\s/,
+      );
+      for (const name of ["append_view", "append_window"]) {
+        expect(body(name)).toContain("(call $text.checkedRange");
+        expect(body(name)).toContain("(call $bytes.extendRange");
+      }
       expect(body("relay")).toMatch(/\(loop\s/);
       expect(body("relay")).not.toMatch(/\bcall [^\s]+::relay\s/);
     });
@@ -116,6 +147,18 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const retained = instance();
     expect(retained.retain()).toBe(98);
     expect(retained["$metric.fullTableCopies"]()).toBe(1);
+    // The closure protects its capture. The alias used to construct it
+    // only needs a separate snapshot without optimization.
+    const reader = source.indexOf("fn save_reader(");
+    const alias = source.indexOf("let view = d", reader) + "let view = ".length;
+    expect(copySites.includes(alias)).toBe(!optimize);
+    expect(copySites).toContain(source.indexOf("view[0]", reader));
+    if (level === "voyd") {
+      const capture = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::save_reader "));
+      expect(capture).toMatch(/\(call \$copy\.leaf\s/);
+    }
   });
 
   it("reuses the tail frame and snapshots a returned table at its destination", () => {
@@ -123,6 +166,16 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(w.retain_result(100_000)).toBe(91);
     expect(w["$metric.fullTableCopies"]()).toBe(1);
     expect(Number(w["$metric.peakLiveFrames"]())).toBeLessThan(10);
+  });
+
+  it("transfers a fresh result only when every recursive exit is protected", () => {
+    const fresh = instance();
+    expect(fresh.change_result(8)).toBe(3);
+    expect(fresh.change_result(9)).toBe(5);
+    expect(fresh["$metric.fullTableCopies"]()).toBe(optimize ? 0 : 2);
+    const mixed = instance();
+    expect(mixed.change_choice(8)).toBe(89);
+    expect(mixed.change_choice(9)).toBe(85);
   });
 
   it("borrows across pure defaults and snapshots before an effectful labeled input", () => {
@@ -143,8 +196,19 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(w["$metric.fullTableCopies"]()).toBe(1);
   });
 
+  it("marks a collection directly and walks its nested record sibling", () => {
+    if (level === "voyd") expect(wasmText).toContain("(call $record.shareLeaf");
+    const w = instance();
+    expect(w.mixed_snapshot()).toBe(34);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
+  });
+
   it("keeps sliced string keys, escaped optionals and mutable payloads independent", () => {
     expect(instance().text_keys()).toBe(123);
+  });
+
+  it("keeps byte and slice keys stable across buffer growth", () => {
+    expect(instance().byte_keys()).toBe(42);
   });
 
   it("preserves probes across the last slot and an empty custom hash stream", () => {
@@ -194,12 +258,55 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     }
   });
 
-  it("detaches nested collections before updating a record through a lens", () => {
-    expect(instance().update_batch()).toBe(3);
+  it("reads and writes both field orders and detaches shared nested collections", () => {
+    const w = instance();
+    expect(w.update_batch(false)).toBe(3);
+    expect(w.update_batch(true)).toBe(3);
+    if (level === "voyd") {
+      const functions = wasmText.split("\n (func ");
+      // Both constructor orders reach this snapshot. The preferred
+      // order can mark the array directly, the other must still detach.
+      const snapshot = functions
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::update_batch "))
+        ?.match(/\(call (\$record\.copy\.\d+)\b/)?.[1];
+      const copy = functions.find((fn) => fn.startsWith(`${snapshot} `));
+      expect(copy).toContain("(call $record.shareLeaf");
+      expect(copy).toMatch(/\(call \$copy\s/);
+      for (const op of ["get", "set"]) {
+        const accessors = functions.filter((fn) =>
+          fn.startsWith(`$record.${op}.`),
+        );
+        expect(
+          accessors.some((fn) => fn.match(/br_on_cast /g)?.length === 2),
+        ).toBe(true);
+      }
+    }
   });
 
   it("distinguishes equal layouts and accepts canonical and erased host tags", () => {
     const w = instance();
+    const units = [
+      "Millimeters",
+      "Centimeters",
+      "Meters",
+      "Kilometers",
+      "Inches",
+      "Feet",
+    ];
+    units.forEach((unit, i) => {
+      const value = w.distance(i);
+      expect(tokens[Number(w.$type(value))]).toContain("::Distance::" + unit);
+      expect(w["$unbox.i32"](w.$at(w.$values(value), 0))).toBe(i + 1);
+    });
+    const zero = w.zero_code();
+    expect(tokens[Number(w.$type(zero))]).toMatch(/::Code::Zero$/);
+    expect(w.$len(w.$values(zero))).toBe(0);
+    expect(w.classify(zero)).toBe(0);
+    const missing = w.missing_number();
+    expect(w.present(missing)).toBe(0);
+    // These are implementation checks on the instance's WasmGC helpers.
+    expect(w.missing_number()).toBe(missing);
+    if (optimize) expect(w.zero_code()).toBe(zero);
     for (const negative of [false, true]) {
       const code = w.code(negative);
       const raw = w.$record(w.$type(code), w.$keys(code), w.$values(code));
@@ -235,6 +342,28 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(() => w.$storeByte(snapshot, 2, 0)).toThrow(
       WebAssembly.RuntimeError,
     );
+    const page = w.$bytes(2);
+    w.$byteCopy(part, page, 0, 2);
+    const copied = w.$text(w.$type(part), page, 0, 2);
+    expect(decode(w, copied)).toBe("é");
+    w.$byteCopy(part, page, 1, 1);
+    expect(w.$byte(copied, 0)).toBe(0xa9);
+    expect(decode(w, part)).toBe("é");
+    w.$byteCopy(part, page, 2, 0);
+    for (const [from, count] of [
+      [-1, 1],
+      [3, 0],
+      [1, 2],
+      [1, -1],
+      [2, 1],
+    ]) {
+      expect(() => w.$byteCopy(part, page, from, count)).toThrow(
+        WebAssembly.RuntimeError,
+      );
+    }
+    expect(() => w.$byteCopy(part, w.$bytes(1), 0, 2)).toThrow(
+      WebAssembly.RuntimeError,
+    );
     // Changing the second byte of é in the raw input distinguishes a view
     // from a copied buffer, without exporting a backing array from Voyd.
     w.$storeByte(bytes, 6, 0xa8);
@@ -245,6 +374,48 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const w = instance();
     const { text } = packText(w, tokens, "ABCD");
     expect(w.read_views(text)).toBe(65 + 66 + 67 + 65 + 66);
+    expect(decode(w, w.mixed_views(text))).toBe("ABCABCBCDBCD");
+    const escaped = w.escaped_view(text);
+    expect(w.$type(escaped)).toBe(tokens.indexOf("Bytes"));
+    expect(decode(w, escaped)).toBe("ABCD");
+    // Each tail call replaces both the backing array and the slice bounds.
+    expect(w.alternate_views(escaped)).toBe(66 + 67 + 90 + 66 + 67);
+    expect(w.$type(w.escaping_call(text))).toBe(tokens.indexOf("Bytes"));
+  });
+
+  it("appends only the selected UTF-8 range and keeps the slice check", () => {
+    const w = instance();
+    const { text, bytes } = packText(w, tokens, "aéb");
+    const result = w.append_view(text);
+    w.$storeByte(bytes, 2, 0xa8);
+    expect(decode(w, result)).toBe(">é");
+    for (const input of ["éab", "abéc"]) {
+      const fresh = instance();
+      const split = packText(fresh, tokens, input).text;
+      expect(() => fresh.append_view(split)).toThrow(WebAssembly.RuntimeError);
+      expect(decode(fresh, fresh.$panicMessage())).toMatch(/UTF-8/);
+    }
+  });
+
+  it("appends a nested view into its owner and checks the inner slice site", () => {
+    const w = instance();
+    expect(decode(w, w.append_window(1, 2))).toBe("0abc9bc");
+    expect(decode(w, w.append_window(3, 0))).toBe("0abc9");
+    expect(sliceSite).toBeGreaterThanOrEqual(0);
+    for (const [start, count] of [
+      [-1, 1],
+      [1, -1],
+      [2, 2],
+      [4, 0],
+      [1, 0x7fffffff],
+    ]) {
+      const fresh = instance();
+      expect(() => fresh.append_window(start, count)).toThrow(
+        WebAssembly.RuntimeError,
+      );
+      expect(fresh.$panicSite()).toBe(sliceSite);
+      expect(decode(fresh, fresh.$panicMessage())).toBe("Slice out of bounds");
+    }
   });
 
   it("checks the logical byte range at the original site on both sides", () => {
@@ -316,6 +487,41 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       `-9223372036854775808 -2147483648 ${Math.fround(0.1)} 0.1 (${quoted}, true, false)`,
     );
   });
+});
+
+// The shared fixture contains escaping field addresses. Those would keep
+// the fallback update table live even if all the writes below lost it.
+it("links the copy path when every field write uses a Wasm local", async () => {
+  const result = await compile({
+    entryPath: "src/local-update.voyd",
+    level: "voyd",
+    emitWasmText: true,
+    source: `
+obj Row { total: i32, items: Array<i32>, active: bool }
+
+pub fn update(order: i32, replace: bool) -> i32
+  var row = if
+    order == 0: Row { total: 1, items: [2], active: false }
+    order == 1: Row { items: [2], total: 1, active: false }
+    else: Row { active: false, items: [2], total: 1 }
+  let old = row
+  row.total = if replace:
+    row = Row { total: 0, items: [10], active: false }
+    32
+  else:
+    40
+  row.active = true
+  assert(row.active and not old.active and old.total == 1 and old.items.at(0) == 2)
+  row.total + row.items.at(0)
+`,
+  });
+  expect(result.wasmText).toContain("(call $record.local.");
+  expect(result.wasmText).not.toContain("(call $fieldLens");
+  const w = new WebAssembly.Instance(result.module).exports as Functions;
+  for (const order of [0, 1, 2]) {
+    expect(w.update(order, false)).toBe(42);
+    expect(w.update(order, true)).toBe(42);
+  }
 });
 
 function packText(w: Functions, tokens: readonly string[], input: string) {

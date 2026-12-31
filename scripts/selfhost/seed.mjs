@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import {
   compilerModule,
-  runtimeObjectVersion,
+  compilerRuntimeVersion,
   validateRuntimeObjects,
 } from "@voyd-lang/lib/compiler-assets.js";
 import { readCompilerFiles } from "@voyd-lang/lib/compiler-files.js";
@@ -24,6 +24,7 @@ export const pinned = join(seedRoot, version, "compiler.wasm");
 export async function readSeed(path = pinned) {
   const { compiler, runtime, instrumentedRuntime, build } =
     await readCompilerFiles(path, path === pinned ? { manifestHash } : {});
+  const module = compilerModule(compiler);
   if (path === pinned) {
     assert.equal(build.version, version, "Wrong pinned seed version");
     assert.equal(
@@ -33,17 +34,16 @@ export async function readSeed(path = pinned) {
     );
     assert.equal(
       build.runtimeObjectVersion,
-      runtimeObjectVersion,
+      compilerRuntimeVersion(module),
       "Pinned seed requires an intermediate runtime builder",
     );
   }
-  const module = compilerModule(compiler);
   assert.equal(
     WebAssembly.Module.customSections(module, ABI_SECTION).length,
     1,
     "Missing compiler host ABI",
   );
-  validateRuntimeObjects(runtime, instrumentedRuntime);
+  validateRuntimeObjects(runtime, instrumentedRuntime, module);
   return {
     compiler: module,
     runtime,

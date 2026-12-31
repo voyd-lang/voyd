@@ -6,8 +6,8 @@ use src::effect_calls::{
 }
 use src::effect_scopes::scoped
 use src::effect_values::{
-  Access, Frame, Origin, Summary, Value, add_place, apply_writes, concrete, demand, empty_summary,
-  erase_target, fold_paths, include, issue, merge_sources, observe, parameters, select_field, temporary, write_path
+  Access, Event, Frame, Origin, Summary, Value, add_place, apply_writes, concrete, demand, empty_summary,
+  erase_target, fold_paths, include, issue, merge_sources, observe, parameters, select_field, temporary, write_path, write_slot
 }
 use src::kinds::InstructionKind
 use src::names::{ after, type_args }
@@ -16,16 +16,28 @@ use src::source::{ decimal, has_name, prefix }
 use src::type_text::type_text
 use src::program::IR
 
+let no_events = Set<Event>()
+let no_accesses = Set<Access>()
+
+let projected_items = [
+  "dict_get", "dict_remove", "dict_values", "dict_next_value", "array_get", "array_pop", "array_remove",
+  "fixed_get", "array_slice", "fixed_new", "fixed_copy", "iter", "next"
+]
+
 pub obj Expression { value: IR, locals: Array<String>, inputs: Array<IR> }
 
 pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expression }) -> Summary
   let target = study.world.targets.at(id)
   let f = study.world.functions.at(id)
+  let locals = expression?.locals ?? f.locals
   var frame = Frame {
-    slots: [], result: empty_summary(), pending: true, checking, prepared: [],
+    slots: Array<Value>(capacity: target.params.len() + locals.len()),
+    joining: false, saved: None {}, changed: [],
+    result: empty_summary(), pending: true, checking, prepared: [],
     // Access summaries flow through closures to handlers. When the
     // entire graph is unscoped there is no consumer of those paths.
-    inputs: if study.scoped: target.params.len() else: 0, seen: Set<Access>()
+    inputs: if study.scoped: target.params.len() else: 0,
+    seen_accesses: no_accesses, seen_events: no_events
   }
   var i = 0
   for ty in target.params:
@@ -35,8 +47,9 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
     arg.place.name = target.decl.params.at(i).name
     frame.slots.push(arg)
     i += 1
-  for ty in expression?.locals ?? f.locals:
-    var value = temporary(f.span)
+  let empty = temporary(f.span)
+  for ty in locals:
+    var value = empty
     if expression is Some:
       value.sources = parameters(study.world.types, ty, active: study.callbacks, input: frame.slots.len())
     frame.slots.push(value)
@@ -46,7 +59,8 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
     for input in expression.value.inputs:
       evaluate(~frame, study, value: input)
     frame.result = empty_summary()
-    frame.seen.clear()
+    frame.seen_accesses = no_accesses
+    frame.seen_events = no_events
     frame.pending = true
   let body = expression?.value ?? f.body
   let last = evaluate(~frame, study, value: body)
@@ -63,13 +77,16 @@ pub fn summarize(study: Study, id: i32, { checking: bool, expression?: Expressio
   frame.result
 
 fn evaluate(~frame: Frame, study: Study, { value: IR, read: bool = true }) -> Value
-  var result = step(~frame, study, value: value, read: read)
-  if not result.sources.is_empty():
-    match study.paths.get(value.ty)
-      Some { value: paths }: result.sources = fold_paths(result.sources, paths)
-      None: void
-  if value.limit != "":
-    let allowed = type_args(value.limit)
+  // Projection, row checking and target erasure only visit callable leaves.
+  let evaluated = step(~frame, study, value: value, read: read)
+  if evaluated.sources.is_empty():
+    return evaluated
+  var result = evaluated
+  match study.callbacks.paths(value.ty)
+    Some { value: paths }: result.sources = fold_paths(result.sources, paths)
+    None: void
+  if value.data.limit != "":
+    let allowed = type_args(value.data.limit)
     if frame.checking and not has_name(allowed, "open"):
       for item in result.sources:
         if item.field == "" and item.trait_id != "" and not has_name(allowed, item.trait_id):
@@ -82,62 +99,45 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   let span = value.span
   let kind = value.kind
   let op = value.name
+  if kind == InstructionKind::Literal {}:
+    return temporary(span)
   if kind == InstructionKind::Load {}:
-    var result = frame.slots.at(value.slot)
-    if result.place.slot < 0:
-      result.place.slot = value.slot
-    result.place.span = span
-    if result.place.name == "":
-      result.place.name = value.name
-    if value.types.len() > 0:
-      result.place.narrowed = true
+    let item = frame.slots.at(value.slot)
+    let old = item.place
+    let place = Place {
+      slot: if old.slot < 0: value.slot else: old.slot,
+      name: if old.name == "": value.name else: old.name,
+      field: old.field, span, narrowed: old.narrowed or value.types.len() > 0
+    }
     if read and value.ty != "$place":
-      observe(~frame, result.place, write: false)
-    return result
-  var result = temporary(span)
+      observe(~frame, place, write: false)
+    return Value { sources: item.sources, place }
   if kind == InstructionKind::Store {}:
     let child = value.args.at(0)
-    var next = evaluate(~frame, study, value: child)
+    let next = evaluate(~frame, study, value: child)
+    let result = temporary(span)
     if child.ty == "$place":
       observe(~frame, next.place, write: false)
       if child.kind is InstructionKind::Runtime and child.name == "lens" and next.place.narrowed:
         add_place(~frame.prepared, next.place)
+      write_slot(~frame, value.slot, next)
     else:
-      next.place = temporary(span).place
-    frame.slots[value.slot] = next
+      if next.sources.is_empty():
+        // Loads set their own span. No need to detach an unchanged
+        // table for an ordinary local with no callable leaves.
+        let old = frame.slots.at(value.slot)
+        if old.sources.is_empty() and old.place.slot < 0 and old.place.field == "" and
+          not old.place.narrowed and old.place.name == "":
+          return result
+      write_slot(~frame, value.slot, Value { sources: next.sources, place: result.place })
     return result
   if kind == InstructionKind::Block {}:
+    var last = temporary(span)
     for item in value.args:
-      result = evaluate(~frame, study, value: item)
-    return result
+      last = evaluate(~frame, study, value: item)
+    return last
   if kind == InstructionKind::If {} or kind == InstructionKind::While {}:
-    evaluate(~frame, study, value: value.args.at(0))
-    let saved = frame.slots
-    let pending = frame.pending
-    let before = frame.prepared
-    let yes = evaluate(~frame, study, value: value.args.at(1))
-    let first = frame.slots
-    let active = frame.pending and value.args.at(1).ty != "never"
-    frame.slots = saved
-    frame.pending = pending
-    frame.prepared = before
-    if kind == InstructionKind::If {}:
-      let no = evaluate(~frame, study, value: value.args.at(2))
-      include(~result.sources, no.sources)
-      if value.args.at(2).ty == "never":
-        frame.pending = false
-    include(~result.sources, yes.sources)
-    erase_target(~result.sources)
-    frame.pending = frame.pending or active
-    var i = 0
-    while i < first.len():
-      let sources = first.at(i).sources
-      if sources.len() > 0:
-        var item = frame.slots.at(i)
-        include(~item.sources, sources)
-        frame.slots[i] = item
-      i += 1
-    return result
+    return branches(~frame, study, value: value)
   if kind == InstructionKind::Runtime {} and (op == "prompt" or op == "with" or op == "finally"):
     var captures = Array<Array<Value>>()
     for closure in value.args:
@@ -146,26 +146,25 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
         args.push(evaluate(~frame, study, value: arg, read: false))
       captures.push(args)
     return scoped(~frame, study, value: value, captures: captures)
-  if kind == InstructionKind::Runtime {} and has_name(["read", "copy", "cell", "field", "lens"], op):
-    result = evaluate(~frame, study, value: value.args.at(0), read: false)
-    result.place.span = span
+  if kind == InstructionKind::Runtime {} and (op == "read" or op == "copy" or op == "cell" or op == "field" or op == "lens"):
+    let child = value.args.at(0)
+    let input = evaluate(~frame, study, value: child, read: false)
+    if op == "cell":
+      return Value { sources: input.sources, place: temporary(span).place }
+    var place = input.place
+    place.span = span
     if op == "lens" or op == "field":
       let field = "." + value.labels.at(0)
-      result.place.field += field
-      let stored = result.sources
-      result.sources = select_field(stored, field)
-      // Unfold just the selected edge. The next recursive read will
-      // project the same abstract leaves, without growing the summary.
-      if not stored.is_empty():
-        for path in study.paths.get(value.args.at(0).ty) ?? Array<String>():
-          if path == field or prefix(path, field + "."):
-            include(~result.sources, stored, at: after(path, field.byte_len()))
-    if op == "cell":
-      result.place = temporary(span).place
-    if read and op != "lens" and op != "cell":
-      observe(~frame, result.place, write: false)
-    return result
-  var inputs = Array<Value>()
+      place.field += field
+      if read and op == "field":
+        observe(~frame, place, write: false)
+      return Value { sources: projection(study, input.sources, ty: child.ty, field: field), place }
+    if read:
+      observe(~frame, place, write: false)
+    return Value { sources: input.sources, place }
+  let accesses_inputs = kind == InstructionKind::Call {} or
+    (kind == InstructionKind::Runtime {} and (op == "dispatch" or op == "invoke" or op == "perform"))
+  var inputs = if value.args.is_empty(): Array<Value>() else: Array<Value>(capacity: value.args.len())
   var held = Array<Place>()
   for child in value.args:
     let arg = evaluate(~frame, study, value: child, read: not (kind == InstructionKind::Runtime {}) or op != "closure")
@@ -173,7 +172,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     if child.ty == "$place":
       // The address is accessed now even when a later argument resumes
       // the suspended call before the actual write takes place.
-      if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op)):
+      if accesses_inputs:
         observe(~frame, arg.place, write: false)
       add_place(~held, arg.place)
   if held.len() > 0 and frame.prepared.len() > 0:
@@ -188,13 +187,13 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     frame.prepared = remaining
   if kind == InstructionKind::Return {} or (kind == InstructionKind::Runtime {} and op == "escape" and inputs.len() > 0):
     include(~frame.result.outputs, inputs.at(0).sources)
-  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and has_name(["dispatch", "invoke", "perform"], op):
+  if accesses_inputs:
     for path in held:
       observe(~frame, path, write: true)
   if kind == InstructionKind::Call {} or (kind == InstructionKind::Runtime {} and op == "constant"):
     return call_target(~frame, study, id: value.slot, span: span, inputs: inputs, held: held)
   if not (kind == InstructionKind::Runtime {}):
-    return result
+    return temporary(span)
   if op == "closure":
     return callback(~frame, study, value: value, inputs: inputs)
   if op == "invoke":
@@ -214,27 +213,34 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     observe(~frame, place, write: true)
     if place.slot >= 0:
       var local = frame.slots.at(place.slot)
+      if local.sources.is_empty() and inputs.at(1).sources.is_empty():
+        return temporary(span)
       var kept = Array<Origin>()
       for source in local.sources:
         if source.field != place.field and not prefix(source.field, place.field + "."):
           kept.push(source)
       include(~kept, inputs.at(1).sources, at: place.field)
       local.sources = kept
-      frame.slots[place.slot] = local
-    return result
+      write_slot(~frame, place.slot, local)
+    return temporary(span)
   if op == "record" or op == "tuple" or op == "array":
+    var result = temporary(span)
     var i = 0
     for input in inputs:
+      if input.sources.is_empty():
+        i += 1
+        continue
       let name = if op == "record": value.labels.at(i) else: if op == "tuple": decimal(i) else: "value"
       let path = if name == "": "" else: "." + name
       include(~result.sources, input.sources, at: path)
       i += 1
     return result
-  if has_name(["trait", "trait_payload", "escape_value"], op) and inputs.len() > 0:
+  if (op == "trait" or op == "trait_payload" or op == "escape_value") and inputs.len() > 0:
     return inputs.at(0)
   if op == "array_push" or op == "array_insert" or op == "array_set":
     let item = inputs.at(if op == "array_set": 2 else: 1)
     merge_sources(~frame, inputs.at(0).place, sources: item.sources, at: ".value")
+  var result = temporary(span)
   if op == "dict_set" or op == "dict_try_insert" or op == "dict_fill_vacant":
     let item = inputs.at(inputs.len() - 1)
     merge_sources(~frame, inputs.at(0).place, sources: item.sources, at: ".value")
@@ -254,17 +260,79 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   if op == "array_at" or op == "array_item" or op == "array_take_last" or op == "dict_item":
     result.sources = select_field(inputs.at(0).sources, ".value")
   // An Optional result wraps the element in the same .value projection.
-  if has_name(["dict_get", "dict_remove", "dict_values", "dict_next_value", "array_get", "array_pop", "array_remove", "fixed_get", "array_slice", "fixed_new", "fixed_copy", "iter", "next"], op):
+  if has_name(projected_items, op):
     result.sources = inputs.at(0).sources
     if op == "fixed_copy":
       include(~result.sources, inputs.at(1).sources)
   if held.len() > 0:
     for place in held:
       observe(~frame, place, write: true)
-  for effect in value.row:
+  for effect in value.data.row_members():
     if effect == "open":
       for input in inputs:
         invoke(~frame, input, span: span, held: held)
     else:
       demand(~frame, concrete(effect), span: span, loans: held)
   result
+
+fn branches(~frame: Frame, study: Study, { value: IR }) -> Value
+  evaluate(~frame, study, value: value.args.at(0))
+  // A branch takes a snapshot only at its first slot write. Keep
+  // the changed indices from nested branches for every outer join.
+  let nested = frame.joining
+  frame.joining = true
+  let mark = frame.changed.len()
+  let parent = frame.saved
+  frame.saved = None {}
+  let pending = frame.pending
+  let before = frame.prepared
+  let yes = evaluate(~frame, study, value: value.args.at(1))
+  var left: Optional<Array<Value>> = None {}
+  let active = frame.pending and value.args.at(1).ty != "never"
+  let saved = frame.saved
+  if saved is Some:
+    left = Some { value: frame.slots }
+    frame.slots = saved.value
+  frame.pending = pending
+  frame.prepared = before
+  var outputs = Array<Origin>()
+  if value.kind is InstructionKind::If:
+    let no = evaluate(~frame, study, value: value.args.at(2))
+    if not no.sources.is_empty():
+      include(~outputs, no.sources)
+    if value.args.at(2).ty == "never":
+      frame.pending = false
+  if not yes.sources.is_empty():
+    include(~outputs, yes.sources)
+  if not outputs.is_empty():
+    erase_target(~outputs)
+  frame.pending = frame.pending or active
+  frame.joining = nested
+  if mark < frame.changed.len():
+    // When only the second arm wrote, its starting snapshot is
+    // also the final state of the first arm. Only sources merge.
+    let first = left ?? (frame.saved ?? panic("Expected a saved branch"))
+    for pos in mark..frame.changed.len():
+      let i = frame.changed.at(pos)
+      let sources = first.at(i).sources
+      if not sources.is_empty():
+        var item = frame.slots.at(i)
+        include(~item.sources, sources)
+        frame.slots[i] = item
+    if not nested:
+      frame.changed.clear()
+  // A nested write can also be the first write in its parent.
+  if not nested or parent is Some:
+    frame.saved = parent
+  Value { sources: outputs, place: temporary(value.span).place }
+
+fn projection(study: Study, stored: Array<Origin>, { ty: String, field: String }) -> Array<Origin>
+  if stored.is_empty():
+    return stored
+  var sources = select_field(stored, field)
+  // Unfold just the selected edge. The next recursive read will
+  // project the same abstract leaves, without growing the summary.
+  for path in study.callbacks.paths(ty) ?? Array<String>():
+    if path == field or prefix(path, field + "."):
+      include(~sources, stored, at: after(path, field.byte_len()))
+  sources

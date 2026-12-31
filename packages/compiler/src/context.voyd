@@ -1,14 +1,15 @@
 use src::flow::{ Flow, empty_flow }
 use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
-use src::kinds::{ ExprKind, InstructionKind }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::names::{ base_name, includes_type, scalar, type_args }
 use src::observations::{ Trace, record_local }
 use src::source::{ Span, decimal, has_name }
 use src::specializations::{ Specializations, remember_function, specialized }
 use src::tree::{ Decl, Expr, Parameter }
 use src::types::{ Types, fail, library_type, resolve_row, type_for }
-use src::program::{ FunctionView, IR, Operation, get_slot, ir, operation, read_place, set_slot, unit }
+use src::program::{ FunctionView, IR, Operation, fresh_result, get_slot, ir, operation, read_place, set_slot, unit }
 use src::view::{ DispatchTable, TestInfo }
+use src::work_queue::WorkQueue
 
 pub obj Boundary { active: bool, borrowed: bool, result: String, loop: bool }
 
@@ -26,7 +27,7 @@ pub fn returning(b: Body, value: IR, { span: Span }) -> IR
   ir(InstructionKind::Return {}, span, ty: "never", args: [value])
 
 pub obj Target {
-  origin: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
+  origin: i32, parent: i32, decl: Decl, boundary: Boundary, bindings: Dict<String, String>, params: Array<String>,
   result: String, exports: Array<String>, state: i32, flow: Flow
 }
 
@@ -52,33 +53,75 @@ pub obj Prompt {
 
 pub obj World {
   trace: Trace,
-  types: Types, targets: Array<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
+  types: Types, targets: WorkQueue<Target>, pending_initializers: Array<i32>, last_cleanup: i32,
+  monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
-  parents: Array<i32>, current: i32, hinting: bool, diagnostic_element: String,
-  functions: Array<FunctionView>, tests: Array<TestInfo>,
+  current: i32, hinting: bool, diagnostic_element: String,
+  functions: WorkQueue<FunctionView>, tests: Array<TestInfo>,
   witnesses: Array<String>, dispatches: Array<Dispatch>, checked_keys: i32,
   requests: Array<RequestSpec>, installations: Array<Installation>, prompts: Array<Prompt>
 }
 
-pub obj Local { name: String, ty: String, slot: i32, mutable: bool, span: Span }
+// Narrowing changes ty. The declared type belongs to the slot and
+// follows a borrowed capture when its slot number changes.
+pub obj Local { name: String, ty: String, declared: String, slot: i32, mutable: bool, span: Span }
+
+pub fn new_local(name: String, span: Span, { ty: String, slot: i32, mutable: bool }) -> Local
+  Local { name, span, ty, declared: ty, slot, mutable }
+
+// Paths snapshot the live bindings. Keep the newest ones in a short array
+// so a branch extending a large scope copies only the tail. Full pages
+// share their name indexes even when a write resets a refined type.
+let page_size = 64
+let group_size = 8
+let chunk_size = 128
+
+obj LocalPage { items: Array<Local>, names: Dict<String, i32> }
 
 pub obj Body {
-  module: String, bindings: Dict<String, String>, vars: Array<Local>, boundary: Boundary,
-  locals: Array<String>, params: i32, scope: i32, loops: i32,
+  module: String, bindings: Dict<String, String>, boundary: Boundary,
+  priv recent: Array<Local>, priv pages: Array<LocalPage>, first_refined: i32, record_writes: bool,
+  priv locals: Array<String>, priv chunks: Array<Array<String>>, params: i32, scope: i32, loops: i32,
   result: String, returned: Array<IR>, effects: Array<String>, flow: Flow
 }
 
+pub obj Path {
+  priv recent: Array<Local>, priv pages: Array<LocalPage>, priv first_refined: i32,
+  priv record_writes: bool, mark: i32, priv callables: Dict<i32, i32>
+}
+
+// An inner path needs only the writes since its mark. At the outermost
+// level the current bindings already reflect every write. Delimited
+// closures also report writes back to their parent.
+pub fn checkpoint(~b: Body) -> Path
+  let record_writes = b.record_writes
+  b.record_writes = true
+  Path {
+    record_writes, recent: b.recent, pages: b.pages, first_refined: b.first_refined,
+    mark: b.flow.writes.len(), callables: b.flow.callables
+  }
+
+pub fn restore(~b: Body, saved: Path) -> void
+  b.recent = saved.recent
+  b.pages = saved.pages
+  b.first_refined = saved.first_refined
+  b.record_writes = saved.record_writes
+  b.flow.callables = saved.callables
+  if b.flow.writes.len() > saved.mark:
+    b.flow.writes.truncate(to: saved.mark)
+
 pub fn body_for(target: Target) -> Body
   var body = Body {
-    module: target.decl.module, boundary: target.boundary, bindings: target.bindings, vars: [], locals: [],
+    module: target.decl.module, boundary: target.boundary, bindings: target.bindings,
+    recent: [], pages: [], first_refined: -1, record_writes: target.boundary.active, locals: [], chunks: [],
     params: target.params.len(), scope: 0, loops: 0, result: target.result, returned: [], effects: [], flow: target.flow
   }
   var i = 0
   for param in target.decl.params:
-    let binding = Local { name: param.name, ty: target.params.at(i), slot: i, mutable: param.mutable, span: param.span }
-    body.vars.push(binding)
+    push_binding(~body, new_local(param.name, param.span, ty: target.params.at(i), slot: i, mutable: param.mutable))
     i += 1
-  body.vars.extend(body.flow.refined)
+  for local in body.flow.refined:
+    push_binding(~body, local)
   body
 
 // Only names have block lifetime. Local slots, diagnostics, return types
@@ -87,17 +130,76 @@ pub fn leave_scope(~body: Body, { count: i32, parent: i32 }) -> void
   truncate_bindings(~body, count)
   body.scope = parent
 
+impl Body
+  pub fn local_count(self) -> i32 = self.pages.len() * page_size + self.recent.len()
+
+  pub fn local_at(self, index: i32) -> Local
+    let p = index / page_size
+    let offset = index % page_size
+    if p == self.pages.len(): self.recent.at(offset) else: self.pages.at(p).items.at(offset)
+
+  pub fn reset_local(~self, index: i32) -> void
+    var value = self.local_at(index)
+    value.ty = value.declared
+    let p = index / page_size
+    let offset = index % page_size
+    if p == self.pages.len():
+      self.recent[offset] = value
+    else:
+      var page = self.pages.at(p)
+      page.items[offset] = value
+      self.pages[p] = page
+
+pub fn push_binding(~body: Body, local: Local) -> void
+  if body.recent.len() == page_size:
+    seal(~body)
+  // The first mutable variant or known callable bounds later scans. A
+  // write may leave a conservative lower bound until the scope closes.
+  if body.first_refined < 0 and local.mutable and
+    (local.ty != local.declared or body.flow.callables.contains(local.slot)):
+    body.first_refined = body.local_count()
+  body.recent.push(local)
+
+// Each index covers pages (previous_page(p), p] with one-based page
+// numbers. Clear the lowest set bit to skip the entire interval on a
+// miss. Cap the interval at a power of two so repeatedly entering a
+// nested scope never has to reindex more than one group.
+fn previous_page(p: i32) -> i32
+  if bit_and(p, group_size - 1) == 0: p - group_size else: bit_and(p, p - 1)
+
+fn seal(~body: Body) -> void
+  let p = body.pages.len() + 1
+  let count = p * page_size
+  let start = previous_page(p) * page_size
+  var names = Dict<String, i32>()
+  for i in start..<count:
+    names[body.local_at(i).name] = i
+  body.pages.push(LocalPage { items: body.recent, names })
+  body.recent = []
+
 pub fn truncate_bindings(~body: Body, count: i32) -> void
-  // Most argument lists bind no names. Test before borrowing the field.
-  if body.vars.len() > count:
-    body.vars.truncate(to: count)
+  if body.first_refined >= count:
+    body.first_refined = -1
+  let page = count / page_size
+  if page < body.pages.len():
+    body.recent = body.pages.at(page).items
+    body.pages.truncate(to: page)
+  let size = count - body.pages.len() * page_size
+  if body.recent.len() > size:
+    body.recent.truncate(to: size)
 
 pub fn binding(body: Body, name: String) -> i32
-  var i = body.vars.len() - 1
+  var i = body.recent.len() - 1
   while i >= 0:
-    if body.vars.at(i).name == name:
-      return i
+    if body.recent.at(i).name == name:
+      return body.pages.len() * page_size + i
     i -= 1
+  var p = body.pages.len()
+  while p > 0:
+    let index = body.pages.at(p - 1).names[name] ?? -1
+    if index >= 0:
+      return index
+    p = previous_page(p)
   -1
 
 pub fn local_value(local: Local, span: Span) -> IR
@@ -107,10 +209,25 @@ pub fn local_value(local: Local, span: Span) -> IR
     return read_place(slot, local.ty)
   slot
 
+// Slot numbers outlive their binding scopes. Append types in chunks so
+// trial calls can cheaply snapshot them, then flatten in slot order.
 pub fn allocate(~body: Body, ty: String) -> LocalSlot
-  let slot = body.params + body.locals.len()
+  if body.locals.len() == chunk_size:
+    body.chunks.push(body.locals)
+    body.locals = []
+  let slot = body.params + body.chunks.len() * chunk_size + body.locals.len()
   body.locals.push(ty)
   local_slot(slot)
+
+impl Body
+  pub fn local_types(self) -> Array<String>
+    if self.chunks.is_empty():
+      return self.locals
+    var result = Array<String>(capacity: self.chunks.len() * chunk_size + self.locals.len())
+    for chunk in self.chunks:
+      result.extend(chunk)
+    result.extend(self.locals)
+    result
 
 pub fn save(~body: Body, ~items: Array<IR>, { value: IR }) -> IR
   let slot = allocate(~body, value.ty)
@@ -122,36 +239,9 @@ pub fn save(~body: Body, ~items: Array<IR>, { value: IR }) -> IR
 pub fn snapshot(value: IR) -> IR
   if scalar(value.ty) or base_name(value.ty) == "#fn" or value.ty == "void" or value.ty == "never" or value.ty == "$place" or value.ty == "String" or value.ty == "Bytes":
     return value
-  if fresh(value):
+  if fresh_result(value):
     return value
   operation("copy", value.span, ty: value.ty, args: [value])
-
-fn fresh(value: IR) -> bool
-  if value.kind is InstructionKind::Block and not value.args.is_empty():
-    return fresh(value.args.at(value.args.len() - 1))
-  if value.kind is InstructionKind::Runtime:
-    if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
-      "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",
-      "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple", "finally"], value.name):
-      return true
-    if value.name == "read" and temporary_place(value.args.at(0)):
-      return true
-  false
-
-// A chain on a fresh receiver can move its result into the destination.
-// Following a borrowed place through the same chain still needs a copy.
-fn temporary_place(value: IR) -> bool
-  if value.kind is InstructionKind::Runtime and value.name == "cell":
-    return true
-  if not (value.kind is InstructionKind::Block) or value.args.is_empty():
-    return false
-  let last = value.args.at(value.args.len() - 1)
-  if not (last.kind is InstructionKind::Load):
-    return false
-  for item in value.args:
-    if item.kind is InstructionKind::Store and item.slot == last.slot:
-      return temporary_place(item.args.at(0))
-  false
 
 pub fn as_place(value: IR) -> IR
   if value.kind is InstructionKind::Runtime and value.name == "read":
@@ -166,7 +256,7 @@ pub fn as_place(value: IR) -> IR
 // function or moving it out of a block, but a closed annotation erases
 // the identity. Field projections and returns carry only the function type.
 pub fn callable(body: Body, value: IR) -> i32
-  if value.limit != "" and not has_name(type_args(value.limit), "open"):
+  if value.data.limit != "" and not has_name(type_args(value.data.limit), "open"):
     return -1
   if value.kind is InstructionKind::Load:
     return body.flow.callables[value.slot] ?? -1
@@ -205,7 +295,7 @@ pub fn declare_local(~w: World, ~body: Body, {
     body.flow.sources[slot.index] = initial
   if w.trace.active:
     record_local(~w, name, ty: ty, span: span, mutable: mutable, parameter: false, source: value.span)
-  body.vars.push(Local { name, ty, slot: slot.index, mutable, span })
+  push_binding(~body, new_local(name, span, ty: ty, slot: slot.index, mutable: mutable))
   set_slot(slot, initial)
 
 pub fn parameter_type(~types: Types, param: Parameter, {
@@ -263,7 +353,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
         if growth >= 5:
           fail(~w.types, decl.span, message: "Unbounded recursive specialization of " + decl.name)
           return function_id(cursor)
-      cursor = w.parents.at(cursor)
+      cursor = prior.parent
   var params = Array<String>()
   for param in decl.params:
     let ty = parameter_type(~w.types, param, decl: decl, bindings: bindings)
@@ -279,7 +369,7 @@ pub fn register(~w: World, declaration: DeclarationId, { bindings: Dict<String, 
       let bound = type_for(~w.types, raw, module: decl.module, span: decl.span, bindings: bindings)
       scope["$bound:" + args.at(i)] = bound
     i += 1
-  let target = Target { origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
+  let target = Target { parent: w.current, origin: index, boundary: local_scope(), decl, bindings: scope, params, result: output, exports, state: 0, flow: empty_flow() }
   let id = enqueue(~w, target)
   if plain:
     w.monomorphic[index] = id.index
@@ -297,7 +387,10 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
     let ty = if d.params.at(i).mutable: "$place" else: target.params.at(i)
     params.push(ty)
     i += 1
-  w.parents.push(w.current)
+  if d.kind is DeclKind::Constant:
+    w.pending_initializers.push(index)
+  if d.name == "$finally":
+    w.last_cleanup = index
   w.targets.push(target)
   w.functions.push(FunctionView {
     id, name: debug_name(d, w.types.graph), exports: target.exports, span: d.span, params, locals: [],

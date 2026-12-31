@@ -157,11 +157,10 @@ pub fn define_traits(~m: Module) -> void
           )
         ]
       ),
-      when_true(
-        test_ref(record_parent(), local("v")),
+      block("payload",
         [
           dispatch(project_table(), project_signature(),
-            args: [local("v"), local("name"), call("record.layout", [local("v")])]
+            args: [local("v"), local("name"), layout_or_jump("payload", local("v"))]
           )
         ]
       ),

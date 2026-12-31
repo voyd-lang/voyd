@@ -9,7 +9,13 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { Read, readArtifact } from "@voyd-lang/js-host";
+import {
+  createCompilerSession,
+  grant,
+  Read,
+  readArtifact,
+  runWasm,
+} from "@voyd-lang/js-host";
 import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import {
@@ -90,10 +96,14 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
   expect(WebAssembly.Module.exports(module).map((e) => e.name)).toEqual(
     expect.arrayContaining([
       "compile",
+      "runtime_object_version",
+      "runtime_layout_capacity",
       "compile_project",
       "compile_explained",
       "compile_workspace",
       "compile_session",
+      "compile_indexed",
+      "compile_delta",
       "inspect_session",
       "semantic_cache_stats",
       "compile_changes",
@@ -144,6 +154,111 @@ it("rebuilds the import-free analyzer without a Wasm emitter or linker", () => {
 
 it("matches fresh builds after edits, failures and overlapping requests", () =>
   incrementalBuilds(stage.rebuilt));
+
+it("sends only changed bodies until the next complete session image", async () => {
+  const call = createCompilerSession(stage.module);
+  const entry = "/src/main.voyd";
+  const options = {
+    workspace: true,
+    all_tests: false,
+    changes: false,
+    check_only: false,
+    cache: true,
+  };
+  const emit = (a: number, b: number, full = false) => {
+    const source = `pub fn a() -> i32 = ${a}\npub fn b() -> i32 = ${b}`;
+    const request = {
+      entry,
+      root: "/src",
+      files: [{ file: entry, source }],
+      packages: [],
+      include_tests: false,
+      optimize: true,
+    };
+    return call({
+      entryName: full ? "compile_session" : "compile_delta",
+      args: [request, stage.normal, options],
+      grants: [
+        grant.handler("voyd.compiler.sources.read", (control) =>
+          control.tail([]),
+        ),
+      ],
+    });
+  };
+  type Result = { project: { output: { wasm: Uint8Array } } };
+  type Delta = {
+    changes: Result;
+    patched: boolean;
+    writes: { offset: number; bytes: Uint8Array }[];
+  };
+  const { wasm } = ((await emit(61, 11, true)) as Result).project.output;
+  expect(wasm.length).toBeGreaterThan(0);
+  for (const [a, b] of [
+    [62, 11],
+    [62, 12],
+    [63, 12],
+  ] as const) {
+    const result = (await emit(a, b)) as Delta;
+    expect(result.patched).toBe(true);
+    expect(result.changes.project.output.wasm).toHaveLength(0);
+    expect(result.writes).toHaveLength(1);
+    const { offset, bytes } = result.writes[0]!;
+    expect(bytes.length).toBeLessThan(wasm.length);
+    wasm.set(bytes, offset);
+  }
+  expect(await emit(63, 12)).toMatchObject({ patched: true, writes: [] });
+  // A client requesting a full image must see every previous overwrite.
+  const full = (await emit(63, 12, true)) as Result;
+  expect(Buffer.from(full.project.output.wasm).equals(wasm)).toBe(true);
+  expect(await emit(63, 13)).toMatchObject({ patched: true });
+  // Changing the signed LEB width of a must also flush b's pending bytes.
+  const wider = (await emit(64, 13)) as Delta;
+  expect(wider).toMatchObject({ patched: false, writes: [] });
+  const linked = wider.changes.project.output.wasm;
+  expect(linked.length).toBeGreaterThan(wasm.length);
+  expect(await runWasm({ wasm: linked, entryName: "a" })).toBe(64);
+  expect(await runWasm({ wasm: linked, entryName: "b" })).toBe(13);
+});
+
+it("keeps one-shot loads out of both syntax caches", async () => {
+  const call = createCompilerSession(stage.module);
+  const entry = "/src/main.voyd";
+  const request = {
+    entry,
+    root: "/src",
+    files: [{ file: entry, source: "pub fn main() -> i32 = 42" }],
+    packages: [],
+    include_tests: false,
+    optimize: true,
+  };
+  const check = async (workspace: boolean, cache: boolean) => {
+    const options = {
+      workspace,
+      all_tests: false,
+      changes: cache,
+      check_only: true,
+      cache,
+    };
+    const result = await call({
+      entryName: "compile_session",
+      args: [request, stage.normal, options],
+      grants: [
+        grant.handler("voyd.compiler.sources.read", (control) =>
+          control.tail([]),
+        ),
+      ],
+    });
+    expect(result).toMatchObject({ project: { output: { success: true } } });
+    return call({ entryName: "parse_cache_stats", args: [] });
+  };
+  // Alternate in a single instance so accidental retention is observable.
+  for (const workspace of [true, false]) {
+    await check(true, true);
+    expect(await check(true, true)).toMatchObject({ parsed: 0 });
+    expect(await check(workspace, false)).toMatchObject({ reused: 0 });
+    expect(await check(true, true)).toMatchObject({ reused: 0 });
+  }
+});
 
 it("preserves snapshots and evaluation order when avoiding copies", () =>
   borrowChecks(stage.rebuilt));
@@ -229,23 +344,141 @@ function functionBody(wat: string, name: string) {
 
 it("interns recursive types and ordered specializations within one analysis", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
-  const source = String.raw`use src::context::register
-use src::ids::{ declaration_id, type_id }
+  const source = String.raw`use src::alternatives::{ Choice, can_cover, choice_group }
+use src::callback_types::{ CallbackPrefix, callback_index }
+use src::context::register
+use src::ids::{ FunctionId, TypeId, declaration_id, function_id, type_id }
+use src::kinds::TypeKind
 use src::modules::{ Request, link }
 use src::semantics::world_for
-use src::source::{ SourceFile, origin }
+use src::source::{ SourceFile, decimal, origin }
+use src::specializations::{ for_templates, remember_function, remember_type, specializations, specialized }
 use src::type_identity::same_type
-use src::types::{ Types, describe, type_at, type_for, types_for }
+use src::types::{ Field, Types, describe, descriptor, for_probe, put_type, type_at, type_count, type_for, type_present, types_for }
+use src::unification::{ Equation, Search, solutions }
+
+fn constraints(types: Types) -> void
+  // The last term can only fit by displacing one of the first two.
+  let a = Choice { formal: "T", possible: [0, 1], priority: 0 }
+  let b = Choice { formal: "U", possible: [1, 2], priority: 0 }
+  assert(can_cover([a, b, a], 3))
+  assert(not can_cover([a, a, a], 3))
+  assert(can_cover([a, a, a, b], 3))
+  let closed = choice_group([a, b, a], ["A", "B", "C"])
+  let flexible = choice_group([a, b, a], ["A", "B", "C"], concrete: false)
+  assert(not closed.advance(0).available(0) and closed.available(0))
+  assert(flexible.advance(0).available(0))
+  let search = Search { generics: ["T", "U"], bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
+  let fixed = Equation { formal: "Box<T>", actual: "Box<i32>" }
+  let alternatives = Equation {
+    formal: "#union<Box<T>,Box<U>>", actual: "#union<Box<bool>,Box<i32>>"
+  }
+  let empty = Dict<String, String>()
+  let direct = solutions(types, search, equations: [fixed], bindings: empty)
+  assert(direct.len() == 1 and direct.at(0)["T"] == Some { value: "i32" })
+  // Positional constraints introduced by a match must settle before
+  // trying either witness, regardless of the original equation order.
+  for equations in [[fixed, alternatives], [alternatives, fixed]]:
+    let rows = solutions(types, search, equations: equations, bindings: empty)
+    assert(rows.len() == 1 and rows.at(0)["U"] == Some { value: "bool" })
+  assert(solutions(types, search, equations: [alternatives], bindings: empty).len() == 2)
+  var first = search
+  first.limit = 1
+  assert(solutions(types, first, equations: [alternatives], bindings: empty).len() == 1)
+  // A nested match can bind U before a different term determines W.
+  // Check the dependent bound and the argument evidence independently.
+  let nested = Equation {
+    formal: "#union<Box<#union<T,U>>,Other<W,X>,Y>",
+    actual: "#union<i64,Other<bool,i32>,Box<#union<bool,i32>>>"
+  }
+  var wide = Search {
+    generics: ["T", "U", "W", "X", "Y"], keys: [], limit: 0, depth: 0,
+    bounds: [Equation { formal: "T", actual: "i32" }, Equation { formal: "U", actual: "W" }],
+    evidence: [Equation { formal: "Y", actual: "i64" }]
+  }
+  let rows = solutions(types, wide, equations: [nested], bindings: empty)
+  assert(rows.len() == 1 and rows.at(0)["U"] == Some { value: "bool" })
+  wide.evidence.push(Equation { formal: "X", actual: "bool" })
+  assert(solutions(types, wide, equations: [nested], bindings: empty).is_empty())
+  assert(empty.is_empty())
+
+fn shared_prefix() -> void
+  let owner = declaration_id(0)
+  let other = declaration_id(1)
+  var index = specializations<TypeId>()
+  var functions = specializations<FunctionId>()
+  var names = Dict<String, i32>().set("i32", 0)
+  let pending = ["i32", "Node"]
+  remember_type(~index, owner, args: pending, names: names, target: type_id(90))
+  remember_type(~index, owner, args: ["Node"], names: names, target: type_id(91))
+  names["Node"] = 1
+  for i in 0..<32:
+    let name = "T" + decimal(i)
+    names[name] = i + 2
+    let args = ["i32", name, "i32"]
+    remember_type(~index, owner, args: args, names: names, target: type_id(i))
+    remember_type(~index, other, args: args, names: names, target: type_id(i + 32))
+    remember_function(~functions, owner, args: args, names: names, target: function_id(i))
+  let shared = for_templates(functions)
+  var trial = shared
+  let fresh = ["Node", "T1"]
+  remember_function(~trial, owner, args: fresh, names: names, target: function_id(80))
+  remember_function(~trial, other, args: ["abstract"], names: names, target: function_id(81))
+  assert(specialized(trial, owner, args: fresh, names: names) == 80)
+  assert(specialized(trial, other, args: ["abstract"], names: names) == 81)
+  assert(specialized(functions, owner, args: fresh, names: names) == -1)
+  assert(specialized(shared, other, args: ["abstract"], names: names) == -1)
+  for i in 0..<32:
+    let name = "T" + decimal(i)
+    let args = ["i32", name, "i32"]
+    assert(specialized(index, owner, args: args, names: names) == i)
+    assert(specialized(trial, owner, args: args, names: names) == i)
+    assert(specialized(index, other, args: args, names: names) == i + 32)
+    assert(specialized(index, owner, args: ["i32", name], names: names) == -1)
+    assert(specialized(index, owner, args: ["i32", "i32", name], names: names) == -1)
+  assert(specialized(index, owner, args: pending, names: names) == 90)
+  assert(specialized(index, owner, args: ["Node"], names: names) == 91)
 
 fn resolve(~types: Types, spelling: String) -> String
   type_for(~types, spelling, module: types.graph.entry, span: origin("/src/model.voyd"))
 
+fn callback_paths(initial: Types) -> void
+  var types = initial
+  let make = descriptor("#fn<Next>", kind: TypeKind::Function {}, name: "#fn", args: ["Next"])
+  put_type(~types, make)
+  var holder = descriptor("Holder", kind: TypeKind::Object {}, name: "Holder")
+  holder.fields.push(Field { name: "make", ty: make.id, visible: true, optional: false, doc: "" })
+  put_type(~types, holder)
+  let shared = Ref<Optional<CallbackPrefix>>(None {})
+  let base = callback_index(for_probe(types), shared: shared)
+  assert(base.contains("Holder") and base.paths("Holder") is None)
+  let owner = Field { name: "owner", ty: "Holder", visible: true, optional: false, doc: "" }
+  // A private type can inherit a callback. Only Next closes the
+  // factory's return path through an existing type.
+  for name in ["Other", "Next", "Other"]:
+    var trial = for_probe(types)
+    var child = descriptor(name, kind: TypeKind::Object {}, name: name)
+    child.fields.push(owner)
+    put_type(~trial, child)
+    let index = callback_index(trial, shared: shared)
+    assert(index.contains(name))
+    if name == "Next":
+      assert(index.paths("Holder") == Some { value: [".make.().owner"] })
+    else:
+      assert(index.paths("Holder") is None and not index.contains("Next"))
+  var replaced = for_probe(types)
+  put_type(~replaced, descriptor("Holder", kind: TypeKind::Object {}, name: "Holder"))
+  assert(not callback_index(replaced, shared: shared).contains("Holder"))
+
 pub fn main() -> i32
+  shared_prefix()
   let file = "/src/model.voyd"
   let source = "#!no_prelude\nobj Node<T> { next: Node<T> }\nobj Pair<A, B> { x: A, y: B }\nobj Other<A, B> { x: A, y: B }\ntype Alias<T> = Pair<i32, T>\ntype Left = { x: i32, y: bool }\ntype Right = { y: bool, x: i32 }\nfn first<A, B>(a: A, b: B) -> A = a"
   let graph = link(Request { entry: file, root: "/src", files: [SourceFile { file, source }],
     packages: [], include_tests: false, optimize: true }, [])
   var w = world_for(graph)
+  callback_paths(w.types)
+  constraints(w.types)
   let node = resolve(~w.types, "Node<i32>")
   assert(describe(w.types, node).fields.at(0).ty == node)
   let pair = resolve(~w.types, "Pair<i32,bool>")
@@ -257,6 +490,17 @@ pub fn main() -> i32
   let count = w.types.order.len()
   assert(resolve(~w.types, "Alias<bool>") == pair)
   assert(resolve(~w.types, "Pair<i32,bool>") == pair and w.types.order.len() == count)
+  // Template checks share the closed types. A recursive reservation
+  // and the completed descriptor must use one private slot.
+  var probe = for_probe(w.types)
+  var sibling = for_probe(w.types)
+  let temporary = resolve(~probe, "Node<bool>")
+  assert(resolve(~probe, "Node<bool>") == temporary and type_count(probe) == count + 1)
+  assert(type_at(probe, type_id(count)).fields.at(0).ty == temporary)
+  assert(resolve(~probe, "Pair<i32,bool>") == pair)
+  assert(not type_present(w.types, temporary) and not type_present(sibling, temporary))
+  let alias = resolve(~sibling, "Alias<f64>")
+  assert(type_at(sibling, type_id(count)).id == alias and not type_present(probe, alias))
   let left = resolve(~w.types, "Left")
   let right = resolve(~w.types, "Right")
   assert(left != right and same_type(w.types, left, other: right))
@@ -354,35 +598,37 @@ it("restores the checker after a partial pattern, propagation and abandonment", 
   const files = allCompilerFiles();
   // Run the actual checker against one reusable Body. A fresh analysis
   // would hide a leaked local or the wrong parent scope.
-  const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, register }
+  const source = String.raw`use src::context::{ Body, binding, body_for, leave_scope, push_binding, register }
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::modules::{ Request, link }
+use src::parser::parse
 use src::semantics::{ check, world_for }
 use src::source::SourceFile
+use src::tree::PackedBody
 
 trait Stop
   resume fn stop(self) -> i32
 
 fn interrupted(~b: Body, ~trace: i32, input: Result<i32, i32>): Stop -> Result<i32, i32>
-  let count = b.vars.len()
+  let count = b.local_count()
   let parent = b.scope
   try
     b.scope = count
-    let saved = b.vars.at(0)
-    b.vars.push(saved)
-    let inner = b.vars.len()
+    let saved = b.local_at(0)
+    push_binding(~b, saved)
+    let inner = b.local_count()
     try
       b.scope = inner
-      b.vars.push(saved)
+      push_binding(~b, saved)
       let value = input?
       Ok { value: value + Stop::stop() }
     finally:
       leave_scope(~b, count: inner, parent: count)
-      trace = trace * 10 + b.vars.len()
+      trace = trace * 10 + b.local_count()
   finally:
     leave_scope(~b, count: count, parent: parent)
-    trace = trace * 10 + b.vars.len()
+    trace = trace * 10 + b.local_count()
 
 pub fn main() -> i32
   let file = "/src/sample.voyd"
@@ -395,31 +641,36 @@ pub fn main() -> i32
   assert(w.types.diagnostics.is_empty())
   let id = register(~w, declaration_id(0), bindings: Dict<String, String>())
   let target = w.targets.at(id.index)
-  let items = target.decl.body.items
+  // Check the same body the parser returned, including nested patterns
+  // and source locations. Two readers must start at the same root.
+  let parsed = parse(request.files.at(0), module: "src::sample").parsed
+  assert(target.decl.body is PackedBody)
+  assert(target.decl.expression() == parsed.declarations.at(0).expression())
+  let items = target.decl.expression().items
   var b = body_for(target)
   check(~w, ~b, e: items.at(0))
   assert(w.types.diagnostics.len() == 1)
   let issue = w.types.diagnostics.at(0)
   assert(issue.code is DiagnosticCode::Match and issue.message == "Duplicate pattern binding leak")
   assert(issue.span == items.at(0).items.at(1).items.at(1).span)
-  assert(b.scope == 0 and b.vars.len() == 1 and binding(b, "leak") == -1)
+  assert(b.scope == 0 and b.local_count() == 1 and binding(b, "leak") == -1)
   w.types.diagnostics.clear()
-  let slots = b.locals.len()
+  let slots = b.local_types().len()
   check(~w, ~b, e: items.at(1), discard: true)
-  assert(b.locals.len() > slots and b.scope == 0 and b.vars.len() == 1)
+  assert(b.local_types().len() > slots and b.scope == 0 and b.local_count() == 1)
   var trace = 0
   let failure = try
     interrupted(~b, ~trace, Err { error: 17 })
   Stop::stop(resume):
     Ok { value: 0 }
   assert(failure is Err and failure.error == 17)
-  assert(trace == 21 and b.scope == 0 and b.vars.len() == 1)
+  assert(trace == 21 and b.scope == 0 and b.local_count() == 1)
   let stopped = try
     interrupted(~b, ~trace, Ok { value: 0 })
   Stop::stop(resume):
     Err { error: 19 }
   assert(stopped is Err and stopped.error == 19)
-  assert(trace == 2121 and b.scope == 0 and b.vars.len() == 1)
+  assert(trace == 2121 and b.scope == 0 and b.local_count() == 1)
   check(~w, ~b, e: items.at(2), discard: true)
   assert(binding(b, "leak") == -1)
   check(~w, ~b, e: items.at(3), discard: true)
@@ -510,7 +761,16 @@ pub fn main() -> i32
   assert(matches_spelling(number.kind))
   assert(tokens.at(5).kind is TokenKind::Piece)
   assert(tokens.at(7).kind is TokenKind::Eof)
-  42`;
+  42
+
+pub fn spellings(source: String) -> Array<String>
+  let result = lex(SourceFile { file: "sample", source })
+  assert(result.diagnostics.is_empty())
+  var words = Array<String>()
+  for item in result.tokens:
+    if item.kind is TokenKind::Word:
+      words.push(item.text)
+  words`;
   for (const optimizationLevel of ["none", "voyd"] as const) {
     const result = await compiler.compile({
       files,
@@ -520,6 +780,13 @@ pub fn main() -> i32
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+    // Matching endpoints and byte counts can hide different interiors.
+    const words = Array(32)
+      .fill(["name", "nine", "nine", "πaδ", "πbδ", "πaδ"])
+      .flat();
+    await expect(
+      result.run({ entryName: "spellings", args: [words.join(" ")] }),
+    ).resolves.toEqual(words);
     if (optimizationLevel !== "voyd") continue;
     const wat = result.wasmText!;
     expect(
@@ -786,11 +1053,13 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
   const { rebuilt, measured } = stage;
   // A changed input must be rechecked even when the module is reused.
   const compiler = await loadSelfHostedCompiler(rebuilt);
+  const doc = "🧭".repeat(70);
+  const utility = `/// ${doc}\r\npub fn answer() -> i32 = 42`;
   const options = {
     entryPath: "main.voyd",
     files: {
       "main.voyd": "use src::util::answer\npub fn main() -> i32 = answer()",
-      "util.voyd": "pub fn answer() -> i32 = 42",
+      "util.voyd": utility,
     },
   };
   const program = await compiler.compile(options);
@@ -799,6 +1068,23 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
   expect(inspection.diagnostics).toEqual([]);
   expect(inspection.sources).toEqual(program.analysis.sources);
   expect(inspection.modules).toEqual(program.analysis.modules);
+  // Inspection returns ordinary records. A fresh build uses the bulk
+  // index, including UTF-16 positions longer than one LEB128 byte.
+  const file = Object.keys(program.analysis.modules).find((path) =>
+    path.endsWith("/util.voyd"),
+  )!;
+  const utilityModule = program.analysis.modules[file]!;
+  expect(utilityModule.declarations[0]).toMatchObject({
+    name: "answer",
+    doc,
+    name_span: {
+      start: utility.indexOf("answer"),
+      end: utility.indexOf("answer") + "answer".length,
+    },
+  });
+  expect(JSON.stringify(utilityModule)).toBe(
+    JSON.stringify(inspection.modules[file]),
+  );
   expect(
     inspection.view?.functions.some((f) => f.exports.includes("main")),
   ).toBe(true);
@@ -850,7 +1136,8 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
 it("preserves the ABI, counters and checked call locations through Binaryen", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
   // Release and the legacy optimize flag use the same post-link step.
-  // Give the reader multiple mapped calls with the same target.
+  // Each caller has repeated mapped calls with the same signature.
+  // Targets and source locations must stay local to each caller.
   const sourceProgram = {
     source: `fn inc(n: i32) -> i32 = n + 1
 pub fn main(n: i32) -> i32
@@ -869,7 +1156,11 @@ pub fn assign(n: i32) -> String
 pub fn assign_number(n: i32) -> i32
   var numbers = [1]
   numbers[n] = 2
-  numbers.at(0)`,
+  numbers.at(0)
+fn dec(n: i32) -> i32 = n - 1
+pub fn back(n: i32) -> i32
+  let value = dec(dec(n))
+  value`,
     emitWasmText: true,
     instrument: true,
   };
@@ -895,9 +1186,12 @@ pub fn assign_number(n: i32) -> i32
   const measurement = await release.measure(call);
   expect(measurement.value).toBe(42);
   expect(measurement).toEqual(await linked.measure(call));
+  expect(await release.run({ entryName: "back", args: [42] })).toBe(40);
   for (const [entryName, argument, location] of [
     ["main", 2147483647, "3:19"],
     ["main", 2147483646, "3:15"],
+    ["back", -2147483648, "21:19"],
+    ["back", -2147483647, "21:15"],
     ["bounds", 2, "6:3"],
     ["element", -1, "10:3"],
     ["element", 1, "10:3"],
@@ -954,6 +1248,45 @@ it("rejects a substituted compiler, a damaged measurement object and invalid man
 it("rejects a mismatched runtime without replacing the last good stage", async () => {
   const { file, bytes, module, measured, other, rebuilt } = stage;
   const compiler = await loadSelfHostedCompiler(rebuilt);
+  const version = await compiler.run({
+    wasm: module,
+    entryName: "runtime_object_version",
+    args: [],
+  });
+  expect(version).toBe(
+    JSON.parse(readFileSync(join(dir, "build.json"), "utf8"))
+      .runtimeObjectVersion,
+  );
+  expect(
+    await compiler.run({
+      wasm: module,
+      entryName: "runtime_layout_capacity",
+      args: [],
+    }),
+  ).toBe(1 << 16);
+  // The v3 bootstrap seed uses linker format 2. Its own compiler and
+  // runtime must remain usable together across the format transition.
+  const seed = join(root, "packages/compiler/seed/v3");
+  const previous = await loadSelfHostedCompiler(join(seed, "compiler.wasm"));
+  const built = await previous.compile({
+    source:
+      "pub obj Pair { x: i32, y: i32 }\npub fn run() -> Pair = Pair { x: 1, y: 2 }",
+    optimizationLevel: "voyd",
+  });
+  if (!built.success) throw new Error(JSON.stringify(built.diagnostics));
+  expect(await built.run({ entryName: "run" })).toEqual({ x: 1, y: 2 });
+  expect(() =>
+    createSelfHostedCompiler({
+      compiler: module,
+      runtime: readFileSync(join(seed, "runtime.wasm")),
+    }),
+  ).toThrow(/runtime object version/);
+  expect(() =>
+    createSelfHostedCompiler({
+      compiler: readFileSync(join(seed, "compiler.wasm")),
+      runtime: stage.normal,
+    }),
+  ).toThrow(/runtime object version/);
   expect(() =>
     createSelfHostedCompiler({ compiler: module, runtime: measured }),
   ).toThrow(/runtime instrumentation/);
@@ -964,9 +1297,9 @@ it("rejects a mismatched runtime without replacing the last good stage", async (
     new WebAssembly.Module(runtime),
     "voyd.runtime",
   );
-  const version = runtime.indexOf(Buffer.from(table!));
-  expect(version).toBeGreaterThan(0);
-  runtime[version] = 0;
+  const versionOffset = runtime.indexOf(Buffer.from(table!));
+  expect(versionOffset).toBeGreaterThan(0);
+  runtime[versionOffset] = 0;
   expect(() => createSelfHostedCompiler({ compiler: module, runtime })).toThrow(
     /runtime object version/,
   );
@@ -1023,7 +1356,23 @@ async function runtimeStrings(
   a.at(i)
 
 pub fn check(s: String) -> bool
-  s == "🍏68"`;
+  s == "🍏68"
+
+pub fn short(s: String) -> bool
+  s == "?" or "é" == s or s == "a\\0b" or s == "🍏"
+
+fn seen(~calls: i32, s: String) -> bool
+  calls += 1
+  s == "!"
+
+pub fn choices(s: String, other: String) -> i32
+  var calls = 0
+  let hit = seen(~calls, s) or other == "zz" or "é" == s or s == "a\\0" or s == "no"
+  if hit: calls else: -calls
+
+pub fn offset(s: String) -> bool
+  let fruit = s.slice(bytes: 1, len: 4).to_string()
+  fruit == "🍏" or "🍊" == fruit`;
   for (const runtime of [fixed, normal]) {
     const sdk = createSelfHostedCompiler({ compiler, runtime });
     const build = await sdk.compile({ source, optimizationLevel: "voyd" });
@@ -1037,6 +1386,30 @@ pub fn check(s: String) -> bool
     await expect(
       build.run({ entryName: "check", args: [await at(68)] }),
     ).resolves.toBe(true);
+    for (const text of ["?", "é", "a\0b", "🍏", "", "a\0x", "🍎", "🍏68"]) {
+      await expect(
+        build.run({ entryName: "short", args: [text] }),
+      ).resolves.toBe(["?", "é", "a\0b", "🍏"].includes(text));
+    }
+    const bytes = Buffer.from(build.wasm);
+    expect(bytes.includes("key.word2")).toBe(true);
+    expect(bytes.includes("key.word4")).toBe(true);
+    for (const s of ["!", "é", "a\0", "no", "", "a", "a\0b", "zz", "ø"]) {
+      for (const other of ["zz", "no"]) {
+        const hit = other === "zz" || ["!", "é", "a\0", "no"].includes(s);
+        await expect(
+          build.run({ entryName: "choices", args: [s, other] }),
+        ).resolves.toBe(hit ? 1 : -1);
+      }
+    }
+    for (const fruit of ["🍏", "🍊"]) {
+      await expect(
+        build.run({ entryName: "offset", args: ["-" + fruit + "+"] }),
+      ).resolves.toBe(true);
+    }
+    await expect(
+      build.run({ entryName: "offset", args: ["-🍎+"] }),
+    ).resolves.toBe(false);
   }
 }
 
@@ -1166,8 +1539,10 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
       emitted: 3,
       reusedEmission: 1,
     });
-    if (actual.success)
+    if (actual.success) {
       expect(await actual.run({ entryName: "main" })).toBe(43 + 2 * n);
+      actual.wasm.fill(0);
+    }
   }
   // Only the most recent image survives.
   const same = await compare(local(5, 7));
@@ -1182,8 +1557,49 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     reusedEmission: 0,
   });
   expect(await clean.semanticCacheStats()).toBeUndefined();
-  // An instruction that grows past a signed LEB boundary needs a full
-  // link. A line break with the same UTF-16 width can change a source map.
+  // The comparison uses byte views, so it cannot use primitive replay.
+  // Its header is fixed even when the last instruction or its span moves.
+  const original = local(5, 7);
+  for (const tail of [
+    "x.len() <   y.len()",
+    "// compare 🪴\r\n  y.len() > x.len()",
+    "x.len() < y.len()",
+  ]) {
+    const { stats } = await compare({
+      ...original,
+      source: original.source.replace("x.len() < y.len()", tail),
+    });
+    expect(stats).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+      emitted: 1,
+      reusedEmission: 3,
+    });
+  }
+  // Checks advance semantic state without emitting. Edit the later
+  // function first, then both functions and then the earlier one again.
+  // Relocation must start from the bodies in the original image.
+  for (const input of [local(5, 6), local(4, 8), local(3, 8)]) {
+    expect(await warm.check(input)).toEqual(await clean.check(input));
+    expect(await warm.semanticCacheStats()).toMatchObject({
+      emitted: 0,
+      reusedEmission: 0,
+    });
+  }
+  expect((await compare(local(3, 8))).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 2,
+  });
+  await warm.check(local(3, 8));
+  expect((await compare(local(3, 8))).stats?.reusedEmission).toBe(4);
+  await warm.check(local(2, 8));
+  expect((await compare(local(1, 7, true))).stats).toMatchObject({
+    emitted: 3,
+    reusedEmission: 1,
+  });
+  // Cross a signed LEB boundary in both directions, including a pending
+  // check. Byte equality includes the shifted source map of the caller.
   const width = (n: number) => ({
     source:
       "fn one(n: i32) -> i32 = n + " + n + "\npub fn main() -> i32 = one(1)",
@@ -1191,13 +1607,315 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await compare(width(63));
   expect((await compare(width(64))).stats).toMatchObject({
     checkedBodies: 1,
+    emitted: 1,
+    reusedEmission: 1,
+  });
+  await warm.check(width(63));
+  expect((await compare(width(63))).stats?.reusedEmission).toBe(1);
+  await warm.check(width(62));
+  await warm.check({ source: "pub fn main() -> i32 = missing" });
+  expect((await compare(width(62))).stats?.reusedEmission).toBe(0);
+  // Source offsets match, but line numbers change. Replace only the map.
+  const oneLine = await compare({ source: "//x\n" + width(64).source });
+  const twoLines = await compare({ source: "//\n\n" + width(64).source });
+  expect(twoLines.stats).toMatchObject({ emitted: 0, reusedEmission: 2 });
+  if (!oneLine.actual.success || !twoLines.actual.success)
+    throw new Error("Expected mapped functions");
+  expect(Buffer.from(oneLine.actual.wasm).equals(twoLines.actual.wasm)).toBe(
+    false,
+  );
+
+  // Shift a following function, its panic site and the repeated
+  // signatures of a re-export. Alternate code and source widths so
+  // the next edit uses the index from the most recent successful link.
+  const shiftedSource = (n: number) => ({
+    entryPath: "main.voyd",
+    files: {
+      "main.voyd": `pub use src::lib::adjust as first
+pub use src::lib::adjust as second
+pub use src::lib::later
+pub fn main(x: i32) -> i32 = first(x) + later(x)`,
+      "lib.voyd": `// 🍋
+pub fn adjust(x: i32) -> i32 = x + ${n}
+pub fn later(x: i32) -> i32 = adjust(x) + 1`,
+    },
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(shiftedSource(9));
+  for (const n of [100, 99, 9]) {
+    const { stats } = await compare(shiftedSource(n));
+    expect(stats).toMatchObject({
+      checkedBodies: 2,
+      emitted: 2,
+      reusedEmission: 1,
+    });
+  }
+  await warm.check(shiftedSource(999));
+  expect((await compare(shiftedSource(1000))).stats?.reusedEmission).toBe(1);
+  // Removing a checked addition changes the number of panic sites.
+  expect((await compare(shiftedSource(0))).stats?.reusedEmission).toBe(0);
+
+  // Rebuild just the independent expression, including its scratch locals
+  // and any new or removed source marks. Keep the caller and its neighbour.
+  const calculation = (body: string, crlf = false) => ({
+    entryPath: "main.voyd",
+    files: {
+      "main.voyd": `use src::lib::calc
+pub fn main(x: i32, y: i32) -> i32 = calc(x, y)
+pub fn later(x: i32) -> i32 = 42 / x`,
+      "lib.voyd":
+        (crlf ? "// 🍋\r\n" : "// 🍋\n\n") +
+        `pub fn calc(x: i32, y: i32) -> i32 = ${body}`,
+    },
+    optimizationLevel: "voyd" as const,
+  });
+  const oneBody = {
+    checkedBodies: 1,
+    reusedBodies: 2,
+    emitted: 1,
+    reusedEmission: 2,
+  };
+  await compare(calculation("x + 2"));
+  for (const body of ["2 + x", "if x > y: x else: y + 2"]) {
+    expect((await compare(calculation(body))).stats).toMatchObject(oneBody);
+  }
+  // The panic site disappeared. Reuse checked bodies but rebuild metadata.
+  expect((await compare(calculation("x"))).stats).toMatchObject({
+    checkedBodies: 1,
     reusedEmission: 0,
   });
-  await compare({ source: "//x\n" + width(64).source });
-  await compare({ source: "//\n\n" + width(64).source });
+  for (const body of [
+    "if x > y: x else: y",
+    "if x < 3: y else: if x > 9: x else: y",
+    "x",
+  ]) {
+    expect((await compare(calculation(body))).stats).toMatchObject(oneBody);
+  }
+  await compare(calculation("x + 1"));
+  expect((await compare(calculation("1 + x", true))).stats).toMatchObject(
+    oneBody,
+  );
+  expect((await compare(calculation("1 + x"))).stats).toMatchObject({
+    emitted: 0,
+    reusedEmission: 3,
+  });
+
+  // Move a call inside an otherwise equal-size function, then grow the
+  // body across a length-prefix boundary while shrinking its neighbour.
+  const resize = (a: number, b: number, c: number) => ({
+    source: [
+      `fn one(n: i32) -> i32 = n + ${a} + ${b} + 1 + 1 + 1`,
+      `fn two(n: i32) -> i32 = n + ${c}`,
+      "//x",
+      "pub fn main() -> i32 = one(1) + two(2)",
+    ].join("\n"),
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(resize(63, 64, 64));
+  expect((await compare(resize(64, 63, 64))).stats?.reusedEmission).toBe(2);
+  await warm.check(resize(64, 63, 63));
+  expect((await compare(resize(64, 64, 63))).stats).toMatchObject({
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  expect((await compare(resize(63, 64, 64))).stats?.reusedEmission).toBe(1);
+  // Only the caller's original line moved. Next, change a callee's
+  // encoded width while moving the caller back to its previous line.
+  const movedLine = resize(63, 64, 64);
+  movedLine.source = movedLine.source.replace("//x", "//\n");
+  expect((await compare(movedLine)).stats).toMatchObject({
+    emitted: 0,
+    reusedEmission: 3,
+  });
+  expect((await compare(resize(64, 63, 64))).stats?.reusedEmission).toBe(2);
   await compare({ ...local(5, 7), instrument: true });
   await compare({ ...local(5, 8), instrument: true });
   await compare({ ...local(5, 8), optimizationLevel: "none" });
+  const inspectedEdit = { ...local(6, 8), optimizationLevel: "none" as const };
+  expect(await warm.analyze(inspectedEdit)).toEqual(
+    await clean.analyze(inspectedEdit),
+  );
+  expect((await compare(inspectedEdit)).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 1,
+    reusedEmission: 3,
+  });
+
+  // Removing unused functions renumbers the live targets. The optimized
+  // caller also contains a literal where the checked queue has a call.
+  const direct = (
+    n: number,
+    delta = 2,
+    { callee = "incr", folded = 20 } = {},
+  ) => ({
+    source: `fn unused(x: i32) -> i32 = x * 10
+fn folded() -> i32 = ${folded}
+fn incr(x: i32) -> i32 = x + 1
+fn decr(x: i32) -> i32 = x - 1
+fn walk(n: i32, x: i32) -> i32
+  if n <= 0: x + folded() else: walk(n - 1, x + ${delta})
+pub fn main(x: i32) -> i32 = walk(2, ${callee}(x + ${n})) + folded()`,
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(direct(63));
+  expect((await compare(direct(64))).stats).toMatchObject({
+    checkedBodies: 1,
+    emitted: 1,
+    reusedEmission: 2,
+  });
+  await warm.check(direct(63));
+  await warm.check(direct(62, 3));
+  const recursive = await compare(direct(62, 3));
+  expect(recursive.stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  if (!recursive.actual.success) throw new Error("Expected a recursive call");
+  await expect(
+    recursive.actual.run({ entryName: "main", args: [5] }),
+  ).resolves.toBe(114);
+  // Both direct users embed the changed literal. One is also edited.
+  const projected = await compare(direct(61, 3, { folded: 21 }));
+  expect(projected.stats).toMatchObject({
+    checkedBodies: 2,
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  if (!projected.actual.success) throw new Error("Expected a folded call");
+  await expect(
+    projected.actual.run({ entryName: "main", args: [5] }),
+  ).resolves.toBe(115);
+  // A new callee changes reachability even at the same source width.
+  const retargeted = await compare(
+    direct(61, 3, { callee: "decr", folded: 21 }),
+  );
+  expect(retargeted.stats?.reusedEmission).toBe(0);
+
+  // A check leaves a packed program and no linked image. Inspect it
+  // twice, change just the editable function, then force a complete
+  // emission. Preserve effect metadata, field order, literal bits and
+  // the first argument count that needs more than one byte. Widen the
+  // array beyond the 13-bit span length in both cached bodies.
+  const reportValues = ["9223372036854775808u64", ...Array(255).fill("1u64")];
+  const report = (n: number) => ({
+    source: `pub trait Clock
+  fn now(self) -> i32
+obj Report { values: Array<u64>, scale: f64, time: i32 }
+pub fn stamp(n: i32) -> i32 = n + ${n}
+pub fn report(): Clock -> Report
+  Report { time: stamp(Clock::now()), values: [${" ".repeat(8192)}${reportValues.join(", ")}], scale: -0.5 }`,
+    optimizationLevel: "none" as const,
+    instrument: true,
+  });
+  await warm.check(report(1));
+  for (const n of [1, 1, 2]) {
+    expect(await warm.analyze(report(n))).toEqual(
+      await clean.analyze(report(n)),
+    );
+    expect((await warm.semanticCacheStats())?.checkedBodies).toBe(n - 1);
+  }
+  expect((await compare(report(2))).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 0,
+  });
+
+  // A literal read can be folded into every caller. Editing its
+  // initializer must replace the earlier embedded values as well.
+  for (const n of [40, 41]) {
+    const { actual } = await compare({
+      source: `let base = ${n}
+fn add(x: i32) -> i32 = x + base
+pub fn main() -> i32 = add(1) + base`,
+      optimizationLevel: "voyd",
+    });
+    if (!actual.success)
+      throw new Error("Expected a valid literal initializer");
+    expect(actual.artifact.sites.some((s) => s.op === "constant")).toBe(false);
+    expect(await actual.run({ entryName: "main" })).toBe(n * 2 + 1);
+  }
+
+  // Turning a dynamic element into a literal reserves a slot before
+  // the unedited array and string. Their embedded indices must follow.
+  for (const item of ["n", "1", "n"]) {
+    const { actual } = await compare({
+      source: `fn first(n: i32) -> Array<i32> = [${item}, 2]
+fn later() -> Array<String> = ["a", "🍐"]
+pub fn main() -> i32 = first(3).at(0) + later().at(1).byte_len()`,
+      optimizationLevel: "voyd",
+    });
+    if (!actual.success) throw new Error("Expected valid array literals");
+    expect(await actual.run({ entryName: "main" })).toBe(item === "n" ? 7 : 5);
+  }
+
+  // The last spread wins, but only an explicit field can duplicate a
+  // label. Move the selected field between the two ends of the layout.
+  const fields = Array.from({ length: 32 }, (_, i) => `k${i}`);
+  const record = (names: string[], duplicate = false) => ({
+    source: `obj Row { ${names.map((k) => k + ": i32").join(", ")} }
+pub fn main() -> i32
+  let row = Row { ${fields.map((k, i) => k + ": " + i).join(", ")} }
+  let result = Row { k0: 1, ...row, ${duplicate ? "k0" : "k31"}: 42 }
+  result.k0 + result.k31`,
+  });
+  for (const names of [fields, fields.toReversed()]) {
+    const { actual } = await compare(record(names));
+    if (!actual.success) throw new Error("Expected a valid record spread");
+    expect(await actual.run({ entryName: "main" })).toBe(42);
+  }
+  await compare(record(fields, true), false);
+
+  // Check both argument mapping directions. Evaluate writes left to
+  // right, then bind the final default to the declared parameter names.
+  const args = fields
+    .toReversed()
+    .map((k) => k + ": step(~n)")
+    .join(", ");
+  for (const supplied of [args, `{ ${args} }`]) {
+    const { actual } = await compare({
+      source: `fn step(~n: i32) -> i32
+  n += 1
+  n
+fn pick(a: i32, { ${fields.map((k) => k + ": i32").join(", ")}, end: i32 = k31 + a }) -> i32
+  end * 100 + k0
+pub fn main() -> i32
+  var n = 0
+  pick(2, ${supplied})`,
+    });
+    if (!actual.success) throw new Error("Expected a reordered call");
+    expect(await actual.run({ entryName: "main" })).toBe(332);
+  }
+
+  // Refine two names in reverse declaration order and fill the page.
+  // A write on an exiting arm must leave the other path intact.
+  const scoped = (exit: boolean) => ({
+    source: [
+      "obj A { priv a: i32 }",
+      "obj B { priv b: i32 }",
+      "type U = A | B",
+      "fn replace(~item: U) -> void",
+      "  item = B { b: 4 }",
+      "fn read(flag: bool) -> i32",
+      "  var item: U = A { a: 37 }",
+      "  let other: U = B { b: 4 }",
+      "  if other is B and item is A:",
+      ...Array.from({ length: 130 }, (_, i) => `    let v${i} = ${i + 1}`),
+      "    if flag:",
+      "      replace(~item)",
+      exit ? "      return 9" : "      let x = 9",
+      "    return item.a + other.b + v0",
+      "  0",
+      "pub fn main() -> i32 = read(true) + read(false)",
+    ].join("\n"),
+  });
+  await compare(scoped(true));
+  await compare(scoped(false), false);
+  {
+    const { actual } = await compare(scoped(true));
+    if (!actual.success) throw new Error("Expected a restored refinement");
+    expect(await actual.run({ entryName: "main" })).toBe(51);
+  }
 
   // Inferred results, generated targets and the first unvisited body
   // on failure must be the same as a new queue, including shifted spans.
@@ -1221,6 +1939,27 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await compare({ source: "// 🍎\r\n" + inferred("absent").source }, false);
   await compare(inferred("("), false);
   await compare(inferred("x"));
+
+  // Check a later inferred result and enqueue a specialization while
+  // the overload probe and the cached revision share earlier pages.
+  for (const n of [1, 2]) {
+    const { actual, stats } = await compare({
+      source: [
+        "pub fn main() -> i32 = choose(id(late())) + v0(v31(v32(v63(0))))",
+        "fn choose(x: f64) -> i32 = 0",
+        "fn choose(x: i32) -> i32 = x",
+        "fn id<T>(x: T) -> T = x",
+        ...Array.from(
+          { length: 64 },
+          (_, i) => `fn v${i}(x: i32) -> i32 = x + 1`,
+        ),
+        `fn late() = ${n}`,
+      ].join("\n"),
+    });
+    if (!actual.success) throw new Error("Expected a valid specialization");
+    expect(await actual.run({ entryName: "main" })).toBe(n + 4);
+    if (n === 2) expect(stats?.reusedBodies).toBeGreaterThanOrEqual(64);
+  }
 
   // Include rejected candidates and invalidate negative lookups when
   // the import, overload group or set of implementations changes.
@@ -1256,6 +1995,34 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
       { source, files: file ? { values: file } : {} },
       !!file?.includes("answer"),
     );
+  }
+  // The first match consults the imports for Local<bool>. The second
+  // resolves a separate specialization only while checking its body.
+  const families = `pub union Shape<T>
+  Small
+  Big { n: T }
+pub type Alias<T> = Shape<T>
+pub union Other<T>
+  Small
+  Big { n: T }`;
+  for (const imported of ["Alias", "Other", "Shape", "Alias"]) {
+    const use = `use src::lib::${imported} as Local
+pub fn first(x: Local<bool>) -> i32
+  match x
+    Small: 1
+    Big: 2
+pub fn main() -> i32
+  let s: src::lib::Alias<i32> = src::lib::Alias<i32>::Big { n: 42 }
+  match s
+    Small: 0
+    Big { n }: n`;
+    const { actual } = await compare(
+      { source: use, files: { lib: families } },
+      imported !== "Other",
+    );
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(42);
+    else expect(actual.diagnostics[0]?.message).toContain("No visible variant");
   }
   // The same filenames can arrive through different grants. A valid
   // closed lookup cannot make a deleted disk file visible or vice versa.
@@ -1313,8 +2080,129 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await compare(cycle("42", true));
   await compare(cycle("Clock::now()", true), false);
 
+  // The first write in the outer arm is in the nested else. Changing it
+  // must update the indirect call even though the other arm clears it.
+  for (const job of ["tick", "ring", "idle", "tick"]) {
+    const callback = `trait Tick
+  fn now(self) -> i32
+trait Alarm
+  fn ring(self) -> i32
+fn tick() = Tick::now()
+fn ring() = Alarm::ring()
+fn idle(): () -> i32 = 3
+obj State { work: fn(): (open) -> i32 }
+pub fn main(): () -> i32
+  var s = State { work: idle }
+  if true:
+    if false:
+      void
+    else:
+      s.work = ${job}
+  else:
+    s.work = idle
+  try open
+    s.work()
+  Tick::now(tail):
+    tail(42)`;
+    const { actual } = await compare({ source: callback }, job !== "ring");
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(
+        job === "idle" ? 3 : 42,
+      );
+    else expect(actual.diagnostics[0]?.message).toContain("Alarm");
+  }
+
+  // A pure concrete prefix still has to admit a new effect in a template
+  // probe. A previous cycle check is valid only for the same checked bodies.
+  const probes = (body: string, generic: string) => ({
+    source: [
+      "trait Read",
+      "  fn data(self) -> i32",
+      "let seed: i32 = first()",
+      "let answer: i32 = seed + 1",
+      "fn first() -> i32 = " + body,
+      "fn read<T>(x: T): Read -> i32 = Read::data()",
+      "fn again<T>(x: T): Read -> i32 = Read::data() + answer",
+      "fn unused<T>(x: T): () -> i32 = " + generic,
+      "pub fn main() -> i32 = answer",
+    ].join("\n"),
+  });
+  await compare(probes("40", "answer"));
+  await compare(probes("answer", "answer"), false);
+  await compare(probes("40", "Read::data()"), false);
+  await compare(probes("41", "answer"));
+
+  // Cross the receiver index threshold, with the matching method at
+  // either end. An alias still overlaps its concrete implementation.
+  const readings = (size: number, conflict = false) => ({
+    source: [
+      "trait Reading",
+      "  fn score(self) -> i32",
+      "  fn adjusted(self) -> i32 = self.score() + 1",
+      ...Array.from({ length: size }, (_, i) =>
+        [
+          `obj Row${i} {}`,
+          `impl Reading for Row${i}`,
+          `  fn score(self) -> i32 = ${i}`,
+        ].join("\n"),
+      ),
+      ...(conflict
+        ? [
+            "type Same = Row0",
+            "impl Reading for Same",
+            "  fn score(self) -> i32 = 0",
+          ]
+        : []),
+      "fn take(row: Reading) -> i32 = row.score()",
+      `pub fn main() -> i32 = take(Row0 {}) + Row${size - 1} {}.adjusted()`,
+    ].join("\n"),
+  });
+  for (const size of [22, 24, 27]) {
+    const { actual } = await compare(readings(size));
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(size);
+  }
+  const overlap = await compare(readings(27, true), false);
+  expect(overlap.actual.diagnostics[0]?.message).toMatch(
+    /Overlapping implementations/,
+  );
+  await compare(readings(27));
+
+  // Keep one table per site across edits to the set of receivers.
+  // Two calls share an i32 specialization. The middle calls must use
+  // the String specialization and the other requirement respectively.
+  for (const receiver of ["First", "Second", "First"]) {
+    const { actual, inspected } = await compare({
+      source: `trait Project
+  fn echo<T>(self, x: T) -> T
+  fn mark(self) -> i32
+obj First {}
+obj Second {}
+impl Project for First
+  fn echo<U>(self, x: U) -> U = x
+  fn mark(self) -> i32 = 3
+impl Project for Second
+  fn echo<V>(self, x: V) -> V = x
+  fn mark(self) -> i32 = 5
+fn apply(p: Project, n: i32) -> i32
+  p.echo(n) + p.echo("ok").byte_len() + p.mark() + p.echo(1)
+pub fn main() -> i32 = apply(First {}, 9) + apply(${receiver} {}, 19)`,
+      optimizationLevel: "voyd",
+    });
+    const tables = inspected.view!.tables;
+    expect(tables).toHaveLength(4);
+    expect(tables[0].witnesses).toHaveLength(receiver === "First" ? 1 : 2);
+    expect(tables[0]).toEqual(tables[3]);
+    expect(tables[0].targets).not.toEqual(tables[1].targets);
+    expect(tables[0].targets).not.toEqual(tables[2].targets);
+    if (actual.success)
+      expect(await actual.run({ entryName: "main" })).toBe(
+        receiver === "First" ? 40 : 42,
+      );
+  }
+
   // The most recent request owns the instance and index even across
-  // mixed entry points. A check between builds invalidates the old image.
+  // mixed entry points. A compatible check can leave pending edits.
   await compare(local(0, 1));
   await warm.check(local(2, 3, true));
   await compare(local(3, 3, true));
@@ -1359,7 +2247,14 @@ async function incrementalBuilds(stage: string) {
     parsed: count,
     reused: 0,
   });
+  Object.assign(first.module, { userProperty: 42 });
+  first.wasm.fill(0);
   const unchanged = await compare(options(1));
+  if (!unchanged.success)
+    throw new Error(JSON.stringify(unchanged.diagnostics));
+  expect(unchanged.module).not.toBe(first.module);
+  expect(unchanged.module).not.toHaveProperty("userProperty");
+  expect(await unchanged.run({ entryName: "main" })).toBe(41);
   for (const [path, module] of Object.entries(first.analysis.modules)) {
     expect(unchanged.analysis.modules[path]).toBe(module);
     expect(Object.isFrozen(module.declarations)).toBe(true);
@@ -1566,8 +2461,8 @@ async function incrementalBuilds(stage: string) {
     expect(await warm.parse(input)).toEqual(await cold.parse(input));
   }
 
-  // The previous release can skip Binaryen only on identical linked
-  // bytes. Neither caller mutations nor a WAT request can use stale data.
+  // Only an exact hit may reuse a compiled release module. Caller
+  // mutations and WAT requests must leave the private bytes intact.
   const release = { ...options(2), optimizationLevel: "release" as const };
   for (let i = 0; i < 3; i++) {
     const result = await compare(release);
@@ -1577,9 +2472,26 @@ async function incrementalBuilds(stage: string) {
   }
   const wat = await compare({ ...release, emitWasmText: true });
   expect(wat.success && wat.wasmText).toContain("::main ");
+  const raw = await compare({ ...release, optimizationLevel: "voyd" });
+  if (!raw.success) throw new Error(JSON.stringify(raw.diagnostics));
+  expect(await raw.run({ entryName: "main" })).toBe(42);
+  // An unchanged raw request must neither expose the release cache key
+  // nor make that key writable by the next in-place edit.
+  raw.wasm.fill(0);
+  // Checks can queue several changes without touching those bytes. The
+  // next build can choose yet another revision, or undo the last check.
+  await warm.check({ ...options(1), optimizationLevel: "voyd" });
+  await warm.check({ ...options(4), optimizationLevel: "voyd" });
+  const patched = await compare({ ...options(3), optimizationLevel: "voyd" });
+  if (!patched.success) throw new Error(JSON.stringify(patched.diagnostics));
+  structuredClone(patched.wasm, { transfer: [patched.wasm.buffer] });
+  await warm.check({ ...release, ...options(2) });
   const edited = await compare({ ...release, ...options(3) });
   if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
   expect(await edited.run({ entryName: "main" })).toBe(43);
+  const restored = await compare(release);
+  if (!restored.success) throw new Error(JSON.stringify(restored.diagnostics));
+  expect(await restored.run({ entryName: "main" })).toBe(42);
 
   const closed = await compare({
     source,

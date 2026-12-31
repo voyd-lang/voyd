@@ -1,5 +1,5 @@
 //! Mark shared objects iteratively so deeply nested records do not consume the Wasm stack.
-use src::runtime_symbols::{ rt_at, rt_copy, rt_len, rt_operation, rt_values }
+use src::runtime_symbols::{ rt_at, rt_copy, rt_len, rt_operation, rt_record_children, rt_values }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
@@ -7,15 +7,14 @@ use src::runtime::layout::all
 
 pub fn define_snapshots(~m: Module) -> void
   structure(~m, "Snapshot", fields: [slot("value", "eqref"), slot("next", "eqref")])
-  define(~m, "record.references",
+  define(~m, rt_record_children(),
     params: [slot("v", "eqref")],
     results: ["eqref"],
     body: [
-      when_true(
-        test_ref(record_parent(), local("v")),
+      block("payload",
         [
           dispatch(project_table(), project_signature(),
-            args: [local("v"), num(project_references), call("record.layout", [local("v")])]
+            args: [local("v"), num(project_references), layout_or_jump("payload", local("v"))]
           )
         ]
       ),
@@ -26,12 +25,11 @@ pub fn define_snapshots(~m: Module) -> void
   define(~m, "record.share",
     params: [slot("v", "eqref"), slot("pending", "eqref")],
     results: ["eqref"],
-    locals: [slot("kind", "i32"), slot("object", "Obj")],
+    locals: [slot("kind", "i32"), slot("object", "Obj"), slot("items", "eqref")],
     body: [
       // Most fields of a snapshot are scalars or already shared. Check
       // the common header once before visiting the payload or its children.
-      when_true(i32_eqz(test_ref("Obj", local("v"))), [give(local("pending"))]),
-      assign("object", cast("Obj", local("v"))),
+      assign("object", cast_or("Obj", local("v"), otherwise: give(local("pending")))),
       when_true(field("Obj", "shared", of: local("object")), [give(local("pending"))]),
       assign("kind", field("Obj", "kind", of: local("object"))),
       when_true(
@@ -55,7 +53,18 @@ pub fn define_snapshots(~m: Module) -> void
             i32_eq(local("kind"), num(kind_trait)),
             [tail_call("record.share", [call("trait.value", [local("v")]), local("pending")])]
           ),
-          give(construct("Snapshot", [call("record.references", [local("v")]), local("pending")]))
+          // A typed projection can finish all its work in place.
+          assign("items", call(rt_record_children(), [local("v")])),
+          when_true(is_null(local("items")), [give(local("pending"))]),
+          // A single nested field can reuse the current walk. Only a
+          // vector of siblings needs a pending item and a cursor.
+          when_true(i32_eqz(test_ref(vector_type(), local("items"))),
+            [tail_call("record.share", [local("items"), local("pending")])]
+          ),
+          // The first batch of siblings needs no link. The bottom
+          // of the pending list is always a bare vector.
+          when_true(is_null(local("pending")), [give(local("items"))]),
+          give(construct("Snapshot", [local("items"), local("pending")]))
         ]
       ),
       local("pending")
@@ -65,30 +74,32 @@ pub fn define_snapshots(~m: Module) -> void
   define(~m, rt_copy(),
     params: [slot("v", "eqref")],
     results: ["eqref"],
+    locals: [slot("pending", "eqref")],
     body: [
-      // A second snapshot of the same value is constant time. Keep
-      // the iterative traversal out of the common, inlinable path.
-      when_true(test_ref("Obj", local("v")), [
-        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [
-          call("record.walk", [local("v")])
-        ])
-      ]),
+      // Only siblings require the iterative walk. A leaf or a chain
+      // of single fields finishes in record.share itself.
+      assign("pending", call("record.share", [local("v"), null_ref("eq")])),
+      when_true(i32_eqz(is_null(local("pending"))), [call("record.walk", [local("pending")])]),
       local("v")
     ]
   )
 
   define(~m, "record.walk",
-    params: [slot("v", "eqref")],
-    locals: [slot("pending", "eqref"), slot("items", "eqref"), slot("i", "i32")],
+    params: [slot("pending", "eqref")],
+    locals: [slot("items", "eqref"), slot("i", "i32")],
     body: [
-      assign("pending", call("record.share", [local("v"), null_ref("eq")])),
       block("done",
         [
           repeat("walk",
             [
               jump_if("done", is_null(local("pending"))),
-              assign("items", field("Snapshot", "value", of: cast("Snapshot", local("pending")))),
-              assign("pending", field("Snapshot", "next", of: cast("Snapshot", local("pending")))),
+              when_true(test_ref("Snapshot", local("pending")),
+                [
+                  assign("items", field("Snapshot", "value", of: cast("Snapshot", local("pending")))),
+                  assign("pending", field("Snapshot", "next", of: cast("Snapshot", local("pending"))))
+                ],
+                otherwise: [assign("items", local("pending")), assign("pending", null_ref("eq"))]
+              ),
               assign("i", num(0)),
               repeat("fields",
                 [

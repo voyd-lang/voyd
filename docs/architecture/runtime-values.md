@@ -4,9 +4,18 @@ The compiler links [WasmGC helpers](../../packages/compiler/src/runtime) for the
 
 A record has an ordered key vector, field values and a concrete type token. Copying a record shares immutable structure. Arrays, deques, byte builders and hash tables mark backing storage as shared when a snapshot becomes independently visible. A write detaches shared storage, including through a record, tuple or trait projection. A field lens reads the current parent again on write, preserving sibling updates and runtime witnesses.
 
+The [snapshot walker](../../packages/compiler/src/runtime/snapshots.voyd) marks each record before following its children. A [typed projection](../../packages/compiler/src/record_code.voyd) marks collection fields in place. It returns null when finished, the child itself for a single remaining field, or a vector for siblings. The walker follows a single child by tail call and links pending sibling vectors only when another batch is waiting. When linking an older runtime without `record.children`, the compiler keeps the earlier vector convention.
+
 A closure pairs a function token with its capture vector. Dynamic calls put captures before arguments. A constant site identifies a closed initializer. Its first read stores a pending marker and publishes a value on success. The [initializer check](../../packages/compiler/src/constants.voyd) rejects cycles through calls, invoked callbacks and witnesses. A pending read at runtime also panics. Unwinding clears the marker, allowing a later attempt in the same instance. The initializer can use its own local handlers and explicitly granted synchronous adapters.
 
-The common Wasm object header contains the kind, type and sharing state. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
+The common Wasm object header contains the kind, type and sharing state. Runtime object format 4 uses packed bytes for the kind and sharing flag and reads them with `struct.get_u`. The type token stays a full `i32`. A typed record also carries an unsigned `i16` index for projection and update. After 65,536 distinct layouts, constructors reuse known layouts and use the general key and value vectors for any new orders. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
+
+An empty record has no fields to detach. Optimized constructors reuse
+one boxed record per declared type, including empty members of unions
+that also have payloads. A missing collection lookup reuses a separate
+instance-local `None`. Both caches are lazy. Use the type token and
+fields to interpret host values, since other producers can create
+equivalent records.
 
 ## When a read can borrow storage
 
@@ -20,9 +29,29 @@ The optimized [Voyd backend](../../packages/compiler/src/snapshots.voyd) tracks 
 
 The [collection lowering](../../packages/compiler/src/collections.voyd) recognizes a consumed optional from an array read, array pop or dictionary lookup. It stages operands once and loads the payload before executing the success arm. A pop detaches shared storage before shortening it. Dictionary keys are probed once, and slot zero is a hit. If the optional itself escapes, its full tag and payload remain available. Packed scalar pops accept boxed vectors from the host as well.
 
+For `for i in 0..<items.len()`, the loop already checks the bounds of `items.at(i)`. The optimizer reuses that check for a nonnegative literal start and an exclusive `i32` range over the same immutable array or field path. Offset indices and inclusive ends keep the check at the original access.
+
+For `while i < items.len()`, the counter must become a local with a nonnegative `i32` literal assigned immediately before the loop. The final statement must add one. Any other write to the counter or to the root of the array path prevents reuse. Both loop optimizations still snapshot elements that need to survive later writes.
+
 The SDK’s [post-link step](../../packages/sdk/src/selfhost/post-link.ts) runs the [Binaryen optimizer](../../packages/lib/src/lib/binaryen-optimize.ts) at level one with shrinking disabled. A final inlining pass targets small bodies such as a cast followed by a field load. The source map rules still preserve source functions, and a single caller alone cannot force a large body through the final pass. The [optimization parity study](../../apps/benchmarks/results/selfhost-parity.md) records an earlier comparison with the retired TypeScript compiler. The [earlier study](../../apps/benchmarks/results/selfhost-optimizations.md) isolates the effects of individual passes.
 
 ## Collection edits and snapshots
+
+The [packed array helpers](../../packages/compiler/src/runtime/packed.voyd)
+store a boolean in one byte for optimized `Array<bool>` and
+`FixedArray<bool>` values. Loads extend that byte to the ABI's `i32`
+lane. The public accessors still take and return boxed elements.
+An untyped vector supplied by the host may already use boxed storage,
+so reads, writes and copies handle either representation.
+
+Unsigned arrays use the same physical lanes as signed arrays. The
+[runtime declarations](../../packages/compiler/src/runtime/elements.voyd)
+distinguish them with open WasmGC array types for `u32` and `u64` and
+final array types for `i32` and `i64`. These types have no declared
+parent. Generic operations such as `$item` can recover the scalar tag
+from the backing array before boxing, including for high-bit values.
+The compiler checks for the packed helpers in the selected runtime
+and keeps reference storage for unsupported lanes.
 
 [Array edits](../../packages/compiler/src/runtime/edits.voyd) check bounds before making the receiver writable. A shift within one vector moves ownership. Copying a slice, extending from another array or detaching shared storage creates additional owners. The runtime marks reachable mutable children in the copied reference slots as shared. Packed numbers need no marking. A range expression can borrow its receiver only if evaluating both endpoints is safe.
 

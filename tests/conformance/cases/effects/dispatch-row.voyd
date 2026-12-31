@@ -1,0 +1,15 @@
+trait Clock
+  fn now(self) -> i32
+
+trait Stamp
+  fn stamp(self): Clock -> i32
+
+obj Fixed {}
+impl Stamp for Fixed
+  fn stamp(self) -> i32 = 42
+
+fn read(stamp: Stamp) -> i32
+  stamp.stamp()
+
+pub fn main(): () -> i32
+  read(Fixed {})

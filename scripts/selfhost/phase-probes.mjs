@@ -49,9 +49,11 @@ export function finish(ms) {
     read: "runtime",
     image: "runtime",
     link: "runtime",
+    relocate: "runtime",
     artifact: "serialize",
     map: "serialize",
     declarations: "sdk",
+    transfer: "sdk",
   };
   let total = 0;
   for (let i = 0; i < times.length - 1; i++) {
@@ -68,14 +70,16 @@ export function finish(ms) {
     if (k !== "validate") assert(phases[k] > 0, "missing " + k);
   const parsed = times.filter(([, name]) => name === "parse").length;
   assert.equal(times.filter(([, name]) => name === "v8").length, 1);
-  for (const phase of ["semantics", "plan", "optimize"])
+  for (const phase of ["semantics", "plan", "optimize", "transfer"])
     assert.equal(times.filter(([, name]) => name === phase).length, 1, phase);
   // A nonzero runtime total can come from reading the object alone.
   // Verify that the linker and its nested metadata build were both timed.
   const runtime = times
     .map(([, name]) => name)
     .filter((name) => keys[name] === "runtime");
-  assert.deepEqual(runtime, ["read", "link", "image", "link"]);
+  const expected = ["read", "link", "image", "link"];
+  if (Object.hasOwn(detail, "relocate")) expected.push("relocate");
+  assert.deepEqual(runtime, expected);
   return { phases, parsed, detail };
 }
 
@@ -103,13 +107,23 @@ export function instrument(bytes) {
     "compiler.voyd": {
       "binary::read_runtime": ["read", "resolve"],
       "semantics::analyze": ["semantics", "optimize"],
+      // One-shot compilation can drop syntax between checking all
+      // bodies and selecting the program. Both are semantic work.
+      "semantics::verify_program": ["semantics", null],
+      "semantics::select_program": [null, "optimize"],
       "interfaces::index_declarations": ["declarations", "sdk"],
+      // Indexing can precede lowering. Stop serialization at the return
+      // from assembly so SDK transfer belongs to the same phase either way.
+      "linker::assemble": [null, "transfer"],
     },
     "module_syntax.voyd": { "parser::parse": ["parse", "resolve"] },
     "linker.voyd": {
       "suspension::analyze_suspension": ["plan"],
       "storage::storage": [null, "emit"],
       "runtime_link::link_runtime": ["link", "serialize"],
+      // Earlier compilers relocated program calls inside link_runtime.
+      // The streaming linker does this work after the section header.
+      "runtime_link::append_relocated": ["relocate", "serialize"],
       "artifact::artifact": ["artifact", "serialize"],
       "source_map::source_map": ["map", "serialize"],
     },
@@ -133,6 +147,8 @@ export function instrument(bytes) {
     insert(offset, before);
     insert(call.offset, after);
   }
+  if ([...names.values()].includes("runtime_link::append_relocated"))
+    assert(callbacks.includes("relocate"), "missing program relocation");
   const table = append(4, Uint8Array.of(0x70, 0, callbacks.length));
   append(7, concat([blob(utf8("__phases")), Uint8Array.of(1), u32(table)]));
   const compiler = build(

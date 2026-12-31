@@ -8,6 +8,7 @@ These reports record measurements on the named machine and revisions. Each repor
 | What do nominal IDs and union tags cost in arrays? | [Compact values on both engines](representations/README.md) |
 | What does interning save in the type checker? | [Lookup, substitution and specialization](identities/README.md) |
 | Did the compiler or its generated programs regress? | [Pinned workload and regression policy](selfhost-regression/README.md) |
+| How much memory do full SDK builds and long edit sessions use? | [Peak memory, latency and retained heap](compiler-memory/README.md) |
 | What does synchronous or suspended cleanup cost? | [Cleanup measurements](cleanup/README.md) |
 | How much of a checked program survives an edit? | [Check-only and executable builds](semantic-edits/README.md) |
 | How quickly can each SDK rebuild after edits, and how fast is the resulting code? | [Incremental compilation and full application comparisons](selfhost-incremental.md), [earlier runtime port](selfhost-runtime.md) |
@@ -25,6 +26,7 @@ lockfile from the report’s revision. Use `ff80f8c4` for the earlier optimizer
 experiments, `d96a14db` for parity, `9ad0f9f3` for the runtime, and
 `a08803db` for incremental compilation. The last SDK with the TypeScript
 compiler as its default is `e5bca588`. The current regression check keeps
-the [original frozen input and thresholds](selfhost-regression/README.md).
+the [original revision and thresholds](selfhost-regression/README.md)
+with a verified update to conditional syntax.
 
 Run `python3 apps/benchmarks/adapters/report.py` from the repository root to validate the [adapter samples](adapters) and reproduce their summary. See the [adapter workload](../adapters/README.md) to repeat the measurements.

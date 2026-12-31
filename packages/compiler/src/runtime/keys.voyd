@@ -1,24 +1,25 @@
 //! Hash and compare the same structural leaves, honoring custom equality and hashing.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_literal, rt_key_same_text,
+  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_literal, rt_key_same_text, rt_key_short, rt_key_word, rt_key_walk,
   rt_len, rt_operation, rt_size, rt_sync, rt_table_size, rt_type, rt_unbox, rt_values
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
 use src::runtime::layout::all
+use src::runtime::packed::load_element
 
 pub fn define_keys(~m: Module) -> void
   define(~m, "equals",
     params: [slot("t", "i32"), slot("a", "eqref"), slot("b", "eqref"), slot("key", "i32")],
     results: ["i32"],
-    body: [call("key.walk", [local("t"), local("a"), local("b"), local("key")])]
+    body: [call(rt_key_walk(""), [local("t"), local("a"), local("b"), local("key")])]
   )
 
   define(~m, "hashKey",
     params: [slot("t", "i32"), slot("a", "eqref")],
     results: ["i32"],
-    body: [call("key.walk", [local("t"), local("a"), null_ref("eq"), num(2)])]
+    body: [call(rt_key_walk(""), [local("t"), local("a"), null_ref("eq"), num(2)])]
   )
 
   define(~m, "key.declared",
@@ -62,7 +63,18 @@ pub fn define_keys(~m: Module) -> void
       slot("hash", "i32", mutable: true)
     ]
   )
-  define(~m, "key.walk",
+  // The linker uses just one walker. Keep integer rows in the base
+  // version and add specialized loops only for programs that use them.
+  define_walk(~m, "")
+  for ty in packed_elements():
+    if ty != "i32":
+      define_walk(~m, ty)
+  define_walk(~m, "text")
+  define_walk(~m, "packed")
+  define_members(~m)
+
+fn define_walk(~m: Module, extra: String) -> void
+  define(~m, rt_key_walk(extra),
     params: [slot("type", "i32"), slot("a", "eqref"), slot("b", "eqref"), slot("mode", "i32")],
     results: ["i32"],
     locals: [
@@ -73,6 +85,8 @@ pub fn define_keys(~m: Module) -> void
       slot("length", "i32"),
       slot("i", "i32"),
       slot("answer", "i32"),
+      slot("leftItems", "eqref"), slot("rightItems", "eqref"),
+      slot("x32", "f32"), slot("y32", "f32"), slot("x64", "f64"), slot("y64", "f64"),
       slot("frame", "?KeyWalk"),
       slot("leftTable", "Table"),
       slot("rightTable", "Table"),
@@ -162,6 +176,7 @@ pub fn define_keys(~m: Module) -> void
               when_true(
                 local("length"),
                 [
+                  packed_key(extra),
                   assign("frame",
                     construct("KeyWalk",
                       [
@@ -276,6 +291,7 @@ pub fn define_keys(~m: Module) -> void
     ]
   )
 
+fn define_members(~m: Module) -> void
   define(~m, "key.shape",
     params: [slot("t", "i32"), slot("v", "eqref"), slot("hashing", "i32")],
     results: ["i32"],
@@ -525,58 +541,39 @@ pub fn define_keys(~m: Module) -> void
         i32_eq(local("t"), token("f32")),
         [
           assign("x32", call(rt_unbox("f32"), [local("a")])),
-          when_true(
-            local("hashing"),
-            [
-              when_true(f32_eq(local("x32"), real("0", single: true)), [give(num(0))]),
-              when_true(f32_ne(local("x32"), local("x32")), [give(num(0x7fc00000))]),
-              give(call("key.integer", [i32_reinterpret_f32(local("x32"))]))
-            ]
-          ),
+          when_true(local("hashing"), [give(float_hash("f32", local("x32")))]),
           assign("y32", call(rt_unbox("f32"), [local("b")])),
-          give(
-            i32_or(
-              f32_eq(local("x32"), local("y32")),
-              i32_and(
-                local("mode"),
-                i32_and(f32_ne(local("x32"), local("x32")), f32_ne(local("y32"), local("y32")))
-              )
-            )
-          )
+          give(float_equal("f32", local("x32"), y: local("y32")))
         ]
       ),
       when_true(
         i32_eq(local("t"), token("f64")),
         [
           assign("x64", call(rt_unbox("f64"), [local("a")])),
-          when_true(
-            local("hashing"),
-            [
-              when_true(f64_eq(local("x64"), real("0")), [give(num(0))]),
-              when_true(f64_ne(local("x64"), local("x64")), [give(num(0x7fc00000))]),
-              give(call("key.wide", [i64_reinterpret_f64(local("x64"))]))
-            ]
-          ),
+          when_true(local("hashing"), [give(float_hash("f64", local("x64")))]),
           assign("y64", call(rt_unbox("f64"), [local("b")])),
-          give(
-            i32_or(
-              f64_eq(local("x64"), local("y64")),
-              i32_and(
-                local("mode"),
-                i32_and(f64_ne(local("x64"), local("x64")), f64_ne(local("y64"), local("y64")))
-              )
-            )
-          )
+          give(float_equal("f64", local("x64"), y: local("y64")))
         ]
       ),
       trap()
     ]
   )
 
+  // Cache the hash of this precise byte range with the initial seed.
+  // Zero is a valid hash and deliberately recomputes. A user Hasher
+  // continues its own stream in key.mixBytes with an arbitrary seed.
   define(~m, "key.hashText",
     params: [slot("a", "eqref")],
     results: ["i32"],
-    body: [call("key.mixBytes", [num(-2128831035), local("a")])]
+    locals: [slot("text", "TextSpan"), slot("hash", "i32")],
+    body: [
+      assign("text", cast("TextSpan", local("a"))),
+      assign("hash", field("TextSpan", "hash", of: local("text"))),
+      when_true(local("hash"), [give(local("hash"))]),
+      assign("hash", call("key.mixBytes", [num(-2128831035), local("a")])),
+      set_field("TextSpan", "hash", of: local("text"), value: local("hash")),
+      local("hash")
+    ]
   )
 
   define(~m, "key.mixBytes",
@@ -584,7 +581,7 @@ pub fn define_keys(~m: Module) -> void
     results: ["i32"],
     locals: [slot("span", "TextSpan"), slot("bytes", "Bytes"), slot("end", "i32"), slot("i", "i32")],
     body: [
-      assign("span", call("text.span", [local("a")])),
+      assign("span", cast("TextSpan", local("a"))),
       assign("bytes", field("TextSpan", "bytes", of: local("span"))),
       assign("i", field("TextSpan", "start", of: local("span"))),
       assign("end", i32_add(local("i"), field("TextSpan", "length", of: local("span")))),
@@ -628,6 +625,32 @@ pub fn define_keys(~m: Module) -> void
       trap()
     ]
   )
+
+  // For small literal comparisons the caller supplies a little-endian
+  // word. Emit only the loads within the checked byte range.
+  for width in 1..=4:
+    var word = unsigned_item(bytes_type(), local("bytes"), index: local("start"))
+    for offset in 1..<width:
+      let byte = unsigned_item(bytes_type(), local("bytes"), index: i32_add(local("start"), num(offset)))
+      word = i32_or(word, i32_shl(byte, num(offset * 8)))
+    // A single comparison can return false on a mismatch. For a
+    // sequence of tests return the word or -1. Even a four-byte
+    // literal cannot contain 0xff in valid UTF-8.
+    for choices in [false, true]:
+      var params = [slot("a", "eqref")]
+      if not choices:
+        params.push(slot("expected", "i32"))
+      define(~m, if choices: rt_key_word(width) else: rt_key_short(width),
+        params: params, results: ["i32"],
+        locals: [slot("x", "TextSpan"), slot("bytes", "Bytes"), slot("start", "i32")],
+        body: [
+          assign("x", cast("TextSpan", local("a"))),
+          when_true(i32_ne(num(width), field("TextSpan", "length", of: local("x"))), [give(num(if choices: -1 else: 0))]),
+          assign("bytes", field("TextSpan", "bytes", of: local("x"))),
+          assign("start", field("TextSpan", "start", of: local("x"))),
+          if choices: word else: i32_eq(word, local("expected"))
+        ]
+      )
 
   // The caller supplies the literal's position in the immutable image.
   // Equal-length slices still require a byte comparison unless they refer
@@ -675,3 +698,87 @@ fn compare_bytes() -> Inst
       jump("next")
     ]
   )
+
+// Enter only after both shapes, lengths and witnesses have been checked.
+// A head of zero lets us use the same index for both arrays. Keep the
+// general walk for wrapped deques, boxed numbers and mixed storage.
+fn packed_key(extra: String) -> Inst
+  var body = [
+    jump_if("genericKey", i32_eqz(test_ref("Ring", local("a")))),
+    jump_if("genericKey", field("Ring", "head", of: cast("Ring", local("a")))),
+    assign("leftItems", field("Ring", "items", of: cast("Ring", local("a")))),
+    when_true(i32_eqz(local("hashing")), [
+      jump_if("genericKey", i32_eqz(test_ref("Ring", local("b")))),
+      jump_if("genericKey", field("Ring", "head", of: cast("Ring", local("b")))),
+      assign("rightItems", field("Ring", "items", of: cast("Ring", local("b"))))
+    ])
+  ]
+  for ty in packed_elements():
+    if ty == "i32" or ty == extra or extra == "packed":
+      body.push(packed_case(ty))
+  if extra != "packed" and extra != "text":
+    return block("genericKey", body)
+  // Unlike the numeric heaps, a Vec alone says nothing about the
+  // element type. Check the declared element before reading text spans.
+  body.push(assign("target", call("typeArg", [local("shape"), num(0)])))
+  let text = i32_or(i32_eq(local("target"), token("String")),
+    i32_or(i32_eq(local("target"), token("Bytes")), i32_eq(local("target"), token("StringSlice"))))
+  body.push(when_true(text, [packed_case("text")]))
+  block("genericKey", body)
+
+fn packed_case(ty: String) -> Inst
+  let heap = if ty == "text": vector_type() else: packed_type(ty)
+  let a = key_item(ty, "leftItems")
+  let b = key_item(ty, "rightItems")
+  let lane = element_lane(ty)
+  var steps = Array<Inst>()
+  var compare = Array<Inst>()
+  let (hash, same) = if
+    lane == "i32": (call("key.integer", [a]), i32_eq(a, b))
+    lane == "i64": (call("key.wide", [a]), i64_eq(a, b))
+    lane == "text": (call("key.hashText", [a]), call(rt_key_same_text(), [a, b]))
+    else:
+      let x = if lane == "f32": "x32" else: "x64"
+      let y = if lane == "f32": "y32" else: "y64"
+      steps.push(assign(x, a))
+      compare.push(assign(y, b))
+      (float_hash(lane, local(x)), float_equal(lane, local(x), y: local(y)))
+  compare.push(when_true(i32_eqz(same), [give(num(0))]))
+  steps.push(when_true(local("hashing"),
+    [assign("answer", call("key.mix", [local("answer"), hash]))],
+    otherwise: compare))
+  steps.push(assign("i", i32_add(local("i"), num(1))))
+  steps.push(jump_if("items", i32_lt_u(local("i"), local("length"))))
+  when_true(test_ref(heap, local("leftItems")), [
+    when_true(i32_eqz(local("hashing")), [
+      jump_if("genericKey", i32_eqz(test_ref(heap, local("rightItems"))))
+    ]),
+    assign("i", num(0)),
+    repeat("items", steps),
+    jump("leaf")
+  ])
+
+fn key_item(ty: String, items: String) -> Inst
+  if ty == "text":
+    return item(vector_type(), cast(vector_type(), local(items)), index: local("i"))
+  load_element(ty, source: items)
+
+// Boxed and packed numbers must hash alike. Signed zeros share a key.
+// Only key comparisons (mode 1) consider different NaNs equal.
+fn float_hash(ty: String, value: Inst) -> Inst
+  let single = ty == "f32"
+  let zero = real("0", single: single)
+  let is_zero = if single: f32_eq(value, zero) else: f64_eq(value, zero)
+  let nan = if single: f32_ne(value, value) else: f64_ne(value, value)
+  let normal = if single:
+    call("key.integer", [i32_reinterpret_f32(value)])
+  else:
+    call("key.wide", [i64_reinterpret_f64(value)])
+  choose(num(0), choose(num(0x7fc00000), normal, condition: nan), condition: is_zero)
+
+fn float_equal(ty: String, x: Inst, { y: Inst }) -> Inst
+  let single = ty == "f32"
+  let same = if single: f32_eq(x, y) else: f64_eq(x, y)
+  let left_nan = if single: f32_ne(x, x) else: f64_ne(x, x)
+  let right_nan = if single: f32_ne(y, y) else: f64_ne(y, y)
+  i32_or(same, i32_and(local("mode"), i32_and(left_nan, right_nan)))

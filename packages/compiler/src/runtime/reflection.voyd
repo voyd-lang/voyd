@@ -176,6 +176,25 @@ pub fn define_reflection(~m: Module) -> void
     body: [call("meta.find", [call("meta.targets", [local("0")]), local("1")])]
   )
 
+  // Ordinary rows start with a nonempty witness token. Dense rows
+  // store their lowest token after the zero marker. Guard the lower
+  // bound before adding the header size. meta.get handles the upper
+  // bound and empty rows. A miss continues with the wrapped receiver.
+  define(~m, "siteTarget.indexed",
+    params: [slot("site", "i32"), slot("key", "i32")],
+    results: ["i32"],
+    locals: [slot("row", "i32"), slot("start", "i32")],
+    body: [
+      assign("row", call("meta.targets", [local("site")])),
+      when_true(call("meta.get", [local("row"), num(0)]), [
+        tail_call("meta.find", [local("row"), local("key")])
+      ]),
+      assign("start", call("meta.get", [local("row"), num(1)])),
+      when_true(i32_lt_u(local("key"), local("start")), [give(num(0))]),
+      call("meta.get", [local("row"), i32_add(i32_sub(local("key"), local("start")), num(2))])
+    ]
+  )
+
   define(~m, "projection",
     params: [slot("0", "i32"), slot("1", "i32"), slot("2", "i32")],
     results: ["i32"],

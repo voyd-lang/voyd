@@ -17,8 +17,12 @@ obj Edges {
   literals: Dict<i32, IR>
 }
 
+pub fn foldable(f: FunctionView) -> bool
+  f.body.kind is InstructionKind::Literal and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty()
+
 pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_literals: bool }) -> void
-  var edges = Edges { links: [], ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
+  let size = view.functions.len()
+  var edges = Edges { links: Array<Links>(capacity: size), ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
   var pending = Array<i32>()
   var i = 0
   for f in view.functions:
@@ -26,7 +30,7 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     // A call to a nullary literal has no operands, side effects or trap
     // sites. Substitute it while remapping so its target can be pruned.
     // Function values, table references and exports still keep it alive.
-    if fold_literals and f.body.kind is InstructionKind::Literal and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty():
+    if fold_literals and foldable(f):
       edges.literals[i] = f.body
     if not f.exports.is_empty():
       pending.push(i)
@@ -37,20 +41,26 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     for id in [info.reader, info.writer, info.equality, info.hash]:
       if id >= 0:
         pending.push(id)
+  // Function slots are dense. A live slot is zero between traversals.
+  // A positive mark means the function is already in this entry's queue.
+  var live = Array<i32>(capacity: size)
+  var count = 0
   var fold = false
   for f in view.functions:
+    live.push(-1)
     var links = Links { calls: [], routes: [], indirect: [], requests: [], services: [], closures: [], fold: false }
     trace(~links, f.body, edges: edges)
     fold = fold or links.fold
     edges.links.push(links)
-  var live = Dict<i32, bool>()
   var callbacks = Dict<String, Array<i32>>()
   i = 0
   while i < pending.len():
     let target = pending.at(i)
     i += 1
-    if not live.try_insert(target, true):
+    if live.at(target) >= 0:
       continue
+    live[target] = 0
+    count += 1
     let links = edges.links.at(target)
     pending.extend(links.calls)
     pending.extend(links.routes)
@@ -62,16 +72,21 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
   i = 0
   for f in view.functions:
     if f.exports.len() > 0:
-      let row = entry(view, edges, root: i, callbacks: callbacks)
+      let row = entry(~live, view, edges: edges, root: i, callbacks: callbacks)
       if not empty(row.run) or not row.requests.is_empty():
         entries.push(row)
     i += 1
   view.requirements = entries
-  if fold or live.len() < view.functions.len():
+  if fold or count < size:
     compact(~view, live, edges: edges)
 
+// Reading a constant calls its initializer without arguments. Only
+// literal bodies can bypass the lazy initializer and its recursion guard.
+fn direct(value: IR) -> bool
+  value.kind is InstructionKind::Call or (value.kind is InstructionKind::Runtime and value.name == "constant")
+
 fn trace(~links: Links, value: IR, { edges: Edges }) -> void
-  if value.kind is InstructionKind::Call:
+  if direct(value):
     if value.args.is_empty() and edges.literals.contains(value.slot):
       links.fold = true
     else:
@@ -80,10 +95,9 @@ fn trace(~links: Links, value: IR, { edges: Edges }) -> void
     let op = value.name
     if op == "perform" or op == "external":
       links.requests.push(value.slot)
-    if op == "constant" or op == "closure":
+    if op == "closure":
       links.calls.push(value.slot)
-      if op == "closure":
-        links.closures.push(Closure { ty: value.ty, target: value.slot })
+      links.closures.push(Closure { ty: value.ty, target: value.slot })
     if op == "dispatch":
       links.calls.extend(edges.tables.at(value.slot).targets)
     if op == "trait":
@@ -118,8 +132,8 @@ fn include(~items: Array<String>, name: String) -> void
 fn requirements() -> Requirements
   Requirements { capabilities: [], operations: [], externals: [], services: [] }
 
-fn entry(view: ProgramCodegenView, edges: Edges, {
-  root: i32, callbacks: Dict<String, Array<i32>>
+fn entry(~live: Array<i32>, view: ProgramCodegenView, {
+  edges: Edges, root: i32, callbacks: Dict<String, Array<i32>>
 }) -> EntryRequirements
   var run = requirements()
   var request = requirements()
@@ -135,14 +149,12 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
     let effects = view.functions.at(id).effects
     for effect in effects:
       include(~row.capabilities, effect)
-    var seen = Dict<i32, bool>()
     var pending = [id]
+    live[id] = 1
     var j = 0
     while j < pending.len():
       let target = pending.at(j)
       j += 1
-      if not seen.try_insert(target, true):
-        continue
       let links = edges.links.at(target)
       for index in links.requests:
         let op = view.operations.at(index)
@@ -153,10 +165,17 @@ fn entry(view: ProgramCodegenView, edges: Edges, {
             include(~row.operations, op.id)
       for service in links.services:
         include(~row.services, service)
-      pending.extend(links.calls)
+      for callee in links.calls:
+        if live.at(callee) == 0:
+          live[callee] = 1
+          pending.push(callee)
       roots.extend(links.routes)
       for ty in links.indirect:
         roots.extend(callbacks[ty] ?? Array<i32>())
+    // Each route has distinct declared effects, even when it shares
+    // callees with the registering function or another route.
+    for target in pending:
+      live[target] = 0
     if i == 1:
       run = row
     else:
@@ -172,11 +191,11 @@ fn moved(targets: Array<i32>, map: Array<i32>) -> bool
       return true
   false
 
-fn compact(~view: ProgramCodegenView, live: Dict<i32, bool>, { edges: Edges }) -> void
-  var map = Array<i32>()
+fn compact(~view: ProgramCodegenView, live: Array<i32>, { edges: Edges }) -> void
+  var map = Array<i32>(capacity: live.len())
   var count = 0
   for i in 0..view.functions.len():
-    if live.contains(i):
+    if live.at(i) >= 0:
       map.push(count)
       count += 1
     else:
@@ -223,7 +242,7 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
   let kind = value.kind
   if value.args.is_empty() and kind != InstructionKind::Call {} and kind != InstructionKind::Runtime {}:
     return value
-  if kind == InstructionKind::Call {} and value.args.is_empty():
+  if value.args.is_empty() and direct(value):
     match literals[value.slot]
       Some { value: body }:
         var result = body
@@ -231,22 +250,23 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
         changes += 1
         return result
       None: void
+  let remapped = direct(value) or (kind == InstructionKind::Runtime {} and value.name == "closure")
+  let slot = if remapped: map.at(value.slot) else: value.slot
+  let before = changes
+  var args = value.args
+  var i = 0
+  for child in value.args:
+    let mark = changes
+    let next = remap(child, ~changes, map: map, literals: literals)
+    if changes != mark:
+      args[i] = next
+    i += 1
+  if slot == value.slot and before == changes:
+    return value
   var node = value
-  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and (value.name == "constant" or value.name == "closure"):
-    let slot = map.at(value.slot)
-    if slot != value.slot:
-      node.slot = slot
-      changes += 1
-  if not value.args.is_empty():
-    let before = changes
-    var args = value.args
-    var i = 0
-    for child in value.args:
-      let mark = changes
-      let next = remap(child, ~changes, map: map, literals: literals)
-      if changes != mark:
-        args[i] = next
-      i += 1
-    if changes != before:
-      node.args = args
+  if before != changes:
+    node.args = args
+  if slot != value.slot:
+    node.slot = slot
+    changes += 1
   node

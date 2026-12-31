@@ -11,6 +11,7 @@ use src::function_values::{ indirect, type_arguments }
 use src::ids::{ ModuleId, SymbolId, declaration_id }
 use src::imports::namespace
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
+use src::method_symbols::methods_for
 use src::modules::{ declarations, resolve, type_index }
 use src::names::{ base_name, leaf, parent, substitute, type_args }
 use src::observations::{ argument_uses, inspect_receiver, resolved_call }
@@ -19,24 +20,20 @@ use src::resolution::{ Query, resolve_call }
 use src::selection::{ argument_hint, named, potential }
 use src::semantics::check
 use src::source::{ decimal, has_name, join_text, prefix }
-use src::tree::Expr
+use src::tree::{ Expr, duplicate_label }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, field_index, nominal_key, qualified_variant, type_for }
-use src::program::{ IR, dead, ir, sequence, unit }
+use src::program::{ IR, dead, ir, unit }
 
 pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR }) -> IR
   let callee = e.items.at(0)
   let span = e.span
   let dot = callee.kind is ExprKind::Field
-  var position = 0
-  for label in e.labels:
-    if label != "":
-      for prior in 0..<position:
-        if e.labels.at(prior) == label:
-          let site = e.label_spans[position] ?? span
-          fail(~w.types, site, code: DiagnosticCode::Overload {}, message: "Duplicate argument label " + label)
-          return dead(span)
-    position += 1
+  let position = duplicate_label(e.labels)
+  if position >= 0:
+    let site = e.label_spans[position] ?? span
+    fail(~w.types, site, code: DiagnosticCode::Overload {}, message: "Duplicate argument label " + e.labels.at(position))
+    return dead(span)
   if (not (callee.kind is ExprKind::Name) and not dot) or (callee.kind is ExprKind::Name and binding(b, callee.name) >= 0):
     return indirect(~w, ~b, e: e, want: want)
   var name = if dot: leaf(callee.name) else: callee.name
@@ -47,20 +44,14 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   var path = SymbolId { key: "" }
   var receiver = ""
   var static = false
-  var first = unit(span)
-  var written = Array<Expr>()
-  var labels = Array<String>()
-  var hints = Array<String>()
-  var explicit = Array<String>()
+  var first = if dot:
+    receiver_value ?? check(~w, ~b, e: callee.items.at(0))
+  else:
+    unit(span)
   if dot:
-    let source = callee.items.at(0)
-    first = receiver_value ?? check(~w, ~b, e: source)
     receiver = first.ty
     if w.trace.active:
       inspect_receiver(~w, callee, ty: receiver, module: b.module, call: true)
-    written.push(source)
-    labels.push("")
-    hints.push(receiver)
   else:
     path = resolve(w.types.graph, ModuleId { path: b.module }, name: base_name(name))
     let child = qualified_variant(~w.types, name, path: path, module: b.module, span: span, bindings: b.bindings)
@@ -87,9 +78,6 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
             request = true
             static = false
             first = ir(InstructionKind::Receiver {}, span, ty: receiver)
-            written.push(callee)
-            labels.push("")
-            hints.push(receiver)
             break
     else:
       if nominal >= 0:
@@ -101,21 +89,14 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
           receiver = type_for(~w.types, name, module: b.module, span: span, bindings: b.bindings)
         name = "init"
         static = true
-  explicit = type_arguments(~w.types, b, raw: name, span: span)
+  let explicit = type_arguments(~w.types, b, raw: name, span: span)
   name = base_name(name)
-  var i = 1
-  while i < e.items.len():
-    let item = e.items.at(i)
-    written.push(item)
-    labels.push(e.labels.at(i - 1))
-    hints.push(argument_hint(w.types, b, value: item))
-    i += 1
+  let input = call_arguments(w.types, b, e: e, first: first, dot: dot, request: request)
   if w.types.diagnostics.len() > 0:
     return dead(span)
   var qualifier = ""
   if dot and parent(callee.name) != "":
     qualifier = type_for(~w.types, parent(callee.name), module: b.module, span: span, bindings: b.bindings)
-  let input = Arguments { first, written, labels, hints, setup: [], pack: None {} }
   var query = Query { name, path: path.key, receiver, static, qualifier, explicit, dot: dot or request, request, span }
   var decision = resolve_call(~w, b, query: query, args: input)
   // An explicit trait qualifier chooses the implementation directly
@@ -126,13 +107,17 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
     var erased = input
     erased.first = first
     erased.hints[0] = receiver
-    query.receiver = receiver
+    // Keep field mutation local to the retry. Diagnostics below use
+    // the same receiver as the last resolution attempt.
+    var retry = query
+    retry.receiver = receiver
+    query = retry
     decision = resolve_call(~w, b, query: query, args: erased)
   if not w.types.diagnostics.is_empty():
     return dead(span)
   request = decision.request
   let candidate = decision.chosen
-  var args = decision.args
+  let args = decision.args
   if candidate.index < 0:
     if dot and field_index(describe(w.types, receiver), name) >= 0:
       return indirect(~w, ~b, e: e, want: want)
@@ -153,19 +138,41 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
       argument_uses(~w, e, index: candidate.index, positions: candidate.positions, dot: dot or request)
   // Argument expressions can introduce bindings, including in calls
   // with no defaults or labels. Only their slots survive the call.
-  let start = b.vars.len()
-  let invocation = try
+  let start = b.local_count()
+  try
     apply(~w, ~b, chosen: candidate, written: args.written, first: args.first,
       dot: dot or request, span: span, want: want, request: request, pack: args.pack)
   finally:
     truncate_bindings(~b, start)
-  args.setup.push(invocation)
-  sequence(args.setup, span)
+
+// Ordinary calls already carry the exact label vector in source order.
+// Only a method or a request needs an extra positional receiver.
+fn call_arguments(types: Types, b: Body, { e: Expr, first: IR, dot: bool, request: bool }) -> Arguments
+  let prepend = dot or request
+  let count = if prepend: e.items.len() else: e.items.len() - 1
+  if count == 0:
+    return Arguments { first, written: [], labels: [], hints: [], pack: None {} }
+  var written = Array<Expr>(capacity: count)
+  var hints = Array<String>(capacity: count)
+  var labels = if prepend: Array<String>(capacity: count) else: e.labels
+  if prepend:
+    let callee = e.items.at(0)
+    written.push(if dot: callee.items.at(0) else: callee)
+    hints.push(first.ty)
+    labels.push("")
+  for i in 1..<e.items.len():
+    let item = e.items.at(i)
+    written.push(item)
+    if prepend:
+      labels.push(e.labels.at(i - 1))
+    hints.push(argument_hint(types, b, value: item))
+  Arguments { first, written, labels, hints, pack: None {} }
 
 fn report_mismatch(~types: Types, b: Body, { e: Expr, query: Query, args: Arguments }) -> void
   let receiver = query.receiver
   let name = query.name
-  var choices = named(types, b, name: name, receiver: receiver, static: query.static)
+  // Rejections from other receivers also contribute to this diagnostic.
+  var choices = named(types, b, name: name, receiver: receiver, static: query.static, narrow: false)
   // An imported operation competes under its local alias, with an implicit self.
   if receiver == "":
     for path in types.graph.operations[query.path] ?? Array<String>():
@@ -255,7 +262,7 @@ fn field_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
 
 fn nominal_object(types: Types, ty: String) -> bool
   let info = describe(types, ty)
-  for id in types.graph.methods["init"] ?? Array<i32>():
+  for id in methods_for(types, "init", receiver: ty):
     let declaration = declaration_id(id)
     if receivers(types, declaration, actual: ty).len() > 0:
       return false

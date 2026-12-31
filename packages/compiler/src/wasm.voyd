@@ -1,14 +1,15 @@
 //! Wasm encoding shared by expression, control-flow and module emission.
 use src::diagnostics::{ DiagnosticCode, Issue, error }
-use src::runtime_symbols::{ rt_box, rt_fail, rt_unbox }
+use src::runtime_symbols::{ rt_box, rt_copy, rt_copy_leaf, rt_fail, rt_unbox }
 use src::binary::{ Runtime, signed, unsigned }
 use src::metadata::{ Metadata, intern, panic_site }
 use src::names::scalar
-use src::storage::Storage
+use src::storage::{ Storage, leaf, snapshot_accessor }
 use src::source::Span
 use src::source_map::{ Locations, WasmOffset, mark }
 
 pub obj Emitter {
+  byte_inputs: Dict<i32, Array<String>>,
   runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Issue>,
   locals: Array<String>, params: i32, locations: Locations, recur: i32, nesting: i32
 }
@@ -50,6 +51,19 @@ pub fn store(~out: ByteBuffer, index: i32) -> void
 pub fn helper(~out: ByteBuffer, runtime: Runtime, { name: String }) -> void
   let index = runtime.symbols[name] ?? panic("Missing runtime helper " + name)
   opcode(~out, 16, operand: index)
+
+// The top of the stack is an erased value of the known source type.
+// A checked element read has the same snapshot contract as a local.
+pub fn copy_value(~em: Emitter, ~out: ByteBuffer, { ty: String }) -> void
+  if em.meta.optimize:
+    if leaf(em.storage, ty) and em.runtime.symbols.contains(rt_copy_leaf()):
+      helper(~out, em.runtime, name: rt_copy_leaf())
+      return
+    let target = snapshot_accessor(~em.storage, ty)
+    if target >= 0:
+      opcode(~out, 16, operand: target)
+      return
+  helper(~out, em.runtime, name: rt_copy())
 
 pub fn boxed(~out: ByteBuffer, rt: Runtime, { ty: String }) -> void
   if scalar(ty):

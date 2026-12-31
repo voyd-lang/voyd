@@ -1,49 +1,62 @@
 //! Track the consumers of every slot and snapshot across direct calls.
-//! Vertex zero represents retention. A path to it means that the copy
-//! must survive. Read-only recursive components need no depth limit.
-use src::call_graph::{ Edge, activate, edge, empty_seeds, solve, synthetic }
+//! Vertex zero represents retention. A path to it without an intervening
+//! snapshot means that the copy must survive. Read-only recursive
+//! components need no depth limit.
+use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, empty_seeds, reachable_callers, synthetic }
 use src::definitions::definitions
 use src::kinds::InstructionKind
-use src::names::primitive
+use src::names::{ primitive, scalar }
 use src::source::has_name
-use src::program::{ FunctionView, IR, ProgramCodegenView }
+use src::program::{ FunctionView, IR, ProgramCodegenView, borrowed_read, fresh_call, fresh_result }
 
-obj Graph {
-  edges: Array<Edge>, bases: Array<i32>, next: i32
-}
 obj Scope {
-  base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
+  bases: Array<i32>, base: i32, params: i32, body: IR,
+  definitions: Optional<Dict<i32, IR>>, stable: Dict<i32, bool>
 }
-obj Copies { id: i32, retained: Array<bool>, removed: i32 }
+obj Copies { id: i32, sinks: Array<i32>, retained: Array<bool>, removed: i32 }
 
 pub fn elide_snapshots(~view: ProgramCodegenView) -> void
   let count = view.functions.len()
-  var graph = Graph { edges: [], bases: Array<i32>(capacity: count), next: 1 }
+  var bases = Array<i32>(capacity: count)
+  var vertices = 1
   for f in view.functions:
-    graph.bases.push(graph.next)
-    graph.next += f.params.len() + f.locals.len()
-  let first = graph.next
+    // Reserve the vertex immediately before each frame for its result.
+    vertices += 1
+    bases.push(vertices)
+    vertices += f.params.len() + f.locals.len()
+  var graph = adjacency_list(vertices, links: vertices)
+  var sinks = Array<i32>(capacity: count)
   var ends = Array<i32>(capacity: count)
   var index = 0
   for f in view.functions:
     var scope = Scope {
-      base: graph.bases.at(index), params: f.params.len(),
-      definitions: definitions(f.body), stable: Dict<i32, bool>()
+      bases, base: bases.at(index), params: f.params.len(),
+      body: f.body, definitions: None {}, stable: Dict<i32, bool>()
     }
-    visit(~graph, ~scope, node: f.body, sink: 0)
-    ends.push(graph.next)
+    if not primitive(f.result):
+      if f.suspending or not f.effects.is_empty():
+        connect(~graph, scope.base - 1, sink: 0)
+      else:
+        result_flow(~graph, ~scope, node: f.body)
+    // A function returning just a literal can lend the same snapshot
+    // on every call. Writes by its callers still detach on demand.
+    if array_literal(f.body):
+      sinks.push(-1)
+    else:
+      visit(~graph, ~sinks, ~scope, node: f.body, sink: 0)
+    ends.push(sinks.len())
     index += 1
   // This is a pure dataflow graph. Even the retention root is synthetic.
   var seeds = empty_seeds()
   activate(~seeds, synthetic(0, functions: 0))
-  let retained = solve(graph.edges, seeds, functions: 0, size: graph.next)
-  var copies = Copies { id: first, retained, removed: 0 }
+  let retained = reachable_callers(graph, seeds)
+  var copies = Copies { id: 0, sinks, retained, removed: 0 }
   var updated = Array<FunctionView>(capacity: count)
   for f in view.functions:
     // A run of retained candidates needs no second walk or new IR.
     let end = ends.at(updated.len())
     var first_change = copies.id
-    while first_change < end and retained.at(first_change):
+    while first_change < end and retains(copies, first_change):
       first_change += 1
     if first_change == end:
       copies.id = end
@@ -54,29 +67,87 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
       updated.push(next)
   view.functions = updated
 
-fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
+fn connect(~graph: Adjacency, input: i32, { sink: i32 }) -> void
   if sink >= 0:
-    graph.edges.push(edge(synthetic(input, functions: 0), synthetic(sink, functions: 0)))
+    add_caller(~graph, synthetic(input, functions: 0), target: synthetic(sink, functions: 0))
+
+// Follow tail calls in the same graph as slot retention. A recursive
+// group can transfer its results only if every returning path is safe.
+// The ordinary visit below also checks explicit returns inside a block.
+fn result_flow(~graph: Adjacency, ~scope: Scope, { node: IR }) -> void
+  let kind = node.kind
+  if node.ty == "never":
+    return
+  if kind is InstructionKind::Call:
+    connect(~graph, scope.base - 1, sink: scope.bases.at(node.slot) - 1)
+    return
+  if kind is InstructionKind::If:
+    result_flow(~graph, ~scope, node: node.args.at(1))
+    result_flow(~graph, ~scope, node: node.args.at(2))
+    return
+  if kind is InstructionKind::Block and not node.args.is_empty():
+    result_flow(~graph, ~scope, node: node.args.at(node.args.len() - 1))
+    return
+  if not fresh_result(node):
+    connect(~graph, scope.base - 1, sink: 0)
+
+fn array_literal(node: IR) -> bool
+  if not (node.kind is InstructionKind::Runtime) or node.name != "array":
+    return false
+  let items = node.args
+  if items.is_empty():
+    return false
+  for arg in items:
+    if not (arg.kind is InstructionKind::Literal) or (arg.ty != "String" and not scalar(arg.ty)):
+      return false
+  true
 
 fn candidate(node: IR) -> bool
   node.kind is InstructionKind::Runtime and node.name == "copy" and node.ty == node.args.at(0).ty
 
+fn checked_read(node: IR) -> bool
+  node.kind is InstructionKind::Runtime and node.name == "array_at" and not primitive(node.ty)
+
 // A sink of -1 observes its input without retaining it. Optional getters
 // have their own snapshot at the extraction boundary.
-fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
+fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
   let kind = node.kind
   if kind == InstructionKind::Load {}:
     connect(~graph, scope.base + node.slot, sink: sink)
     return
   if node.args.is_empty():
     return
+  if kind == InstructionKind::Return {}:
+    result_flow(~graph, ~scope, node: node.args.at(0))
+  if kind == InstructionKind::Runtime {} and node.name == "escape":
+    // A delimited exit crosses a handler or cleanup boundary.
+    connect(~graph, scope.base - 1, sink: 0)
+  if array_literal(node):
+    // Reuse the snapshot analysis to leave writable temporaries fresh.
+    // Literal elements have no side effects or dependencies to visit.
+    sinks.push(sink)
+    return
   var receiver = 0
   if candidate(node):
-    let id = graph.next
-    graph.next += 1
-    connect(~graph, id, sink: if immediate or immutable(~scope, node.args.at(0)): sink else: 0)
-    receiver = id
+    // A retained snapshot protects its own consumers. If it can be
+    // removed, those consumers only observe or take a later snapshot.
+    // Either way retention stops here. An unstable source must still
+    // be protected at the original evaluation point.
+    let source = node.args.at(0)
+    if not immediate and source.kind is InstructionKind::Call:
+      sinks.push(scope.bases.at(source.slot) - 1)
+    else:
+      let borrow = sink != 0 and (immediate or immutable(~scope, source))
+      sinks.push(if borrow: sink else: 0)
+    receiver = -1
   else:
+    if checked_read(node):
+      // The indexed read normally snapshots the element. To skip that
+      // copy, prove the array will stay stable even if immediate_read
+      // below also removes a snapshot of the array itself.
+      let owner = node.args.at(0)
+      let safe = sink != 0 and immutable(~scope, if candidate(owner): owner.args.at(0) else: owner)
+      sinks.push(if safe: sink else: 0)
     if kind == InstructionKind::Runtime {}:
       if node.name == "field":
         receiver = if primitive(node.ty): -1 else: sink
@@ -88,7 +159,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     i += 1
     var dest = 0
     if kind == InstructionKind::Call {}:
-      dest = graph.bases.at(node.slot) + i
+      dest = scope.bases.at(node.slot) + i
     if kind == InstructionKind::Store {}:
       dest = scope.base + node.slot
     if kind == InstructionKind::Block {}:
@@ -98,7 +169,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     if kind == InstructionKind::Runtime {} and i == 0:
       dest = receiver
     let ready = i == 0 and dest < 0 and kind is InstructionKind::Runtime and immediate_read(node)
-    visit(~graph, ~scope, node: arg, sink: dest, immediate: ready)
+    visit(~graph, ~sinks, ~scope, node: arg, sink: dest, immediate: ready)
 
 // A captured writable array normally needs a snapshot, even in a
 // finalizer. A direct indexed read with an already available index
@@ -129,7 +200,15 @@ fn immutable(~scope: Scope, node: IR) -> bool
       return true
     if not scope.stable.contains(node.slot):
       scope.stable[node.slot] = false
-      match scope.definitions[node.slot]
+      // Only a local origin needs this walk. Still collect every
+      // definition, including any write after the use on a back edge.
+      let values = match scope.definitions
+        Some { value }: value
+        None:
+          let entries = definitions(scope.body)
+          scope.definitions = Some { value: entries }
+          entries
+      match values[node.slot]
         Some { value }:
           if not (value.kind is InstructionKind::Unreachable):
             let stable = immutable(~scope, value)
@@ -140,16 +219,30 @@ fn immutable(~scope: Scope, node: IR) -> bool
     return false
   node.name == "copy" or ((node.name == "field" or node.name == "array_item") and immutable(~scope, node.args.at(0)))
 
+fn retains(copies: Copies, id: i32) -> bool
+  let sink = copies.sinks.at(id)
+  sink >= 0 and copies.retained.at(sink)
+
 fn rewrite(~copies: Copies, node: IR) -> IR
   if node.args.is_empty():
     return node
-  if candidate(node):
-    let keep = copies.retained.at(copies.id)
-    copies.id += 1
-    if not keep:
-      copies.removed += 1
-      return rewrite(~copies, node.args.at(0))
   let before = copies.removed
+  var read = false
+  if candidate(node) or checked_read(node) or array_literal(node):
+    let id = copies.id
+    let keep_copy = retains(copies, id)
+    copies.id += 1
+    if not keep_copy:
+      copies.removed += 1
+      if candidate(node):
+        let source = node.args.at(0)
+        var value = rewrite(~copies, source)
+        // A negative sink only proves an immediate read. Only a positive
+        // result vertex proves that the value can move into storage.
+        if source.kind is InstructionKind::Call and copies.sinks.at(id) > 0:
+          value.data = fresh_call(value.data)
+        return value
+      read = true
   var items = node.args
   var i = 0
   for arg in node.args:
@@ -162,6 +255,8 @@ fn rewrite(~copies: Copies, node: IR) -> IR
     return node
   var result = node
   result.args = items
+  if read:
+    result.data = borrowed_read(node.data)
   result
 
 let observers = [

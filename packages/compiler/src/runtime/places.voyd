@@ -2,7 +2,7 @@
 use src::runtime_symbols::{
   rt_at, rt_box, rt_cell, rt_cell_i32, rt_field, rt_field_lens, rt_len, rt_operation, rt_put,
   rt_read, rt_read_i32, rt_record, rt_sync, rt_tuple, rt_type, rt_unbox, rt_values, rt_vec,
-  rt_unique_record, rt_write, rt_write_field, rt_write_i32
+  rt_unique_value, rt_update_local, rt_unique_record, rt_write, rt_write_field, rt_write_i32
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -144,15 +144,23 @@ pub fn define_places(~m: Module) -> void
   define(~m, rt_unique_record(),
     params: [slot("p", "eqref")],
     results: ["eqref"],
-    locals: [slot("loc", "Location"), slot("v", "eqref")],
+    locals: [slot("loc", "Location")],
     body: [
       assign("loc", cast("Location", local("p"))),
       when_true(i32_ne(field("Location", "key", of: local("loc")), num(-1)), [give(null_ref("eq"))]),
-      assign("v", field("Location", "data", of: local("loc"))),
-      when_true(test_ref(record_parent(), local("v")), [
-        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [give(local("v"))])
-      ]),
-      null_ref("eq")
+      call(rt_unique_value(), [field("Location", "data", of: local("loc"))])
+    ]
+  )
+
+  define(~m, rt_unique_value(),
+    params: [slot("v", "eqref")],
+    results: ["eqref"],
+    body: [
+      when_true(
+        field(record_parent(), "shared", of: cast_or(record_parent(), local("v"), otherwise: give(null_ref("eq")))),
+        [give(null_ref("eq"))]
+      ),
+      local("v")
     ]
   )
 
@@ -195,16 +203,34 @@ pub fn define_places(~m: Module) -> void
     ]
   )
 
+  // A concrete replacement can return the new value directly. A
+  // witness setter needs a real mutable receiver for the duration
+  // of the call, including any nested trait projections.
+  define(~m, rt_update_local(),
+    params: [slot("value", "eqref"), slot("old", "eqref"), slot("key", "i32")],
+    results: ["eqref"], locals: [slot("cell", "eqref")],
+    body: [
+      when_true(
+        i32_or(i32_eqz(local("key")), i32_eq(call("kind", [local("old")]), num(kind_trait))),
+        [
+          assign("cell", call(rt_cell(), [local("old")])),
+          call(rt_write_field(), [local("cell"), local("key"), local("value")]),
+          give(call(rt_read(), [local("cell")]))
+        ]
+      ),
+      tail_call("record.updated", [local("old"), local("key"), local("value")])
+    ]
+  )
+
   define(~m, "record.updated",
     params: [slot("old", "eqref"), slot("key", "i32"), slot("v", "eqref")],
     results: ["eqref"],
     locals: [slot("src", "eqref"), slot("dst", "eqref")],
     body: [
-      when_true(
-        test_ref(record_parent(), local("old")),
+      block("payload",
         [
           dispatch(update_table(), update_signature(),
-            args: [local("old"), local("key"), local("v"), call("record.layout", [local("old")])]
+            args: [local("old"), local("key"), local("v"), layout_or_jump("payload", local("old"))]
           )
         ]
       ),

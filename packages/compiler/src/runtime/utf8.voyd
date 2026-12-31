@@ -1,7 +1,7 @@
 //! Validate UTF-8 boundaries and convert between byte and scalar positions.
 use src::runtime_symbols::{
   rt_at, rt_box, rt_byte_len, rt_fail, rt_literal, rt_operation, rt_record1, rt_text_byte_range,
-  rt_text_cast, rt_unbox
+  rt_text_checked_range, rt_text_cast, rt_unbox
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -111,6 +111,32 @@ pub fn define_utf8(~m: Module) -> void
     ]
   )
 
+  // Both entry points validate the logical range, including UTF-8
+  // boundaries, before constructing a view or exposing the operands.
+  let checks = [
+    assign("end", call(rt_byte_len(), [local("x")])),
+    when_true(
+      i32_or(
+        i32_gt_u(local("start"), local("end")),
+        i32_gt_u(local("n"), i32_sub(local("end"), local("start")))
+      ),
+      [call(rt_fail(), [local("s"), token("Slice out of bounds")])]
+    ),
+    when_true(
+      local("checkUtf8"),
+      [
+        when_true(
+          i32_or(
+            call("utf8.cont", [call("byte", [local("x"), local("start")])]),
+            call("utf8.cont", [call("byte", [local("x"), i32_add(local("start"), local("n"))])])
+          ),
+          [call(rt_fail(), [local("s"), token("String byte slice splits a UTF-8 character")])]
+        )
+      ]
+    )
+  ]
+  var view = checks
+  view.push(call("text.view", [local("type"), local("x"), local("start"), local("n")]))
   define(~m, rt_text_byte_range(),
     params: [
       slot("s", "i32"),
@@ -122,29 +148,18 @@ pub fn define_utf8(~m: Module) -> void
     ],
     results: ["eqref"],
     locals: [slot("end", "i32")],
-    body: [
-      assign("end", call(rt_byte_len(), [local("x")])),
-      when_true(
-        i32_or(
-          i32_gt_u(local("start"), local("end")),
-          i32_gt_u(local("n"), i32_sub(local("end"), local("start")))
-        ),
-        [call(rt_fail(), [local("s"), token("Slice out of bounds")])]
-      ),
-      when_true(
-        local("checkUtf8"),
-        [
-          when_true(
-            i32_or(
-              call("utf8.cont", [call("byte", [local("x"), local("start")])]),
-              call("utf8.cont", [call("byte", [local("x"), i32_add(local("start"), local("n"))])])
-            ),
-            [call(rt_fail(), [local("s"), token("String byte slice splits a UTF-8 character")])]
-          )
-        ]
-      ),
-      call("text.view", [local("type"), local("x"), local("start"), local("n")])
-    ]
+    body: view
+  )
+
+  var range = checks
+  range.extend([local("x"), local("start"), local("n")])
+  define(~m, rt_text_checked_range(),
+    params: [
+      slot("s", "i32"), slot("x", "eqref"), slot("start", "i32"), slot("n", "i32"), slot("checkUtf8", "i32")
+    ],
+    results: ["eqref", "i32", "i32"],
+    locals: [slot("end", "i32")],
+    body: range
   )
 
   define(~m, rt_operation("string_slice_bytes"),

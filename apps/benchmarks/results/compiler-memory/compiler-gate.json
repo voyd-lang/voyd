@@ -1,0 +1,109 @@
+{
+  "format": 1,
+  "date": "2026-12-31T20:54:54.584Z",
+  "revision": "524f8720f46f8d49ff972cec6ba697ca7d3952c7",
+  "environment": {"cpu":"Apple M5 Ultra","arch":"arm64","os":"darwin 27.3.0","node":"v26.15.1","v8":"14.6.202.34-node.59","wasmtime":"51.0.0","rust":"rustc 1.99.1 (58cf8f9c3 2026-10-13) (Homebrew)","nodeOptions":""},
+  "sourceRevision": "e8e93759533730c284f1cf320c78a5ace759c45c",
+  "source": "c15c9335467370fcb54769759ae6bf18724a75cef0419f93f1a671101cb871e0",
+  "originalSource": "072e9666e635aa539c1eef9689e2241db40994ab2d7e2a65207581011ce11d34",
+  "producer": {
+    "name": "Voyd",
+    "inputs": "6e624d82f2d7596e6f927847ed2d2fdbefa6a985ad7a2d73ab914eaea1c94c4b",
+    "seed": "0fccd6626851310c06ff97e41cfc1fafa912d684a6cfb6078842fffaa5ec41bf",
+    "stage1": "e136f4790952177ec47482c41d7bb2dc73a13bd1dea6473bc8b64f0db897597c",
+    "sources": "4f74c4c8bebe94c886a6765f731c16c7c0b3de2d54304331526e88048d97b2a5",
+    "compiler": "3c9ae93017caf24d4416fa9779f9b9a54c9e3f1382dd1c7b5370bfc3232c9456",
+    "analysis": "2e570abf9edd6004e08e7504e925839b91ac08dbb5b1368621515e97761317d4",
+    "runtimeObjectVersion": 4,
+    "runtime": "6e08e54fc9456564853864000f10d304dc38796ff8cc6b4db0ccf56ded677429",
+    "instrumented": "46677216dd2e76a89e6d78478774b3e36a221178d65debeded49baa1a88d7377"
+  },
+  "protocol": {"compiler":"voyd","programs":"release","compilerEngine":"V8","programCache":"none","heap":{"V8":"default","Wasmtime":"copying JIT, default heap, 256 KiB minimum for bound handlers"}},
+  "compilerOnly": true,
+  "rounds": [
+    {
+      "compiler": {
+        "setupMs": 25.163416,
+        "coldMs": 288.721584,
+        "peakKiB": 490720,
+        "releasePeakKiB": 734816,
+        "hashes": ["f92caaad5209f97027fb76370cfe0c5358c8ccafd007234205c593868011cdbb","57d04273d62f62f87228fd8aeacf2d113dd25974b15e01992167afbaf0ca819b"],
+        "release": "544ce5d5bd6a6ebc944402122fab3ddf605bf9a3a318249187fcbbca2b851393",
+        "full": {"cache":"none","warmup":[169.61479199999997,162.88125000000002,161.85804200000007],"samples":[159.57104100000015,159.44516700000008,159.92287499999998,156.21566699999994,155.79387500000007,157.17525,159.806333]},
+        "edit": {"cache":"memory","warmup":[187.36841700000002,3.4691249999999627,2.201416999999992],"samples":[2.0219160000001466,2.4798749999999927,1.9173329999998714,2.03970900000013,1.5186659999999392,7.881291000000147,1.7219169999998485],"stats":{"parsed":1,"reused":128,"reusedDeclarations":15}},
+        "postLinkMs": {"cache":"none","warmup":[1285.3724170000005,1270.712042],"samples":[1269.327875,1269.2376249999998,1268.494458000001]},
+        "phases": {
+          "cache": "none",
+          "warmup": [
+            {"sdk":11.174376000000848,"parse":43.86845899999389,"resolve":19.50812400000723,"semantics":117.13474999999926,"optimize":28.591833000000406,"plan":20.705416999999215,"emit":23.150125000000116,"runtime":13.317124999997759,"validate":0,"serialize":6.789792000001398,"v8":1.1754579999997077},
+            {"sdk":9.002917000001617,"parse":27.63892100000521,"resolve":12.024578999995356,"semantics":74.20458300000064,"optimize":16.2171670000007,"plan":11.213957999998456,"emit":15.620750000000044,"runtime":6.626375000001644,"validate":0,"serialize":4.300999999997657,"v8":1.2064169999994192}
+          ],
+          "samples": [
+            {"sdk":8.595208000000639,"parse":28.118465000012293,"resolve":9.946826999987024,"semantics":70.04154200000085,"optimize":15.54674999999952,"plan":10.236708000000363,"emit":12.991749999999229,"runtime":6.418584000002738,"validate":0,"serialize":3.853832999999213,"v8":1.1743749999986903},
+            {"sdk":8.311040999997203,"parse":27.307580999988204,"resolve":9.543128000012075,"semantics":68.32266700000037,"optimize":15.887749999999869,"plan":10.169499999999971,"emit":12.88666700000067,"runtime":6.066541000001962,"validate":0,"serialize":4.255082999998194,"v8":1.2295420000009472},
+            {"sdk":8.347375000001193,"parse":27.248543000008794,"resolve":9.54249899999013,"semantics":68.04104199999892,"optimize":15.344958000001498,"plan":9.912457999998878,"emit":12.773959000000104,"runtime":6.0706240000017715,"validate":0,"serialize":3.679791999998997,"v8":1.156582999999955},
+            {"sdk":8.674457999999504,"parse":27.24570400000266,"resolve":9.49575399999776,"semantics":66.92041700000118,"optimize":15.072582999999213,"plan":9.676292000000103,"emit":12.369957999999315,"runtime":5.964458000000377,"validate":0,"serialize":3.8964169999999285,"v8":1.0767089999990276},
+            {"sdk":8.876831999998103,"parse":29.23541999999179,"resolve":9.549914000008357,"semantics":67.5732079999998,"optimize":15.68237500000032,"plan":10.155749999999898,"emit":12.136209000000235,"runtime":5.876791999999114,"validate":0,"serialize":3.7392910000016855,"v8":0.8124170000010054}
+          ]
+        },
+        "counts": {"peakLiveFrames":60,"fullTableCopies":5379,"allocatedBytes":8548192,"copiedEntries":127542,"growthEvents":1291,"peakLiveBytes":7397536},
+        "linkedBytes": 1703433
+      }
+    }
+  ],
+  "allocations": {
+    "compiler": "3c9ae93017caf24d4416fa9779f9b9a54c9e3f1382dd1c7b5370bfc3232c9456",
+    "runtime": "6e08e54fc9456564853864000f10d304dc38796ff8cc6b4db0ccf56ded677429",
+    "source": "c15c9335467370fcb54769759ae6bf18724a75cef0419f93f1a671101cb871e0",
+    "output": "f92caaad5209f97027fb76370cfe0c5358c8ccafd007234205c593868011cdbb",
+    "sites": 2898,
+    "counts": {"struct.new":3047279,"array.new_default":562992,"array.new_fixed":320369,"array.new":0,"array.new_data":3},
+    "total": 3930643
+  },
+  "metrics": {
+    "WasmGC constructions": {"value":3930643,"kind":"count"},
+    "compiler bytes": {"value":1703433,"kind":"count"},
+    "fullTableCopies": {"value":5379,"kind":"count"},
+    "copiedEntries": {"value":127542,"kind":"count"},
+    "peakLiveBytes": {"value":7397536,"kind":"count"},
+    "allocatedBytes": {"value":8548192,"kind":"count"},
+    "full": {"value":159.44516700000008,"mad":0.4777079999998932,"kind":"ms"},
+    "edit": {"value":2.0219160000001466,"mad":0.2999990000002981,"kind":"ms"},
+    "postLinkMs": {"value":1269.2376249999998,"mad":0.09025000000019645,"kind":"ms"},
+    "peakKiB": {"value":490720,"mad":0,"kind":"KiB"},
+    "releasePeakKiB": {"value":734816,"mad":0,"kind":"KiB"},
+    "phase.sdk": {"value":8.595208000000639,"mad":0.24783299999944575,"kind":"ms"},
+    "phase.parse": {"value":27.307580999988204,"mad":0.06187699998554308,"kind":"ms"},
+    "phase.resolve": {"value":9.543128000012075,"mad":0.006785999996282044,"kind":"ms"},
+    "phase.semantics": {"value":68.04104199999892,"mad":0.46783399999912945,"kind":"ms"},
+    "phase.optimize": {"value":15.54674999999952,"mad":0.20179199999802222,"kind":"ms"},
+    "phase.plan": {"value":10.155749999999898,"mad":0.08095800000046438,"kind":"ms"},
+    "phase.emit": {"value":12.773959000000104,"mad":0.21779099999912432,"kind":"ms"},
+    "phase.runtime": {"value":6.066541000001962,"mad":0.10208300000158488,"kind":"ms"},
+    "phase.serialize": {"value":3.853832999999213,"mad":0.11454199999752745,"kind":"ms"},
+    "phase.v8": {"value":1.156582999999955,"mad":0.07295900000099209,"kind":"ms"}
+  },
+  "comparison": [
+    {"name":"WasmGC constructions","unit":"count","base":9187319,"head":3930643,"delta":-5256676,"relative":-0.5721664829532969,"margin":183746.38,"verdict":"pass"},
+    {"name":"compiler bytes","unit":"count","base":1724049,"head":1703433,"delta":-20616,"relative":-0.011957896788316342,"margin":34480.98,"verdict":"pass"},
+    {"name":"fullTableCopies","unit":"count","base":5415,"head":5379,"delta":-36,"relative":-0.006648199445983379,"margin":108.3,"verdict":"pass"},
+    {"name":"copiedEntries","unit":"count","base":149773,"head":127542,"delta":-22231,"relative":-0.1484312926896036,"margin":2995.46,"verdict":"pass"},
+    {"name":"peakLiveBytes","unit":"count","base":16642752,"head":7397536,"delta":-9245216,"relative":-0.5555100502609184,"margin":332855.04,"verdict":"pass"},
+    {"name":"allocatedBytes","unit":"count","base":18116192,"head":8548192,"delta":-9568000,"relative":-0.5281463124259226,"margin":362323.84,"verdict":"pass"},
+    {"name":"full","unit":"ms","base":235.93962499999998,"head":159.44516700000008,"delta":-76.4944579999999,"relative":-0.32421200126939215,"mad":0.4777079999998932,"margin":18.875169999999997,"verdict":"pass"},
+    {"name":"edit","unit":"ms","base":175.84895800000004,"head":2.0219160000001466,"delta":-173.8270419999999,"relative":-0.9885019733810413,"mad":0.2999990000002981,"margin":14.067916640000004,"verdict":"pass"},
+    {"name":"postLinkMs","unit":"ms","base":1367.212916999999,"head":1269.2376249999998,"delta":-97.97529199999917,"relative":-0.071660595640788,"mad":0.09025000000019645,"margin":109.37703335999991,"verdict":"pass"},
+    {"name":"peakKiB","unit":"KiB","base":525856,"head":490720,"delta":-35136,"relative":-0.06681677113126026,"mad":0,"margin":42068.48,"verdict":"pass"},
+    {"name":"releasePeakKiB","unit":"KiB","base":731744,"head":734816,"delta":3072,"relative":0.004198189530764858,"mad":0,"margin":58539.520000000004,"verdict":"pass"},
+    {"name":"phase.sdk","unit":"ms","base":15.47204199999942,"head":8.595208000000639,"delta":-6.87683399999878,"relative":-0.4444684159982915,"mad":0.24783299999944575,"margin":1.3200059999981022,"verdict":"pass"},
+    {"name":"phase.parse","unit":"ms","base":45.87112200001138,"head":27.307580999988204,"delta":-18.56354100002318,"relative":-0.4046890546958623,"mad":0.06187699998554308,"margin":3.6696897600009106,"verdict":"pass"},
+    {"name":"phase.resolve","unit":"ms","base":9.707911999994394,"head":9.543128000012075,"delta":-0.16478399998231907,"relative":-0.016974195891187954,"mad":0.006785999996282044,"margin":3.071879999957673,"verdict":"pass"},
+    {"name":"phase.semantics","unit":"ms","base":101.3145829999994,"head":68.04104199999892,"delta":-33.27354100000048,"relative":-0.3284180817286755,"mad":0.46783399999912945,"margin":8.105166639999952,"verdict":"pass"},
+    {"name":"phase.optimize","unit":"ms","base":22.536958000000595,"head":15.54674999999952,"delta":-6.990208000001076,"relative":-0.3101664386116747,"mad":0.20179199999802222,"margin":1.8029566400000476,"verdict":"pass"},
+    {"name":"phase.plan","unit":"ms","base":11.453457999999955,"head":10.155749999999898,"delta":-1.297708000000057,"relative":-0.11330272481900767,"mad":0.08095800000046438,"margin":0.9162766399999964,"verdict":"pass"},
+    {"name":"phase.emit","unit":"ms","base":14.569124999999985,"head":12.773959000000104,"delta":-1.795165999999881,"relative":-0.12321714584780369,"mad":0.21779099999912432,"margin":1.5119999999969878,"verdict":"pass"},
+    {"name":"phase.runtime","unit":"ms","base":9.279375000001892,"head":6.066541000001962,"delta":-3.21283399999993,"relative":-0.34623387889801577,"mad":0.10208300000158488,"margin":1.7490000000070722,"verdict":"pass"},
+    {"name":"phase.serialize","unit":"ms","base":8.52179200000137,"head":3.853832999999213,"delta":-4.667959000002156,"relative":-0.5477673005867083,"mad":0.11454199999752745,"margin":0.8317500000030122,"verdict":"pass"},
+    {"name":"phase.v8","unit":"ms","base":1.0950419999990118,"head":1.156582999999955,"delta":0.06154100000094331,"relative":0.05619967088111584,"mad":0.07295900000099209,"margin":0.27062699999441975,"verdict":"pass"}
+  ]
+}

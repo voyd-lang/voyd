@@ -1,6 +1,8 @@
 import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
+import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import binaryen from "binaryen";
 import { readLinkedModule } from "./link-map.js";
+import { relocateRelease } from "./relocate-release.js";
 
 /** Shared by Node and browser SDKs. The compiler and its reproducible
  * bootstrap remain independent of the optional host-side optimizer. */
@@ -9,11 +11,22 @@ export function postLink(
   emitWasmText = false,
   cache?: PostLinkCache,
 ) {
-  // Compare the entire freshly linked module, including the ABI and
-  // debug sections. Avoid retaining WAT and never expose cached bytes.
+  // Avoid retaining WAT and never expose cached bytes.
   const last = cache?.last;
-  if (!emitWasmText && last && identical(wasm, last.input)) {
-    return { wasm: last.output.slice(), wasmText: undefined };
+  if (!emitWasmText && cache && last) {
+    if (sameBytes(wasm, last.input)) {
+      // Adopt an equal fresh image too. The next unchanged request can
+      // use identity without keeping two copies of the same module.
+      last.input = wasm;
+      return { wasm: last.bytes.slice(), wasmText: undefined };
+    }
+    const bytes = relocateRelease(wasm, last);
+    if (bytes) {
+      // A module also exposes its custom sections. Only an exact hit
+      // above can reuse an already compiled WebAssembly.Module.
+      cache.last = { input: wasm, bytes };
+      return { wasm: bytes.slice(), wasmText: undefined };
+    }
   }
   const debug = binaryen.getDebugInfo();
   try {
@@ -46,7 +59,7 @@ export function postLink(
         throw new Error("Invalid Wasm after Binaryen optimization");
       const output = emit();
       const wasmText = emitWasmText ? mod.emitText() : undefined;
-      if (cache) cache.last = { input: wasm, output: Uint8Array.from(output) };
+      if (cache) cache.last = { input: wasm, bytes: Uint8Array.from(output) };
       return { wasm: output, wasmText };
     } finally {
       mod.dispose();
@@ -56,13 +69,14 @@ export function postLink(
   }
 }
 
-/** Private to one compiler. The input is the guest's unexposed byte buffer. */
-export type PostLinkCache = {
-  last?: { input: Uint8Array; output: Uint8Array };
+/** One generation of private bytes. A new generation must get a fresh
+ * slot even if we can apply all its edits in place. */
+export type CachedImage = {
+  bytes: Uint8Array;
+  module?: WeakRef<WebAssembly.Module>;
 };
 
-function identical(a: Uint8Array, b: Uint8Array) {
-  if (a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
+/** Private to one compiler. The input is the guest's unexposed byte buffer. */
+export type PostLinkCache = {
+  last?: CachedImage & { input: Uint8Array };
+};

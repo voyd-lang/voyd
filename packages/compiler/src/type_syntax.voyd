@@ -1,9 +1,9 @@
 use src::attribute_syntax::annotations
 use src::cursor::{
   Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
-  extent, follows, identifier, look, newline, report, same_line, unexpected
+  extent, follows, identifier, look, newline, report, rewind, same_line, split_angle, unexpected
 }
-use src::diagnostics::{ DiagnosticCode, Issue }
+use src::diagnostics::DiagnosticCode
 use src::identifiers::is_identifier
 use src::kinds::ExprKind
 use src::lexer::{ Token, TokenKind }
@@ -22,12 +22,16 @@ pub fn parse_type(~p: Cursor) -> String
   value
 
 fn union_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  if not follows(p, "|"):
+    return first
   var types = [first]
-  while follows(p, "|"):
+  while true:
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(intersection(~p))
-  if types.len() == 1: types.at(0) else: "#union<" + join_text(types, ",") + ">"
+    if not follows(p, "|"):
+      break
+  "#union<" + join_text(types, ",") + ">"
 
 fn intersection(~p: Cursor) -> String
   let indent = current(p).indent
@@ -35,12 +39,16 @@ fn intersection(~p: Cursor) -> String
   intersection_tail(~p, first, indent: indent)
 
 fn intersection_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  if not follows(p, "&"):
+    return first
   var types = [first]
-  while follows(p, "&"):
+  while true:
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(primary_type(~p))
-  if types.len() == 1: types.at(0) else: "#intersection<" + join_text(types, ",") + ">"
+    if not follows(p, "&"):
+      break
+  "#intersection<" + join_text(types, ",") + ">"
 
 fn primary_type(~p: Cursor) -> String
   if eat(~p, "fn"):
@@ -169,7 +177,7 @@ fn type_list(~p: Cursor, close: String) -> Array<String>
 // token intact so speculative value parsing can still read a comparison.
 fn close_angle(~p: Cursor, opening: Token) -> void
   if at(p, ">="):
-    p.split = p.pos
+    split_angle(~p)
   else:
     end_list(~p, opening, close: ">")
 
@@ -191,9 +199,7 @@ fn specialization(~p: Cursor, { value: bool }) -> String
   if value and (p.diagnostics.len() > 0 or items.len() == 0 or (not newline(p) and invalid)):
     if not p.diagnostics.is_empty() and p.diagnostics.at(0).code is DiagnosticCode::ParseDepth:
       return ""
-    p.pos = start
-    p.split = split
-    p.diagnostics = Array<Issue>()
+    rewind(~p, start, split: split)
     return ""
   if items.len() == 0:
     unexpected(~p, "Expected a type argument")
@@ -284,9 +290,8 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
       unexpected(~p, "Use only one visibility modifier on an object field")
       break
     let name = identifier(~p)
-    if names.contains(name):
+    if not names.insert(name):
       report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
-    names.insert(name)
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)

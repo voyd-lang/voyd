@@ -17,7 +17,7 @@ use src::semantics::check
 use src::source::Span
 use src::tree::{ Decl, Expr, node }
 use src::type_text::type_text
-use src::types::{ Types, describe, fail, instantiate, type_for }
+use src::types::{ Types, describe, fail, instantiate, type_for, type_present }
 use src::program::{ IR, dead, unit }
 
 pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
@@ -93,7 +93,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     context = child_context(~w, b, ~errors, parent: e, family: family)
     if context == "" and w.diagnostic_element != "" and family == base_name(w.diagnostic_element):
       context = w.diagnostic_element
-  let start = b.vars.len()
+  let start = b.local_count()
   let value = try
     apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
   finally:
@@ -133,17 +133,17 @@ fn child_context(~w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, fami
       let item = check(~trial, ~scope, e: value)
       let result_type = if base_name(item.ty) == "Array": type_args(item.ty)[0] ?? "" else: item.ty
       if trial.types.diagnostics.is_empty() and base_name(result_type) == family:
-        if w.types.table.contains(result_type):
+        if type_present(w.types, result_type):
           ty = result_type
         else:
           // A child can introduce a nested nominal type in a private scope.
           // Recreate it from in-scope arguments, never copy trial IR or locals.
           var known = true
           for arg in type_args(result_type):
-            if not w.types.table.contains(arg):
+            if not type_present(w.types, arg):
               let info = describe(trial.types, arg)
-              let table = w.types.table
-              if info.origin < 0 or info.args.is_empty() or info.args.any((part) => not table.contains(part)):
+              let available = w.types
+              if info.origin < 0 or info.args.is_empty() or info.args.any((part) => not type_present(available, part)):
                 known = false
                 break
               instantiate(~w.types, declaration_id(info.origin), args: info.args, span: child.span)
@@ -279,12 +279,13 @@ fn child_value(~w: World, ~b: Body, { e: Expr, want: String, choices: Array<i32>
 
 fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> Candidate
   let d = types.graph.declarations.at(index)
-  let positions = bind_arguments(d, labels)
-  let valid = (positions[0] ?? 0) != -2
-  if not valid:
-    fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
+  let positions = match bind_arguments(d, labels)
+    Some { value }: value
+    None:
+      fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
+      return missing_candidate()
   Candidate {
-    index: if valid: index else: -1, score: 0, trait_id: "", ambiguous: false,
+    index, score: 0, trait_id: "", ambiguous: false,
     positions, bindings: Dict<String, String>()
   }
 
@@ -362,7 +363,7 @@ fn constructor(~types: Types, module: String, { provider: String, e: Expr, attrs
       else:
         if e.items.len() > e.labels.len():
           continue
-      if (bind_arguments(d, labels)[0] ?? 0) == -2:
+      if bind_arguments(d, labels) is None:
         continue
       if size < 0 or d.params.len() < size:
         best = index

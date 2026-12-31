@@ -130,6 +130,7 @@ The [portable library](../../tests/conformance/cases/derivations/library.voyd) e
 
 ## Effects
 
+- `effects.dispatch-row.rejected` checks that callers honor a trait method’s effect row even when every concrete target is pure.
 - `effects.writers.buffer`, `effects.writers.failed`, `effects.writers.streams` and `effects.writer-bound.rejected` check writer effects, results and host requests. `effects.writers.stop` checks the host request for intentional exit.
 - `effects.exported-alias.rejected` checks an exported type alias's public method. `modules.forwarding.measure` exercises inference for a private helper and its public trait implementation.
 - `typing.bare-open.rejected` distinguishes a type name from the `(open)` marker. `effects.method-bound` checks a stricter implementation promise. `runtime.inference.row-arguments` checks inference through specialized callback types. `runtime.inference.recursive-rows`, `effects.forwarded-inputs.recursive`, `effects.recursive-lambda`, `effects.recursive-storage` and `effects.recursive-sources` exercise recursive calls through function values, closures, aliases and structural fields.

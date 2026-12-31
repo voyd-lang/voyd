@@ -92,9 +92,9 @@ pub fn replay_frame(~trace: Trace, previous: Trace, { span: Span, recovery: bool
         frame(~trace, span, first_local: first_local, first_use: first_use)
     None: void
 
-// A positional edit in an isolated function has no users outside this
-// frame. If its size changed, rebuild in queue order so that subsequent
-// frames and enclosing ranges keep their offsets.
+// Positional parameters have no users outside this frame. The function
+// name itself can have callers. Relocate them after all frames match.
+// Different counts require rebuilding the offsets in queue order.
 pub fn replace_frame(~trace: Trace, checked: Trace, { prior: Decl, next: Decl, slot: i32 }) -> bool
   let empty = Frame { first_local: 0, end_local: 0, first_use: 0, end_use: 0 }
   let old = trace.frames[prior.span] ?? empty
@@ -103,13 +103,18 @@ pub fn replace_frame(~trace: Trace, checked: Trace, { prior: Decl, next: Decl, s
   let uses = old.end_use - old.first_use
   if locals != current.end_local - current.first_local or uses != current.end_use - current.first_use:
     return false
-  if not next.explicit_row and (prior.span != next.span or prior.params_end != next.params_end):
+  if not next.explicit_row and
+    (prior.span != next.span or prior.params_end != next.params_end or prior.name_span != next.name_span):
     // A constant, test or explicit row can make the queue and row
     // indices diverge. Never patch a different declaration's row.
-    if slot >= trace.rows.len() or trace.rows.at(slot).span != prior.span:
+    if slot >= trace.rows.len():
       return false
     var row = trace.rows.at(slot)
+    if row.span != prior.span or row.nameSpan != prior.name_span:
+      return false
     row.span = next.span
+    row.nameSpan = next.name_span
+    row.written = next.row_site
     row.offset = next.params_end
     trace.rows[slot] = row
   for i in 0..<locals:
@@ -117,9 +122,31 @@ pub fn replace_frame(~trace: Trace, checked: Trace, { prior: Decl, next: Decl, s
   for i in 0..<uses:
     trace.references[old.first_use + i] = checked.references.at(current.first_use + i)
   if (locals > 0 or uses > 0) and prior.span != next.span:
+    // A shift can overlap a later frame. Rebuild in queue order
+    // instead of overwriting any entry still needed for this edit.
+    if trace.frames.contains(next.span):
+      return false
     trace.frames.remove(prior.span)
     trace.frames[next.span] = old
   true
+
+// Resolve against the previous observations. A new site can occupy an
+// old declaration's position and several names can move in one edit.
+// An isolated body only refers to its own parameters and fields.
+pub fn relocate_calls(~trace: Trace, previous: Trace, { moved: Dict<Span, Span> }) -> void
+  var files = Set<String>()
+  for entry in moved:
+    files.insert(entry.key.file)
+  for i in 0..<previous.references.len():
+    let target = previous.references.at(i).target
+    if not files.contains(target.file):
+      continue
+    match moved[target]
+      Some { value }:
+        var item = trace.references.at(i)
+        item.target = value
+        trace.references[i] = item
+      None: void
 
 pub fn enter_body(~w: World, target: Target) -> void
   let d = target.decl
@@ -166,7 +193,7 @@ pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) ->
   let target = w.targets.at(index)
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or
-    d.body.kind is ExprKind::Missing or bundled_body(w.types.graph, d) or w.types.graph.scopes.contains(d.module):
+    d.missing_body() or bundled_body(w.types.graph, d) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
   if not summaries.is_empty():

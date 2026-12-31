@@ -14,12 +14,18 @@ export function emitWithSections(
   const last = wasmSections(binary).at(-1);
   if (!sourceMap || last?.name !== "sourceMappingURL")
     throw new Error("Missing trailing Binaryen source map");
-  const url = utf8(prefix + encodeURIComponent(sourceMap));
   return concat([
     binary.subarray(0, binary.length - last.bytes.length),
     ...custom,
-    customSection("sourceMappingURL", blob(url)),
+    sourceMapSection(sourceMap),
   ]);
+}
+
+export function sourceMapSection(sourceMap: string) {
+  return customSection(
+    "sourceMappingURL",
+    blob(utf8(prefix + encodeURIComponent(sourceMap))),
+  );
 }
 
 // Binaryen 125 writes source names directly into a quoted JSON string.
@@ -55,8 +61,10 @@ export class WasmReader {
     ) {
       const byte = this.bytes[this.offset++]!;
       if (shift === 28 && byte > 15) break;
-      result += (byte & 127) * 2 ** shift;
-      if (byte < 128) return result;
+      // The fifth byte was range-checked above. Keep all 32 bits,
+      // including the sign bit of the intermediate JS bitwise result.
+      result |= (byte & 127) << shift;
+      if (byte < 128) return result >>> 0;
     }
     throw new Error("Invalid Wasm u32");
   }

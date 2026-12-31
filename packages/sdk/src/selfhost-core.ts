@@ -10,6 +10,10 @@ import {
   runWasm,
 } from "@voyd-lang/js-host";
 import {
+  cloneModule,
+  createArtifactReader,
+} from "@voyd-lang/js-host/artifact.js";
+import {
   bindCapabilities,
   selectExternals,
   type PublicCapabilities,
@@ -19,7 +23,11 @@ import {
   type Documentation,
 } from "./selfhost/documentation.js";
 import { host, program } from "./program.js";
-import type { PostLinkCache } from "./selfhost/post-link.js";
+import {
+  unpackDeclarations,
+  type DeclarationIndex,
+} from "./selfhost/declaration-index.js";
+import type { CachedImage, PostLinkCache } from "./selfhost/post-link.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 import type {
   PerformanceCost,
@@ -60,10 +68,11 @@ export function createSelfHostedCore(
   const runtime = Uint8Array.from(inputs.runtime);
   const instrumentedRuntime =
     inputs.instrumentedRuntime && Uint8Array.from(inputs.instrumentedRuntime);
-  validateRuntimeObjects(runtime, instrumentedRuntime);
+  validateRuntimeObjects(runtime, instrumentedRuntime, wasm);
   const session = useParseCache(inputs)
     ? createCompilerSession(wasm)
     : undefined;
+  const artifactFor = session ? createArtifactReader() : readArtifact;
   const entries = readArtifact(wasm).exports;
   const incremental =
     session && (entries.compile_edits || entries.compile_changes);
@@ -72,6 +81,7 @@ export function createSelfHostedCore(
     : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
+  let lastImage: LinkedImage | WeakRef<LinkedImage> | undefined;
   let generation = 0;
   async function project({
     entryName,
@@ -79,6 +89,7 @@ export function createSelfHostedCore(
     sources,
     namespace = "",
     explainCosts = false,
+    release = false,
   }: {
     entryName:
       | "compile_project"
@@ -89,6 +100,7 @@ export function createSelfHostedCore(
     sources: Record<string, string>;
     namespace?: string;
     explainCosts?: boolean;
+    release?: boolean;
   }) {
     if (explainCosts && !entries.compile_explained)
       throw new TypeError("This compiler does not support cost reports");
@@ -103,17 +115,14 @@ export function createSelfHostedCore(
     sources[entry] = inputs.source!;
     const checkOnly = entryName === "check_project";
     const compile = entryName === "compile_project" || checkOnly;
-    const cachedEntry =
-      !explainCosts &&
-      compile &&
-      entries.compile_session &&
-      (session || checkOnly)
+    const sessionEntry =
+      !explainCosts && compile && entries.compile_session
         ? ("compile_session" as const)
-        : entryName === "inspect_project" && entries.inspect_session && session
+        : entryName === "inspect_project" && entries.inspect_session
           ? ("inspect_session" as const)
           : undefined;
     const workspace =
-      cachedEntry ||
+      sessionEntry ||
       (entryName === "compile_project" && entries.compile_workspace)
         ? workspaceFiles(inputs)
         : undefined;
@@ -125,18 +134,49 @@ export function createSelfHostedCore(
       include_tests: inputs.includeTests ?? false,
       optimize: inputs.optimize ?? false,
     };
-    // Only the immediately preceding successful compile can supply an
-    // index. An inspection, a failed load or a parallel checkout starts
-    // with a full transfer. The guest alone decides which files match.
+    // Reuse the index from the preceding successful build or check.
+    // An inspection, a failed load or a parallel checkout starts with
+    // a full transfer. The guest alone decides which files match.
     const current = ++generation;
     const previous =
-      !explainCosts && compile && (!checkOnly || cachedEntry)
+      !explainCosts && compile && (!checkOnly || sessionEntry)
         ? lastIndex
         : undefined;
     lastIndex = undefined;
-    const invocation = cachedEntry
+    // Lease the private module bytes from before post-link with the same machine.
+    // An overlapping request cannot patch or publish this generation's copy.
+    const canPatch =
+      session &&
+      entries.compile_delta &&
+      sessionEntry === "compile_session" &&
+      !checkOnly;
+    // A check may queue edits against the same guest image. Keep its
+    // private bytes available without pinning the last binary throughout
+    // a check-only session. A later compile_delta must confirm a match.
+    const pending =
+      checkOnly && lastImage && !(lastImage instanceof WeakRef)
+        ? new WeakRef(lastImage)
+        : lastImage;
+    const image = canPatch
+      ? pending instanceof WeakRef
+        ? pending.deref()
+        : pending
+      : undefined;
+    lastImage = undefined;
+    // Transfer a full index in bulk. Existing sessions usually need
+    // only a handful of records from the changed files.
+    const indexed =
+      sessionEntry === "compile_session" &&
+      !image &&
+      !previous &&
+      entries.compile_indexed;
+    const invocation = sessionEntry
       ? {
-          entryName: cachedEntry,
+          entryName: image
+            ? ("compile_delta" as const)
+            : indexed
+              ? ("compile_indexed" as const)
+              : sessionEntry,
           args: [
             request,
             object,
@@ -196,24 +236,52 @@ export function createSelfHostedCore(
       );
     }
     if (!compile) return raw;
-    if (checkOnly && !cachedEntry) {
+    if (indexed) {
+      const { changes, index } = raw as {
+        changes: Changes;
+        index: DeclarationIndex;
+      };
+      changes.project.declarations = unpackDeclarations(index);
+      raw = changes;
+    }
+    if (checkOnly && !sessionEntry) {
       const inspected = raw as Checked;
       return { analysis: analysisOf(inspected, inspected.diagnostics) };
     }
     const explained = explainCosts
       ? (raw as { project: Project; costs: PerformanceCost[] })
       : undefined;
+    const delta = image ? (raw as Delta) : undefined;
     const changes =
-      !explained && (cachedEntry || previous || workspace)
+      delta?.changes ??
+      (!explained && (sessionEntry || previous || workspace)
         ? (raw as Changes)
-        : undefined;
+        : undefined);
     const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
+    let linked: LinkedImage | undefined;
+    if (image && delta?.patched) {
+      linked = image;
+      if (delta.writes.length) {
+        // A release may still be waiting for Binaryen, or using these
+        // exact bytes as its cache key. Detach before the first write.
+        linked = { bytes: image.shared ? image.bytes.slice() : image.bytes };
+        for (const { offset, bytes } of delta.writes)
+          linked.bytes.set(bytes, offset);
+      }
+      // Only the post-link step can borrow a private buffer. Callers
+      // may mutate or transfer the result of a non-release compilation.
+      output.wasm = release ? linked.bytes : linked.bytes.slice();
+    } else if (canPatch && generation === current && output.success) {
+      linked = { bytes: release ? output.wasm : output.wasm.slice() };
+    }
+    if (release && linked) linked.shared = true;
     const analysis = analysisOf(
       project,
       output.diagnostics,
       previous && changes ? { previous, changes } : undefined,
     );
+    if (generation === current) lastImage = linked;
     if (
       incremental &&
       generation === current &&
@@ -222,9 +290,11 @@ export function createSelfHostedCore(
       // of the last application. Keep the semantic session warm.
       !project.derived &&
       Object.keys(analysis.modules).length === project.sources.length
-    )
+    ) {
       lastIndex = analysis.modules;
-    return { output, api, analysis, costs: explained?.costs };
+      if (checkOnly) lastImage = pending;
+    }
+    return { output, api, analysis, costs: explained?.costs, linked };
   }
   return {
     ...host(isolate),
@@ -334,39 +404,47 @@ export function createSelfHostedCore(
       const sources: Record<string, string> = Object.create(null);
       try {
         const inputs = load(options);
+        const release = inputs.optimize && inputs.optimizeWasm !== false;
         const {
           output: result,
           api,
           analysis,
           costs,
+          linked,
         } = (await project({
           entryName: "compile_project",
           explainCosts: options.explainCosts,
+          release,
           inputs,
           sources,
         })) as Pick<Project, "output" | "api"> & {
           analysis: SelfHostedAnalysis;
           costs?: PerformanceCost[];
+          linked?: CachedImage;
         };
         const { diagnostics } = result;
         if (!result.success) return { success: false, diagnostics, analysis };
-        const { wasm, wasmText } =
-          inputs.optimize && inputs.optimizeWasm !== false
-            ? (await import("./selfhost/post-link.js")).postLink(
-                result.wasm,
-                inputs.emitWasmText,
-                postLinkCache,
-              )
-            : {
-                wasm: result.wasm,
-                wasmText: inputs.emitWasmText
-                  ? await disassemble(result.wasm)
-                  : undefined,
-              };
-        const module = await WebAssembly.compile(
-          wasm as Uint8Array<ArrayBuffer>,
-        );
-        const artifact = readArtifact(module);
+        const { wasm, wasmText } = release
+          ? (await import("./selfhost/post-link.js")).postLink(
+              result.wasm,
+              inputs.emitWasmText,
+              postLinkCache,
+            )
+          : {
+              wasm: result.wasm,
+              wasmText: inputs.emitWasmText
+                ? await disassemble(result.wasm)
+                : undefined,
+            };
+        // Post-link has its own cache keyed by all its input bytes. Only
+        // an exact hit in the corresponding stage can reuse compiled code.
+        const image = release ? postLinkCache?.last : linked;
+        const previous = image?.module?.deref();
+        const module =
+          (previous && cloneModule(previous)) ??
+          (await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>));
+        const artifact = artifactFor(module);
+        if (image) image.module = new WeakRef(module);
         return {
           success: true,
           wasm,
@@ -402,6 +480,10 @@ export function createSelfHostedCore(
   };
 }
 
+/** Once offered to post-link a generation stays read-only, even if a
+ * following request asks for the original Wasm without post-link. */
+type LinkedImage = CachedImage & { shared?: boolean };
+
 type Graph = {
   sources: SourceFile[];
   api: { capabilities: PublicCapabilities; externals: string[] };
@@ -420,6 +502,11 @@ type Changes = {
   project: Project;
   unchanged: string[];
   edits?: { file: string; prefix: number; suffix: number }[];
+};
+type Delta = {
+  changes: Changes;
+  patched: boolean;
+  writes: { offset: number; bytes: Uint8Array }[];
 };
 
 function analysisOf(

@@ -55,7 +55,12 @@ export function declarations(
       });
       continue;
     }
-    const children: Declaration[] = item.kind === "union" ? variants : [];
+    // Only these containers collect subsequent entries. Union variants
+    // precede their parent. Leaves can all share the frozen empty list.
+    const children: Declaration[] | undefined =
+      item.kind === "mod" || item.kind === "impl" || item.kind === "trait"
+        ? []
+        : undefined;
     const decl: Declaration = {
       kind: item.kind,
       name: item.name,
@@ -65,20 +70,11 @@ export function declarations(
       visible: item.visible,
       element: item.element || undefined,
       target: item.target,
-      params: item.params.map((p) => ({
-        name: p.name,
-        label: p.label,
-        nameSpan: p.token,
-        span: p.span,
-        type: p.ty,
-        doc: p.doc || undefined,
-        optional: p.optional,
-        visible: p.visible,
-      })),
-      declarations: children,
+      params: item.params.length ? item.params.map(parameter) : empty,
+      declarations: item.kind === "union" ? variants : (children ?? empty),
     };
     const nested = item.module + "::" + item.name;
-    if (item.kind === "mod") {
+    if (item.kind === "mod" && children) {
       fileIndex.scopes.set(nested, item.span);
       sections.set(nested, children);
     }
@@ -89,7 +85,7 @@ export function declarations(
     } else {
       sections.get(item.module)!.push(decl);
       parent =
-        item.kind === "impl" || item.kind === "trait"
+        children && item.kind !== "mod"
           ? { span: item.span, children }
           : undefined;
       if (item.kind === "union") variants = [];
@@ -135,6 +131,18 @@ export function declarations(
 export const key = (span: Span) => span.file + "\0" + span.start;
 export const section = (source: string, span: Span) =>
   source.slice(span.start, span.end).replace(/\s+/g, " ").trim();
+
+const empty = Object.freeze([]);
+const parameter = (p: Entry["params"][number]) => ({
+  name: p.name,
+  label: p.label,
+  nameSpan: p.token,
+  span: p.span,
+  type: p.ty,
+  doc: p.doc || undefined,
+  optional: p.optional,
+  visible: p.visible,
+});
 
 function extendModules(declarations: readonly Declaration[]) {
   for (const d of declarations) {

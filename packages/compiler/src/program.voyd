@@ -3,21 +3,97 @@
 //! operation carries its specialization and field tokens explicitly.
 use src::ids::LocalSlot
 use src::kinds::{ ContinuationMode, InstructionKind }
-use src::source::Span
+use src::names::type_args
+use src::source::{ Span, has_name }
 use src::types::TypeDescriptor
 use src::view::{ DispatchTable, EntryRequirements, TestInfo }
 
 pub obj IR {
   kind: InstructionKind, ty: String, span: Span, name: String, slot: i32,
-  args: Array<IR>, labels: Array<String>, types: Array<String>,
-  row: Array<String>, limit: String, bits: i64
+  args: Array<IR>, labels: Array<String>, types: Array<String>, data: InstructionData
 }
+
+// Share one immutable default across ordinary instructions. A borrowed
+// element still needs its bounds check, but no snapshot on extraction.
+// A borrowed array literal may reuse a shared snapshot from the pool.
+// A fresh call supplies its own storage or a protected snapshot, so a
+// later collection write can transfer the result without another copy.
+// Keep the resolved effect row in the same spelling as a function
+// type. Only effect checking and public inspection need its members.
+pub obj InstructionData { row: String, limit: String, bits: i64, borrowed: bool, fresh: bool }
+impl InstructionData
+  pub fn empty_row(self) -> bool = self.row == "#row"
+
+  pub fn is_default(self) -> bool
+    self.empty_row() and self.limit == "" and self.bits == 0i64 and not self.borrowed and not self.fresh
+
+  pub fn row_members(self) -> Array<String>
+    if self.empty_row(): [] else: type_args(self.row)
+
+let empty_data = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: false, fresh: false }
+let borrowed_element = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: true, fresh: false }
+let fresh_return = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: false, fresh: true }
+
+pub fn fresh_call(data: InstructionData) -> InstructionData
+  if data.is_default():
+    return fresh_return
+  var next = data
+  next.fresh = true
+  next
+
+pub fn borrowed_read(data: InstructionData) -> InstructionData
+  if data.is_default():
+    return borrowed_element
+  var next = data
+  next.borrowed = true
+  next
 
 pub fn ir(kind: InstructionKind, span: Span, {
   ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
   args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
 }) -> IR
-  IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
+  let data = if bits == 0i64: empty_data else: InstructionData { row: "#row", limit: "", bits, borrowed: false, fresh: false }
+  IR { kind, ty, span, name, slot, args, labels, types, data }
+
+// Call only after a recursive rewrite changed at least one argument.
+// Leave untouched paths shared with the checked program.
+pub fn with_args(value: IR, args: Array<IR>) -> IR
+  var next = value
+  next.args = args
+  next
+
+// A fresh result can move into a retaining consumer. A checked read
+// that later became a borrow no longer takes its own snapshot.
+pub fn fresh_result(value: IR) -> bool
+  if value.kind is InstructionKind::If:
+    return fresh_result(value.args.at(1)) and fresh_result(value.args.at(2))
+  if value.kind is InstructionKind::Block and not value.args.is_empty():
+    return fresh_result(value.args.at(value.args.len() - 1))
+  if value.kind == InstructionKind::Call {}:
+    return value.data.fresh
+  if value.kind is InstructionKind::Runtime and not value.data.borrowed:
+    if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
+      "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",
+      "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple", "finally"], value.name):
+      return true
+    if value.name == "read" and temporary_place(value.args.at(0)):
+      return true
+  false
+
+// A chain on a fresh receiver can move its result into the destination.
+// Following a borrowed place through the same chain still needs a copy.
+fn temporary_place(value: IR) -> bool
+  if value.kind is InstructionKind::Runtime and value.name == "cell":
+    return true
+  if not (value.kind is InstructionKind::Block) or value.args.is_empty():
+    return false
+  let last = value.args.at(value.args.len() - 1)
+  if not (last.kind is InstructionKind::Load):
+    return false
+  for item in value.args:
+    if item.kind is InstructionKind::Store and item.slot == last.slot:
+      return temporary_place(item.args.at(0))
+  false
 
 pub fn unit(span: Span) -> IR = ir(InstructionKind::Literal {}, span)
 
@@ -70,3 +146,24 @@ pub obj ProgramCodegenView {
   functions: Array<FunctionView>, types: Array<TypeDescriptor>, tests: Array<TestInfo>, tables: Array<DispatchTable>, operations: Array<Operation>,
   requirements: Array<EntryRequirements>
 }
+
+// After body emission the remaining sections need only the signatures
+// and public program data. Neither locals nor instructions cross this boundary.
+pub obj FunctionHeader {
+  id: String, span: Span, exports: Array<String>, params: Array<String>,
+  result: String, effects: Array<String>, suspending: bool
+}
+
+pub obj Headers {
+  functions: Array<FunctionHeader>, types: Array<TypeDescriptor>, operations: Array<Operation>,
+  tests: Array<TestInfo>, requirements: Array<EntryRequirements>
+}
+
+pub fn headers(view: ProgramCodegenView) -> Headers
+  var functions = Array<FunctionHeader>(capacity: view.functions.len())
+  for f in view.functions:
+    functions.push(FunctionHeader {
+      id: f.id, span: f.span, exports: f.exports, params: f.params,
+      result: f.result, effects: f.effects, suspending: f.suspending
+    })
+  Headers { functions, types: view.types, operations: view.operations, tests: view.tests, requirements: view.requirements }

@@ -1,64 +1,124 @@
 //! A local value edit can keep the entire dependency graph. Prove that
 //! the edited syntax changes only values in an already checked body.
-//! Match spans on both trees so an erased use, annotation or name lookup
-//! cannot hide a new dependency behind an otherwise identical instruction.
+//! Pair each syntax change with an instruction at both its old and new
+//! span so an erased use or name lookup cannot hide a dependency.
 use src::kinds::{ ExprKind, InstructionKind }
 use src::names::{ numeric, primitive, scalar }
 use src::program::{ FunctionView, IR }
 use src::source::{ Span, has_name }
 use src::tree::Expr
 
-pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr }) -> bool
-  var signature = old
-  signature.body = next.body
-  if signature != next or not old.effects.is_empty() or old.suspending:
+pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, closed: bool, movable: bool }) -> bool
+  if not same_signature(old, next, moved: movable):
     return false
   var edits = Array<Edit>()
-  if not differences(~edits, before, after: after):
+  if not differences(~edits, before, after: after, movable: movable):
     return false
   var cursor = 0
-  equivalent(~cursor, old.body, next: next.body, edits: edits) and cursor == edits.len()
+  equivalent(~cursor, old.body, next: next.body, edits: edits, closed: closed, movable: movable) and cursor == edits.len()
 
-obj Edit { span: Span, kind: ExprKind, before: String, after: String }
+fn same_signature(old: FunctionView, next: FunctionView, { moved: bool }) -> bool
+  var signature = old
+  signature.body = next.body
+  if moved:
+    signature.span = next.span
+  signature == next and old.effects.is_empty() and not old.suspending
 
-fn differences(~edits: Array<Edit>, old: Expr, { after: Expr }) -> bool
-  if old.kind != after.kind or old.span != after.span or old.annotation != after.annotation or
-    old.labels != after.labels or old.label_spans != after.label_spans or old.items.len() != after.items.len():
+// An independent scalar expression can change shape after a complete
+// local check. Leave changes to or from a literal result on the path
+// that rebuilds folded uses. Calls and boxed values need a separate proof.
+pub fn scalar_replacement(old: FunctionView, next: FunctionView) -> bool
+  if old.body.kind is InstructionKind::Literal or next.body.kind is InstructionKind::Literal:
+    return false
+  same_signature(old, next, moved: true) and scalar_tree(old.body) and scalar_tree(next.body)
+
+fn scalar_tree(node: IR) -> bool
+  if not scalar(node.ty) and node.ty != "void" and node.ty != "never":
+    return false
+  if not (node.kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Block |
+    InstructionKind::Unary | InstructionKind::Binary | InstructionKind::If | InstructionKind::Return):
+    return false
+  for child in node.args:
+    if not scalar_tree(child):
+      return false
+  true
+
+// Reachability may have renumbered calls or folded nullary calls to
+// literals. Keep live targets and apply all changes from the original
+// queue, including edits to any folded callee at the caller's span.
+pub fn project_edit(live: IR, checked: IR, { literals: Dict<i32, IR> }) -> IR
+  let call = checked.kind is InstructionKind::Call
+  if call and live.kind is InstructionKind::Literal:
+    var literal = literals[checked.slot] ?? live
+    literal.span = checked.span
+    return literal
+  if checked.args.is_empty() and not call:
+    return checked
+  var result = checked
+  if call:
+    result.slot = live.slot
+  for i in 0..<checked.args.len():
+    result.args[i] = project_edit(live.args.at(i), checked.args.at(i), literals: literals)
+  result
+
+obj Edit { prior: Span, current: Span, kind: ExprKind, before: String, after: String }
+
+fn differences(~edits: Array<Edit>, old: Expr, { after: Expr, movable: bool }) -> bool
+  if old.kind != after.kind or old.span.file != after.span.file or old.annotation != after.annotation or
+    old.labels != after.labels or old.items.len() != after.items.len():
+    return false
+  if not movable and (old.span != after.span or old.label_spans != after.label_spans):
     return false
   if old.name != after.name:
     if not (old.kind is ExprKind::Name | ExprKind::Binary | ExprKind::Boolean | ExprKind::Number):
       return false
-    edits.push(Edit { span: old.span, kind: old.kind, before: old.name, after: after.name })
+    edits.push(Edit { prior: old.span, current: after.span, kind: old.kind, before: old.name, after: after.name })
   var i = 0
   for child in old.items:
-    if not differences(~edits, child, after: after.items.at(i)):
+    if not differences(~edits, child, after: after.items.at(i), movable: movable):
       return false
     i += 1
   true
 
-fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
-  let kind = old.kind
-  if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
-    old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
+// Only retain an original body for edit comparison if every instruction
+// could pass the local proof. Reuse the predicate on replayable bodies too.
+pub fn comparable(f: FunctionView) -> bool
+  f.effects.is_empty() and not f.suspending and local_tree(f.body)
+
+fn local_tree(value: IR) -> bool
+  if not supported(value):
     return false
-  // The complete body must be independent of the function queue and of
-  // nominal layouts. A call to a literal function can disappear in the
-  // reachable view, so this comparison uses the original checked body.
+  for child in value.args:
+    if not local_tree(child):
+      return false
+  true
+
+let local_ops = ["cell", "read", "write", "copy", "string_to_bytes", "bytes_at", "bytes_len", "string_byte_len"]
+
+fn supported(old: IR) -> bool
+  let kind = old.kind
+  // By default an editable body must be independent of queue slots
+  // and nominal layouts. Only a separate replay proof admits calls.
   if not primitive(old.ty) and old.ty != "Bytes" and old.ty != "$place":
     return false
   if kind is InstructionKind::Runtime:
-    if not has_name(["cell", "read", "write", "copy", "string_to_bytes", "bytes_at", "bytes_len", "string_byte_len"], old.name):
-      return false
-  else:
-    if not (kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::Binary |
-      InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
-      InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable):
-      return false
-  if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
+    return has_name(local_ops, old.name)
+  kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::Binary |
+    InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
+    InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable
+
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: bool, movable: bool }) -> bool
+  let kind = old.kind
+  if kind != next.kind or (not movable and old.span != next.span) or old.ty != next.ty or old.args.len() != next.args.len() or
+    old.labels != next.labels or old.types != next.types or old.data.row != next.data.row or old.data.limit != next.data.limit:
+    return false
+  if not supported(old) and not (closed and kind is InstructionKind::Call):
+    return false
+  if old.slot != next.slot or old.data.bits != next.data.bits or old.name != next.name:
     if cursor >= edits.len():
       return false
     let edit = edits.at(cursor)
-    if edit.span != old.span:
+    if edit.prior != old.span or edit.current != next.span:
       return false
     if kind is InstructionKind::Load:
       if not (edit.kind is ExprKind::Name) or old.ty == "$place":
@@ -78,7 +138,7 @@ fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
     cursor += 1
   var i = 0
   for child in old.args:
-    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits):
+    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, closed: closed, movable: movable):
       return false
     i += 1
   true

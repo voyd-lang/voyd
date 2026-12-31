@@ -2,137 +2,71 @@
 use src::runtime_symbols::{ rt_array_append, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
-use src::runtime::rings::define_append
+use src::runtime::rings::define_array_writes
+use src::runtime::packed::load_element
 use src::runtime_schema::all
 
 pub fn define_elements(~m: Module) -> void
   vector(~m, packed_type("i64"), element: "i64")
   vector(~m, packed_type("f32"), element: "f32")
   vector(~m, packed_type("f64"), element: "f64")
+  // Open array types are distinct from the final signed arrays with
+  // the same physical element lane. Generic loads must recover the tag.
+  vector(~m, packed_type("u32"), element: "i32", open: true)
+  vector(~m, packed_type("u64"), element: "i64", open: true)
+
+  let element = assign("type", call("meta.element", [local("type")]))
+  var adopt = [element]
+  var create = [element]
+  var allocate_like = Array<Inst>()
+  var copy = [convert_slots()]
+  var load = Array<Inst>()
+  var store = Array<Inst>()
+  for ty in packed_elements():
+    let heap = packed_type(ty)
+    let matches = i32_eq(local("type"), token(ty))
+    let packed = test_ref(heap, local("items"))
+    adopt.push(when_true(matches, [give(call("slots.unpack." + ty, [local("items")]))]))
+    create.push(when_true(matches, [give(allocate(heap, local("n")))]))
+    allocate_like.push(when_true(packed, [give(allocate(heap, local("n")))]))
+    copy.push(when_true(test_ref(heap, local("src")), [copy_slots(heap), finish()]))
+    load.push(when_true(packed, [give(call(rt_box(ty), [load_element(ty)]))]))
+    store.push(when_true(packed, [
+      put_item(heap, cast(heap, local("items")), index: local("i"), value: call(rt_unbox(ty), [local("value")])),
+      finish()
+    ]))
+  adopt.push(local("items"))
+  create.push(allocate(vector_type(), local("n")))
+  allocate_like.push(allocate(vector_type(), local("n")))
+  copy.push(copy_slots(vector_type()))
+  load.push(trap())
+  store.push(call(rt_put(), [local("items"), local("i"), local("value")]))
+
   define(~m, "slots.adopt",
     params: [slot("type", "i32"), slot("items", "Vec")],
-    results: ["array"],
-    body: [
-      assign("type", call("meta.element", [local("type")])),
-      when_true(i32_eq(local("type"), token("i32")), [give(call("slots.unpack.i32", [local("items")]))]),
-      when_true(i32_eq(local("type"), token("i64")), [give(call("slots.unpack.i64", [local("items")]))]),
-      when_true(i32_eq(local("type"), token("f32")), [give(call("slots.unpack.f32", [local("items")]))]),
-      when_true(i32_eq(local("type"), token("f64")), [give(call("slots.unpack.f64", [local("items")]))]),
-      local("items")
-    ]
+    results: ["array"], body: adopt
   )
-
+  define(~m, "slots.adopt.boxed",
+    params: [slot("type", "i32"), slot("items", "Vec")],
+    results: ["array"], body: [local("items")]
+  )
   define(~m, "slots.forType",
     params: [slot("type", "i32"), slot("n", "i32")],
-    results: ["array"],
-    body: [
-      assign("type", call("meta.element", [local("type")])),
-      when_true(i32_eq(local("type"), token("i32")), [give(allocate("Ints", local("n")))]),
-      when_true(i32_eq(local("type"), token("i64")), [give(allocate("Longs", local("n")))]),
-      when_true(i32_eq(local("type"), token("f32")), [give(allocate("Floats", local("n")))]),
-      when_true(i32_eq(local("type"), token("f64")), [give(allocate("Doubles", local("n")))]),
-      allocate(vector_type(), local("n"))
-    ]
+    results: ["array"], body: create
   )
-
+  define(~m, "slots.forType.boxed",
+    params: [slot("type", "i32"), slot("n", "i32")],
+    results: ["array"], body: [allocate(vector_type(), local("n"))]
+  )
   define(~m, "slots.allocate",
     params: [slot("items", "array"), slot("n", "i32")],
-    results: ["array"],
-    body: [
-      when_true(test_ref("Ints", local("items")), [give(allocate("Ints", local("n")))]),
-      when_true(test_ref("Longs", local("items")), [give(allocate("Longs", local("n")))]),
-      when_true(test_ref("Floats", local("items")), [give(allocate("Floats", local("n")))]),
-      when_true(test_ref("Doubles", local("items")), [give(allocate("Doubles", local("n")))]),
-      allocate(vector_type(), local("n"))
-    ]
+    results: ["array"], body: allocate_like
   )
-
   define(~m, "slots.copy",
     params: [
-      slot("dst", "array"),
-      slot("to", "i32"),
-      slot("src", "array"),
-      slot("from", "i32"),
-      slot("n", "i32")
+      slot("dst", "array"), slot("to", "i32"), slot("src", "array"), slot("from", "i32"), slot("n", "i32")
     ],
-    body: [
-      when_true(
-        i32_ne(test_ref(vector_type(), local("src")), test_ref(vector_type(), local("dst"))),
-        [
-          repeat("convert",
-            [
-              when_true(i32_eqz(local("n")), [finish()]),
-              call("slots.store",
-                [local("dst"), local("to"), call("slots.load", [local("src"), local("from")])]
-              ),
-              assign("from", i32_add(local("from"), num(1))),
-              assign("to", i32_add(local("to"), num(1))),
-              assign("n", i32_sub(local("n"), num(1))),
-              jump("convert")
-            ]
-          )
-        ]
-      ),
-      when_true(
-        test_ref("Ints", local("src")),
-        [
-          copy_items("Ints",
-            cast("Ints", local("dst")),
-            to: local("to"),
-            source: cast("Ints", local("src")),
-            start: local("from"),
-            count: local("n")
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Longs", local("src")),
-        [
-          copy_items("Longs",
-            cast("Longs", local("dst")),
-            to: local("to"),
-            source: cast("Longs", local("src")),
-            start: local("from"),
-            count: local("n")
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Floats", local("src")),
-        [
-          copy_items("Floats",
-            cast("Floats", local("dst")),
-            to: local("to"),
-            source: cast("Floats", local("src")),
-            start: local("from"),
-            count: local("n")
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Doubles", local("src")),
-        [
-          copy_items("Doubles",
-            cast("Doubles", local("dst")),
-            to: local("to"),
-            source: cast("Doubles", local("src")),
-            start: local("from"),
-            count: local("n")
-          ),
-          finish()
-        ]
-      ),
-      copy_items(vector_type(),
-        cast(vector_type(), local("dst")),
-        to: local("to"),
-        source: cast(vector_type(), local("src")),
-        start: local("from"),
-        count: local("n")
-      )
-    ]
+    body: copy
   )
 
   define(~m, "slots.load",
@@ -161,77 +95,11 @@ pub fn define_elements(~m: Module) -> void
 
   define(~m, "slots.load.packed",
     params: [slot("items", "array"), slot("i", "i32")],
-    results: ["eqref"],
-    body: [
-      when_true(
-        test_ref("Ints", local("items")),
-        [give(call(rt_box("i32"), [item("Ints", cast("Ints", local("items")), index: local("i"))]))]
-      ),
-      when_true(
-        test_ref("Longs", local("items")),
-        [give(call(rt_box("i64"), [item("Longs", cast("Longs", local("items")), index: local("i"))]))]
-      ),
-      when_true(
-        test_ref("Floats", local("items")),
-        [give(call(rt_box("f32"), [item("Floats", cast("Floats", local("items")), index: local("i"))]))]
-      ),
-      when_true(
-        test_ref("Doubles", local("items")),
-        [give(call(rt_box("f64"), [item("Doubles", cast("Doubles", local("items")), index: local("i"))]))]
-      ),
-      trap()
-    ]
+    results: ["eqref"], body: load
   )
-
   define(~m, "slots.store",
     params: [slot("items", "array"), slot("i", "i32"), slot("value", "eqref")],
-    body: [
-      when_true(
-        test_ref("Ints", local("items")),
-        [
-          put_item("Ints",
-            cast("Ints", local("items")),
-            index: local("i"),
-            value: call(rt_unbox("i32"), [local("value")])
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Longs", local("items")),
-        [
-          put_item("Longs",
-            cast("Longs", local("items")),
-            index: local("i"),
-            value: call(rt_unbox("i64"), [local("value")])
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Floats", local("items")),
-        [
-          put_item("Floats",
-            cast("Floats", local("items")),
-            index: local("i"),
-            value: call(rt_unbox("f32"), [local("value")])
-          ),
-          finish()
-        ]
-      ),
-      when_true(
-        test_ref("Doubles", local("items")),
-        [
-          put_item("Doubles",
-            cast("Doubles", local("items")),
-            index: local("i"),
-            value: call(rt_unbox("f64"), [local("value")])
-          ),
-          finish()
-        ]
-      ),
-      call(rt_put(), [local("items"), local("i"), local("value")])
-    ]
+    body: store
   )
 
   define(~m, rt_vector_item(),
@@ -249,6 +117,25 @@ pub fn define_elements(~m: Module) -> void
     ]
   )
 
-  define_append(~m, "eqref",
+  define_array_writes(~m, "eqref",
     store: call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")])
+  )
+
+fn copy_slots(heap: String) -> Inst
+  copy_items(heap, cast(heap, local("dst")), to: local("to"),
+    source: cast(heap, local("src")), start: local("from"), count: local("n"))
+
+fn convert_slots() -> Inst
+  when_true(
+    i32_ne(test_ref(vector_type(), local("src")), test_ref(vector_type(), local("dst"))),
+    [
+      repeat("convert", [
+        when_true(i32_eqz(local("n")), [finish()]),
+        call("slots.store", [local("dst"), local("to"), call("slots.load", [local("src"), local("from")])]),
+        assign("from", i32_add(local("from"), num(1))),
+        assign("to", i32_add(local("to"), num(1))),
+        assign("n", i32_sub(local("n"), num(1))),
+        jump("convert")
+      ])
+    ]
   )

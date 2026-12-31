@@ -86,6 +86,22 @@ test "Iterator queries consume through the match and sequences restart"
   let letters = ["a", "b"]
   assert([1, 3, 0].filter_map((i) => letters[i]) == ["b", "a"])
 
+test "Array sequence queries short-circuit and collect preserves value semantics"
+  let empty = Array<i32>()
+  assert(empty.all((n) => false) and not empty.any((n) => true))
+  assert(empty.position((n) => true) == None {})
+  var values = [1, 2, 3]
+  let second = (n: i32) =>
+    assert(n < 3)
+    n == 2
+  assert(values.any(second))
+  assert(not values.all((n) => not second(n)))
+  assert(values.position(second) == Some { value: 1 })
+  var copy = values.collect()
+  values[0] = 4
+  copy[1] = 5
+  assert(values == [4, 2, 3] and copy == [1, 5, 3])
+
 test "each visits the remaining items once and sequences restart"
   let digits = Ref(0)
   let append = (n: i32) => digits.update do(~value):
@@ -382,7 +398,11 @@ test "Slice matching stays inside the view and returns relative UTF-8 offsets"
   assert(fields.join(separator: "é✨") == part.to_owned())
   assert(part.split(on: "").at(0).to_owned() == "é✨é✨")
   assert("aaaaa".split(on: "aa").join(separator: "|") == "||a")
+  assert("aaaaab".find("aaab") == Some { value: 2 })
   assert("abababac".find("ababac") == Some { value: 2 })
+  let overlap = "zééé✨x".slice(runes: 1, len: 4)
+  assert(overlap.find("éé✨".as_slice()) == Some { value: 2 })
+  assert(not overlap.contains("é✨x") and overlap.contains(""))
   assert(not "aaaaaaaaaaaa".contains("aaaaab"))
   assert(Array<String>().join(separator: ",").is_empty())
   assert(["a", "", "é"].join(separator: "/") == "a//é")
@@ -428,6 +448,18 @@ test "Bulk byte append accepts an earlier prefix and its slices across growth"
   assert(prefix == "0123456789abcdef".to_bytes())
   assert(doubled == "0123456789abcdef0123456789abcdef".to_bytes())
   assert(buffer.as_bytes() == "0123456789abcdef0123456789abcdefef012".to_bytes())
+  // A bulk append larger than the existing prefix can leave a writable
+  // tail. Two copies cannot both take that tail after the snapshot.
+  var a = ByteBuffer()
+  a.extend(prefix)
+  a.extend(doubled)
+  let shared = a.as_bytes()
+  var b = a
+  a.push(255)
+  b.extend(shared.slice(from: 0, len: 2))
+  assert(shared.len() == 48 and shared.at(47) == 102)
+  assert(a.len() == 49 and a.as_bytes().at(48) == 255)
+  assert(b.len() == 50 and b.as_bytes().slice(from: 48, len: 2) == "01".to_bytes())
 
 test "ASCII accepts seven bits and locates the first invalid byte"
   var buffer = ByteBuffer()

@@ -2,8 +2,9 @@
 //! specific call. A request suspends the call's exclusive arguments until
 //! the operation resumes, even if the callee never reads those slots again.
 use src::context::World
+use src::callback_types::{ Callbacks, array_type }
 use src::effect_values::{
-  Access, Edit, Event, Frame, Need, Origin, Summary, Value, add_place, apply_writes, array_type,
+  Access, Edit, Event, Frame, Need, Origin, Summary, Value, add_place, apply_writes,
   blocked, call_path, concrete, demand, erase_target, include, issue, mapped, merge_sources,
   observe, pack, record_need, return_path, select_field, specialize, substitute_sources, temporary, through, write_path
 }
@@ -17,7 +18,7 @@ use src::program::IR
 
 pub obj Study {
   world: World, verified: Array<Summary>, current: Array<Ref<Summary>>,
-  callbacks: Set<String>, paths: Dict<String, Array<String>>, scoped: bool,
+  callbacks: Callbacks, scoped: bool,
   cleanup: bool, resolved: Array<Need>
 }
 

@@ -1,22 +1,28 @@
 //! Flatten proven record flows into native parameters, locals and Wasm
 //! multi-value results. Keep the original checked signatures in reflection.
 use src::aggregate_flow::{ Bindings, Flow, analyze, expanded, lowers }
-use src::aggregate_sources::{ source, sources }
-use src::compact_arrays::pack_arrays
+use src::aggregate_sources::{ field_equality, source, sources, uses_for }
+use src::compact_arrays::{ array_shapes, pack_arrays }
 use src::compact_tags::{ lower_tags, tag_types }
 use src::ids::local_slot
 use src::kinds::InstructionKind
+use src::metadata::ArrayLanes
+use src::names::scalar
 use src::types::{ TypeDescriptor, field_index }
-use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, project, select, sequence, set_slot }
 
 pub obj Native {
   functions: Array<FunctionView>, results: Array<Array<String>>, blocks: Array<Array<String>>
 }
 
-obj Cursor { next: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32> }
+obj Cursor {
+  next: i32, changes: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32>
+}
 obj Scope { bindings: Bindings, slots: Array<i32>, params: Array<String>, locals: Array<String> }
 
-pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimize: bool, instrument: bool, first: i32 }) -> Native
+pub fn native_functions(program: ProgramCodegenView, {
+  opaque: Set<i32>, optimize: bool, instrument: bool, packing: ArrayLanes, first: i32
+}) -> Native
   var view = program
   var native = Native { functions: [], results: [], blocks: [] }
   if not optimize:
@@ -26,10 +32,12 @@ pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimiz
     return native
   let input = sources(view, opaque: opaque, instrument: instrument)
   let tags = tag_types(view.types)
-  pack_arrays(~view, input, tags: tags.types)
-  lower_tags(~view, tags, fixed: input.fixed)
-  let flow = analyze(view, input)
-  var cursor = Cursor { next: flow.first, blocks: [], first, indices: Dict<String, i32>() }
+  let shapes = array_shapes(view, input, tags: tags.types, packing: packing)
+  let uses = uses_for(view, input, tags: tags.types, arrays: shapes)
+  pack_arrays(~view, input, shapes: shapes, uses: uses)
+  lower_tags(~view, tags, fixed: input.fixed, uses: uses)
+  let flow = analyze(view, input, uses: uses)
+  var cursor = Cursor { next: flow.first, changes: 0, blocks: [], first, indices: Dict<String, i32>() }
   var index = 0
   for f in view.functions:
     let own = flow.bindings.at(index)
@@ -52,7 +60,7 @@ pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimiz
     next.locals = scope.locals
     native.functions.push(next)
     native.results.push(if expanded(flow, own.result): lanes(flow, f.result) else: result(f))
-  assert(cursor.next == flow.regions.len())
+  assert(cursor.next == flow.region_types.len())
   native.blocks = cursor.blocks
   native
 
@@ -74,12 +82,18 @@ fn lanes(flow: Flow, ty: String) -> Array<String>
 
 fn allocate(~s: Scope, flow: Flow, { ty: String, param: bool }) -> void
   let part = s.bindings.slots.at(s.slots.len())
-  let values = if expanded(flow, part): lanes(flow, ty) else: [ty]
   s.slots.push(s.params.len() + s.locals.len())
-  if param:
-    s.params.extend(values)
+  if expanded(flow, part):
+    for field in shape(flow, ty).fields:
+      if param:
+        s.params.push(field.ty)
+      else:
+        s.locals.push(field.ty)
   else:
-    s.locals.extend(values)
+    if param:
+      s.params.push(ty)
+    else:
+      s.locals.push(ty)
 
 fn save(~s: Scope, ~steps: Array<IR>, { value: IR }) -> IR
   let slot = local_slot(s.params.len() + s.locals.len())
@@ -93,21 +107,39 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
   if flow.input.shapes.contains(node.ty):
     live = expanded(flow, cursor.next)
     cursor.next += 1
+  if kind == InstructionKind::Runtime {} and node.name == "equal" and field_equality(flow.input, node):
+    cursor.changes += 1
+    return compare_fields(~cursor, ~s, flow: flow, node: node)
   let projection = kind == InstructionKind::Runtime {} and node.name == "field" and
     flow.input.shapes.contains(node.args.at(0).ty) and expanded(flow, cursor.next)
+  // Consume every region even on an unchanged path. Only copy the
+  // argument vector when a descendant changes its representation.
+  let before = cursor.changes
+  var args = node.args
+  for i in 0..<node.args.len():
+    let checkpoint = cursor.changes
+    let child = rewrite(~cursor, ~s, flow: flow, node: node.args.at(i))
+    if cursor.changes != checkpoint:
+      args[i] = child
+  let local = kind is InstructionKind::Load | InstructionKind::Store
+  let slot = if local: s.slots.at(node.slot) else: node.slot
+  let store = kind is InstructionKind::Store and expanded(flow, s.bindings.slots.at(node.slot))
+  let constant = kind is InstructionKind::Runtime and node.name == "constant"
+  let changed = before != cursor.changes
+  if not changed and slot == node.slot and not live and not projection and not store and not constant:
+    return node
+  cursor.changes += 1
   var value = node
-  var args = Array<IR>()
-  for arg in node.args:
-    args.push(rewrite(~cursor, ~s, flow: flow, node: arg))
-  value.args = args
-  if kind == InstructionKind::Load {} or kind == InstructionKind::Store {}:
-    value.slot = s.slots.at(node.slot)
+  if changed:
+    value.args = args
+  if local:
+    value.slot = slot
     if kind == InstructionKind::Load {} and live:
       var fields = Array<IR>()
       for field in shape(flow, node.ty).fields:
         fields.push(get_slot(node.span, local_slot(value.slot + fields.len()), ty: field.ty))
       return ir(InstructionKind::Lanes {}, node.span, ty: node.ty, name: "local", args: fields)
-    if kind == InstructionKind::Store {} and expanded(flow, s.bindings.slots.at(node.slot)):
+    if store:
       value.kind = InstructionKind::StoreLanes {}
       value.types = lanes(flow, args.at(0).ty)
     return value
@@ -118,7 +150,7 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
     if owner.kind is InstructionKind::Lanes and owner.name == "local":
       return owner.args.at(index)
     return ir(InstructionKind::Extract {}, node.span, ty: node.ty, args: [owner], slot: index, types: lanes(flow, owner.ty))
-  if kind == InstructionKind::Runtime {} and node.name == "constant":
+  if constant:
     let init = source(flow.input, value)
     if init.kind is InstructionKind::Literal:
       return init
@@ -166,9 +198,49 @@ fn construct(~s: Scope, node: IR, { info: TypeDescriptor }) -> IR
 
 fn unpack(~s: Scope, node: IR, { info: TypeDescriptor }) -> IR
   var steps = Array<IR>()
-  let owner = save(~s, ~steps, value: node)
-  var fields = Array<IR>()
-  for field in info.fields:
-    fields.push(project(owner, field.name, ty: field.ty, span: node.span))
+  let fields = boxed_fields(~s, ~steps, node: node, info: info)
   steps.push(ir(InstructionKind::Lanes {}, node.span, ty: node.ty, args: fields))
   sequence(steps, node.span)
+
+fn boxed_fields(~s: Scope, ~steps: Array<IR>, { node: IR, info: TypeDescriptor }) -> Array<IR>
+  let owner = save(~s, ~steps, value: node)
+  var fields = Array<IR>(capacity: info.fields.len())
+  for field in info.fields:
+    fields.push(project(owner, field.name, ty: field.ty, span: node.span))
+  fields
+
+// Evaluate both operands completely before the first field test. Even
+// an expanded local on the left can be replaced by the right operand.
+fn compare_fields(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
+  let info = shape(flow, node.types.at(0))
+  var steps = Array<IR>()
+  let left = operand_fields(~cursor, ~s, steps: ~steps, flow: flow, node: node.args.at(0), info: info)
+  let right = operand_fields(~cursor, ~s, steps: ~steps, flow: flow, node: node.args.at(1), info: info)
+  let no = ir(InstructionKind::Literal {}, node.span, ty: "bool", name: "false")
+  var result = no
+  var i = info.fields.len()
+  while i > 0:
+    i -= 1
+    let args = [left.at(i), right.at(i)]
+    let ty = info.fields.at(i).ty
+    let test = if scalar(ty):
+      ir(InstructionKind::Binary {}, node.span, ty: "bool", name: "==", args: args)
+    else:
+      operation("equal", node.span, ty: "bool", args: args, types: [ty])
+    result = if i == info.fields.len() - 1: test else: select(test, node.span, yes: result, no: no, ty: "bool")
+  steps.push(result)
+  sequence(steps, node.span)
+
+fn operand_fields(~cursor: Cursor, ~s: Scope, { ~steps: Array<IR>, flow: Flow, node: IR, info: TypeDescriptor }) -> Array<IR>
+  let live = expanded(flow, cursor.next)
+  let value = rewrite(~cursor, ~s, flow: flow, node: node)
+  if not live:
+    return boxed_fields(~s, ~steps, node: value, info: info)
+  let index = s.params.len() + s.locals.len()
+  let types = lanes(flow, info.id)
+  steps.push(ir(InstructionKind::StoreLanes {}, node.span, args: [value], types: types, slot: index))
+  var parts = Array<IR>(capacity: types.len())
+  for ty in types:
+    parts.push(get_slot(node.span, local_slot(index + parts.len()), ty: ty))
+  s.locals.extend(types)
+  parts

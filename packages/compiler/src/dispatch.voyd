@@ -7,14 +7,14 @@ use src::data::custom
 use src::diagnostics::DiagnosticCode
 use src::ids::{ DeclarationId, FunctionId, declaration_id, type_id }
 use src::keys::key_method
-use src::kinds::{ DeclKind, ExprKind, TypeKind }
-use src::method_symbols::method
+use src::kinds::{ DeclKind, TypeKind }
+use src::method_symbols::{ method, methods_for }
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
 use src::semantics::check_target
-use src::source::{ Span, has_name }
+use src::source::{ Span, decimal, has_name }
 use src::type_text::{ result_text, type_text }
-use src::types::{ assignable, describe, fail, put_type, type_at, type_for }
+use src::types::{ assignable, describe, fail, put_type, type_at, type_count, type_for }
 use src::program::{ IR, dead, operation }
 use src::view::DispatchTable
 
@@ -30,7 +30,7 @@ pub fn convert_value(~w: World, ~b: Body, { value: IR, expected: String }) -> IR
     if target.args == source.args:
       var result = value
       if row_spec(expected) != "":
-        result.limit = row_spec(expected)
+        result.data.limit = row_spec(expected)
       return result
     return function_adapter(~w, value, expected: expected)
   if target.kind is TypeKind::Trait:
@@ -81,7 +81,7 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
     return dead(span)
   var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
   if result == "":
-    if d.body.kind is ExprKind::Missing:
+    if d.missing_body():
       fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Missing result type for " + d.name)
       return dead(span)
     let target = register(~w, requirement, bindings: bindings)
@@ -106,7 +106,7 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
   operation("dispatch", span, ty: ty, args: args, labels: [mode], types: [trait_id], target: id)
 
 pub fn finish_tables(~w: World) -> void
-  while w.checked_keys < w.types.order.len():
+  while w.checked_keys < type_count(w.types):
     let id = type_id(w.checked_keys)
     let descriptor = type_at(w.types, id)
     w.checked_keys += 1
@@ -123,17 +123,45 @@ pub fn finish_tables(~w: World) -> void
         info.hash = register(~w, declaration_id(hash.value.index), bindings: hash.value.bindings).index
       if eq is Some or hash is Some:
         put_type(~w.types, info)
+  if w.dispatches.is_empty() or w.witnesses.is_empty():
+    return
+  // Keep a distinct site, span and public table index for every call.
+  // During this pass, equal requirements with the same checked prefix
+  // can share the witness search. Never skip a failing registration.
+  var resolved = Dict<Array<String>, i32>()
   var i = 0
   while i < w.dispatches.len():
     var site = w.dispatches.at(i)
+    if site.checked == w.witnesses.len():
+      i += 1
+      continue
+    let share = w.dispatches.len() > 1 and w.types.diagnostics.is_empty()
+    let key = if share: dispatch_key(site) else: []
+    if share:
+      let other = resolved[key] ?? -1
+      if other >= 0:
+        let prior = w.dispatches.at(other)
+        site.table = prior.table
+        site.checked = prior.checked
     while site.checked < w.witnesses.len():
       let receiver = w.witnesses.at(site.checked)
       site.checked += 1
       if not supported(w.types, receiver, required: site.trait_id):
         continue
       add_witness(~w, ~site, receiver: receiver)
+    if share and w.types.diagnostics.is_empty():
+      resolved[key] = i
     w.dispatches[i] = site
     i += 1
+
+fn dispatch_key(site: Dispatch) -> Array<String>
+  // Keep binding names and values separate, including method generics
+  // and any receiver substitution. A different order can only miss.
+  var key = [decimal(site.requirement_index), site.trait_id, decimal(site.checked)]
+  for entry in site.bindings:
+    key.push(entry.key)
+    key.push(entry.value)
+  key
 
 fn attach(~site: Dispatch, receiver: String, { target: FunctionId }) -> void
   site.table.witnesses.push(receiver)
@@ -142,7 +170,7 @@ fn attach(~site: Dispatch, receiver: String, { target: FunctionId }) -> void
 fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
   let graph = w.types.graph
   let req = graph.declarations.at(site.requirement_index)
-  let methods = graph.methods[req.name] ?? Array<i32>()
+  let methods = methods_for(w.types, req.name, receiver: receiver)
   for index in methods:
     let d = graph.declarations.at(index)
     if not (d.kind is DeclKind::Function) or d.trait_name == "" or d.params.len() != req.params.len():
@@ -175,7 +203,7 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
         let target = register(~w, declaration, bindings: resolved)
         attach(~site, receiver, target: target)
         return
-  if not (req.body.kind is ExprKind::Missing) or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
+  if not req.missing_body() or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
     var bindings = site.bindings
     bindings["$self"] = receiver
     let target = register(~w, declaration_id(site.requirement_index), bindings: bindings)

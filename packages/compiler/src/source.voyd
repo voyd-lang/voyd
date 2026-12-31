@@ -37,6 +37,27 @@ pub fn origin(file: String) -> Span = Span { file, start: 0, end: 0 }
 pub fn same_span(a: Span, b: Span) -> bool
   a.start == b.start and a.end == b.end and a.file == b.file
 
+// Cached syntax and instructions share this encoding. Store an 18-bit
+// UTF-16 offset relative to the body and a 13-bit length. A negative
+// result means the caller must save the exact span at the given index.
+// This also preserves locations from a different file after expansion.
+let length_bits = 13
+let length_mask = 0x1fff
+let offset_mask = 0x3ffff
+
+pub fn position_word(span: Span, base: Span, { fallback: i32 }) -> i32
+  let offset = span.start - base.start
+  let len = span.end - span.start
+  if offset >= 0 and offset <= offset_mask and len >= 0 and len <= length_mask and span.file == base.file:
+    return shift_left(offset, length_bits) + len
+  -1 - fallback
+
+pub fn original_span(word: i32, base: Span, extra: Array<Span>) -> Span
+  if word < 0:
+    return extra.at(-1 - word)
+  let start = base.start + shift_right_logical(word, length_bits)
+  Span { file: base.file, start, end: start + bit_and(word, length_mask) }
+
 pub fn through(first: Span, last: Span) -> Span
   Span { file: first.file, start: first.start, end: last.end }
 
@@ -78,15 +99,7 @@ pub fn decoded(bytes: Bytes) -> String
 pub fn decimal(n: i32) -> String
   if n == 0:
     return "0"
-  var v = n
-  var digits = ""
-  while v != 0:
-    var digit = v % 10
-    if digit < 0:
-      digit = -digit
-    digits = part("0123456789", start: digit, end: digit + 1) + digits
-    v = v / 10
-  if n < 0: "-" + digits else: digits
+  "${n}"
 
 pub fn digit_value(c: i32) -> i32
   if c >= 48 and c <= 57:

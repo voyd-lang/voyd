@@ -272,8 +272,12 @@ pub fn exported_member(g: Graph, scope: String, { name: String }) -> String
   let key = scope + "::" + name
   if not g.exported.contains(key):
     return ""
-  if g.symbols.contains("$" + key) or g.operations.contains("$" + key):
-    return "$" + key
+  public_key(g, key)
+
+fn public_key(g: Graph, key: String) -> String
+  let overloads = "$" + key
+  if g.symbols.contains(overloads) or g.operations.contains(overloads):
+    return overloads
   g.aliases[key] ?? key
 
 fn local_name(g: Graph, module: String, { name: String }) -> String
@@ -348,7 +352,7 @@ fn resolve_path(g: Graph, module: String, { name: String }) -> String
         scope == module:
           scope = g.aliases[key] ?? key
         g.exported.contains(key):
-          scope = exported_member(g, scope, name: item)
+          scope = public_key(g, key)
         g.symbols.contains(key) or g.aliases.contains(key) or g.operations.contains(key):
           return ""
         (g.roots[scope] ?? root) != root and scope != "std" and g.modules.contains(scope):

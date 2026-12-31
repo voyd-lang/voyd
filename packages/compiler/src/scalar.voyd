@@ -56,7 +56,7 @@ pub fn arithmetic(~em: Emitter, ~out: ByteBuffer, { value: IR, ty: String }) -> 
     return
   if em.meta.optimize and offset >= 3 and value.args.at(1).kind is InstructionKind::Literal:
     // A known nonzero divisor cannot trap, except min / -1.
-    let divisor = value.args.at(1).bits
+    let divisor = value.args.at(1).data.bits
     if divisor != 0i64 and (natural or offset == 5 or divisor != -1i64):
       out.push(instr)
       return

@@ -2,7 +2,7 @@
 //! ABI. Only non-escaping flows can change representation. A method used
 //! through a value, host entry or continuation keeps its public signature.
 use src::kinds::{ InstructionKind, TypeKind }
-use src::names::scalar
+use src::names::{ scalar, text_span }
 use src::types::TypeDescriptor
 use src::program::{ FunctionView, IR, ProgramCodegenView, operation }
 
@@ -62,17 +62,27 @@ fn eligible(info: TypeDescriptor) -> bool
     return false
   if info.fields.is_empty() or info.fields.len() > 8:
     return false
-  // A single immutable String already has a native reference lane.
-  // Forward it without a second record around the reference. Escaping
-  // values still use the nominal object, including in shared containers.
-  if info.kind is TypeKind::Object and info.fields.len() == 1:
-    let field = info.fields.at(0)
-    if field.ty == "String" and not field.optional:
-      return true
+  // These immutable references can travel alongside scalar fields
+  // without inserting a copy or changing the lifetime of their data.
+  // An escaping or externally visible record still keeps its box.
   for field in info.fields:
-    if field.optional or not scalar(field.ty):
+    let ty = field.ty
+    if field.optional or (not scalar(ty) and not text_span(ty)):
       return false
   true
+
+// The generic walker owns user witnesses, variants and erased views.
+// Specialize only the exact declared shape and its primitive comparisons.
+pub fn field_equality(input: Sources, node: IR) -> bool
+  if node.types.len() != 1 or node.args.len() != 2:
+    return false
+  let ty = node.types.at(0)
+  if node.args.at(0).ty != ty or node.args.at(1).ty != ty:
+    return false
+  let info = match input.shapes[ty]
+    None: return false
+    Some { value }: value
+  info.equality < 0 and info.canonical == "" and info.representation == ""
 
 fn forwards(f: FunctionView) -> bool
   var i = 0
@@ -117,3 +127,69 @@ pub fn constructor(s: Sources, node: IR) -> bool
     if field.name == "" or i == record.labels.len() or record.args.at(i).ty != field.ty:
       return false
   true
+
+// One classification walk can rule out all three aggregate passes.
+// A direct call also uses its target's signature, even when the actual
+// argument is a subtype, erased, or never returns.
+pub obj AggregateUses { priv flags: Array<i32>, priv calls: Array<i32> }
+let tag_bit = 1
+let record_bit = 2
+let array_bit = 4
+let all_uses = 7
+
+impl AggregateUses
+  pub fn tag_call(self, index: i32) -> bool = bit_and(self.calls.at(index), tag_bit) != 0
+
+  pub fn tags(self, index: i32) -> bool = bit_and(self.flags.at(index), tag_bit) != 0
+
+  pub fn needs_flow(self, index: i32, { arrays: bool }) -> bool
+    bit_and(self.flags.at(index), if arrays: array_bit else: record_bit) != 0
+
+obj Scan { types: Dict<String, i32>, calls: Array<i32>, literals: Dict<i32, IR> }
+
+pub fn uses_for(view: ProgramCodegenView, input: Sources, {
+  tags: Dict<String, TypeDescriptor>, arrays: Dict<String, TypeDescriptor>
+}) -> AggregateUses
+  var types = Dict<String, i32>()
+  // Only fieldless objects and unions can be tags. Record shapes
+  // have at least one field, so their keys cannot overlap.
+  for info in tags:
+    types[info.key] = tag_bit
+  for info in input.shapes:
+    types[info.key] = record_bit
+  // A packed read or write can introduce a tag or a scalar record.
+  for info in arrays:
+    types[info.key] = all_uses
+  var calls = Array<i32>(capacity: view.functions.len())
+  for f in view.functions:
+    var signature = types[f.result] ?? 0
+    for ty in f.params:
+      signature = bit_or(signature, types[ty] ?? 0)
+    calls.push(signature)
+  let possible = Scan { types, calls, literals: input.literals }
+  var flags = Array<i32>(capacity: view.functions.len())
+  for f in view.functions:
+    var used = calls.at(flags.len())
+    if not f.suspending:
+      for ty in f.locals:
+        used = bit_or(used, types[ty] ?? 0)
+      if used != all_uses:
+        used = scan(possible, f.body, used: used)
+    flags.push(used)
+  AggregateUses { flags, calls }
+
+fn scan(p: Scan, node: IR, { used: i32 }) -> i32
+  var next = bit_or(used, p.types[node.ty] ?? 0)
+  if node.kind is InstructionKind::Call:
+    next = bit_or(next, p.calls.at(node.slot))
+  if node.kind is InstructionKind::Runtime:
+    // Constant folding also runs for primitives without a region.
+    if node.name == "constant" and p.literals.contains(node.slot):
+      next = bit_or(next, record_bit)
+    if node.name == "equal" and not node.types.is_empty():
+      next = bit_or(next, p.types[node.types.at(0)] ?? 0)
+  for child in node.args:
+    if next == all_uses:
+      break
+    next = scan(p, child, used: next)
+  next

@@ -7,6 +7,7 @@ use src::runtime_symbols::{
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime::layout::all
+use src::runtime::rings::ring_length
 use src::runtime_schema::kind_array
 
 pub fn define_sequences(~m: Module) -> void
@@ -76,14 +77,14 @@ pub fn define_sequences(~m: Module) -> void
   define(~m, rt_array_in_bounds(),
     params: [slot("value", "eqref"), slot("index", "i32")],
     results: ["i32"],
-    body: [i32_lt_u(local("index"), call(rt_size(), [local("value")]))]
+    body: [i32_lt_u(local("index"), ring_length(local("value")))]
   )
 
   define(~m, rt_array_op("item"),
     params: [slot("value", "eqref"), slot("index", "i32")],
     results: ["eqref"],
     body: [
-      call("slots.load", [field("Ring", "items", of: call("ring.ref", [local("value")])), local("index")])
+      call("slots.load", [field("Ring", "items", of: cast("Ring", local("value"))), local("index")])
     ]
   )
 

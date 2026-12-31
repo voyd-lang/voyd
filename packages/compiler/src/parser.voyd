@@ -1,8 +1,8 @@
 use src::attribute_syntax::{ annotations, application, attribute_path, compiler_directive, literal }
 use src::cursor::{
-  Cursor, advance, at, continuation, current, done, eat, end_list, enter, expect, expect_inline,
-  extent, follows, identifier, indented, line_end, look, newline, report, same_line, take_head,
-  synchronize, unexpected
+  Cursor, advance, at, continuation, current, cursor_at, done, eat, end_list, enter, expect,
+  expect_inline, extent, follows, identifier, indented, line_end, look, newline, report, same_line,
+  split_angle, synchronize, take_head, unexpected
 }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::expressions::{ block, each_header, expression, field_list, line_or_block }
@@ -141,7 +141,7 @@ fn unchanged_tail(previous: Document, after: Bytes, { prefix: ByteOffset, units:
 fn end_offset(tokens: Array<Token>) -> i32 = tokens.at(tokens.len() - 1).span.end
 
 fn cursor(result: Lexed) -> Cursor
-  Cursor { tokens: result.tokens, pos: 0, split: -1, diagnostics: result.diagnostics, depth: 0, positional: [], template: false, all_fields: false, filtered: false, field_queries: false, recover: false }
+  cursor_at(result.tokens, diagnostics: result.diagnostics)
 
 fn declarations(~p: Cursor, input: SourceFile, {
   module: String, prefix: Parsed, points: Array<Checkpoint>, tail: Tail
@@ -434,7 +434,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let pos = p.pos
     decl.body = line_or_block(~p, first)
     if p.pos - pos > 256:
-      check_depth(~p, decl.body)
+      check_depth(~p, decl.expression())
   else:
     decl.generics = generics(~p)
     decl.header = extent(p, first.span)
@@ -588,7 +588,7 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
       decl.body = block(~p, first)
   decl.span = extent(p, info.span)
   if p.template or p.pos - pos > 256:
-    check_depth(~p, decl.body)
+    check_depth(~p, decl.expression())
     for param in decl.params:
       check_depth(~p, param.initial)
   decl
@@ -687,7 +687,7 @@ fn metadata_type(~p: Cursor) -> String
     unexpected(~p, "Expected a scalar metadata type")
   let element = identifier(~p)
   if at(p, ">="):
-    p.split = p.pos
+    split_angle(~p)
   else:
     expect(~p, ">")
   "Array<" + element + ">"

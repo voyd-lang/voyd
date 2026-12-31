@@ -39,7 +39,7 @@ To perform the same check with a second engine and no JavaScript, run the [Wasmt
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
 ```
 
-For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Full builds keep the entire syntax and semantic graph live. Starting near its working size avoids repeated collections during heap growth. Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
+For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Starting near the compiler's working size avoids repeated collections during heap growth. The compiler can release syntax and instruction trees before [final assembly](../../docs/architecture/codegen-semantics-boundary.md#from-checked-program-to-wasm). Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
 
 The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../example.voyd) using the default stage.
 
@@ -80,6 +80,8 @@ Call the guest through the [Voyd host ABI](../../docs/architecture/wasm-abi.md).
 | `compile_explained` | Same as `compile_project`, plus a flag selecting a closed workspace | Full project and the optional compiler cost report, collected after aggregate lowering |
 | `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
 | `compile_session` | Request, runtime bytes and [session options](src/compiler.voyd) | Project and index edits, optionally skipping code generation |
+| `compile_indexed` | Same as `compile_session` | Session changes with an empty declaration list and a separate [packed index](src/declaration_index.voyd) for bulk transfer to the SDK |
+| `compile_delta` | Same as `compile_session`, with the previous module held by the caller | Session changes, a `patched` flag and byte overwrites for a fixed layout |
 | `inspect_session` | Same as `compile_session` | Inspection with the session's checked graph |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
@@ -116,11 +118,21 @@ After a signature or body error, the checker probes independent declarations for
 
 The [effect solver](src/effects.voyd) indexes callers of each target, including dispatch alternatives and closures. Each round revisits callers of changed summaries in the original order. The solve owns one mutable cell per new summary and publishes immutable values at convergence. A template probe can reuse the verified concrete prefix while dispatch, handler and request inputs stay fixed. New handler requirements or changed inputs force a full solve.
 
-A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph. The compiler checks the edited function and compares both syntax and typed instructions. Only matching spans, types and dependencies with restricted literal, operator or local read changes qualify. Folded literal functions with potential users take the ordinary dependency path.
+A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph. The compiler checks the edited function and compares both syntax and typed instructions. A literal, operator or local read change must match an instruction at both its old and new span. With a fixed header the body can move internally. Only closed primitive functions can carry direct calls through this comparison or move with their header. A separate check admits a change of shape to an independent scalar expression. The editor requires unchanged positions or a replaceable frame. If a folded literal changes, the compiler updates each proven caller or returns to the dependency graph.
+
+The snapshot retains original bodies that may participate in replay or a local edit. It [packs the other reachable bodies](src/checked_cache.voyd) in preorder, sharing strings and spans and recording child counts. The first build uses the original checked program. A later full link or inspection restores the packed bodies before exposing the view. A local relink reads only the directly editable functions. The editor already omits this program and pays no packing cost.
 
 #### Executable reuse
 
-The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link. Inspection, check-only calls, failed builds and changes of runtime or build settings prevent reuse of the previous image. Cost reports use the full pipeline.
+The SDK can call `compile_delta` when it still owns a private copy of the last module from the same compiler instance, before post-link. When `patched` is true, the output byte array is empty. Apply each write at its absolute byte offset. No writes means the bytes are unchanged. Otherwise use the full compilation result. Callers always receive separate bytes. The SDK can share its private bytes with post-link, then copies them before the next write. An unchanged input can reuse the release result by identity. Otherwise post-link checks every byte before reusing its result. Checks, inspections and overlapping calls clear eligibility. Older compilers continue to send complete modules.
+
+The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, source marks, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions and verifies the old relocated bytes against the module. Call targets, site identities and the runtime relocation table must still agree. The linker can replace private scalar scratch locals, update source line starts and move the spans of signatures and sites.
+
+If a source position, mark or body length changes, the linker checks the old marks against the image, adjusts body and code section lengths and updates the final source map. This includes the case where two instructions change width in opposite directions and leave the total length unchanged. With identical lengths and locations it replaces only the edited bytes. Any failed check triggers a complete link.
+
+Compatible session checks and inspections can advance the checked program without emitting code. For each locally edited live function the image keeps the first displaced body until the next compile. That compile compares the original body with the latest one in function order. A failed check or build, a nonlocal change or incompatible settings discard the image. Cost reports use the full pipeline.
+
+The SDK can reuse compiled instructions on a zero-write result. Release builds use a separate cache that checks the complete input to Binaryen. Both keep a weak reference to the corresponding module. The SDK clones it for each result and recompiles the bytes if the module is gone or the host cannot clone it.
 
 See the [edit measurements](../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
 
@@ -171,7 +183,9 @@ The [object reader](src/binary.voyd) uses their private exports as a symbol tabl
 
 The [relocation reader](src/relocations.voyd) reads the instruction subset emitted by the compiler and the runtime assembler. Keep it in sync when introducing new opcodes. The runtime reserves the function tables for the application. Its globals contain no function references. The linker renumbers functions in their original order and preserves the encoded width of call operands. This keeps the offsets within each function valid for source maps.
 
-The version 2 runtime includes the GC type names and typed collection and record helpers. Use the matching runtime objects when replacing a compiler. The public `voyd.2` host ABI is unchanged.
+Runtime object format 4 stores the object kind and sharing state as unsigned bytes in WasmGC structs. An unsigned 16-bit layout index selects the record projection and update functions. The linker uses the general record representation for new layouts once the table fills. The linker repeats those exact storage types in every concrete record subtype. The type token and application fields retain their widths. The public `voyd.2` host ABI is unchanged.
+
+Use the matching runtime objects when replacing a compiler. The SDK and bootstrap loader check exports before instantiating a compiler. Format 3 introduced `runtime_object_version` and format 4 added `runtime_layout_capacity`. Earlier compilers, including the pinned v3 seed, use format 2 objects. The seed first builds the new compiler and runtime assembler using its own objects. The resulting stage 1 can then link format 4.
 
 The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../lib/src/lib/compiler-assets.ts) and the [Voyd schema](src/runtime_schema.voyd) together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
 
@@ -191,13 +205,23 @@ The lexer, [syntax tree](src/tree.voyd) and checked program use [closed categori
 
 [Type descriptors](src/types.voyd) live in first-use order. A `TypeId` addresses a slot in that array. Inserting the nominal descriptor before checking its fields reserves a slot for recursive references. Completing the fields, equality, hash or DTO representation updates the same slot. Look up existing arguments on the descriptor. Only open patterns, row markers and labeled record spellings still need the [type spelling parser](src/names.voyd). Aliases can share an underlying type or keep separate documentation for equivalent records. [Structural comparison](src/type_identity.voyd) still accounts for field order, labels, permissions and effect rows.
 
-The linked graph interns nominal spellings by declaration. After binding imports, [method symbols](src/method_symbols.voyd) resolve each owner and trait pattern in the declaring scope. Candidate groups preserve declaration order. A [specialization](src/specializations.voyd) uses its declaration, ordered argument handles and any concrete receiver. The first handle only selects a bucket. Check the declaration, arity and remaining arguments before using its result. A signature registered before a type is available retains the ordered names for lookup.
+Each generic body check shares the concrete type table and adds a private suffix. Use `type_present` and `describe` for lookup and walk `type_count` slots through `type_at` so that the probe sees both parts. Its private types remain outside the concrete specialization index. A miss there still checks the canonical name. Only the concrete order reaches the checked program.
+
+The linked graph interns nominal spellings by declaration. After binding imports, [method symbols](src/method_symbols.voyd) resolve each owner and trait pattern in the declaring scope. Large method and implementation groups index concrete nominal receivers. Lookup merges matching declarations with requirements, aliases, blanket and structural implementations in declaration order. Coherence still checks any pair whose heads might unify. Mismatch diagnostics use the complete method list.
+
+A [specialization](src/specializations.voyd) uses its declaration, ordered argument types and any concrete receiver. The first handle selects a short chain. Check the declaration, arity and remaining handles before using a result. Additional entries and signatures registered before every handle is available use a dictionary keyed by declaration and ordered canonical type names. Check that dictionary on a miss even after recursive types have acquired handles.
 
 All dense IDs are local to a checked graph, including speculative copies of its tables. Never put them in cached syntax or compare them across independent analyses. An edit that changes binding, a declaration, its dependencies or a type argument requires fresh resolution of the affected identities. Use qualified names, ordered type arguments and the published effect and operation IDs at persistent boundaries. Emit from the ordered descriptors and functions, never the lookup dictionaries. See the [cross-engine measurements](../../apps/benchmarks/results/identities/README.md).
 
 [Source positions](src/source.voyd) use `ByteOffset` for UTF-8 slices and `Utf16Offset` for spans. A restart checks that the byte offset lies at a scalar boundary and maps to the cached position. A mismatch discards the restart. Public span fields remain UTF-16 integers. Generated columns in source maps use a separate byte offset into the Wasm module.
 
 The [identifier tables](src/unicode_ranges.voyd) and [wire path character classes](src/runtime/unicode.voyd) are frozen data. Regenerate them with `node scripts/selfhost/unicode.mjs` when updating the language's Unicode version.
+
+### Generic bodies and initializer checks
+
+A generic body is checked in a copy of the concrete program. The [effect checker](src/effects.voyd) can skip a prefix of targets and types already known to have no effects when testing whether analysis is needed. If a probe introduces the first effect, the compiler normally solves the whole program. A single new function with a declared row can reuse empty summaries if no earlier function could contribute an effect. This requires a separate graph check and excludes callbacks, cleanup, handlers, dispatch and editor queries. A program with inferred summaries has a separate reuse check for changes to handlers and dispatch.
+
+The [initializer check](src/constants.voyd) collects dependencies reachable from pending constants. Only roots on a cycle in the [call graph](src/call_graph.voyd) can fail. For indirect calls, follow concrete callback and witness values before reporting a cycle. Preserve declaration order for diagnostics. Keep the roots pending if new handlers, witnesses or type metadata could change the dependencies. A new check starts from the signature snapshot with its original roots.
 
 ## Optimize a program
 
@@ -215,6 +239,7 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Keep unaliased arrays in locals, specialize packed reads and writes, and copy contiguous or wrapped storage on growth | [Collection operations](src/collection_ops.voyd), [packed arrays](src/runtime/packed.voyd), [ring storage](src/runtime/rings.voyd) |
 | Cache byte views and emit checked operations and tail loops | [Byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
 | Join adjacent strings with one buffer extension for up to four operands | [Emission](src/emit.voyd), [text runtime](src/runtime/text.voyd) |
+| Compare one to four literal UTF-8 bytes as a little-endian word after checking the span length. Reuse that word across consecutive `or` tests of the same local and byte width | [Text equality](src/text_equality.voyd), [key runtime](src/runtime/keys.voyd) |
 | Compact the reflection image and defer scalar initialization | [Metadata](src/metadata.voyd), [linker](src/linker.voyd) |
 
 Scalar callback specialization retains the general entry for callers using the ordinary ABI. The compiler shares tail callees across scalar variants and limits each attempt to 12 functions and 512 IR nodes. It discards the attempt if the input record escapes, the output cannot be projected safely or either limit is reached. Instrumented and suspending calls keep their original frames.

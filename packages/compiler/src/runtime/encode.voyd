@@ -84,12 +84,25 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
     encode(~out, ~pool, ins: ins.args.at(0), context: context)
     out.push(251)
     out.push(24)
-    out.push(0)
+    // Bit zero marks a nullable source. The target is always non-null.
+    out.push(if ins.value == 1i64: 1 else: 0)
     unsigned(~out, depth(context.labels, name))
     heap(~out, ins.member, index: index)
     heap(~out, ins.target, index: index)
     return
   sequence(~out, ~pool, instructions: ins.args, context: context)
+  if op == 258 or op == 261:
+    let id = index_of(index.heaps, name)
+    let slot = index_of(index.fields.at(id), ins.member)
+    // struct.get_u reads both the byte flags and the unsigned
+    // 16-bit layout index as i32.
+    let width = index.shapes.at(id).fields.at(slot).ty
+    let packed = width == "i8" or width == "i16"
+    out.push(251)
+    out.push(if op == 261: 5 else: if packed: 4 else: 2)
+    unsigned(~out, id)
+    unsigned(~out, slot)
+    return
   if op >= 256:
     out.push(if op < 512: 251 else: 252)
     unsigned(~out, bit_and(op, 0xff))
@@ -115,7 +128,6 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
       let id = index_of(index.heaps, name)
       unsigned(~out, id)
       if
-        op == 258 or op == 261: unsigned(~out, index_of(index.fields.at(id), ins.member))
         op == 264: unsigned(~out, ins.args.len())
         op == 265: unsigned(~out, index_of(index.segments, ins.member))
         op == 273: unsigned(~out, id)

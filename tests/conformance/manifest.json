@@ -1225,6 +1225,23 @@
       ]
     },
     {
+      "id": "effects.dispatch-row",
+      "entry": "cases/effects/dispatch-row.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dispatch-row.rejected",
+          "title": "A dynamic call propagates the trait's promised effect through a helper with only pure targets",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "read(Fixed {})",
+            "code": "effect",
+            "mentions": ["Clock", "main"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dynamic-callback",
       "entry": "cases/effects/dynamic-callback.voyd",
       "modes": ["debug", "optimized"],
@@ -4619,6 +4636,15 @@
           }
         },
         {
+          "id": "runtime.inference.overload-fallback",
+          "title": "an incompatible second argument rules out a more specific overload and leaves the generic call available",
+          "entryName": "overload_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.callback-first",
           "title": "later argument types reach callbacks without replaying or reordering arguments",
           "entryName": "callback_first",
@@ -5496,6 +5522,15 @@
           "id": "runtime.storage.observer-snapshot",
           "title": "a later argument can change the source of an earlier read, and a returned field retains its old contents",
           "entryName": "observer_snapshot",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "runtime.storage.nested-snapshot",
+          "title": "a snapshot preserves all four mutable leaves beneath a single nested field",
+          "entryName": "nested_snapshot",
           "expect": {
             "kind": "equals",
             "value": 42

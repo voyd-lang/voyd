@@ -154,6 +154,42 @@ impl<T> Sequence<T> for Array<T>
   fn iter(self) -> Iterator<T>
     array_cursor(self)
 
+  // Array values are snapshots. A direct loop can traverse that snapshot
+  // without constructing a cursor and an Optional for every element.
+  fn collect(self) -> Array<T> = self
+
+  fn each(self, visit: fn(T) -> void): (open) -> void
+    for item in self:
+      visit(item)
+
+  fn position(self, where: fn(T) -> bool): (open) -> Optional<i32>
+    var index = 0
+    for item in self:
+      if where(item):
+        return Some { value: index }
+      index += 1
+    None {}
+
+  fn any(self, where: fn(T) -> bool): (open) -> bool
+    for item in self:
+      if where(item):
+        return true
+    false
+
+  fn all(self, where: fn(T) -> bool): (open) -> bool
+    for item in self:
+      if not where(item):
+        return false
+    true
+
+  fn filter_map<U>(self, transform: fn(T) -> Optional<U>): (open) -> Array<U>
+    var result = Array<U>()
+    for item in self:
+      match transform(item)
+        Some { value }: result.push(value)
+        None: void
+    result
+
 @intrinsic(id: "iter")
 fn dict_cursor<K: Eq<K> & Hash<K>, V>(items: Dict<K, V>) -> StdCursor<DictEntry<K, V>>
 

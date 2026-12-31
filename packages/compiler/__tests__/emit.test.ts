@@ -4,7 +4,11 @@ import binaryen from "binaryen";
 import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ABI_SECTION, type Artifact } from "@voyd-lang/lib/abi.js";
-import { inlineSourceMap } from "@voyd-lang/lib/wasm-sections.js";
+import {
+  inlineSourceMap,
+  WasmReader,
+  wasmSections,
+} from "@voyd-lang/lib/wasm-sections.js";
 import {
   runtimeExports,
   unsignedExports,
@@ -47,10 +51,33 @@ for (const level of levels) {
             entryPath: "src/main.voyd",
             level,
             emitWasmText: true,
-            source: `pub fn text() -> String = "${text}"`,
+            source: `pub fn text() -> String = "${text}"
+pub fn items() -> Array<String> = ["one", "🍐"]
+pub fn counts() -> Array<i32> = [3, 5, 7]
+pub fn dynamic(n: i32) -> Array<i32> = [n, 5, 7]
+pub fn change(n: i32) -> i32
+  var values = counts()
+  let before = values
+  values[0] = n
+  values.push(8)
+  before.at(0) * 100 + counts().at(0) * 10 + values.at(0)
+pub fn change_text() -> String
+  var values = items()
+  values[1] = "changed"
+  items().at(1)`,
           });
           expect(result.wasmText).toContain("(array.new_data $" + array + " ");
           const w = instantiate(result.module);
+          const items = w.items();
+          const counts = w.counts();
+          for (const n of [2, 8]) {
+            expect(w.change(n)).toBe(330 + n);
+            expect(decode(w, w.change_text())).toBe("🍐");
+            expect(w.items()).toBe(items);
+            expect(w.counts()).toBe(counts);
+            expect(w.dynamic(n)).not.toBe(w.dynamic(n));
+          }
+          expect(decode(w, w.$item(items, 0))).toBe("one");
           const literal = w.text();
           expect(w.text()).toBe(literal);
           expect(w.$byteLen(literal)).toBe(Buffer.byteLength(text));
@@ -80,6 +107,7 @@ for (const level of levels) {
       const result = await compile({
         entryPath: "src/main.voyd",
         level,
+        emitWasmText: level === "voyd",
         source: `obj Pair { x: i32, y: i32 }
 pub fn rotate(n: i32) -> i32
   var p = Pair { x: 1, y: 2 }
@@ -88,6 +116,12 @@ pub fn rotate(n: i32) -> i32
   p.x * 10 + p.y
 
 let offset = 1
+let state = Ref(40)
+pub fn next() -> i32
+  state.update() do(~v):
+    v += 1
+  state.get()
+
 fn apply(f: fn(i32) -> i32) -> i32 = f(39)
 pub fn main() -> i32
   let cell = Ref(apply((n: i32) => n + offset))
@@ -104,6 +138,13 @@ pub fn main() -> i32
       expect(w).not.toHaveProperty("$recordField");
       expect(w.main()).toBe(42);
       expect(w.main()).toBe(42);
+      expect(w.next()).toBe(41);
+      expect(w.next()).toBe(42);
+      expect(instantiate(module).next()).toBe(41);
+      if (level === "voyd") {
+        expect(result.wasmText).toContain("(call $constant.read");
+        expect(result.wasmText).not.toContain("(call $op.constant");
+      }
       expect(w.rotate(1)).toBe(21);
       expect(w.rotate(2)).toBe(13);
     });
@@ -189,6 +230,7 @@ pub fn main(offset: i32): Job -> i32
     });
 
     it("specializes value witnesses before planning direct and resumable calls", async () => {
+      const codes = Array.from({ length: 64 }, (_, i) => `Code${i}`);
       const source = `trait Score
   fn points(self) -> i32
 impl Score for i32
@@ -240,7 +282,25 @@ impl Hop for i32
   fn next(self) -> i32
     if self == 0: 42 else: go(self - 1)
 fn go(value: Hop) -> i32 = value.next()
-pub fn tail(n: i32) -> i32 = go(n)`;
+pub fn tail(n: i32) -> i32 = go(n)
+
+trait Code
+  fn digit(self) -> i32
+${codes
+  .map(
+    (name, i) => `obj ${name} {}
+impl Code for ${name}
+  fn digit(self) -> i32 = ${i}`,
+  )
+  .join("\n")}
+pub fn digit(value: Code) -> i32 = value.digit()
+pub fn other() -> Score = 1.0
+pub fn digits() -> i32
+  let values: Array<Code> = [${codes.map((name) => name + " {}").join(", ")}]
+  var sum = 0
+  for value in values:
+    sum += digit(value)
+  sum`;
       const result = await compile({
         entryPath: "src/main.voyd",
         source,
@@ -271,6 +331,23 @@ pub fn tail(n: i32) -> i32 = go(n)`;
       // skip the outer field adapter and reach the original copied Holder.
       expect(w.nested()).toBe(42);
       expect(w.projected()).toBe(61);
+      // A dense row and the smaller pair rows above share one reader.
+      // Reflection still lists every name. A token outside the row
+      // must miss, even when the argument is a valid, unrelated trait.
+      const wide = artifact.sites.find(
+        (site) =>
+          site.op === "dispatch" &&
+          source.slice(site.span.start, site.span.end) === "value.digit()",
+      )!;
+      expect(Object.keys(wide.targets!)).toHaveLength(codes.length);
+      expect(w.digits()).toBe((codes.length * (codes.length - 1)) / 2);
+      const foreign = w.other();
+      const error = panic(
+        w,
+        () => w.digit(foreign),
+        /Missing trait implementation/,
+      );
+      expect(artifact.sites[error]).toEqual(wide);
       expect(!!artifact.exports.tail?.suspending).toBe(!optimize);
       const tail = w.tail(1024);
       expect(optimize ? tail : w["$unbox.i32"](tail)).toBe(42);
@@ -371,8 +448,18 @@ describe.each(levels)("raw ABI (%s)", (level) => {
     wasmText = result.wasmText ?? "";
   });
 
+  it("keeps host arrays usable without linking unused scalar unpackers", () => {
+    const w = instantiate(module);
+    const items = w.$vec(1);
+    const value = w.first();
+    w.$put(items, 0, value);
+    const array = w.$array(0, items);
+    expect(w.$item(array, 0)).toBe(value);
+    if (level === "voyd") expect(wasmText).not.toContain("$slots.unpack.");
+  });
+
   it("stores native arguments in typed WasmGC collections without runtime imports", async () => {
-    const types = ["i32", "bool", "i64", "f32", "f64", "String"];
+    const types = ["i32", "bool", "i64", "f32", "f64", "String", "u32", "u64"];
     const result = await compile({
       level,
       entryPath: "src/push.voyd",
@@ -390,13 +477,14 @@ describe.each(levels)("raw ABI (%s)", (level) => {
       .forEach((b, i) => w.$storeByte(bytes, i, b));
     const tokens = result.artifact.strings;
     const text = w.$text(tokens.indexOf("String"), bytes, 0, 4);
-    const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, text];
+    const values = [-7, 1, (1n << 60n) + 1n, 0.5, 1.125, text, -1, -1n];
     for (const [i, type] of types.entries()) {
       const array = w["push_" + type](values[i]);
       expect(w.$size(array)).toBe(1);
       const item = w.$item(array, 0);
       expect(tokens[Number(w.$type(item))]).toBe(type);
-      expect(type === "String" ? item : w["$unbox." + type](item)).toBe(
+      const lane = type.replace(/^u/, "i");
+      expect(type === "String" ? item : w["$unbox." + lane](item)).toBe(
         values[i],
       );
     }
@@ -465,6 +553,36 @@ describe.each(levels)("raw ABI (%s)", (level) => {
     });
     const w = instantiate(result.module);
     expect(result.artifact.sites).toEqual([]);
+    if (level !== "release") {
+      // Before Binaryen runs, the linker must already use one type index
+      // per signature. This fixture has no imported functions.
+      const sections = wasmSections(result.wasm);
+      const functions = new WasmReader(
+        sections.find((s) => s.id === 3)!.payload,
+      );
+      const types = Array.from({ length: functions.u32() }, () =>
+        functions.u32(),
+      );
+      const entries = new WasmReader(sections.find((s) => s.id === 7)!.payload);
+      const signatures = new Map<string, number>();
+      for (let i = entries.u32(); i > 0; i--) {
+        const name = entries.string();
+        const kind = entries.u32();
+        const index = entries.u32();
+        if (kind === 0) signatures.set(name, types[index]!);
+      }
+      for (const type of widths) {
+        const unary = signatures.get(type + "_abs");
+        const binary = signatures.get(type + "_min");
+        expect(unary).toBeDefined();
+        expect(binary).toBeDefined();
+        expect(unary).not.toBe(binary);
+        for (const [op] of operations)
+          expect(signatures.get(type + "_" + op)).toBe(unary);
+        expect(signatures.get(type + "_max")).toBe(binary);
+      }
+      expect(signatures.get("f32_abs")).not.toBe(signatures.get("f64_abs"));
+    }
     for (const [op, input, expected] of operations) {
       expect(w["f32_" + op](input)).toBe(Math.fround(expected));
       expect(w["f64_" + op](input)).toBe(expected);

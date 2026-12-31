@@ -26,7 +26,7 @@ pub fn adapter(~w: World, name: String, {
   for ty in params:
     decl.params.push(parameter("$" + decimal(decl.params.len()), span, ty: ty))
   let target = Target {
-    origin: -1, boundary: local_scope(), decl, bindings: Dict<String, String>(),
+    parent: w.current, origin: -1, boundary: local_scope(), decl, bindings: Dict<String, String>(),
     params, result, exports: [], state: 2, flow: empty_flow()
   }
   enqueue(~w, target)
@@ -34,7 +34,7 @@ pub fn adapter(~w: World, name: String, {
 pub fn finish(~w: World, id: FunctionId, { body: Body, result: IR }) -> String
   var f = w.functions.at(id.index)
   f.body = result
-  f.locals = body.locals
+  f.locals = body.local_types()
   w.functions[id.index] = f
   f.id
 

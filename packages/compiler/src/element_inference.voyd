@@ -16,7 +16,7 @@ use src::selection::{ argument_hint, choose }
 use src::semantics::{ check_target, world_for }
 use src::source::{ Span, decimal }
 use src::tree::{ Decl, Expr }
-use src::types::{ Types, has_parameter, type_for }
+use src::types::{ Types, has_parameter, type_for, type_present }
 
 pub fn derived_parameter(d: Decl) -> bool
   d.generics.names.len() == 1 and d.generics.spans.len() == 1 and d.generics.spans.at(0) == d.name_span
@@ -27,7 +27,7 @@ pub fn implicit_element(d: Decl) -> bool
     return false
   if derived_parameter(d):
     return true
-  d.result == "" and d.generics.names.is_empty() and returns_markup(d.body)
+  d.result == "" and d.generics.names.is_empty() and returns_markup(d.expression())
 
 pub fn element_signatures(graph: Graph) -> Graph
   if graph.markup.is_empty() or not graph.diagnostics.is_empty():
@@ -52,7 +52,7 @@ pub fn element_signatures(graph: Graph) -> Graph
     let node = pattern(graph, builder, raw: builder.result)
     if builder.generics.names.len() != 1 or type_args(node) != builder.generics.names or builder.generics.bounds.at(0) != "":
       continue
-    if recursive(d.body, d.name) or d.params.any((param) => param.mutable):
+    if recursive(d.expression(), d.name) or d.params.any((param) => param.mutable):
       continue
     var ordinary = base
     let unbound = register(~ordinary, declaration_id(index), bindings: Dict<String, String>())
@@ -99,8 +99,9 @@ pub fn diagnose_element(~w: World, failure: DiagnosticCode::Inference, { span: S
   let d = graph.declarations.at(failure.caller)
   if index != text_overload(graph, graph.markup[d.module] ?? "") or text.generics.names.len() != 1 or text.generics.bounds.at(0) != "":
     return
-  let body = d.body.span
-  if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty() or not returns_markup(d.body):
+  let syntax = d.expression()
+  let body = syntax.span
+  if not (d.kind is DeclKind::Function) or not d.generics.names.is_empty() or not returns_markup(syntax):
     return
   var trial = world_for(graph)
   let id = register(~trial, declaration_id(failure.caller), bindings: Dict<String, String>())
@@ -181,6 +182,6 @@ pub fn local_element_hint(types: Types, b: Body, { name: String, call: Expr }) -
       return ""
     var trial = types
     let expected = type_for(~trial, param.ty, module: d.module, span: param.span, bindings: pick.bindings)
-    if types.table.contains(expected) and trial.diagnostics.is_empty():
+    if type_present(types, expected) and trial.diagnostics.is_empty():
       return expected
   ""

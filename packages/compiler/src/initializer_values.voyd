@@ -58,6 +58,6 @@ pub fn elements(values: Array<Origin>, site: IR) -> Array<Origin>
   for item in dereference(values):
     if item is Origin::Fields:
       for i in 0..<item.items.len():
-        if not exact or not item.labels.is_empty() or site.args.at(1).bits == to_i64(i):
+        if not exact or not item.labels.is_empty() or site.args.at(1).data.bits == to_i64(i):
           include(~result, item.items.at(i))
   result

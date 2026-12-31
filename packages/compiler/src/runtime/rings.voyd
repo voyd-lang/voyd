@@ -1,8 +1,8 @@
 //! Circular storage for arrays and deques. Repack on growth or the first shared write.
 use src::runtime_symbols::{
-  rt_array, rt_array_append, rt_array_append_field, rt_array_lane, rt_array_wrap, rt_at, rt_copy,
-  rt_field_lens, rt_item, rt_none, rt_push, rt_put, rt_read,
-  rt_ring_new, rt_ring_take, rt_size, rt_write
+  rt_array, rt_array_append, rt_array_append_field, rt_array_set_field, rt_array_lane, rt_array_wrap, rt_at, rt_copy,
+  rt_item, rt_none, rt_push, rt_put, rt_read,
+  rt_ring_new, rt_ring_take, rt_size, rt_write, rt_write_field
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -11,39 +11,56 @@ use src::runtime::layout::all
 
 // Array operations already have the ring in a typed local. Only enter
 // the common copy/grow path when a shared value or a full buffer needs it.
-pub fn make_writable(place: Inst, { append: bool }) -> Inst
+pub fn make_writable(place: Inst, { append: bool, member: bool = false }) -> Inst
   let shared = field("Ring", "shared", of: local("ring"))
   let used = field("Ring", "length", of: local("ring"))
   let capacity = length(field("Ring", "items", of: local("ring")))
   let slow = if append: i32_or(shared, i32_eq(used, capacity)) else: shared
   let extra = if append: 1 else: 0
-  when_true(slow, [assign("ring", call("ring.writable", [place, local("ring"), num(extra)]))])
+  // Pass the existing field address straight to write.field. The slow
+  // path always replaces the ring, once, before storing the value.
+  let address = if member: null_ref("eq") else: place
+  var body = [assign("ring", call("ring.writable", [address, local("ring"), num(extra)]))]
+  if member:
+    body.push(call(rt_write_field(), [place, local("key"), local("ring")]))
+  when_true(slow, body)
 
-pub fn define_append(~m: Module, lane: String, { store: Inst }) -> void
+pub fn define_array_writes(~m: Module, lane: String, { store: Inst }) -> void
   let locals = [slot("ring", "Ring"), slot("i", "i32")]
   define(~m, rt_array_append_field(lane),
-    params: [slot("place", "eqref"), slot("key", "i32"), slot("value", lane), slot("source", "eqref")],
-    locals: locals, body: append_body(local("source"), store, lens: true)
+    params: [slot("place", "eqref"), slot("key", "i32"), slot("value", element_lane(lane)), slot("source", "eqref")],
+    locals: locals, body: append_body(local("source"), store, member: true)
+  )
+  var set = [assign("ring", cast("Ring", call("array.checkIndex", [local("s"), local("source"), local("i")])))]
+  // A copy of a nested value can itself mark the receiver shared.
+  if lane == "eqref":
+    set.push(assign("value", call(rt_copy(), [local("value")])))
+  set.push(make_writable(local("place"), append: false, member: true))
+  set.push(store)
+  define(~m, rt_array_set_field(lane),
+    params: [
+      slot("s", "i32"), slot("place", "eqref"), slot("key", "i32"),
+      slot("i", "i32"), slot("value", element_lane(lane)), slot("source", "eqref")
+    ],
+    locals: [slot("ring", "Ring")], body: set
   )
   // A non-escaping local takes the replacement ring as its result.
   var body = append_body(local("source"), store)
   body.push(local("ring"))
   define(~m, rt_array_append(lane),
-    params: [slot("value", lane), slot("source", "eqref"), slot("place", "eqref")],
+    params: [slot("value", element_lane(lane)), slot("source", "eqref"), slot("place", "eqref")],
     results: ["eqref"], locals: locals, body: body
   )
   if lane != "eqref":
     define(~m, rt_array_lane("push", lane),
-      params: [slot("place", "eqref"), slot("value", lane)],
+      params: [slot("place", "eqref"), slot("value", element_lane(lane))],
       locals: locals, body: append_body(call(rt_read(), [local("place")]), store)
     )
 
-fn append_body(source: Inst, store: Inst, { lens: bool = false }) -> Array<Inst>
-  // A field needs an address only if the backing ring must be replaced.
-  let place = if lens: call(rt_field_lens(), [local("place"), local("key")]) else: local("place")
+fn append_body(source: Inst, store: Inst, { member: bool = false }) -> Array<Inst>
   [
     assign("ring", cast("Ring", source)),
-    make_writable(place, append: true),
+    make_writable(local("place"), append: true, member: member),
     assign("i", field("Ring", "length", of: local("ring"))),
     store,
     set_field("Ring", "length", of: local("ring"), value: i32_add(local("i"), num(1)))
@@ -72,6 +89,11 @@ fn repack(heap: String) -> Array<Inst>
     ]))
   body.push(give(local("out")))
   body
+
+// Share the logical length expression between size and the bounds
+// predicate. This keeps both reads local even without post-link inlining.
+pub fn ring_length(value: Inst) -> Inst
+  field("Ring", "length", of: cast("Ring", value))
 
 pub fn define_rings(~m: Module) -> void
   structure(~m, "Ring",
@@ -106,16 +128,10 @@ pub fn define_rings(~m: Module) -> void
     body: [call(rt_ring_new(), [num(kind_array), local("type"), local("items"), length(cast("array", local("items")))])]
   )
 
-  define(~m, "ring.ref",
-    params: [slot("value", "eqref")],
-    results: ["Ring"],
-    body: [cast("Ring", local("value"))]
-  )
-
   define(~m, rt_size(),
     params: [slot("value", "eqref")],
     results: ["i32"],
-    body: [field("Ring", "length", of: call("ring.ref", [local("value")]))]
+    body: [ring_length(local("value"))]
   )
 
   define(~m, "ring.index",
@@ -139,7 +155,7 @@ pub fn define_rings(~m: Module) -> void
     results: ["eqref"],
     locals: [slot("ring", "Ring")],
     body: [
-      assign("ring", call("ring.ref", [local("value")])),
+      assign("ring", cast("Ring", local("value"))),
       call("slots.load",
         [field("Ring", "items", of: local("ring")), call("ring.index", [local("ring"), local("index")])]
       )
@@ -171,7 +187,7 @@ pub fn define_rings(~m: Module) -> void
       when_true(i32_gt_u(local("first"), local("length")), [assign("first", local("length"))])
     ])
   ]
-  for width in ["i32", "i64", "f32", "f64"]:
+  for width in packed_elements():
     let heap = packed_type(width)
     move.push(when_true(test_ref(heap, local("items")), repack(heap)))
   move.extend(repack(vector_type()))
@@ -193,7 +209,7 @@ pub fn define_rings(~m: Module) -> void
     results: ["Ring"],
     locals: [slot("old", "Ring"), slot("capacity", "i32"), slot("needed", "i32")],
     body: [
-      assign("old", call("ring.ref", [local("value")])),
+      assign("old", cast("Ring", local("value"))),
       assign("capacity", length(field("Ring", "items", of: local("old")))),
       assign("needed", i32_add(field("Ring", "length", of: local("old")), local("append"))),
       when_true(
@@ -235,7 +251,7 @@ pub fn define_rings(~m: Module) -> void
         )
       ),
       when_true(i32_eqz(is_null(local("place"))), [call(rt_write(), [local("place"), local("value")])]),
-      call("ring.ref", [local("value")])
+      cast("Ring", local("value"))
     ]
   )
 

@@ -1,6 +1,7 @@
 //! A fieldless variant's type token is its entire value. Use the same
 //! token in every family so widening and reordering need no remapping.
 //! Retain the original signatures for hosts, callbacks and continuations.
+use src::aggregate_sources::AggregateUses
 use src::kinds::{ InstructionKind, TypeKind }
 use src::types::TypeDescriptor
 use src::program::{ FunctionView, IR, ProgramCodegenView, ir, operation }
@@ -45,16 +46,16 @@ pub fn tag_types(types: Array<TypeDescriptor>) -> Tags
   tags
 
 obj Scope {
-  tags: Tags, fixed: Set<i32>, functions: Array<FunctionView>,
+  tags: Tags, uses: AggregateUses, fixed: Set<i32>, functions: Array<FunctionView>,
   locals: Set<i32>, result: bool
 }
 
-pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) -> void
+pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32>, uses: AggregateUses }) -> void
   if tags.types.is_empty():
     return
   var functions = Array<FunctionView>(capacity: view.functions.len())
   for f in view.functions:
-    if f.suspending:
+    if f.suspending or not uses.tags(functions.len()):
       functions.push(f)
       continue
     let private = not fixed.contains(functions.len())
@@ -72,17 +73,24 @@ pub fn lower_tags(~view: ProgramCodegenView, tags: Tags, { fixed: Set<i32> }) ->
     let result = private and tags.types.contains(f.result)
     if result:
       next.result = "i32"
-    let scope = Scope { tags, fixed, functions: view.functions, locals, result }
+    let scope = Scope { tags, uses, fixed, functions: view.functions, locals, result }
     var changes = 0
     next.body = rewrite(~changes, f.body, scope: scope, lane: result)
     functions.push(next)
   view.functions = functions
+
+// Most functions have no tag locals. Avoid boxing every slot for a
+// membership test when there is nothing to look up.
+fn tag_local(scope: Scope, slot: i32) -> bool
+  not scope.locals.is_empty() and scope.locals.contains(slot)
 
 // Only known operations can consume a tag. A scalar from a packed array
 // or a direct call flows straight through a match. A dynamic read can be
 // unpacked once, and an escaping result can be reified at that use.
 fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
   let kind = node.kind
+  if not lane and (kind == InstructionKind::Literal {} or (kind == InstructionKind::Load {} and scope.locals.is_empty())):
+    return node
   let op = if kind == InstructionKind::Runtime {}: node.name else: ""
   let args = node.args
   if op == "unbox_tag" or op == "box_tag" or (op == "copy" and scope.tags.types.contains(node.ty)):
@@ -99,31 +107,37 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
     if lane:
       return item
     return operation("box_tag", node.span, ty: node.ty, args: [item])
-  let direct = kind == InstructionKind::Call {} and not scope.fixed.contains(node.slot)
+  let direct = kind == InstructionKind::Call {} and scope.uses.tag_call(node.slot) and not scope.fixed.contains(node.slot)
   let test = op == "is" and scope.tags.types.contains(args.at(0).ty) and tagged_members(scope.tags, node.labels)
   let equal = op == "equal" and not node.types.is_empty() and scope.tags.simple.contains(node.types.at(0))
   let branch = kind == InstructionKind::If {} or kind == InstructionKind::Block {}
-  let native = (kind == InstructionKind::Load {} and scope.locals.contains(node.slot)) or (branch and lane) or
+  let native = (kind == InstructionKind::Load {} and tag_local(scope, node.slot)) or (branch and lane) or
     (direct and scope.tags.types.contains(scope.functions.at(node.slot).result))
-  var value = node
+  let start = changes
+  var items = args
   for i in 0..<args.len():
     let want = if
       direct: scope.tags.types.contains(scope.functions.at(node.slot).params.at(i))
       kind == InstructionKind::Return {}: scope.result
-      kind == InstructionKind::Store {}: scope.locals.contains(node.slot)
+      kind == InstructionKind::Store {}: tag_local(scope, node.slot)
       kind == InstructionKind::If {}: lane and i != 0
       kind == InstructionKind::Block {}: lane and i == args.len() - 1
       else: test or equal
     let before = changes
     let child = rewrite(~changes, args.at(i), scope: scope, lane: want)
     if before != changes:
-      value.args[i] = child
+      items[i] = child
+  if start == changes and not (test or equal or native or lane):
+    return node
+  if equal:
+    changes += 1
+    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: items)
+  var value = node
+  if start != changes:
+    value.args = items
   if test:
     changes += 1
     value.name = "tag_is"
-  if equal:
-    changes += 1
-    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: value.args)
   if node.ty == "never":
     return value
   if native:

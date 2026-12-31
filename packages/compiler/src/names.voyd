@@ -53,7 +53,7 @@ pub fn type_args(name: String) -> Array<String>
   let args = raw_args(name)
   if args.len() == 0 or not prefix(args.at(0), "#row"):
     return args
-  var inputs = Array<String>()
+  var inputs = Array<String>(capacity: args.len() - 1)
   var i = 1
   while i < args.len():
     inputs.push(args.at(i))
@@ -64,7 +64,7 @@ pub fn raw_args(name: String) -> Array<String>
   let data = name.to_bytes()
   if data.len() == 0 or data.at(data.len() - 1) != 62:
     return []
-  var args = Array<String>()
+  var args = Array<String>(capacity: 2)
   var depth = 0
   var start = 0
   var i = 0
@@ -196,14 +196,12 @@ pub fn unsigned_type(ty: String) -> bool = ty == "u32" or ty == "u64"
 
 pub fn integer_type(ty: String) -> bool = ty == "i32" or ty == "i64" or unsigned_type(ty)
 
-// Packed arrays need a distinct heap per scalar tag so that erased
-// operations such as $item can reconstruct the correct boxed type.
-pub fn packed_number(ty: String) -> bool
-  ty == "i32" or ty == "f64" or ty == "i64" or ty == "f32"
-
-pub fn numeric(ty: String) -> bool = packed_number(ty) or unsigned_type(ty)
+pub fn numeric(ty: String) -> bool
+  ty == "i32" or ty == "f64" or ty == "i64" or ty == "f32" or unsigned_type(ty)
 
 pub fn scalar(ty: String) -> bool = ty == "bool" or numeric(ty)
+
+pub fn text_span(ty: String) -> bool = ty == "String" or ty == "Bytes" or ty == "StringSlice"
 
 pub fn primitive(ty: String) -> bool
   scalar(ty) or ty == "void" or ty == "String" or ty == "never"

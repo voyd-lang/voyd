@@ -33,6 +33,7 @@ export type Projection = {
 export function indexProject(index: Index, previous?: Projection): Projection {
   if ((index.delta || index.reuse) && !previous)
     throw new Error("Missing previous editor snapshot");
+  shareDeclarationSpans(index);
   const files = new Map(
     index.delta || index.reuse ? previous?.files : undefined,
   );
@@ -90,7 +91,17 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     return span ? [{ scope: span, name, definition }] : [];
   });
   const rows = effectRows(index, previous?.rows);
-  const sameRows = rows === previous?.rows;
+  const prior = rows === previous?.rows ? previous.analysis : undefined;
+  // When the retained rows were all inferred, only the incoming slice
+  // can contain additions. Most edits need no second full row array.
+  const additions =
+    prior?.effectAdditions ??
+    (previous?.analysis.effectAdditions.length ? rows : index.rows).filter(
+      (row) => "written" in row,
+    );
+  const inferred =
+    prior?.inferredEffects ??
+    (additions.length ? rows.filter((row) => !("written" in row)) : rows);
   // Definitions are frozen through their modules. References and new
   // effect rows are frozen where they enter the cache. Only the new flat
   // arrays need freezing here, even on a project with many untouched files.
@@ -105,24 +116,58 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     references: index.delta
       ? previous!.analysis.references
       : Object.freeze(references),
-    inferredEffects: sameRows
-      ? previous!.analysis.inferredEffects
-      : Object.freeze(rows.filter((row) => !("written" in row))),
-    effectAdditions: sameRows
-      ? previous!.analysis.effectAdditions
-      : Object.freeze(rows.filter((row) => "written" in row)),
+    inferredEffects: Object.freeze(inferred),
+    effectAdditions: Object.freeze(additions),
     members: shared.members,
   });
   return { analysis, files, shared, rows };
 }
 
+// Concrete functions usually arrive in declaration order. A mismatch
+// just skips sharing. Generated functions and partial updates can have
+// different orders or omit either side entirely.
+function shareDeclarationSpans({ files, rows }: Index) {
+  let cursor = 0;
+  for (const sheet of files) {
+    if (cursor === rows.length) break;
+    const file = sheet.input.file;
+    if (rows[cursor].span.file !== file) continue;
+    for (const entry of sheet.declarations) {
+      const row = rows[cursor];
+      if (!row || row.span.file !== file) break;
+      if (entry.kind !== "fn" || !sameSpan(entry.token, row.nameSpan)) continue;
+      if (sameSpan(entry.span, row.span)) {
+        entry.token = row.nameSpan;
+        entry.span = row.span;
+      }
+      cursor++;
+    }
+    while (rows[cursor]?.span.file === file) cursor++;
+  }
+}
+
+const sameSpan = (a: Span, b: Span) =>
+  a.start === b.start && a.end === b.end && a.file === b.file;
+const noEffects = Object.freeze([]);
+
 function effectRows(index: Index, previous: Index["rows"] = []) {
   const { row_prefix: start = 0, row_suffix: suffix = 0 } = index;
   const end = previous.length - suffix;
+  if (start < 0 || suffix < 0 || start > end)
+    throw new Error("Invalid retained effect row range");
   if (index.delta || (start === end && !index.rows.length)) return previous;
+  for (const row of index.rows)
+    if (!row.effects.length) row.effects = noEffects;
   const rows = freeze(index.rows);
   if (!start && !suffix) return rows;
-  return previous.slice(0, start).concat(rows, previous.slice(end));
+  // Copy the retained sections directly into the new snapshot. Avoid
+  // two intermediate copies of a potentially large frozen array.
+  const merged: Index["rows"] = new Array(start + rows.length + suffix);
+  let cursor = 0;
+  for (let i = 0; i < start; i++) merged[cursor++] = previous[i];
+  for (const row of rows) merged[cursor++] = row;
+  for (let i = end; i < previous.length; i++) merged[cursor++] = previous[i];
+  return merged;
 }
 
 export function missingSource(diagnostic: Diagnostic): Analysis {

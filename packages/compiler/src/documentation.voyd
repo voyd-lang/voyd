@@ -131,7 +131,7 @@ fn describe(index: Index, target: i32, { name: String }) -> Item
         members.push(linked(index, d, member("field", field.name, signature: clean(source(index, field.span)), doc: field.doc)))
   if d.kind is DeclKind::Union:
     let owner = d.module + "::" + d.name
-    for label in d.body.labels:
+    for label in d.expression().labels:
       let id = type_index(g, SymbolId { key: owner + "::" + label })
       if id >= 0:
         members.push(variant(index, g.declarations.at(id)))

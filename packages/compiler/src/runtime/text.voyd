@@ -1,13 +1,27 @@
 //! Byte and text operations. Keep views within their logical range when storage is shared.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_push, rt_bytes_view,
+  rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_extend_range, rt_bytes_push, rt_bytes_view,
   rt_concat, rt_concat_four, rt_concat_three, rt_fail, rt_none, rt_operation, rt_read, rt_text_cast, rt_unbox, rt_write
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
+use src::runtime::spans::shared_without_tail
 use src::runtime_schema::all
 
 pub fn define_text(~m: Module) -> void
+  // array.copy checks the physical arrays. A nested view can end before
+  // the backing array does, so check its relative range before adding start.
+  define(~m, "byteCopy",
+    params: [slot("value", "eqref"), slot("buffer", "eqref"), slot("from", "i32"), slot("count", "i32")],
+    locals: [slot("length", "i32")],
+    body: [
+      assign("length", call(rt_byte_len(), [local("value")])),
+      when_true(i32_gt_u(local("from"), local("length")), [trap()]),
+      when_true(i32_gt_u(local("count"), i32_sub(local("length"), local("from"))), [trap()]),
+      call("copyBytes", [local("buffer"), num(0), local("value"), local("from"), local("count")])
+    ]
+  )
+
   define(~m, "byteSnapshot",
     params: [slot("x", "eqref")],
     results: ["eqref"],
@@ -29,7 +43,7 @@ pub fn define_text(~m: Module) -> void
     ],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("src")])),
+      assign("v", cast("TextSpan", local("src"))),
       copy_items(bytes_type(),
         cast(bytes_type(), local("dst")),
         to: local("to"),
@@ -45,14 +59,14 @@ pub fn define_text(~m: Module) -> void
     results: ["eqref"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("x")])),
+      assign("v", cast("TextSpan", local("x"))),
       call("text.new",
         [
           local("type"),
           field("TextSpan", "bytes", of: local("v")),
           i32_add(field("TextSpan", "start", of: local("v")), local("start")),
           local("n"),
-          num(0)
+          num(shared_without_tail)
         ]
       )
     ]
@@ -167,7 +181,7 @@ pub fn define_text(~m: Module) -> void
     results: ["?Bytes", "i32", "i32"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("value")])),
+      assign("v", cast("TextSpan", local("value"))),
       field("TextSpan", "bytes", of: local("v")),
       field("TextSpan", "start", of: local("v")),
       field("TextSpan", "length", of: local("v"))
@@ -207,22 +221,41 @@ pub fn define_text(~m: Module) -> void
   define(~m, "text.extend",
     params: [slot("type", "i32"), slot("v", "TextSpan"), slot("n", "i32")],
     results: ["TextSpan"],
-    locals: [slot("bytes", "Bytes"), slot("used", "i32"), slot("cap", "i32")],
+    locals: [slot("bytes", "Bytes"), slot("used", "i32"), slot("cap", "i32"), slot("room", "i32")],
     body: [
       assign("bytes", field("TextSpan", "bytes", of: local("v"))),
       when_true(
-        i32_and(field("TextSpan", "tail", of: local("v")), i32_le_u(local("n"), length(local("bytes")))),
-        [set_field("TextSpan", "tail", of: local("v"), value: num(0))],
+        i32_and(
+          i32_ne(field("TextSpan", "shared", of: local("v")), num(shared_without_tail)),
+          i32_le_u(local("n"), length(local("bytes")))
+        ),
+        [set_field("TextSpan", "shared", of: local("v"), value: num(shared_without_tail))],
         otherwise: [
           assign("used", field("TextSpan", "length", of: local("v"))),
           assign("cap", i32_mul(local("used"), num(2))),
           when_true(i32_lt_u(local("cap"), num(16)), [assign("cap", num(16))]),
-          when_true(i32_lt_s(local("cap"), local("n")), [assign("cap", local("n"))]),
+          // A bulk append larger than the whole existing prefix can
+          // otherwise leave no room even for one more byte. Keep the
+          // reserve within the prefix length, an eighth of the new size,
+          // and 512 KiB. Leave strings and requests of 256 MiB or more
+          // at the exact size, including near the signed length limit.
+          when_true(i32_lt_s(local("cap"), local("n")), [
+            assign("cap", local("n")),
+            when_true(
+              i32_and(i32_ne(local("type"), token("String")), i32_lt_u(local("n"), num(268435456))),
+              [
+                assign("room", i32_shr_u(local("n"), num(3))),
+                when_true(i32_gt_u(local("room"), local("used")), [assign("room", local("used"))]),
+                when_true(i32_gt_u(local("room"), num(524288)), [assign("room", num(524288))]),
+                assign("cap", i32_add(local("n"), local("room")))
+              ]
+            )
+          ]),
           assign("bytes", allocate(bytes_type(), local("cap"))),
           call("copyBytes", [local("bytes"), num(0), local("v"), num(0), local("used")])
         ]
       ),
-      call("text.new", [local("type"), local("bytes"), num(0), local("n"), num(1)])
+      call("text.new", [local("type"), local("bytes"), num(0), local("n"), num(0)])
     ]
   )
 
@@ -239,7 +272,7 @@ pub fn define_text(~m: Module) -> void
   define(~m, rt_buffer_new(),
     params: [slot("type", "i32")],
     results: ["eqref"],
-    body: [call("text.new", [local("type"), allocate(bytes_type(), num(16)), num(0), num(0), num(1)])]
+    body: [call("text.new", [local("type"), allocate(bytes_type(), num(16)), num(0), num(0), num(0)])]
   )
 
   define(~m, rt_operation("byte_buffer_new"),
@@ -272,29 +305,30 @@ pub fn define_text(~m: Module) -> void
     ]
   )
 
+  let buffer = [slot("v", "TextSpan"), slot("n", "i32"), slot("end", "i32")]
+  var whole = [assign("count", call(rt_byte_len(), [local("bytes")]))]
+  whole.extend(extend_bytes(num(0)))
   define(~m, rt_bytes_extend(),
     params: [slot("place", "eqref"), slot("bytes", "eqref")],
-    locals: [slot("v", "TextSpan"), slot("n", "i32"), slot("count", "i32")],
-    body: [
-      assign("count", call(rt_byte_len(), [local("bytes")])),
-      when_true(i32_eqz(local("count")), [finish()]),
-      assign("v", call("text.span", [call(rt_read(), [local("place")])])),
-      assign("n", field("TextSpan", "length", of: local("v"))),
-      assign("v", call("bytes.resize", [local("place"), local("v"), i32_add(local("n"), local("count"))])),
-      call("copyBytes",
-        [field("TextSpan", "bytes", of: local("v")), local("n"), local("bytes"), num(0), local("count")]
-      )
-    ]
+    locals: [slot("v", "TextSpan"), slot("n", "i32"), slot("end", "i32"), slot("count", "i32")],
+    body: whole
+  )
+
+  define(~m, rt_bytes_extend_range(),
+    params: [slot("place", "eqref"), slot("bytes", "eqref"), slot("start", "i32"), slot("count", "i32")],
+    locals: buffer,
+    body: extend_bytes(local("start"))
   )
 
   define(~m, rt_bytes_push(),
     params: [slot("s", "i32"), slot("place", "eqref"), slot("b", "i32")],
-    locals: [slot("v", "TextSpan"), slot("n", "i32")],
+    locals: buffer,
     body: [
       when_true(i32_gt_u(local("b"), num(255)), [call(rt_fail(), [local("s"), token("Byte is out of range")])]),
-      assign("v", call("text.span", [call(rt_read(), [local("place")])])),
+      assign("v", cast("TextSpan", call(rt_read(), [local("place")]))),
       assign("n", field("TextSpan", "length", of: local("v"))),
-      assign("v", call("bytes.resize", [local("place"), local("v"), i32_add(local("n"), num(1))])),
+      assign("end", i32_add(local("n"), num(1))),
+      resize_bytes(),
       put_item(bytes_type(),
         field("TextSpan", "bytes", of: local("v")),
         index: local("n"),
@@ -303,27 +337,37 @@ pub fn define_text(~m: Module) -> void
     ]
   )
 
-  define(~m, "bytes.resize",
-    params: [slot("place", "eqref"), slot("v", "TextSpan"), slot("n", "i32")],
-    results: ["TextSpan"],
-    body: [
-      when_true(
-        i32_or(
-          field("TextSpan", "shared", of: local("v")),
-          i32_or(
-            i32_eqz(field("TextSpan", "tail", of: local("v"))),
-            i32_gt_u(local("n"), length(field("TextSpan", "bytes", of: local("v"))))
-          )
-        ),
-        [
-          assign("v",
-            call("text.extend", [field("TextSpan", "type", of: local("v")), local("v"), local("n")])
-          ),
-          call(rt_write(), [local("place"), local("v")])
-        ],
-        otherwise: [set_field("TextSpan", "length", of: local("v"), value: local("n"))]
+fn extend_bytes(start: Inst) -> Array<Inst>
+  [
+    when_true(i32_eqz(local("count")), [finish()]),
+    assign("v", cast("TextSpan", call(rt_read(), [local("place")]))),
+    assign("n", field("TextSpan", "length", of: local("v"))),
+    assign("end", i32_add(local("n"), local("count"))),
+    resize_bytes(),
+    call("copyBytes",
+      [field("TextSpan", "bytes", of: local("v")), local("n"), local("bytes"), start, local("count")]
+    )
+  ]
+
+// Emit the capacity check at each append. Keep the allocation and
+// copy on the cold path shared with ordinary text growth.
+fn resize_bytes() -> Inst
+  when_true(
+    i32_or(
+      field("TextSpan", "shared", of: local("v")),
+      i32_gt_u(local("end"), length(field("TextSpan", "bytes", of: local("v"))))
+    ),
+    [
+      assign("v",
+        call("text.extend", [field("TextSpan", "type", of: local("v")), local("v"), local("end")])
       ),
-      local("v")
+      call(rt_write(), [local("place"), local("v")])
+    ],
+    // Fresh spans start uncached. Only an in-place append changes
+    // the visible byte range of a span that already exists.
+    otherwise: [
+      set_field("TextSpan", "length", of: local("v"), value: local("end")),
+      set_field("TextSpan", "hash", of: local("v"), value: num(0))
     ]
   )
 
@@ -347,7 +391,7 @@ fn define_concat(~m: Module, name: String, { parts: Array<String> }) -> void
     let size = local(key + ".len")
     copies.push(call("copyBytes", [dest, total, local(key), num(0), size]))
     total = i32_add(total, size)
-  body.push(assign("result", call("text.extend", [token("String"), call("text.span", [local("x")]), total])))
+  body.push(assign("result", call("text.extend", [token("String"), cast("TextSpan", local("x")), total])))
   body.extend(copies)
   body.push(local("result"))
   define(~m, name, params: params, results: ["eqref"], locals: locals, body: body)

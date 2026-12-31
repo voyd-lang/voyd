@@ -64,7 +64,7 @@ fn instruction(node: Instruction) -> IR
   let types = if node.kind is InstructionKind::Runtime and node.name == "cell": Array<String>() else: node.types
   IR {
     kind: instruction_name(node.kind), name: node.name, ty: node.ty, span: node.span, slot: node.slot,
-    bits: node.bits, args, labels: node.labels, types, row: node.row, limit: node.limit
+    bits: node.data.bits, args, labels: node.labels, types, row: node.data.row_members(), limit: node.data.limit
   }
 
 pub fn public_operation(op: CheckedOperation) -> Operation

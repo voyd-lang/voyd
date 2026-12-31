@@ -216,8 +216,12 @@ fn writes(~scope: Scope, node: IR, { op: String, graph: Writes }) -> void
     let init = node.args.at(node.args.len() - 1)
     if init.kind is InstructionKind::Runtime and (init.name == "array_push_local" or init.name == "array_set_local"):
       return
+    // A local record update only replaces the written field. Keep
+    // pending snapshots for its siblings, as for a write through a lens.
+    let update = init.kind is InstructionKind::Runtime and init.name == "update_local"
     let path = if node.kind is InstructionKind::Store:
-      Place { slot: node.slot, name: "", field: "", span: node.span, narrowed: false }
+      let field = if update: "." + init.labels.at(0) else: ""
+      Place { slot: node.slot, name: "", field, span: node.span, narrowed: false }
     else:
       origin(node.args.at(0), scope.bindings)
     var keep = Array<Snapshot>()
@@ -226,7 +230,7 @@ fn writes(~scope: Scope, node: IR, { op: String, graph: Writes }) -> void
         keep.push(item)
     scope.pending = keep
     // Sharing also matters when the destination itself is mutable.
-    let saved = if init.kind is InstructionKind::Runtime and init.name == "cell": init.args.at(0) else: init
+    let saved = if update or (init.kind is InstructionKind::Runtime and init.name == "cell"): init.args.at(0) else: init
     if saved.kind is InstructionKind::Runtime and saved.name == "copy" and collection(saved.ty) and path.slot >= 0:
       scope.pending.push(Snapshot { path, span: saved.span, ty: saved.ty })
     return

@@ -1,0 +1,20 @@
+{
+  "revision": "524f8720f46f8d49ff972cec6ba697ca7d3952c7",
+  "cpu": "Apple M5 Ultra",
+  "os": ["darwin","27.3.0","arm64"],
+  "node": "v26.15.1",
+  "compiler": "3c9ae93017caf24d4416fa9779f9b9a54c9e3f1382dd1c7b5370bfc3232c9456",
+  "runtime": "6e08e54fc9456564853864000f10d304dc38796ff8cc6b4db0ccf56ded677429",
+  "source": "41e7531e1beb5d913a92598829027b153a549f4c1f8d907531ba9a4dd35b39f9",
+  "hashes": ["49088c8b8523345a26aceecf5bb8b9c9464a7c105712ea3f12644756ae9d78ba","4a8d6be9c53f83bdce4af99b62b75d2aa02bf623f8b48858a1255dde6b4c7845"],
+  "before": {"rss":357777408,"heapTotal":76693504,"heapUsed":8079584,"external":2755376,"arrayBuffers":144733},
+  "samples": [
+    {"edits":0,"memory":{"rss":377241600,"heapTotal":119209984,"heapUsed":51792728,"external":6820953,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":0,"checkedBodies":1762,"reusedBodies":0,"invalidatedBodies":0,"emitted":1486,"reusedEmission":0}},
+    {"edits":1,"memory":{"rss":377143296,"heapTotal":119209984,"heapUsed":51877400,"external":6820953,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":1356,"checkedBodies":1,"reusedBodies":1761,"invalidatedBodies":1,"emitted":1,"reusedEmission":1485}},
+    {"edits":10,"memory":{"rss":416563200,"heapTotal":119209984,"heapUsed":52133664,"external":6820953,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":1356,"checkedBodies":1,"reusedBodies":1761,"invalidatedBodies":1,"emitted":1,"reusedEmission":1485}},
+    {"edits":50,"memory":{"rss":446349312,"heapTotal":116588544,"heapUsed":51056064,"external":6818430,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":1356,"checkedBodies":1,"reusedBodies":1761,"invalidatedBodies":1,"emitted":1,"reusedEmission":1485}},
+    {"edits":100,"memory":{"rss":458506240,"heapTotal":113442816,"heapUsed":51080576,"external":6818430,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":1356,"checkedBodies":1,"reusedBodies":1761,"invalidatedBodies":1,"emitted":1,"reusedEmission":1485}},
+    {"edits":300,"memory":{"rss":459702272,"heapTotal":104267776,"heapUsed":51139408,"external":6818430,"arrayBuffers":4210270},"stats":{"signatures":1356,"reusedSignatures":1356,"checkedBodies":1,"reusedBodies":1761,"invalidatedBodies":1,"emitted":1,"reusedEmission":1485}}
+  ],
+  "released": {"rss":444186624,"heapTotal":60440576,"heapUsed":7308248,"external":2752893,"arrayBuffers":144733}
+}

@@ -1,13 +1,14 @@
 //! Reflection tables for the shared WasmGC runtime. Each address is a word
 //! offset to a length-prefixed row. Row zero is the empty vector.
 use src::kinds::{ ContinuationMode, TypeKind, type_category }
+use src::runtime_symbols::{ rt_array_lane, rt_item }
 use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
-use src::names::{ after, base_name, packed_number, scalar }
+use src::names::{ after, base_name, numeric, scalar, unsigned_type }
 use src::numbers::integer
 use src::source::{ Span, prefix }
 use src::types::TypeDescriptor
-use src::program::{ FunctionView, IR, Operation, ProgramCodegenView }
+use src::program::{ FunctionHeader, Headers, IR, Operation, ProgramCodegenView }
 use src::view::DispatchTable
 
 pub obj Site {
@@ -18,21 +19,27 @@ pub obj Site {
 pub obj Metadata {
   strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>, site_base: i32,
   functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
-  tables: Array<DispatchTable>, operations: Array<Operation>,
-  header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool
+  direct_targets: bool, tables: Array<DispatchTable>, operations: Array<Operation>,
+  header: i32, pool_size: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packing: ArrayLanes
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
+    direct_targets: false,
     strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], site_base: 0, functions: [], first_function: 0, rows: ByteBuffer(),
-    header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
+    header: header_size(), pool_size: 0, literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
+    packing: ArrayLanes {
+      bools: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "bool")),
+      unsigned: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "u32")) and
+        runtime.symbols.contains(rt_array_lane(rt_item(), "u64"))
+    },
     addresses: Dict<Array<i32>, i32>(), tables: view.tables, operations: view.operations
   }
   if optimize:
     for t in view.types:
       if t.kind is TypeKind::Builtin and (t.name == "Array" or t.name == "FixedArray") and t.args.len() == 1:
         let element = t.args.at(0)
-        if packed_number(element):
+        if m.packing.supports(element):
           m.packed[t.id] = element
   // Old objects have fixed token indices. With relocations we only need
   // to reserve token zero and can intern live runtime strings at link time.
@@ -48,13 +55,17 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
     m.functions.push(f.id)
   m
 
-// The literal pool only needs a slot for each used string and empty
-// array type. Both have nonnegative tokens, in separate namespaces.
+// Nonempty arrays get a slot per site. Strings and empty arrays can
+// share one per token in their respective namespaces.
+pub fn reserve_literal(~m: Metadata) -> i32
+  let next = m.pool_size
+  m.pool_size += 1
+  next
+
 pub fn literal_slot(~m: Metadata, token: i32, { array: bool = false }) -> i32
   let key = if array: -1 - token else: token
-  let next = m.literals.len()
-  if m.literals.try_insert(key, next):
-    return next
+  if m.literals.try_insert(key, m.pool_size):
+    return reserve_literal(~m)
   m.literals[key] ?? panic("Missing literal slot")
 
 pub fn intern(~m: Metadata, text: String) -> i32
@@ -119,17 +130,22 @@ fn row(~m: Metadata, values: Array<i32>) -> i32
     return existing
   let address = m.header + m.rows.len() / 4
   m.addresses[values] = address
-  word(~m.rows, values.len())
-  for value in values:
-    word(~m.rows, value)
+  write_row(~m.rows, values)
   address
+
+fn write_row(~out: ByteBuffer, values: Array<i32>) -> void
+  word(~out, values.len())
+  for value in values:
+    word(~out, value)
 
 // Fixed-layout rows are read through meta.get, which supplies zero for
 // missing columns. Sequences such as field lists retain their exact length.
 fn sparse(~m: Metadata, values: Array<i32>) -> i32
+  var n = values.len()
+  while n > 0 and values.at(n - 1) == 0:
+    n -= 1
   var columns = values
-  while not columns.is_empty() and columns.at(columns.len() - 1) == 0:
-    columns.pop()
+  columns.truncate(to: n)
   row(~m, columns)
 
 fn tokens(~m: Metadata, values: Array<String>) -> i32
@@ -137,6 +153,49 @@ fn tokens(~m: Metadata, values: Array<String>) -> i32
   for value in values:
     ids.push(intern(~m, value))
   row(~m, ids)
+
+// A short reverse search is cheaper than an additional layout check.
+let target_threshold = 64
+
+pub fn wide_dispatch(m: Metadata) -> bool
+  if m.optimize:
+    for table in m.tables:
+      if table.witnesses.len() >= target_threshold:
+        return true
+  false
+
+fn dispatch_row(~m: Metadata, s: Site) -> i32
+  if not m.direct_targets or s.targets.len() < 2 * target_threshold or s.op != "dispatch":
+    return tokens(~m, s.targets)
+  // Intern in site order even if this row turns out to be sparse.
+  // The public artifact always has the original name and target pairs.
+  var pairs = Array<i32>(capacity: s.targets.len())
+  var low = 2147483647
+  var high = 0
+  var i = 0
+  while i < s.targets.len():
+    let id = intern(~m, s.targets.at(i))
+    if id < low:
+      low = id
+    if id > high:
+      high = id
+    pairs.push(id)
+    pairs.push(intern(~m, s.targets.at(i + 1)))
+    i += 2
+  // Token zero is the empty string, never a witness type. It marks a
+  // dense row [0, lowest token, targets...] with zero in any holes.
+  // Include both header words when comparing with the original pairs.
+  let length = high - low + 3
+  if length > pairs.len():
+    return row(~m, pairs)
+  var result = Array<i32>(capacity: length)
+  result.push(0)
+  result.push(low)
+  i = 0
+  while i < pairs.len():
+    indexed(~result, key: pairs.at(i) - low + 2, value: pairs.at(i + 1))
+    i += 2
+  row(~m, result)
 
 fn indexed(~entries: Array<i32>, { key: i32, value: i32 }) -> void
   while entries.len() <= key:
@@ -178,7 +237,7 @@ fn site_table(~m: Metadata) -> i32
     let columns = site_columns<i32>(
       ty: intern(~m, s.ty), reply: reply, name: intern(~m, s.name), inputs: tokens(~m, s.inputs),
       operation: intern(~m, s.op), args: tokens(~m, s.types), fields: tokens(~m, s.names),
-      targets: tokens(~m, s.targets), reads: projections(~m, s, marker: "read:"),
+      targets: dispatch_row(~m, s), reads: projections(~m, s, marker: "read:"),
       writes: projections(~m, s, marker: "write:"), id: intern(~m, id), label: intern(~m, label),
       mutable: mutable, resumes: resumes
     )
@@ -225,7 +284,7 @@ fn type_table(~m: Metadata, types: Array<TypeDescriptor>) -> i32
     indexed(~entries, key: key, value: sparse(~m, values))
   row(~m, entries)
 
-fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
+fn function_table(~m: Metadata, functions: Array<FunctionHeader>) -> i32
   var entries = Array<i32>()
   for f in functions:
     let id = intern(~m, f.id)
@@ -235,7 +294,7 @@ fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
 
 pub obj Image { rows: Bytes, data: Bytes, compact: bool }
 
-pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
+pub fn image(~m: Metadata, view: Headers) -> Image
   let sites = site_table(~m)
   let types = type_table(~m, view.types)
   let functions = function_table(~m, view.functions)
@@ -253,7 +312,7 @@ pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
   let indices = row(~m, positions)
   let strings = row(~m, m.offsets)
   let header = roots<i32>(empty: 0, strings: strings, sites: sites, types: types, functions: functions,
-    positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.literals.len())
+    positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.pool_size)
   var table = ByteBuffer()
   for value in header:
     word(~table, value)
@@ -295,3 +354,13 @@ pub fn data_segments(image: Image, { previous: Bytes, count: i32 }) -> Bytes
     blob(~payload, read_blob(previous, ~offset))
     n += 1
   payload.as_bytes()
+
+// Public scalar arrays and private single-field arrays both need
+// support in the selected runtime, including when bootstrapping.
+pub obj ArrayLanes { priv bools: bool, priv unsigned: bool }
+
+impl ArrayLanes
+  pub fn supports(self, ty: String) -> bool
+    if ty == "bool":
+      return self.bools
+    numeric(ty) and (self.unsigned or not unsigned_type(ty))

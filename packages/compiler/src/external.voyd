@@ -18,10 +18,10 @@ pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
       return dead(d.span)
   if not check_data(~w, target.result, op: "external", span: d.span):
     return dead(d.span)
-  let row = type_args(resolve_row(~w.types, d.row, explicit: d.explicit_row, module: d.module, span: d.span, bindings: target.bindings))
+  let row = resolve_row(~w.types, d.row, explicit: d.explicit_row, module: d.module, span: d.span, bindings: target.bindings)
   var capabilities = Array<String>()
   var members = Array<Operation>()
-  for trait_id in row:
+  for trait_id in type_args(row):
     let effect = effect_id(w.types, trait_id)
     if not has_name(capabilities, effect):
       capabilities.push(effect)
@@ -36,7 +36,8 @@ pub fn foreign(~w: World, target: Target, { args: Array<IR> }) -> IR
   let index = w.requests.len()
   w.requests.push(RequestSpec { operation: op, index: target.origin, trait_id: "", bindings: target.bindings })
   var result = operation("external", d.span, ty: target.result, args: args, target: index, labels: [d.name])
-  result.row = row
+  if d.explicit_row:
+    result.data.row = row
   result
 
 fn ports(~w: World, trait_id: String) -> Array<Operation>

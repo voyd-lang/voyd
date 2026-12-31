@@ -22,7 +22,8 @@ pub obj TypeDescriptor {
   id: String, kind: TypeKind, name: String, origin: i32, doc: String,
   args: Array<String>, fields: Array<Field>, variants: Array<String>,
   parents: Array<String>, equality: i32, hash: i32,
-  canonical: String, representation: String, reader: i32, writer: i32
+  canonical: String, representation: String, reader: i32, writer: i32,
+  priv positions?: Dict<String, i32>
 }
 
 // The inspection wire format retains its original names and string fields.
@@ -44,12 +45,16 @@ pub fn type_info(info: TypeDescriptor) -> TypeInfo
 pub obj Types {
   graph: Graph, methods: MethodSymbols, order: Array<TypeDescriptor>, table: Dict<String, i32>,
   applications: Specializations<TypeId>,
-  shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
+  priv probing: bool, priv revised: bool, priv probe_names: Dict<String, i32>, priv probe_order: Array<TypeDescriptor>,
+  priv family_imports: Dict<String, Set<String>>, priv aliases_by_type: Dict<String, Array<String>>,
+  shapes: Array<String>, priv aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
 }
 
 pub fn types_for(graph: Graph) -> Types
   var types = Types {
     graph, methods: method_symbols(graph), applications: specializations<TypeId>(), order: [], shapes: [], table: Dict<String, i32>(), aliases: Dict<String, String>(),
+    family_imports: Dict<String, Set<String>>(), aliases_by_type: Dict<String, Array<String>>(),
+    probing: false, revised: false, probe_names: Dict<String, i32>(), probe_order: [],
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
   for id in ["void", "bool", "i32", "i64", "u32", "u64", "f32", "f64", "String", "never"]:
@@ -63,8 +68,45 @@ pub fn descriptor(id: String, { kind: TypeKind, name: String, origin: i32 = -1, 
     equality: -1, hash: -1, canonical: "", representation: "", reader: -1, writer: -1
   }
 
-pub fn put_type(~types: Types, info: TypeDescriptor) -> void
+// A template can add abstract parameters and recursive types. Keep
+// the concrete descriptors and their application index shared across
+// probes. A private suffix has the same logical handle order as append.
+pub fn for_probe(types: Types) -> Types
+  var result = types
+  result.probing = true
+  result
+
+// A published layout can replace a provisional one during recursion.
+// Index the current field order and preserve the first matching name.
+fn index_fields(raw: TypeDescriptor) -> TypeDescriptor
+  if raw.fields.len() < 24:
+    if raw.positions is Some:
+      var small = raw
+      small.positions = None {}
+      return small
+    return raw
+  var positions = Dict<String, i32>()
+  var index = 0
+  for field in raw.fields:
+    positions.try_insert(field.name, index)
+    index += 1
+  var info = raw
+  info.positions = Some { value: positions }
+  info
+
+pub fn put_type(~types: Types, raw: TypeDescriptor) -> void
+  let info = index_fields(raw)
   let existing = types.table[info.id] ?? -1
+  if types.probing and existing < 0:
+    // Application lookups can fall back to the canonical type name.
+    // Private arguments have no concrete handle in the shared index.
+    let prior = types.probe_names[info.id] ?? -1
+    if prior >= 0:
+      types.probe_order[prior] = info
+    else:
+      types.probe_names[info.id] = types.probe_order.len()
+      types.probe_order.push(info)
+    return
   if existing < 0:
     let id = type_id(types.order.len())
     types.table[info.id] = id.index
@@ -72,21 +114,40 @@ pub fn put_type(~types: Types, info: TypeDescriptor) -> void
     if info.origin >= 0 and not info.args.is_empty():
       remember_type(~types.applications, declaration_id(info.origin), args: info.args, names: types.table, target: id)
   else:
+    if types.probing:
+      types.revised = true
     types.order[existing] = info
 
-pub fn type_at(types: Types, id: TypeId) -> TypeDescriptor = types.order.at(id.index)
+pub fn extends_concrete(types: Types) -> bool
+  types.probing and not types.revised
+
+pub fn type_count(types: Types) -> i32 = types.order.len() + types.probe_order.len()
+
+pub fn type_at(types: Types, id: TypeId) -> TypeDescriptor
+  if id.index < types.order.len():
+    return types.order.at(id.index)
+  types.probe_order.at(id.index - types.order.len())
+
+pub fn type_present(types: Types, name: String) -> bool
+  types.table.contains(name) or (types.probing and types.probe_names.contains(name))
+
+fn probe_index(types: Types, id: String) -> i32
+  if not types.probing:
+    return -1
+  let pos = types.probe_names[id] ?? -1
+  if pos < 0: -1 else: types.order.len() + pos
 
 pub fn type_key(types: Types, id: TypeId) -> String = type_at(types, id).id
 
 pub fn describe(types: Types, id: String) -> TypeDescriptor
-  let index = types.table[id] ?? -1
+  let index = types.table[id] ?? probe_index(types, id)
   if index >= 0:
     let handle = type_id(index)
     return type_at(types, handle)
   descriptor(id, kind: TypeKind::Unknown {}, name: id)
 
 pub fn arguments_of(types: Types, key: String) -> Array<String>
-  let index = types.table[key] ?? -1
+  let index = types.table[key] ?? probe_index(types, key)
   if index < 0:
     return type_args(key)
   let handle = type_id(index)
@@ -116,13 +177,14 @@ pub fn nominal_key(g: Graph, declaration: DeclarationId) -> String
 
 // Prefer the bound declaration for closed receivers. Static calls and
 // speculative hints can still refer to an unapplied type.
+pub fn receiver_origin(types: Types, name: String) -> i32
+  let index = types.table[name] ?? probe_index(types, name)
+  if index < 0: -1 else: type_at(types, type_id(index)).origin
+
 pub fn has_origin(types: Types, name: String, { declaration: DeclarationId }) -> bool
-  let index = types.table[name] ?? -1
-  if index >= 0:
-    let handle = type_id(index)
-    let origin = type_at(types, handle).origin
-    if origin >= 0:
-      return declaration.index == origin
+  let origin = receiver_origin(types, name)
+  if origin >= 0:
+    return declaration.index == origin
   has_base(name, nominal_key(types.graph, declaration))
 
 pub fn type_for(~types: Types, raw: String, {
@@ -191,7 +253,7 @@ fn resolve_type(~types: Types, raw: String, { module: String, span: Span, bindin
   let index = type_index(types.graph, path)
   if index < 0:
     let closed = applied(name, args)
-    if types.table.contains(closed):
+    if type_present(types, closed):
       return closed
     fail(~types, span, code: DiagnosticCode::Resolve {}, message: "Unknown type " + name)
     return "never"
@@ -231,8 +293,9 @@ pub fn qualified_variant(~types: Types, raw: String, {
   // alias can forward those names, but cannot create them for a bare sum.
   if info.origin < 0 or not (types.graph.declarations.at(info.origin).kind is DeclKind::Union):
     return ""
+  // Each instantiated variant retains its declaration's unqualified name.
   for ty in info.variants:
-    if leaf(base_name(ty)) == member:
+    if describe(types, ty).name == member:
       return ty
   ""
 
@@ -297,7 +360,7 @@ pub fn record_key(fields: Array<Field>) -> String
 
 pub fn structural(~types: Types, fields: Array<Field>) -> String
   let id = record_key(fields)
-  if not types.table.contains(id):
+  if not type_present(types, id):
     var info = descriptor(id, kind: TypeKind::Record {}, name: id)
     info.fields = fields
     for i in 0..fields.len():
@@ -352,7 +415,7 @@ pub fn compound(~types: Types, name: String, { args: Array<String>, row: String 
     parts = [row]
     parts.extend(args)
   let id = applied(name, parts)
-  if types.table.contains(id):
+  if type_present(types, id):
     return id
   let kind: TypeKind = if
     name == "#tuple": TypeKind::Tuple {}
@@ -393,7 +456,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
   let d = types.graph.declarations.at(index)
   let key = nominal_key(types.graph, declaration)
   let id = applied(key, args)
-  if types.table.contains(id):
+  if type_present(types, id):
     return id
   if types.aliases.contains(id):
     let existing = types.aliases[id] ?? ""
@@ -445,11 +508,9 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
       layout.doc = d.doc
       layout.fields = fields
       put_type(~types, layout)
-      types.aliases[id] = id
-      return id
+      return finish_alias(~types, id, target: id)
     let actual = type_for(~types, d.result, module: d.module, span: d.span, bindings: bindings)
-    types.aliases[id] = actual
-    return actual
+    return finish_alias(~types, id, target: actual)
   let kind: TypeKind = if
     d.kind is DeclKind::Union or family: TypeKind::Union {}
     d.kind is DeclKind::Trait: TypeKind::Trait {}
@@ -464,7 +525,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
         let member = type_for(~types, variant, module: d.module, span: d.span, bindings: bindings)
         info.variants.push(member)
     else:
-      for name in d.body.labels:
+      for name in d.expression().labels:
         let child = type_index(types.graph, SymbolId { key: d.module + "::" + d.name + "::" + name })
         if child >= 0:
           let member = instantiate(~types, declaration_id(child), args: args, span: span)
@@ -481,7 +542,56 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
   put_type(~types, info)
   id
 
+// A contextual variant can name an imported family or one of its
+// specializations. Only a miss on the declared name needs this index.
+// The graph is fixed during a check. New aliases can still be resolved
+// while checking a body, including in a private overload probe.
+pub fn imported_family(~types: Types, module: String, {
+  owner: String, input: String, original: String
+}) -> bool
+  if types.graph.aliases.is_empty():
+    return false
+  if types.family_imports.is_empty():
+    var family_imports = Dict<String, Set<String>>()
+    for item in types.graph.aliases:
+      family_imports.update_or_insert(parent(item.key), default: () => Set<String>()) do(~names):
+        names.insert(item.value)
+        void
+    types.family_imports = family_imports
+    var aliases = Dict<String, Array<String>>()
+    for item in types.aliases:
+      remember_alias(~aliases, item.key, target: item.value)
+    types.aliases_by_type = aliases
+  let names = match types.family_imports[module]
+    Some { value }: value
+    None: return false
+  names.contains(owner) or visible_name(types, names, input) or
+    (input != original and visible_name(types, names, original))
+
+fn visible_name(types: Types, names: Set<String>, ty: String) -> bool
+  if names.contains(base_name(ty)):
+    return true
+  for name in types.aliases_by_type[ty] ?? []:
+    if names.contains(name):
+      return true
+  false
+
+fn finish_alias(~types: Types, id: String, { target: String }) -> String
+  // Type resolution can reserve a provisional target for recursive
+  // aliases. Only a completed resolution reaches a pattern check.
+  types.aliases[id] = target
+  if not types.family_imports.is_empty():
+    remember_alias(~types.aliases_by_type, id, target: target)
+  target
+
+fn remember_alias(~index: Dict<String, Array<String>>, id: String, { target: String }) -> void
+  index.update_or_insert(target, default: () => Array<String>()) do(~names):
+    names.push(base_name(id))
+
 pub fn field_index(info: TypeDescriptor, name: String) -> i32
+  match info.positions
+    Some { value }: return value[name] ?? -1
+    None: void
   var i = 0
   while i < info.fields.len():
     if info.fields.at(i).name == name:
@@ -493,7 +603,7 @@ pub fn library_type(~types: Types, name: String, {
   args: Array<String>, span: Span, module: String = "std::prelude"
 }) -> String
   let key = applied(name, args)
-  if types.table.contains(key):
+  if type_present(types, key):
     return key
   // These arguments are resolved type IDs. Parsing them again as source
   // would treat the canonical open-row marker as a trait named open.

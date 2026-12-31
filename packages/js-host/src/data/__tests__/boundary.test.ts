@@ -81,6 +81,25 @@ const specimen = () => ({
 });
 
 describe("typed JS data", () => {
+  it("validates guest strings and reports the first invalid array index", () => {
+    const ctx = context({
+      "Array<String>": { kind: "builtin", name: "Array", args: ["String"] },
+    });
+    const project = (root: unknown[]) =>
+      projectOutput(ctx, "Array<String>", {
+        root,
+        unpack: (value) => value,
+        array: (value) => (Array.isArray(value) ? value.slice() : undefined),
+      });
+    expect(project([])).toEqual([]);
+    expect(project(["", "🗒"])).toEqual(["", "🗒"]);
+    for (const bad of [42, "\ud800", "\udfff"]) {
+      expect(() => project(["🗒", "", bad, null])).toThrowError(
+        /TypeMismatch at \$\[2\]/,
+      );
+    }
+  });
+
   it("projects nested variants and optionals with the same checks as older modules", () => {
     const ctx = context(envelope());
     const root = fromHost(ctx, "Envelope", specimen()) as {
@@ -107,6 +126,35 @@ describe("typed JS data", () => {
 
     const legacy = { ...guest, records: undefined };
     expect(projectOutput(ctx, "Envelope", legacy)).toStrictEqual(specimen());
+    const optional = context({
+      Detail: {
+        kind: "object",
+        name: "Detail",
+        fields: [
+          { name: "id", type: "i32" },
+          { name: "label", type: "String", optional: true },
+          { name: "__proto__", type: "i32", optional: true },
+          { name: "constructor", type: "i32" },
+        ],
+      },
+    });
+    for (const fields of [
+      { id: 1, constructor: 2 },
+      { id: 1, ["__proto__"]: 3, constructor: 2 },
+      { id: 1, label: "test", ["__proto__"]: 3, constructor: 2 },
+    ]) {
+      const root = fromHost(optional, "Detail", fields);
+      const result = projectOutput(optional, "Detail", {
+        ...guest,
+        root,
+      }) as object;
+      expect(result).toStrictEqual(fields);
+      expect(Object.getPrototypeOf(result)).toBe(Object.prototype);
+      expect(Object.keys(result)).toEqual(Object.keys(fields));
+      expect(Object.getOwnPropertyDescriptor(result, "__proto__")).toEqual(
+        Object.getOwnPropertyDescriptor(fields, "__proto__"),
+      );
+    }
     for (const reader of [guest, legacy]) {
       root.items[1].caption = variant("Some", { value: 42 });
       expect(() => projectOutput(ctx, "Envelope", reader)).toThrowError(

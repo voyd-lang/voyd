@@ -57,7 +57,7 @@ pub fn define_edits(~m: Module) -> void
     ],
     body: [
       assign("place", call(rt_at(), [local("a"), num(0)])),
-      assign("src", call("ring.ref", [call(rt_at(), [local("a"), num(1)])])),
+      assign("src", cast("Ring", call(rt_at(), [local("a"), num(1)]))),
       assign("count", field("Ring", "length", of: local("src"))),
       when_true(i32_eqz(local("count")), [give(null_ref("eq"))]),
       assign("dst", call("ring.writable", [local("place"), call(rt_read(), [local("place")]), local("count")])),
@@ -180,7 +180,7 @@ pub fn define_edits(~m: Module) -> void
         i32_lt_s(local("n"), num(0)),
         [call(rt_fail(), [local("s"), token("Array length cannot be negative")])]
       ),
-      assign("ring", call("ring.ref", [call(rt_read(), [local("place")])])),
+      assign("ring", cast("Ring", call(rt_read(), [local("place")]))),
       when_true(
         i32_lt_u(local("n"), field("Ring", "length", of: local("ring"))),
         [
@@ -209,7 +209,7 @@ pub fn define_edits(~m: Module) -> void
     results: ["array"],
     locals: [slot("items", "array"), slot("out", "array")],
     body: [
-      assign("items", field("Ring", "items", of: call("ring.ref", [local("source")]))),
+      assign("items", field("Ring", "items", of: cast("Ring", local("source")))),
       assign("out", call("slots.allocate", [local("items"), local("count")])),
       call("slots.copy", [local("out"), num(0), local("items"), local("start"), local("count")]),
       call("slots.share", [local("out"), num(0), local("count")]),
@@ -321,7 +321,7 @@ pub fn define_edits(~m: Module) -> void
         [
           local("out"),
           local("to"),
-          field("Ring", "items", of: call("ring.ref", [local("source")])),
+          field("Ring", "items", of: cast("Ring", local("source"))),
           local("start"),
           local("count")
         ]

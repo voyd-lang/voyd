@@ -3,30 +3,35 @@
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
-  rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
+  rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_field, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
-  rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
+  rt_bytes_extend_range, rt_bytes_push, rt_empty_array, rt_item, rt_literal_get, rt_literal_keep,
+  rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size,
+  rt_table_index, rt_table_lookup, rt_table_insert,
+  rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_text_checked_range, rt_vector_item
 }
-use src::runtime_schema::{ packed_type, bytes_type, kind_array }
-use src::byte_views::span_owner
+use src::runtime_schema::{ packed_type, bytes_type, kind_array, vector_type }
+use src::byte_views::{ byte_storage, span_owner }
 use src::binary::{ signed, unsigned }
 use src::emit::emit
-use src::metadata::{ intern, literal_slot, site }
-use src::names::{ packed_number, scalar }
+use src::metadata::{ intern, literal_slot, reserve_literal, site }
+use src::names::scalar
 use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
 use src::storage::accessor
-use src::program::IR
-use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
+use src::program::{ IR, fresh_result }
+use src::wasm::{ Emitter, boxed, checked, constant, copy_value, has_value, helper, local, opcode, store, temporary, unbox }
 
 pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let op = value.name
   let ty = value.ty
   let args = value.args
   let rt = em.runtime
-  if op == "packed_capacity":
-    let width = value.types.at(0)
+  if op == "packed_capacity" or (op == "array_capacity_new" and em.meta.optimize):
+    // Match slots.forType without a boxed capacity or a temporary
+    // argument vector. A packed aggregate has its own flow-local lane.
+    let width = if op == "packed_capacity": value.types.at(0) else: em.meta.packed[ty] ?? ""
+    let heap = if width == "": vector_type() else: packed_type(width)
     let capacity = temporary(~em, "i32")
     emit(~em, ~out, value: args.at(0), depth: depth)
     opcode(~out, 34, operand: capacity)
@@ -37,7 +42,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     constant(~out, intern(~em.meta, ty))
     local(~out, capacity)
     out.push(251)
-    opcode(~out, 7, operand: rt.gc[packed_type(width)] ?? panic("Missing array heap type"))
+    opcode(~out, 7, operand: rt.gc[heap] ?? panic("Missing array heap type"))
     constant(~out, 0)
     helper(~out, rt, name: rt_ring_new())
     return true
@@ -76,9 +81,23 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     else:
       if rt.instrument:
         site(~em.meta, value)
+    let pooled = value.data.borrowed and not rt.instrument and
+      rt.symbols.contains(rt_literal_get()) and rt.symbols.contains(rt_literal_keep())
+    let slot = if pooled: reserve_literal(~em.meta) else: -1
+    if pooled:
+      // block (result eqref). On a hit, skip even the element loads.
+      out.push(2)
+      out.push(109)
+      constant(~out, slot)
+      helper(~out, rt, name: rt_literal_get())
+      opcode(~out, 214, operand: 0) // br_on_non_null
     constant(~out, intern(~em.meta, ty))
     fixed(~em, ~out, args: args, depth: depth, heap: heap)
     helper(~out, rt, name: rt_array_wrap())
+    if pooled:
+      constant(~out, slot)
+      helper(~out, rt, name: rt_literal_keep())
+      out.push(11)
     return true
   if op == "array_len" or op == "deque_len" or op == "array_nonempty":
     emit(~em, ~out, value: args.at(0), depth: depth)
@@ -88,7 +107,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       out.push(71)
     return true
   if op == "array_item" or op == "array_take_last" or op == "array_at":
-    let packed = numeric(em, ty)
+    let packed = em.meta.optimize and em.meta.packing.supports(ty)
     let vector = em.meta.optimize and not scalar(ty) and rt.symbols.contains(rt_vector_item())
     let inline_check = op == "array_at" and (vector or packed)
     if inline_check:
@@ -105,15 +124,16 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     if packed:
       helper(~out, rt, name: rt_array_lane(if op == "array_take_last": "take" else: rt_item(), ty))
       return true
+    let borrow = op == "array_at" and (value.data.borrowed or (em.storage.immutable[ty] ?? false))
     if
       op == "array_take_last":
         constant(~out, 0)
         helper(~out, rt, name: rt_ring_take())
       vector:
         helper(~out, rt, name: rt_vector_item())
-        if op == "array_at" and not (em.storage.immutable[ty] ?? false):
-          helper(~out, rt, name: rt_copy())
-      op == "array_at" and (em.storage.immutable[ty] ?? false):
+        if op == "array_at" and not borrow:
+          copy_value(~em, ~out, ty: ty)
+      borrow:
         helper(~out, rt, name: rt_array_at_ref())
       else: helper(~out, rt, name: rt_array_op(if op == "array_at": "at" else: rt_item()))
     unbox(~out, rt, ty: ty)
@@ -130,23 +150,24 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     return true
   if op == "array_set_local":
     constant(~out, site(~em.meta, value))
-    for arg in args:
-      emit(~em, ~out, value: arg, depth: depth)
+    emit(~em, ~out, value: args.at(0), depth: depth)
+    array_item(~em, ~out, item: args.at(1), depth: depth)
+    emit(~em, ~out, value: args.at(2), depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let lane = args.at(1).ty
-    helper(~out, rt, name: if scalar(lane): rt_array_set_local(lane) else: rt_array_set_ref())
+    helper(~out, rt, name: if em.meta.packing.supports(lane): rt_array_set_local(lane) else: rt_array_set_ref())
     return true
   if op == "array_push_local":
     append_item(~em, ~out, item: args.at(0), depth: depth)
     emit(~em, ~out, value: args.at(1), depth: depth)
     boxed(~out, rt, ty: "void")
     let lane = args.at(0).ty
-    helper(~out, rt, name: rt_array_append(if scalar(lane): lane else: "eqref"))
+    helper(~out, rt, name: rt_array_append(if em.meta.packing.supports(lane): lane else: "eqref"))
     return true
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
-    let native = op != "deque_push_back" and numeric(em, item.ty)
-    if op == "array_push" and em.meta.optimize and append_field(~em, ~out, value: value, depth: depth):
+    let native = op != "deque_push_back" and em.meta.optimize and em.meta.packing.supports(item.ty)
+    if op != "deque_push_back" and em.meta.optimize and write_array_field(~em, ~out, value: value, depth: depth):
       return true
     if op == "array_set":
       constant(~out, site(~em.meta, value))
@@ -158,7 +179,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     if op == "array_set":
       helper(~out, rt, name: if native: rt_array_lane("set", item.ty) else: rt_array_set())
     else:
-      let safe = op == "array_push" and not scalar(item.ty) and (em.storage.immutable[item.ty] ?? false)
+      let safe = op == "array_push" and not scalar(item.ty) and can_transfer(em, item)
       let push = if
         native: rt_array_lane("push", item.ty)
         safe: rt_array_push_ref()
@@ -181,8 +202,13 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       helper(~out, rt, name: rt_table_item())
       unbox(~out, rt, ty: ty)
     else:
-      boxed(~out, rt, ty: args.at(1).ty)
-      helper(~out, rt, name: rt_table_index())
+      let key = args.at(1).ty
+      let lookup = rt_table_lookup(key)
+      if em.meta.optimize and lookup != "" and rt.symbols.contains(lookup):
+        helper(~out, rt, name: lookup)
+      else:
+        boxed(~out, rt, ty: key)
+        helper(~out, rt, name: rt_table_index())
       if op != "dict_index":
         constant(~out, 0)
         out.push(78)
@@ -213,7 +239,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     local(~out, value.slot + 1)
     out.push(79) // i32.ge_u catches negative indices too
     checked(~em, ~out, site: access, span: value.span, message: "Bytes index out of bounds")
-    local(~out, args.at(0).slot)
+    local(~out, byte_storage(em, args.at(0).slot, offset: value.slot))
     local(~out, value.slot)
     local(~out, index)
     out.push(106) // i32.add
@@ -223,29 +249,31 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   if op == "bytes_at" or op == "byte_buffer_push" or op == "byte_buffer_extend":
     if op != "byte_buffer_extend":
       constant(~out, site(~em.meta, value))
-    if op == "bytes_at" and em.meta.optimize:
-      emit(~em, ~out, value: span_owner(args.at(0)), depth: depth)
-      emit(~em, ~out, value: args.at(1), depth: depth)
+    // Extend copies the source span immediately. As with a byte read, the
+    // helper observes its range, never the dynamic type of an immutable view.
+    let read = op == "bytes_at" and em.meta.optimize
+    let extend = op == "byte_buffer_extend" and em.meta.optimize
+    let receiver = if read: span_owner(args.at(0)) else: args.at(0)
+    let operand = if extend: span_owner(args.at(1)) else: args.at(1)
+    emit(~em, ~out, value: receiver, depth: depth)
+    let range = extend and slice_op(operand) and rt.symbols.contains(rt_text_checked_range()) and
+      rt.symbols.contains(rt_bytes_extend_range())
+    if range:
+      byte_range(~em, ~out, slice: operand, depth: depth)
     else:
-      for arg in args:
-        emit(~em, ~out, value: arg, depth: depth)
+      emit(~em, ~out, value: operand, depth: depth)
     mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
     let action = if
       op == "bytes_at": rt_bytes_at()
       op == "byte_buffer_push": rt_bytes_push()
+      range: rt_bytes_extend_range()
       else: rt_bytes_extend()
     helper(~out, rt, name: action)
     return true
   if has_name(["string_to_string", "string_as_slice", "string_to_bytes", "string_slice_bytes", "bytes_slice", "byte_buffer_as_bytes"], op):
     let slice = if slice_op(value): value else: args.at(0)
     if slice_op(slice):
-      constant(~out, site(~em.meta, slice))
-      constant(~out, intern(~em.meta, ty))
-      for arg in slice.args:
-        emit(~em, ~out, value: arg, depth: depth)
-      constant(~out, if slice.name == "string_slice_bytes": 1 else: 0)
-      mark(~em.locations, WasmOffset { index: out.len() }, span: slice.span)
-      helper(~out, rt, name: rt_text_byte_range())
+      byte_range(~em, ~out, slice: slice, depth: depth, view: ty)
     else:
       constant(~out, intern(~em.meta, ty))
       emit(~em, ~out, value: args.at(0), depth: depth)
@@ -253,28 +281,36 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     return true
   false
 
-// For an immediate append only the slow path needs an addressable lens.
-// Keep the parent on the stack and read the field after evaluating the
-// item, which may replace the array or its enclosing record.
-fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
+// Only growth or a shared array needs an addressable lens. Evaluate
+// the index and item before reading the field, since either expression
+// may replace the array or its parent.
+fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let place = value.args.at(0)
   if not (place.kind is InstructionKind::Runtime) or place.name != "lens" or place.types.is_empty():
     return false
-  let item = value.args.at(1)
-  if not has_value(item.ty) or item.ty == "bool":
+  let set = value.name == "array_set"
+  let item = value.args.at(value.args.len() - 1)
+  if not has_value(item.ty):
     return false
-  let name = rt_array_append_field(if scalar(item.ty): item.ty else: "eqref")
+  let lane = if em.meta.packing.supports(item.ty): item.ty else: "eqref"
+  let name = if set: rt_array_set_field(lane) else: rt_array_append_field(lane)
   if not em.runtime.symbols.contains(name):
     return false
   let key = place.labels.at(0)
   let target = accessor(~em.storage, place.types.at(0), key: key, result: "$ref")
   if target < 0:
     return false
+  if set:
+    constant(~out, site(~em.meta, value))
   let parent = temporary(~em, "$ref")
   emit(~em, ~out, value: place.args.at(0), depth: depth)
   opcode(~out, 34, operand: parent)
   constant(~out, intern(~em.meta, key))
-  append_item(~em, ~out, item: item, depth: depth)
+  if set:
+    emit(~em, ~out, value: value.args.at(1), depth: depth)
+    array_item(~em, ~out, item: item, depth: depth)
+  else:
+    append_item(~em, ~out, item: item, depth: depth)
   local(~out, parent)
   helper(~out, em.runtime, name: rt_read())
   opcode(~out, 16, operand: target)
@@ -282,10 +318,22 @@ fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bo
   helper(~out, em.runtime, name: name)
   true
 
-fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
+// Preserve the original scalar tag on boxed writes, including boolean
+// arrays linked against a runtime without the byte storage helpers.
+fn array_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   emit(~em, ~out, value: item, depth: depth)
-  if not scalar(item.ty) and not (em.storage.immutable[item.ty] ?? false):
-    helper(~out, em.runtime, name: rt_copy())
+  if scalar(item.ty) and not em.meta.packing.supports(item.ty):
+    boxed(~out, em.runtime, ty: item.ty)
+
+// A writable destination takes ownership of the new slot. Preserve
+// aliases by marking borrowed inputs before detaching or growing it.
+fn can_transfer(em: Emitter, item: IR) -> bool
+  (em.storage.immutable[item.ty] ?? false) or (em.meta.optimize and fresh_result(item))
+
+fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
+  array_item(~em, ~out, item: item, depth: depth)
+  if not scalar(item.ty) and not can_transfer(em, item):
+    copy_value(~em, ~out, ty: item.ty)
 
 // Leave the array and index on the stack for an unchecked load. Mark the
 // panic in the caller so inlining cannot discard the source location.
@@ -304,11 +352,20 @@ fn checked_index(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> v
   local(~out, array)
   local(~out, index)
 
+// An immediate buffer append consumes three Wasm results directly.
+// All other uses retain the type and identity of the slice.
+fn byte_range(~em: Emitter, ~out: ByteBuffer, { slice: IR, depth: i32, view?: String }) -> void
+  constant(~out, site(~em.meta, slice))
+  if view is Some:
+    constant(~out, intern(~em.meta, view.value))
+  for arg in slice.args:
+    emit(~em, ~out, value: arg, depth: depth)
+  constant(~out, if slice.name == "string_slice_bytes": 1 else: 0)
+  mark(~em.locations, WasmOffset { index: out.len() }, span: slice.span)
+  helper(~out, em.runtime, name: if view is Some: rt_text_byte_range() else: rt_text_checked_range())
+
 fn slice_op(node: IR) -> bool
   node.kind is InstructionKind::Runtime and (node.name == "string_slice_bytes" or node.name == "bytes_slice")
-
-fn numeric(em: Emitter, ty: String) -> bool
-  em.meta.optimize and packed_number(ty)
 
 // Engines limit array.new_fixed to 10,000 operands. A longer literal
 // evaluates each chunk in order into an independent temporary.

@@ -81,6 +81,33 @@ pub fn retain_result(n: i32) -> i32
   d.set(0, 1)
   (saved[0] ?? -1) * 10 + (d[0] ?? -1)
 
+fn make_table(n: i32) -> Dict<i32, i32>
+  if n > 1:
+    return make_table(n - 2)
+  if n == 0:
+    Dict<i32, i32>().set(0, 2)
+  else:
+    Dict<i32, i32>().set(0, 4)
+
+pub fn change_result(n: i32) -> i32
+  var table = make_table(n)
+  table.set(0, (table[0] ?? -1) + 1)
+  table[0] ?? -1
+
+fn choose_table(~source: Dict<i32, i32>, n: i32) -> Dict<i32, i32>
+  if n == 0:
+    return source
+  if n > 1:
+    choose_table(~source, n - 2)
+  else:
+    make_table(n)
+
+pub fn change_choice(n: i32) -> i32
+  var original = Dict<i32, i32>().set(0, 8)
+  var chosen = choose_table(~original, n)
+  chosen.set(0, (chosen[0] ?? -1) + 1)
+  (original[0] ?? -1) * 10 + (chosen[0] ?? -1)
+
 fn lookup_or(d: Dict<i32, i32>, { key: i32 = 0, fallback: i32 = -1 }) -> i32
   d[key] ?? fallback
 
@@ -104,6 +131,18 @@ pub fn overlapping() -> i32
   first * 100 + second * 10 + (d[0] ?? -1)
 
 obj Tables { a: Dict<i32, i32>, b: Dict<i32, i32> }
+
+obj Inventory { tables: Tables, items: Array<i32> }
+
+pub fn mixed_snapshot() -> i32
+  var batch = Inventory {
+    tables: Tables { a: Dict<i32, i32>().set(0, 3), b: Dict<i32, i32>() },
+    items: [4]
+  }
+  let saved = batch
+  batch.items[0] = 5
+  batch.tables.a.set(0, 6)
+  (saved.tables.a[0] ?? 0) * 10 + saved.items.at(0)
 
 fn parent(before: Tables, ~child: Dict<i32, i32>) -> i32
   child.set(0, 5)
@@ -133,6 +172,25 @@ pub fn text_keys() -> i32
   let found = d[""] ?? panic("missing empty")
   let absent = d["é🍎"] ?? [5, 6, 7]
   prior.len() * 100 + found.len() * 10 + absent.len()
+
+pub fn byte_keys() -> i32
+  let text = "aé🍏z"
+  let slice = text.slice(bytes: 1, len: 6)
+  var names = Dict<StringSlice, i32>()
+  names[slice] = 1
+  assert(names.contains("é🍏".slice(bytes: 0, len: 6)))
+  var data = ByteBuffer()
+  data.extend("é🍏".to_bytes())
+  let view = data.as_bytes()
+  var keys = Dict<Bytes, i32>()
+  keys[text.to_bytes().slice(from: 1, len: 6)] = 40
+  assert(keys.contains(view))
+  data.push(97)
+  assert(not keys.contains(data.as_bytes()))
+  keys[data.as_bytes()] = 2
+  data.extend(view)
+  assert(not keys.contains(data.as_bytes()))
+  (keys[view] ?? 0) + (keys["é🍏a".to_bytes()] ?? 0)
 
 // The first four keys hash to the final slot. The fifth probes from slot one.
 pub fn cluster() -> i32
@@ -176,13 +234,26 @@ pub fn count_packet(value: Packet) -> i32 = value.count
 
 obj Batch { priv packet: Packet, priv ids: Array<i32> }
 
-pub fn update_batch() -> i32
-  var batch = Batch { packet: packet(false), ids: [10] }
+pub fn update_batch(reverse: bool) -> i32
+  var batch = if reverse:
+    Batch { ids: [10], packet: packet(true) }
+  else:
+    Batch { packet: packet(false), ids: [10] }
+  batch.ids = [11]
   let saved = batch
   batch.ids.push(20)
   batch.packet.count = 3
   assert(saved.ids.len() == 1 and batch.ids.len() == 2)
+  assert(saved.ids.at(0) == 11 and batch.ids.at(1) == 20)
   assert(saved.packet.count == 17 and (batch.packet.tag ?? 0) == 8)
+  // A fresh element can enter the array without a snapshot. Extraction
+  // must protect both the stored record and its nested array.
+  let rows = [Batch { packet: packet(reverse), ids: [10] }]
+  var extracted = rows.at(0)
+  extracted.ids[0] = 12
+  extracted.packet.count = 4
+  assert(rows.at(0).ids.at(0) == 10 and extracted.ids.at(0) == 12)
+  assert(rows.at(0).packet.count == 17 and extracted.packet.count == 4)
   batch.packet.count
 
 obj Chain { priv index: i32, priv next?: Chain }
@@ -207,6 +278,12 @@ pub fn code(negative: bool) -> Code
     return Code::Negative { amount: 7 }
   Code::Positive { amount: 7 }
 
+pub fn zero_code() -> Code = Code::Zero {}
+
+pub fn missing_number() -> Optional<i32>
+  let items = Array<i32>()
+  items[0]
+
 pub fn classify(value: Code) -> i32
   match value
     Negative { amount }: -amount
@@ -218,6 +295,26 @@ pub fn classify_pair(left: Code, right: Code) -> i32
     left is Code::Negative: -1
     right is Code::Positive: 1
     else: 0
+
+// These variants have the same physical layout. An update that rebuilds
+// a value must retain its own variant, including through a shared lens.
+union Distance
+  Millimeters { length: i32 }
+  Centimeters { length: i32 }
+  Meters { length: i32 }
+  Kilometers { length: i32 }
+  Inches { length: i32 }
+  Feet { length: i32 }
+
+pub fn distance(unit: i32) -> Distance
+  if unit == 0: return Distance::Millimeters { length: 1 }
+  if unit == 1: return Distance::Centimeters { length: 2 }
+  if unit == 2: return Distance::Meters { length: 3 }
+  if unit == 3: return Distance::Kilometers { length: 4 }
+  if unit == 4: return Distance::Inches { length: 5 }
+  var value = Distance::Feet { length: 5 }
+  value.length += 1
+  value
 
 union Signal
   Start
@@ -277,6 +374,56 @@ pub fn view_byte(input: String, index: i32) -> i32
   let view = input.to_bytes().slice(from: 1, len: 2)
   view.len() * 256 + view.at(index)
 
+pub fn append_view(input: String) -> ByteBuffer
+  var bytes = ByteBuffer()
+  bytes.extend(">".to_bytes())
+  bytes.extend(input.slice(bytes: 1, len: 2).to_string().to_bytes())
+  bytes
+
+pub fn append_window(start: i32, count: i32) -> ByteBuffer
+  var bytes = ByteBuffer()
+  bytes.extend("0abc9".to_bytes())
+  let window = bytes.as_bytes().slice(from: 1, len: 3)
+  bytes.extend(window.slice(from: start, len: count))
+  bytes
+
+pub fn mixed_views(input: String) -> ByteBuffer
+  var out = ByteBuffer()
+  for offset in 0..2:
+    let data = input.slice(bytes: offset, len: 3).to_string().to_bytes()
+    let last = data.len() - 1
+    out.extend(data.slice(from: 0, len: last))
+    out.push(data.at(last))
+    out.extend(data)
+  out
+
+pub fn escaped_view(input: String) -> Bytes
+  let data = input.to_bytes()
+  var out = ByteBuffer()
+  out.extend(data)
+  assert(out.len() == data.len() and data.at(0) == 65)
+  data
+
+fn alternate_bytes(data: Bytes, next: Bytes, count: i32, sum: i32) -> i32
+  if count == 0:
+    return sum
+  var total = sum
+  for i in 0..<data.len():
+    total += data.at(i)
+  alternate_bytes(next, data, count - 1, total)
+
+pub fn alternate_views(input: Bytes) -> i32
+  alternate_bytes(input.slice(from: 1, len: 2), "Z".to_bytes(), 3, 0)
+
+fn forward_bytes(data: Bytes, count: i32) -> Bytes
+  return_bytes(data, count)
+
+fn return_bytes(data: Bytes, count: i32) -> Bytes
+  if count == 0: data else: forward_bytes(data, count - 1)
+
+pub fn escaping_call(input: String) -> Bytes
+  forward_bytes(input.to_bytes(), 2)
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0
@@ -315,8 +462,14 @@ pub fn fork() -> String
   let old = left.bytes.as_bytes()
   var right = left
   left.bytes.push(2)
+  // A new parent must preserve the fact that left consumed the tail
+  // beyond the shared prefix, even when sharing the same buffer again.
+  let wrapped = Builder { bytes: right.bytes }
+  var third = wrapped
+  third.bytes.push(4)
   right.bytes.push(3)
   assert(old.len() == 1 and old.at(0) == 1)
+  assert(wrapped.bytes.len() == 1 and third.bytes.as_bytes().at(1) == 4)
   assert(left.bytes.as_bytes().at(1) == 2 and right.bytes.as_bytes().at(1) == 3)
   "${prefix} ${a} ${b}"
 

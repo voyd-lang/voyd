@@ -33,6 +33,23 @@ pub fn blob(~out: ByteBuffer, value: Bytes) -> void
   unsigned(~out, value.len())
   out.extend(value)
 
+// Identical function signatures can share a type index. Key by encoded
+// bytes so boundaries, multiple results and concrete references all count.
+pub obj TypeSection { data: ByteBuffer, signatures: Dict<Bytes, i32>, count: i32 }
+
+pub fn type_section(first: i32) -> TypeSection
+  TypeSection { data: ByteBuffer(), signatures: Dict<Bytes, i32>(), count: first }
+
+pub fn signature_index(~types: TypeSection, bytes: Bytes) -> i32
+  let previous = types.signatures[bytes] ?? -1
+  if previous >= 0:
+    return previous
+  let id = types.count
+  types.signatures[bytes] = id
+  types.data.extend(bytes)
+  types.count += 1
+  id
+
 pub fn section(~out: ByteBuffer, { id: i32, payload: Bytes }) -> void
   out.push(id)
   blob(~out, payload)

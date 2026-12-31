@@ -2,7 +2,7 @@
 //! grouped argument can supply different fields to different signatures.
 //! The expected result type is a hint for the winner, never a tie breaker.
 use src::application::apply
-use src::arguments::{ Arguments, group, refine }
+use src::arguments::{ Arguments, Grouping, group, refine }
 use src::context::{ Body, World }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ SymbolId, declaration_id }
@@ -22,7 +22,6 @@ pub obj Query {
 pub obj Decision { chosen: Candidate, args: Arguments, request: bool }
 
 pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> Decision
-  let missing = Decision { chosen: missing_candidate(), args, request: query.request }
   var errors = Array<Issue>()
   var options = collect(w, b, ~errors, query: query, args: args)
   // Different traits can export the same operation alias. Imported
@@ -40,26 +39,40 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
       operation.request = true
       let inputs = request_arguments(args, operation)
       options.extend(collect(w, b, ~errors, query: operation, args: inputs))
+  if options.len() == 1:
+    return options.at(0)
+  let missing = Decision { chosen: missing_candidate(), args, request: query.request }
   if options.is_empty():
     if w.types.diagnostics.is_empty():
       w.types.diagnostics = errors
     return missing
-  if options.len() == 1:
-    return options.at(0)
   for arg in args.written:
     if arg.kind is ExprKind::Lambda:
       check_jumps(~w.types, arg, loop: false)
+  // Try the first highest score before checking lower-ranked candidates.
+  var first = 0
+  for i in 1..<options.len():
+    if options.at(i).chosen.score > options.at(first).chosen.score:
+      first = i
+  let fallback = options.at(first)
+  // For an invalid call the editor collects member choices from failed
+  // probes too. Keep those checks in declaration order at a cursor.
+  let completing = w.trace.enabled and w.trace.member.start >= 0
   var best = missing
-  var fallback = missing
-  for option in options:
-    if option.chosen.score > fallback.chosen.score:
-      fallback = option
+  if not completing and applicable(w, b, option: fallback, query: query):
+    best = fallback
+  for i in 0..<options.len():
+    if not completing and i == first:
+      continue
+    let option = options.at(i)
     if option.chosen.score < best.chosen.score:
       continue
     if not applicable(w, b, option: option, query: query):
       continue
     if option.chosen.score == best.chosen.score:
       best.chosen.ambiguous = true
+      if not completing and best.chosen.score == fallback.chosen.score:
+        break
     else:
       best = option
   // If none fit, checking the most specific signature in the real body
@@ -74,7 +87,14 @@ fn request_arguments(args: Arguments, query: Query) -> Arguments
   labels.extend(args.labels)
   hints.extend(args.hints)
   let first = ir(InstructionKind::Receiver {}, query.span, ty: query.receiver)
-  Arguments { written, labels, hints, first, pack: None {}, setup: [] }
+  Arguments { written, labels, hints, first, pack: None {} }
+
+// Grouping considers the width of the original overload set, even
+// if indexing the receiver left only one direct candidate.
+fn overloaded(w: World, query: Query, { ids: Array<i32> }) -> bool
+  if ids.len() > 1:
+    return true
+  query.receiver != "" and (query.dot or query.static) and (w.types.graph.methods[query.name] ?? []).len() > 1
 
 fn collect(w: World, b: Body, ~errors: Array<Issue>, {
   query: Query, args: Arguments
@@ -91,22 +111,23 @@ fn collect(w: World, b: Body, ~errors: Array<Issue>, {
     refined.hints = refine(w, b, args: args)
     if refined.hints != args.hints:
       options = direct(w.types, b, query: query, args: refined, ids: ids)
-  if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and (options.is_empty() or ids.len() > 1):
+  if not args.labels.is_empty() and args.labels.at(args.labels.len() - 1) == "" and
+    (options.is_empty() or overloaded(w, query, ids: ids)):
     for id in ids:
       let decl = w.types.graph.declarations.at(id)
       if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):
         continue
       match group(w, b, args: args, decl: decl, dot: query.dot)
-        Err { error }:
+        Unchanged: continue
+        Invalid { error }:
           // The method index is shared by every owner. A failed group
           // bypasses direct(), so check its receiver before keeping the error.
           let declaration = declaration_id(id)
           if errors.is_empty() and not potential(w.types, declaration, receiver: query.receiver,
             static: query.static, module: b.module, qualifier: query.qualifier).is_empty():
             errors = error
-        Ok { value }:
-          if value.pack is Some:
-            options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
+        Expanded { value }:
+          options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
   options
 
 fn direct(types: Types, b: Body, {
@@ -115,7 +136,9 @@ fn direct(types: Types, b: Body, {
   let choices = candidates(types, b, choices: ids, receiver: query.receiver,
     static: query.static, qualifier: query.qualifier, explicit: query.explicit,
     hints: args.hints, labels: args.labels, written: args.written, request: query.request)
-  var options = Array<Decision>()
+  if choices.is_empty():
+    return []
+  var options = Array<Decision>(capacity: choices.len())
   for chosen in choices:
     options.push(Decision { chosen, args, request: query.request })
   options

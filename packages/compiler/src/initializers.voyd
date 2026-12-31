@@ -13,7 +13,7 @@ use src::source::{ Span, has_name }
 use src::tree::Expr
 use src::types::{
   TypeDescriptor, Types, describe, descriptor, fail, field_index, instantiate, qualified_variant,
-  type_for
+  type_for, type_present
 }
 
 pub obj Constructor { index: i32, shape: TypeDescriptor, params: Array<String>, slots: Bindings }
@@ -112,7 +112,7 @@ pub fn field_hint(~types: Types, plan: Constructor, {
   if plan.index < 0:
     return ty
   let resolved = substitute(ty, plan.slots)
-  if types.table.contains(resolved):
+  if type_present(types, resolved):
     return resolved
   for variable in plan.params:
     if includes_type(resolved, variable):

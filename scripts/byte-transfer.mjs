@@ -4,24 +4,43 @@ import { parse } from "@bytecodealliance/jco-transpile/wasm-tools";
 import { readFileSync, writeFileSync } from "node:fs";
 import { format } from "prettier";
 
+// WasmGC array accesses are byte-wide. Amortize the loop and page
+// offset over eight accesses, then handle a short final chunk exactly.
+const stride = 8;
 const binary = await parse(`(module
   (type $bytes (array (mut i8)))
   (memory (export "memory") 1 1)
-  (func (export "read") (param $array (ref $bytes)) (param $base i32) (param $len i32)
-    (local $i i32)
-    (loop $next
-      (i32.store8 (local.get $i)
-        (array.get_u $bytes (local.get $array) (i32.add (local.get $base) (local.get $i))))
-      (br_if $next (i32.lt_u
-        (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $len)))))
-  (func (export "write") (param $array (ref $bytes)) (param $base i32) (param $len i32)
-    (local $i i32)
-    (loop $next
-      (array.set $bytes (local.get $array) (i32.add (local.get $base) (local.get $i))
-        (i32.load8_u (local.get $i)))
-      (br_if $next (i32.lt_u
-        (local.tee $i (i32.add (local.get $i) (i32.const 1))) (local.get $len)))))
+  ${transfer("read")}
+  ${transfer("write")}
 )`);
+
+function transfer(direction) {
+  function copy(offset) {
+    const index = offset
+      ? `(i32.add (local.get $at) (i32.const ${offset}))`
+      : "(local.get $at)";
+    const slot = `$bytes (local.get $array) ${index}`;
+    const page = `offset=${offset} (local.get $i)`;
+    return direction === "read"
+      ? `(i32.store8 ${page} (array.get_u ${slot}))`
+      : `(array.set ${slot} (i32.load8_u ${page}))`;
+  }
+  function loop(width, limit) {
+    const body = Array.from({ length: width }, (_, i) => copy(i)).join("\n");
+    return `(if (i32.lt_u (local.get $i) (local.get ${limit}))
+      (then (loop $next
+        (local.set $at (i32.add (local.get $base) (local.get $i)))
+        ${body}
+        (br_if $next (i32.lt_u
+          (local.tee $i (i32.add (local.get $i) (i32.const ${width})))
+          (local.get ${limit}))))))`;
+  }
+  return `(func (export "${direction}") (param $array (ref $bytes)) (param $base i32) (param $len i32)
+    (local $i i32) (local $at i32) (local $end i32)
+    (local.set $end (i32.and (local.get $len) (i32.const -${stride})))
+    ${loop(stride, "$end")}
+    ${loop(1, "$len")})`;
+}
 
 const file = new URL(
   "../packages/js-host/src/runtime/byte-transfer.generated.ts",

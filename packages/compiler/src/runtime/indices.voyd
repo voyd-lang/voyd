@@ -1,12 +1,12 @@
 //! Resolve symbol references in a second pass. The runtime ABI fixes the
 //! vector type and the external adapter stub at index zero in their spaces.
-use src::binary::{ signed, unsigned }
-use src::runtime::declarations::Module
+use src::binary::{ TypeSection, signed, type_section, unsigned }
+use src::runtime::declarations::{ Module, Shape }
 use src::runtime_schema::{ dispatch_tables, external_stub, vector_type }
 use src::source::prefix
 
 pub obj Index {
-  heaps: Dict<String, i32>, fields: Array<Dict<String, i32>>, functions: Dict<String, i32>,
+  shapes: Array<Shape>, heaps: Dict<String, i32>, fields: Array<Dict<String, i32>>, functions: Dict<String, i32>,
   globals: Dict<String, i32>, tables: Dict<String, i32>, segments: Dict<String, i32>
 }
 
@@ -20,7 +20,7 @@ pub fn index_of(ids: Dict<String, i32>, name: String) -> i32
 
 pub fn indices(m: Module) -> Index
   var index = Index {
-    heaps: Dict<String, i32>(), fields: [], functions: Dict<String, i32>(),
+    shapes: m.shapes, heaps: Dict<String, i32>(), fields: [], functions: Dict<String, i32>(),
     globals: Dict<String, i32>(), tables: Dict<String, i32>(), segments: Dict<String, i32>()
   }
   assert(m.shapes.at(0).name == vector_type() and m.functions.at(0).name == external_stub())
@@ -75,29 +75,26 @@ pub fn signature_bytes(inputs: Array<String>, results: Array<String>, { index: I
     value_type(~out, name, index: index)
   out.as_bytes()
 
-// Use a single type index for every occurrence of the same signature.
-pub obj Types { data: ByteBuffer, signatures: Dict<Bytes, i32>, count: i32 }
-
-pub fn types(m: Module, index: Index) -> Types
-  var result = Types { data: ByteBuffer(), signatures: Dict<Bytes, i32>(), count: 0 }
+pub fn types(m: Module, index: Index) -> TypeSection
+  var result = type_section(0)
   for shape in m.shapes:
     if shape.callable:
       let bytes = signature_bytes(shape.inputs, shape.results, index: index)
       result.signatures[bytes] = result.count
       result.data.extend(bytes)
     else:
+      if shape.open or shape.parent != "":
+        result.data.push(if shape.open: 80 else: 79)
+        if shape.parent == "":
+          result.data.push(0)
+        else:
+          result.data.push(1)
+          unsigned(~result.data, index_of(index.heaps, shape.parent))
       if shape.element != "":
         result.data.push(94)
         value_type(~result.data, shape.element, index: index)
         result.data.push(1)
       else:
-        if shape.open or shape.parent != "":
-          result.data.push(if shape.open: 80 else: 79)
-          if shape.parent == "":
-            result.data.push(0)
-          else:
-            result.data.push(1)
-            unsigned(~result.data, index_of(index.heaps, shape.parent))
         result.data.push(95)
         unsigned(~result.data, shape.fields.len())
         for field in shape.fields:
@@ -105,13 +102,3 @@ pub fn types(m: Module, index: Index) -> Types
           result.data.push(if field.mutable: 1 else: 0)
     result.count += 1
   result
-
-pub fn signature_index(~types: Types, bytes: Bytes) -> i32
-  let previous = types.signatures[bytes] ?? -1
-  if previous >= 0:
-    return previous
-  let id = types.count
-  types.signatures[bytes] = id
-  types.data.extend(bytes)
-  types.count += 1
-  id

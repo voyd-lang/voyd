@@ -4,6 +4,7 @@ use src::context::{ World, register }
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::kinds::{ DeclKind, TypeKind }
+use src::method_symbols::implementations
 use src::names::{ base_name, scalar, type_args }
 use src::relations::{ bounded, receivers }
 use src::source::{ Span, prefix }
@@ -75,7 +76,7 @@ pub fn custom(~w: World, descriptor: TypeDescriptor) -> TypeDescriptor
   if not (info.kind is TypeKind::Object) or info.representation != "":
     return info
   let g = w.types.graph
-  for index in w.types.methods.by_trait["CustomDto"] ?? Array<i32>():
+  for index in implementations(w.types.methods, "CustomDto", receiver: ty):
     let impl = g.declarations.at(index)
     let declaration = declaration_id(index)
     for scope in receivers(w.types, declaration, actual: ty):

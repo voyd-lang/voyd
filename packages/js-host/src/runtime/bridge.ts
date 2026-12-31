@@ -5,6 +5,7 @@ import {
   type Signature,
   type TypeInfo,
 } from "@voyd-lang/lib/abi.js";
+import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import type { Closure, Context, Place } from "../contract.js";
 import { prepareFields, projectOutput, toHost } from "../data/convert.js";
 import type { RecordPlan } from "@voyd-lang/lib/data-plan.js";
@@ -23,6 +24,9 @@ export class Bridge {
     ((vec: unknown) => unknown[]) | null
   >();
   readonly #handles = new WeakMap<object, unknown>();
+  #last?: WeakRef<object>[];
+  #inputs?: WeakRef<object>[];
+  #compilerText?: WeakMap<object, string | Uint8Array>;
   readonly #components = new WeakMap<Operation, ComponentCall | null>();
   readonly #layouts = new WeakMap<
     RecordPlan,
@@ -33,7 +37,40 @@ export class Bridge {
     readonly artifact: Artifact,
     exports: WebAssembly.Exports,
   ) {
-    this.#wasm = exports as unknown as ValueExports;
+    const api = exports as unknown as ValueExports;
+    // A compiler predating this accessor could use its name for a
+    // quoted application entry. Newer compilers alias that entry.
+    const entry = artifact.exports.$byteCopy;
+    this.#wasm =
+      entry && (entry.wasmName ?? "$byteCopy") === "$byteCopy"
+        ? { ...api, $byteCopy: undefined }
+        : api;
+  }
+
+  // The editor runs synchronously. A compiler request can also suspend
+  // for source reads. Both hold this machine exclusively until completion.
+  // Retain only weak references to the last successful batch.
+  withCompilerInputs<T>(run: () => Promise<T>): Promise<T>;
+  withCompilerInputs<T>(run: () => T): T;
+  withCompilerInputs<T>(run: () => T | Promise<T>) {
+    this.#inputs = [];
+    const commit = (result: T) => {
+      this.#last = this.#inputs;
+      this.#inputs = undefined;
+      return result;
+    };
+    const discard = (error: unknown): never => {
+      this.#inputs = undefined;
+      throw error;
+    };
+    try {
+      const result = run();
+      return result instanceof Promise
+        ? result.then(commit, discard)
+        : commit(result);
+    } catch (error) {
+      return discard(error);
+    }
   }
 
   token(name: string): number {
@@ -89,6 +126,10 @@ export class Bridge {
     return projectOutput(ctx, type, {
       root: value,
       unpack: this.#unpacker(),
+      bytes: (ref) => {
+        if (ref == null || w.$kind(ref) !== Kind.Text) return;
+        if (this.#name(w.$type(ref)) === "Bytes") return readBytes(w, ref);
+      },
       array: (ref) => {
         if (ref == null || w.$kind(ref) !== Kind.Array) return;
         const n = w.$size(ref);
@@ -214,13 +255,13 @@ export class Bridge {
         if (type === "u64") return w["$box.u64"](value);
         return w["$box.i64"](value);
       case "string":
-        return this.#text("String", encoder.encode(value));
+        return this.#text(value);
     }
     if (typeof value !== "object")
       throw new TypeError("Unsupported Voyd argument");
     const ref = this.#handles.get(value);
     if (ref !== undefined) return ref;
-    if (value instanceof Uint8Array) return this.#text("Bytes", value);
+    if (value instanceof Uint8Array) return this.#text(value);
     const tag = typeOf(value);
     if (!tag) throw new TypeError("Expected a Voyd value from this instance");
     const id = tag === "Array" && type ? type : tag;
@@ -361,15 +402,67 @@ export class Bridge {
     throw new WebAssembly.LinkError(`Unknown scalar type ${type}`);
   }
 
-  #text(type: string, bytes: Uint8Array) {
+  #text(value: string | Uint8Array) {
+    // Source order is only a hint. Match the complete value after normal
+    // file reads and validation, even when the caller reuses a mutable view.
+    // File paths and one-function sources are often the shortest inputs.
+    const batch = this.#inputs;
+    const slot = batch && this.#last?.[batch.length];
+    const previous = slot?.deref();
+    if (batch && slot && previous) {
+      const old = this.#compilerText?.get(previous);
+      if (
+        typeof value === "string"
+          ? old === value
+          : old instanceof Uint8Array && sameBytes(old, value)
+      ) {
+        batch.push(slot);
+        return previous;
+      }
+    }
+
+    const string = typeof value === "string";
+    const bytes = string
+      ? encoder.encode(value)
+      : batch
+        ? new Uint8Array(value)
+        : value;
     const buffer = writeBytes(this.#wasm, bytes);
-    return this.#wasm.$text(this.token(type), buffer, 0, bytes.length);
+    const ref = this.#wasm.$text(
+      this.token(string ? "String" : "Bytes"),
+      buffer,
+      0,
+      bytes.length,
+    );
+    if (batch && ref && typeof ref === "object") {
+      // Only recover original strings if encoding was lossless. Retain a
+      // private byte snapshot for comparison and never return it directly.
+      if (!string || !/[\ud800-\udfff]/u.test(value))
+        (this.#compilerText ??= new WeakMap()).set(ref, string ? value : bytes);
+      batch.push(new WeakRef(ref));
+    }
+    return ref;
   }
 
   #readText(value: unknown, type: string) {
     if (type !== "String" && type !== "Bytes") return this.raw(value);
+    if (type === "String" && value && typeof value === "object") {
+      const original = this.#compilerText?.get(value);
+      if (typeof original === "string") return original;
+    }
     const bytes = readBytes(this.#wasm, value);
-    return type === "String" ? decoder.decode(bytes) : bytes;
+    if (type === "Bytes") return bytes;
+    const text = decoder.decode(bytes);
+    // A session also returns immutable library sources loaded by the
+    // guest. Avoid caching every tiny identifier in an inspection.
+    if (
+      this.#inputs &&
+      bytes.length >= 64 &&
+      value &&
+      typeof value === "object"
+    )
+      (this.#compilerText ??= new WeakMap()).set(value, text);
+    return text;
   }
 
   #closure(value: unknown): Closure {

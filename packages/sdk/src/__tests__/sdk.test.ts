@@ -30,6 +30,8 @@ import {
 import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
+import { unpackDeclarations } from "../selfhost/declaration-index.js";
+import { relocateRelease } from "../selfhost/relocate-release.js";
 import {
   analyze,
   createAnalysisSession,
@@ -42,6 +44,18 @@ const success = (result: CompileResult) => {
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 };
+
+it("rejects incomplete or invalid declaration index rows", () => {
+  const strings = Array<string>(7).fill("entry");
+  const read = (...bytes: number[]) =>
+    unpackDeclarations({ strings, rows: Uint8Array.from(bytes) });
+  expect(() => read(2, 1)).toThrow("declaration span");
+  expect(() => read(1, 3, 1, 3, 2)).toThrow("declaration flag");
+  expect(() => read(1, 3, 1, 3, 0, 128)).toThrow("u32");
+  expect(() => read(1, 3, 1, 3, 0, 1, 0)).toThrow("Trailing declaration data");
+  strings.pop();
+  expect(() => read()).toThrow("Incomplete declaration strings");
+});
 
 describe("synchronous editor sessions", () => {
   const entryPath = "/src/main.voyd";
@@ -118,6 +132,37 @@ pub fn main() -> String = Event::saved()`;
     expect(session.stats()).toBeUndefined();
   });
 
+  it("keeps prior effect rows immutable when a written row appears or disappears", () => {
+    const session = createAnalysisSession();
+    const check = (row: string) => {
+      const options = {
+        entryPath,
+        source: [
+          "fn first() -> i32 = 1",
+          `fn write()${row} -> void = print("hello")`,
+          "fn last() -> i32 = 0",
+        ].join("\n"),
+      };
+      const result = session.analyze(options);
+      expect(result).toEqual(analyze(options));
+      return result;
+    };
+    const prior = check("");
+    const first = prior.modules[entryPath]!.declarations[0]!;
+    expect(prior.inferredEffects[0]!.span).toBe(first.span);
+    expect(Object.isFrozen(first.params)).toBe(true);
+    expect(Object.isFrozen(first.declarations)).toBe(true);
+    expect(Object.isFrozen(prior.inferredEffects[0]!.effects)).toBe(true);
+    const missing = check(": ()");
+    expect(missing.effectAdditions).toHaveLength(1);
+    expect(missing.inferredEffects).toHaveLength(2);
+    const fixed = check(": (output::Output)");
+    expect(fixed.effectAdditions).toEqual([]);
+    expect(fixed.inferredEffects).toHaveLength(2);
+    expect(check("")).toEqual(prior);
+    expect(prior.inferredEffects).toHaveLength(3);
+  });
+
   it("keeps nested queries isolated and recovers after a reader fails", () => {
     const session = createAnalysisSession();
     const options = overlay(original);
@@ -171,7 +216,11 @@ pub fn main() -> String = Event::saved()`;
     const first = check(before);
     expect(first.diagnostics).toEqual([]);
     const renamed = check(after);
-    expect(session.stats()).toMatchObject({ reusedSignatures: 4 });
+    expect(session.stats()).toMatchObject({
+      reusedSignatures: 4,
+      checkedBodies: 2,
+      reusedBodies: 2,
+    });
     expect(renamed.modules[helper]).toBe(first.modules[helper]);
     // A failed edit can move the next function and its callers' targets.
     // The parser can advance beyond the last successful semantic snapshot.
@@ -213,6 +262,52 @@ pub fn main() -> String = Event::saved()`;
     check(before, longer.replace("number * 2", "missing(number)"));
     check(before, longer);
     expect(first.sources[profiles]).toBe(before);
+  });
+
+  it("reuses a caller when a changed file starts with an unchanged import", () => {
+    const session = createAnalysisSession();
+    const prices = "/src/prices.voyd";
+    const first = "pub fn price(item: Item) -> i32 = item.cost";
+    const second = "pub fn twice(item: Item) -> i32 = item.cost";
+    const check = (revision: number, padding = "") => {
+      const options = {
+        entryPath,
+        files: {
+          [entryPath]: [
+            "use src::prices::{ base, price, twice }",
+            "use src::items::Item",
+            "pub fn main(item: Item) -> i32 = base() + price(item) + twice(item)",
+          ].join("\n"),
+          "/src/items.voyd": "pub obj Item { cost: i32 }",
+          [prices]: [
+            "use src::items::Item",
+            `/// revision ${revision}`,
+            `pub fn base() -> i32 = ${revision}`,
+            padding + first,
+            second,
+          ].join("\n"),
+        },
+      };
+      const result = session.analyze(options);
+      expect(result.diagnostics).toEqual([]);
+      expect(result).toEqual(analyze(options));
+    };
+    check(0);
+    check(1);
+    expect(session.stats()).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+    });
+    check(22);
+    expect(session.stats()).toMatchObject({
+      reusedSignatures: 4,
+      checkedBodies: 3,
+      reusedBodies: 1,
+    });
+    // The first reader now occupies the second reader's old frame.
+    check(22, "\n".repeat(first.length + 1));
+    check(22);
+    check(0);
   });
 
   it("refreshes shifted targets while retaining unrelated checked references", () => {
@@ -390,6 +485,20 @@ pub fn main() -> i32
     },
   ]);
   await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+  // A NUL in a quoted export name fails at emission, after checking.
+  // Preserve the warning once, behind the error, even across a check.
+  const invalid = { source: source.replace("main()", "'bad\0name'()") };
+  const check = await sdk.check(invalid);
+  expect(check.diagnostics).toMatchObject([{ code: "constant-hash" }]);
+  expect(await createSdk({ compilerCache: "none" }).check(invalid)).toEqual(
+    check,
+  );
+  const failed = await sdk.compile(invalid);
+  expect(failed.success).toBe(false);
+  expect(failed.diagnostics).toEqual([
+    expect.objectContaining({ severity: "error", code: "emit.export" }),
+    ...check.diagnostics,
+  ]);
   const withHash =
     source +
     `
@@ -437,6 +546,7 @@ pub use self::inner::answer as first
 pub use self::inner::answer as second
 pub use std::path::basename as base_name
 pub fn '$status'() -> i32 = 42
+pub fn '$byteCopy'() -> i32 = 42
 pub fn '$entry.0'() -> i32 = 7
 pub fn '$metric.liveFrames'() -> i32 = 42`,
       }),
@@ -455,13 +565,17 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
       "first",
       "second",
       "$status",
+      "$byteCopy",
       "$metric.liveFrames",
     ]) {
       await expect(result.run({ entryName })).resolves.toBe(42);
     }
+    // Returning a large slice uses the bulk accessor if this module
+    // provides one. A legacy namesake must remain a public entry.
+    const file = "a".repeat(65_533) + "é🍏.voyd";
     await expect(
-      result.run({ entryName: "base_name", args: ["a/file.voyd"] }),
-    ).resolves.toBe("file.voyd");
+      result.run({ entryName: "base_name", args: ["a/" + file] }),
+    ).resolves.toBe(file);
   },
 );
 
@@ -631,15 +745,13 @@ it.each(["none", "voyd", "release"] as const)(
   async (optimizationLevel) => {
     const stage = process.env.VOYD_SELFHOST_COMPILER;
     const sdk = stage ? await loadSelfHostedCompiler(stage) : createSdk();
-    const result = await sdk.compile({
-      optimizationLevel,
-      files: {
-        "main.voyd":
-          "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
-        "inner.voyd":
-          "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
-      },
-    });
+    const files = {
+      "main.voyd":
+        "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
+      "inner.voyd":
+        "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
+    };
+    const result = await sdk.compile({ optimizationLevel, files });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     const failure = await captureWasmFailure(() =>
       result.run({ entryName: "main" }),
@@ -654,8 +766,79 @@ it.each(["none", "voyd", "release"] as const)(
     expect(formatVoydStack(failure, module)).toBe(stack);
     expect(formatVoydStack(failure, new Uint8Array())).toBe(raw);
     expect(failure.stack).toBe(raw);
+    if (optimizationLevel !== "release") return;
+
+    const shifted = {
+      "main.voyd": files["main.voyd"].replace("= load", "=    load"),
+      "inner.voyd": "// moved 🪴\r\n" + files["inner.voyd"],
+    };
+    const input = await sdk.compile({ files, optimizationLevel: "voyd" });
+    const next = await sdk.compile({
+      files: shifted,
+      optimizationLevel: "voyd",
+    });
+    const warm = await sdk.compile({ files: shifted, optimizationLevel });
+    if (!input.success || !next.success || !warm.success)
+      throw new Error("Failed to move the panic fixture");
+    const moved = relocateRelease(next.wasm, {
+      input: input.wasm,
+      bytes: result.wasm,
+    });
+    expect(moved).toBeDefined();
+    // Requesting WAT always runs the optimizer from scratch.
+    const fresh = await sdk.compile({
+      files: shifted,
+      optimizationLevel,
+      emitWasmText: true,
+    });
+    if (!fresh.success) throw new Error(JSON.stringify(fresh.diagnostics));
+    expect(Buffer.from(fresh.wasm).equals(moved!)).toBe(true);
+    expect(Buffer.from(fresh.wasm).equals(warm.wasm)).toBe(true);
+    const shiftedError = await captureWasmFailure(() =>
+      warm.run({ entryName: "main" }),
+    );
+    const frames = formatVoydStack(shiftedError, warm.module);
+    expect(frames).toMatch(/inner\.voyd:3:3\)/);
+    expect(frames).toMatch(/inner\.voyd:5:3\)/);
+    expect(frames).toMatch(/main\.voyd:3:19\)/);
+    expect(formatVoydStack(failure, result.wasm)).toBe(stack);
   },
 );
+
+it("replaces passive literal data without reusing code after a branch changes", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const build = async (literal: string, threshold: number) => {
+    const source = `pub fn pick(n: i32) -> String = if n > ${threshold}: "${literal}" else: "blue"`;
+    const input = success(
+      await sdk.compile({ source, optimizationLevel: "voyd" }),
+    );
+    const result = success(
+      await sdk.compile({ source, optimizationLevel: "release" }),
+    );
+    return { input: input.wasm, bytes: result.wasm, result, source };
+  };
+  const first = await build("red", 1);
+  const longer = "橙".repeat(100);
+  const next = await build(longer, 1);
+  const moved = relocateRelease(next.input, first);
+  expect(moved).toBeDefined();
+  const fresh = success(
+    await sdk.compile({
+      source: next.source,
+      optimizationLevel: "release",
+      emitWasmText: true,
+    }),
+  );
+  expect(Buffer.from(fresh.wasm).equals(moved!)).toBe(true);
+  expect(Buffer.from(fresh.wasm).equals(next.bytes)).toBe(true);
+  const changed = await build("green", 2);
+  expect(relocateRelease(changed.input, next)).toBeUndefined();
+  const pick = (item: typeof first) =>
+    item.result.run({ entryName: "pick", args: [2] });
+  await expect(pick(first)).resolves.toBe("red");
+  await expect(pick(next)).resolves.toBe(longer);
+  await expect(pick(changed)).resolves.toBe("blue");
+});
 
 it("retains failing assertion spans and reports filtered tests in order", async () => {
   const source = `use src::helper::is_valid

@@ -40,6 +40,8 @@ pub fn has_body(vertex: VertexId, { functions: i32 }) -> bool
 
 pub obj Seeds { priv indices: Array<i32> }
 
+pub fn has_seeds(seeds: Seeds) -> bool = not seeds.indices.is_empty()
+
 pub fn empty_seeds() -> Seeds = Seeds { indices: [] }
 
 pub fn activate(~seeds: Seeds, vertex: VertexId) -> void
@@ -52,10 +54,8 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
   var pending = seeds.indices
   // Direct reachability only walks callers. Keep the second adjacency
   // list for the component analysis needed by indirect calls.
-  if edges.any((item) => item.indirect):
-    var forward = adjacency(size, capacity: edges.len())
-    for edge in edges:
-      connect(~forward, source_vertex(edge), to: target_vertex(edge))
+  if reverse.has_indirect:
+    let forward = adjacency(edges, size: size, reverse: false)
     let group = components(forward, reverse)
     for edge in edges:
       if not edge.indirect:
@@ -66,11 +66,21 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
         pending.push(target.index)
   reachable_callers(reverse, Seeds { indices: pending })
 
+// An edge in a strongly connected component lies on a cycle. This also
+// catches a singleton with a self edge, but excludes other singletons.
+pub fn cycle_members(edges: Array<Edge>, { size: i32 }) -> Array<bool>
+  let forward = adjacency(edges, size: size, reverse: false)
+  let group = components(forward, incoming(edges, size: size))
+  var result = Array<bool>(capacity: size)
+  for i in 0..<size:
+    result.push(false)
+  for link in edges:
+    if group.at(link.from_index) == group.at(link.to_index):
+      result[link.from_index] = true
+  result
+
 pub fn incoming(edges: Array<Edge>, { size: i32 }) -> Adjacency
-  var reverse = adjacency(size, capacity: edges.len())
-  for edge in edges:
-    connect(~reverse, target_vertex(edge), to: source_vertex(edge))
-  reverse
+  adjacency(edges, size: size, reverse: true)
 
 // A fixed-point pass only needs one step, even through recursive groups.
 pub fn direct_callers(reverse: Adjacency, changed: Array<i32>) -> Array<i32>
@@ -102,22 +112,41 @@ pub fn reachable_callers(reverse: Adjacency, seeds: Seeds) -> Array<bool>
       cursor = reverse.next.at(cursor)
   transfers
 
-// Each insertion adds a single link, even for high fan-in targets.
 // The missing link belongs to the list representation, never a VertexId.
 let no_link = -1
-pub obj Adjacency { priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32> }
+pub obj Adjacency {
+  priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32>, priv has_indirect: bool
+}
 
-fn adjacency(size: i32, { capacity: i32 }) -> Adjacency
+// A dataflow pass can record direct callers as it discovers edges.
+// Indirect calls still need the complete edge list for both directions.
+pub fn adjacency_list(size: i32, { links: i32 }) -> Adjacency
   var head = Array<i32>(capacity: size)
   while head.len() < size:
     head.push(no_link)
-  Adjacency { head, vertices: Array<i32>(capacity: capacity), next: Array<i32>(capacity: capacity) }
+  Adjacency {
+    head, vertices: Array<i32>(capacity: links), next: Array<i32>(capacity: links), has_indirect: false
+  }
 
-fn connect(~graph: Adjacency, from: VertexId, { to: VertexId }) -> void
-  let next = graph.head.at(from.index)
-  graph.head[from.index] = graph.vertices.len()
-  graph.vertices.push(to.index)
-  graph.next.push(next)
+pub fn add_caller(~list: Adjacency, caller: VertexId, { target: VertexId }) -> void
+  link(~list, target.index, caller.index)
+
+fn link(~list: Adjacency, from: i32, to: i32) -> void
+  list.next.push(list.head.at(from))
+  list.head[from] = list.vertices.len()
+  list.vertices.push(to)
+
+// Check for indirect edges as we build the reverse adjacency list.
+// Direct-only graphs need no second pass over the edges.
+fn adjacency(edges: Array<Edge>, { size: i32, reverse: bool }) -> Adjacency
+  var list = adjacency_list(size, links: edges.len())
+  for edge in edges:
+    let from = if reverse: edge.to_index else: edge.from_index
+    let to = if reverse: edge.from_index else: edge.to_index
+    link(~list, from, to)
+    if edge.indirect:
+      list.has_indirect = true
+  list
 
 // Kosaraju's two depth-first walks use explicit stacks. A negative entry
 // marks the second visit to a vertex after visiting all of its successors.

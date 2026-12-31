@@ -1,10 +1,11 @@
 //! A module constant may construct a closure without invoking it. Follow
 //! concrete callback and witness values only if the conservative graph
 //! contains a path back to the initializer.
+use src::call_graph::{ Edge, call_edge, cycle_members }
 use src::context::World
 use src::diagnostics::DiagnosticCode
 use src::ids::{ FunctionId, function_id }
-use src::kinds::{ DeclKind, InstructionKind, TypeKind }
+use src::kinds::{ InstructionKind, TypeKind }
 use src::initializer_values::{ Origin, dereference, elements, field, include, write }
 use src::keys::uses_key
 use src::names::base_name
@@ -13,17 +14,41 @@ use src::source::{ has_name, prefix }
 use src::types::{ Types, describe, fail }
 
 pub fn check_initializers(~w: World) -> void
-  var i = 0
-  for target in w.targets:
-    if target.decl.kind is DeclKind::Constant and cyclic(w, function_id(i)):
-      fail(~w.types, target.decl.span, code: DiagnosticCode::Resolve {}, message: "Cyclic initialization of " + target.decl.name)
-      return
-    i += 1
+  if w.pending_initializers.is_empty():
+    return
+  // Collect each reachable function once, even when many constants
+  // depend on the same helper or on one another. Only a potential cycle
+  // needs the ordered walk and possibly the callback interpreter.
+  let roots = w.pending_initializers
+  var edges = Edges { targets: roots, indirect: false, dynamic: false }
+  var seen = Set<i32>()
+  var calls = Array<Edge>()
+  var cursor = 0
+  while cursor < edges.targets.len():
+    let id = edges.targets.at(cursor)
+    cursor += 1
+    if not seen.insert(id):
+      continue
+    let start = edges.targets.len()
+    dependencies(~edges, w, value: w.functions.at(id).body)
+    for j in start..<edges.targets.len():
+      calls.push(call_edge(function_id(id), function_id(edges.targets.at(j))))
+  if not calls.is_empty():
+    let possible = cycle_members(calls, size: w.functions.len())
+    for i in roots:
+      if possible.at(i) and (not edges.indirect or cyclic(w, function_id(i))):
+        let d = w.targets.at(i).decl
+        fail(~w.types, d.span, code: DiagnosticCode::Resolve {}, message: "Cyclic initialization of " + d.name)
+        return
+  // Direct targets are fixed. A new witness, handler or type can still
+  // change an existing indirect call, so retain those roots for rechecking.
+  if not edges.dynamic:
+    w.pending_initializers = []
 
-obj Edges { targets: Array<i32>, indirect: bool }
+obj Edges { targets: Array<i32>, indirect: bool, dynamic: bool }
 
 fn cyclic(w: World, root: FunctionId) -> bool
-  var edges = Edges { targets: [root.index], indirect: false }
+  var edges = Edges { targets: [root.index], indirect: false, dynamic: false }
   var seen = Set<i32>()
   var i = 0
   while i < edges.targets.len():
@@ -35,9 +60,8 @@ fn cyclic(w: World, root: FunctionId) -> bool
       enter(~trace, w, target: root, inputs: [])
       return trace.cycle
     i += 1
-    if seen.contains(id):
+    if not seen.insert(id):
       continue
-    seen.insert(id)
     dependencies(~edges, w, value: w.functions.at(id).body)
   false
 
@@ -52,20 +76,22 @@ fn dependencies(~edges: Edges, w: World, { value: IR }) -> void
       edges.targets.push(value.slot)
     if op == "dispatch":
       edges.targets.extend(w.dispatches.at(value.slot).table.targets)
-    implicit(~edges.targets, w.types, site: value)
+    let metadata = implicit(~edges.targets, w.types, site: value)
+    if metadata or op == "with" or op == "prompt" or op == "dispatch" or op == "perform":
+      edges.dynamic = true
   for arg in value.args:
     dependencies(~edges, w, value: arg)
 
 // Key and codec helpers call user code through type metadata, even on
-// nested fields. Stop at the selected witness or a previously seen type.
-fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> void
+// nested fields. Return whether this site depends on that metadata.
+fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> bool
   let op = site.name
   let key = uses_key(op)
   if not key and op != "equal" and op != "hash_value" and not prefix(op, "encode") and not prefix(op, "decode"):
-    return
+    return false
   let subject = if key: site.args.at(1).ty else: site.types[0] ?? ""
   if subject == "":
-    return
+    return false
   var pending = [subject]
   var visited = Set<String>()
   while not pending.is_empty():
@@ -94,6 +120,7 @@ fn implicit(~out: Array<i32>, types: Types, { site: IR }) -> void
     pending.extend(info.variants)
     for field in info.fields:
       pending.push(field.ty)
+  true
 
 obj Frame { slots: Array<Array<Origin>>, results: Array<Origin> }
 obj Scope { ids: Array<String>, callbacks: Array<Array<Origin>>, prompt: bool }

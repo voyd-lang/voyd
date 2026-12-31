@@ -28,7 +28,8 @@ pub fn typed_fields() -> Array<Slot> = header_fields(record_header())
 fn header_fields(names: Array<String>) -> Array<Slot>
   var fields = Array<Slot>()
   for name in names:
-    fields.push(slot(name, "i32", mutable: mutable_word(name)))
+    let ty = header_type(name, byte: "i8", half: "i16", word: "i32")
+    fields.push(slot(name, ty, mutable: mutable_word(name)))
   fields
 
 pub fn root_indices() -> Dict<String, i32>
@@ -81,3 +82,8 @@ fn columns(~m: Module, table: String, { names: Array<String> }) -> void
   for name in names:
     define(~m, name, params: params, results: ["i32"], body: [call("meta.get", [row, num(index)])])
     index += 1
+
+// The failure branch discards the arguments already pushed for the
+// indirect call. A successful check leaves a typed receiver on the stack.
+pub fn layout_or_jump(label: String, value: Inst) -> Inst
+  field(record_parent(), "layout", of: cast_or(record_parent(), value, otherwise: jump(label)))

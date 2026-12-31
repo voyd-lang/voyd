@@ -24,11 +24,15 @@ export function readBytes(w: ValueExports, value: unknown) {
     for (let i = 0; i < bytes.length; i++) bytes[i] = w.$byte(value, i);
     return bytes;
   }
-  const array = w.$byteSnapshot(value);
   const { api, page } = (transfer ??= createTransfer());
+  // Older modules return a whole snapshot. With range copies we only
+  // need one page of temporary WasmGC storage, even for large binaries.
+  const copy = bytes.length > page.length ? w.$byteCopy : undefined;
+  const array = copy ? w.$bytes(page.length) : w.$byteSnapshot(value);
   for (let i = 0; i < bytes.length; i += page.length) {
     const n = Math.min(bytes.length - i, page.length);
-    api.read(array, i, n);
+    if (copy) copy(value, array, i, n);
+    api.read(array, copy ? 0 : i, n);
     bytes.set(n === page.length ? page : page.subarray(0, n), i);
   }
   return bytes;

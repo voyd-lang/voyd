@@ -166,7 +166,7 @@ pub fn platform(op: String) -> bool
 fn control(value: IR) -> bool
   let op = value.name
   if op == "external":
-    return value.row.len() > 0
+    return not value.data.empty_row()
   platform(op) or op == "perform" or op == "prompt" or op == "with" or op == "finally" or op == "resume" or op == "escape"
 
 pub fn transfers(graph: Transfers, value: IR) -> bool

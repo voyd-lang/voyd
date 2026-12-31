@@ -2,10 +2,49 @@ use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::lexer::{ Token, TokenKind, matches_spelling }
 use src::source::{ Span, through }
 
+// Position changes go through step, rewind and split_angle. Cache the
+// visible token and its line break there. Stop at the first diagnostic
+// or the EOF sentinel, whichever comes first.
 pub obj Cursor {
-  tokens: Array<Token>, pos: i32, split: i32, diagnostics: Array<Issue>, depth: i32,
-  positional: Array<String>, template: bool, all_fields: bool, filtered: bool, field_queries: bool, recover: bool
+  tokens: Array<Token>, tip: Token, pos: i32, stop: i32, new_line: bool, split: i32,
+  diagnostics: Array<Issue>, depth: i32,
+  positional: Array<String>, template: bool, all_fields: bool,
+  filtered: bool, field_queries: bool, recover: bool
 }
+
+pub fn cursor_at(tokens: Array<Token>, { pos: i32 = 0, diagnostics: Array<Issue> = [] }) -> Cursor
+  let tip = tokens.at(pos)
+  Cursor {
+    tokens, tip, pos, split: -1,
+    stop: if diagnostics.is_empty(): tokens.len() - 1 else: pos,
+    new_line: pos == 0 or tip.line > tokens.at(pos - 1).line,
+    diagnostics, depth: 0, positional: [], template: false, all_fields: false,
+    filtered: false, field_queries: false, recover: false
+  }
+
+// A failed specialization or a recovered statement can resume parsing.
+pub fn rewind(~p: Cursor, pos: i32, { split: i32 = -1 }) -> void
+  let tip = p.tokens.at(pos)
+  p.pos = pos
+  p.new_line = pos == 0 or tip.line > p.tokens.at(pos - 1).line
+  p.tip = tip
+  p.stop = p.tokens.len() - 1
+  p.split = split
+  if pos == split:
+    p.tip = look(p, 0)
+  p.diagnostics = []
+
+fn step(~p: Cursor) -> void
+  let tip = p.tokens.at(p.pos + 1)
+  p.new_line = tip.line > p.tip.line
+  p.tip = tip
+  p.pos += 1
+
+// Consume just the closing angle of >=, preserving the original tokens
+// for lookbehind and speculative parsing.
+pub fn split_angle(~p: Cursor) -> void
+  p.split = p.pos
+  p.tip = look(p, 0)
 
 pub fn look(p: Cursor, by: i32) -> Token
   let index = p.pos + by
@@ -21,11 +60,9 @@ pub fn look(p: Cursor, by: i32) -> Token
   p.tokens.at(index)
 
 // Advancing stops on the EOF sentinel. Only lookahead needs clamping.
-pub fn current(p: Cursor) -> Token
-  if p.pos == p.split: look(p, 0) else: p.tokens.at(p.pos)
+pub fn current(p: Cursor) -> Token = p.tip
 
-pub fn done(p: Cursor) -> bool
-  p.diagnostics.len() > 0 or p.pos >= p.tokens.len() - 1
+pub fn done(p: Cursor) -> bool = p.pos >= p.stop
 
 pub fn at(p: Cursor, value: String) -> bool
   if done(p):
@@ -33,14 +70,14 @@ pub fn at(p: Cursor, value: String) -> bool
   let item = current(p)
   item.text == value and matches_spelling(item.kind)
 
-pub fn newline(p: Cursor) -> bool
-  p.pos == 0 or p.tokens.at(p.pos).line > p.tokens.at(p.pos - 1).line
+pub fn newline(p: Cursor) -> bool = p.new_line
 
 pub fn follows(p: Cursor, value: String) -> bool
   not newline(p) and at(p, value)
 
 pub fn report(~p: Cursor, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Parse {}, expected_end?: String }) -> void
   if p.diagnostics.len() == 0:
+    p.stop = p.pos
     p.diagnostics.push(error(span, code: code, message: message, expected_end: expected_end))
 
 pub fn unexpected(~p: Cursor, message: String) -> void
@@ -52,25 +89,22 @@ pub fn advance(~p: Cursor) -> Token
   if done(p):
     unexpected(~p, "Unexpected end of file")
   else:
-    p.pos += 1
+    step(~p)
   item
 
 // Skip the failed head's indented layout. During editor recovery rewind
 // first, since a list may have consumed part of the next statement.
 pub fn synchronize(~p: Cursor, start: i32) -> void
   let first = p.tokens.at(start)
-  p.diagnostics = []
-  p.split = -1
+  rewind(~p, if p.recover: start + 1 else: p.pos)
   p.positional = []
-  if p.recover:
-    p.pos = start + 1
   while not done(p) and (current(p).line == first.line or current(p).indent > first.indent or not newline(p)):
-    p.pos += 1
+    step(~p)
 
 pub fn eat(~p: Cursor, value: String) -> bool
   if not at(p, value):
     return false
-  p.pos += 1
+  step(~p)
   true
 
 pub fn expect(~p: Cursor, value: String) -> void

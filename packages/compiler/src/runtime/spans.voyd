@@ -1,9 +1,18 @@
 //! Byte-backed text views and the per-instance pool of immutable source literals.
-use src::runtime_symbols::{ rt_array_wrap, rt_byte_len, rt_copy, rt_empty_array, rt_literal, rt_source_literal }
+use src::runtime_symbols::{
+  rt_array_wrap, rt_byte_len, rt_copy, rt_copy_leaf, rt_empty_array,
+  rt_literal, rt_literal_get, rt_literal_keep, rt_source_literal
+}
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
 use src::runtime::layout::all
+
+// A fresh buffer (0) can grow in place. A snapshot sets the shared
+// bit (1), but one successor can still append beyond the visible range.
+// Slices and spans whose successor consumed that space set both bits
+// (3). This leaves a full word for the hash without growing TextSpan.
+pub let shared_without_tail = 3
 
 pub fn define_spans(~m: Module) -> void
   structure(~m, "TextSpan",
@@ -12,7 +21,7 @@ pub fn define_spans(~m: Module) -> void
         slot("bytes", "Bytes"),
         slot("start", "i32"),
         slot("length", "i32", mutable: true),
-        slot("tail", "i32", mutable: true)
+        slot("hash", "i32", mutable: true)
       ]
     ),
     parent: "Obj"
@@ -23,12 +32,15 @@ pub fn define_spans(~m: Module) -> void
       slot("bytes", "Bytes"),
       slot("start", "i32"),
       slot("n", "i32"),
-      slot("tail", "i32")
+      slot("shared", "i32")
     ],
     results: ["TextSpan"],
     body: [
       construct("TextSpan",
-        [num(7), local("type"), num(0), local("bytes"), local("start"), local("n"), local("tail")]
+        [
+          num(kind_text), local("type"), local("shared"),
+          local("bytes"), local("start"), local("n"), num(0)
+        ]
       )
     ]
   )
@@ -38,21 +50,15 @@ pub fn define_spans(~m: Module) -> void
     results: ["eqref"],
     body: [
       call("text.new",
-        [local("type"), cast(bytes_type(), local("bytes")), local("start"), local("n"), num(0)]
+        [local("type"), cast(bytes_type(), local("bytes")), local("start"), local("n"), num(shared_without_tail)]
       )
     ]
-  )
-
-  define(~m, "text.span",
-    params: [slot("x", "eqref")],
-    results: ["TextSpan"],
-    body: [cast("TextSpan", local("x"))]
   )
 
   define(~m, rt_byte_len(),
     params: [slot("x", "eqref")],
     results: ["i32"],
-    body: [field("TextSpan", "length", of: call("text.span", [local("x")]))]
+    body: [field("TextSpan", "length", of: cast("TextSpan", local("x")))]
   )
 
   define(~m, "byte",
@@ -60,7 +66,7 @@ pub fn define_spans(~m: Module) -> void
     results: ["i32"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("x")])),
+      assign("v", cast("TextSpan", local("x"))),
       when_true(i32_ge_u(local("i"), field("TextSpan", "length", of: local("v"))), [give(num(-1))]),
       unsigned_item(bytes_type(),
         field("TextSpan", "bytes", of: local("v")),
@@ -77,16 +83,37 @@ pub fn define_spans(~m: Module) -> void
   let empty = call(rt_array_wrap(), [local("token"), call("slots.forType", [local("token"), num(0)])])
   pooled(~m, rt_empty_array(), create: call(rt_copy(), [empty]))
 
+  define(~m, rt_literal_get(),
+    params: [slot("slot", "i32")], results: ["eqref"],
+    body: [
+      ensure_pool(m),
+      item(vector_type(), global("sourceLiterals"), index: local("slot"))
+    ]
+  )
+
+  define(~m, rt_literal_keep(),
+    params: [slot("value", "eqref"), slot("slot", "i32")], results: ["eqref"],
+    body: [
+      // Detach before any subsequent write, including through a caller.
+      put_item(vector_type(), global("sourceLiterals"),
+        index: local("slot"), value: call(rt_copy_leaf(), [local("value")])),
+      local("value")
+    ]
+  )
+
+fn ensure_pool(m: Module) -> Inst
+  when_true(
+    is_null(global("sourceLiterals")),
+    [set_global("sourceLiterals", allocate(vector_type(), root_value(m, "literals")))]
+  )
+
 fn pooled(~m: Module, name: String, { create: Inst }) -> void
   define(~m, name,
     params: [slot("token", "i32"), slot("slot", "i32")],
     results: ["eqref"],
     locals: [slot("v", "eqref")],
     body: [
-      when_true(
-        is_null(global("sourceLiterals")),
-        [set_global("sourceLiterals", allocate(vector_type(), root_value(m, "literals")))]
-      ),
+      ensure_pool(m),
       assign("v", item(vector_type(), global("sourceLiterals"), index: local("slot"))),
       when_true(
         is_null(local("v")),

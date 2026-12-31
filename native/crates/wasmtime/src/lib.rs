@@ -132,7 +132,7 @@ impl Program {
         let link = Rc::new(Link {
             owner: Rc::new(()),
             instance,
-            api: Bindings::new(&mut store, instance)?,
+            api: Bindings::new(&mut store, instance, &self.meta)?,
             meta: self.meta.clone(),
         });
         store.data_mut().link = Some(link.clone());

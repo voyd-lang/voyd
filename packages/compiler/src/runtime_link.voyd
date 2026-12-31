@@ -2,20 +2,23 @@
 //! selected host exports. Only the application contributes table elements.
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
+use src::runtime_symbols::rt_key_walk
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
-use src::binary::{ Runtime, blob, leb, read_blob, signed, unsigned }
-use src::metadata::{ Image, Metadata, image, intern }
+use src::binary::{ Runtime, leb, read_blob, signed, unsigned }
+use src::metadata::{ Image, Metadata, image, intern, wide_dispatch }
 use src::relocations::{ References, references }
-use src::program::ProgramCodegenView
+use src::program::Headers
+use src::kinds::TypeKind
+use src::names::{ scalar, text_span }
 
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }
 pub obj Linked {
-  layout: Layout, functions: Bytes, code: Bytes, program: ByteBuffer, start: Bytes, segments: i32, data: Image
+  layout: Layout, functions: Bytes, code: Bytes, calls: Array<i32>, start: Bytes, segments: i32, data: Image
 }
 
 pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
-  view: ProgramCodegenView, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool, cleanup: bool
+  view: Headers, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool, cleanup: bool
 }) -> Linked
   let code = rt.sections.at(10)
   let declarations = rt.sections.at(3)
@@ -31,9 +34,35 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
+  var alternatives = Dict<i32, i32>()
+  if meta.optimize and rt.symbols.contains(rt_key_walk("packed")):
+    let extra = key_elements(meta, view)
+    if extra != "":
+      let base = rt.symbols[rt_key_walk("")] ?? -1
+      let extended = rt.symbols[rt_key_walk(extra)] ?? -1
+      if base >= 0 and extended >= 0:
+        alternatives[base] = extended
+  // Select the extended reader and its row format together. Older
+  // runtime objects and programs with only small tables keep the
+  // original call graph and pair representation.
+  if wide_dispatch(meta):
+    let linear = rt.symbols["siteTarget"] ?? -1
+    let indexed = rt.symbols["siteTarget.indexed"] ?? -1
+    if linear >= 0 and indexed >= 0:
+      alternatives[linear] = indexed
+      meta.direct_targets = true
+  // slots.adopt and slots.forType dispatch only on the metadata element
+  // column. With no packed entries they always use reference vectors.
+  // Private scalarized arrays have their own constructors and can still
+  // reach the general load, copy and write helpers.
+  if meta.packed.is_empty():
+    for symbol in ["slots.adopt", "slots.forType"]:
+      let index = rt.symbols[symbol] ?? -1
+      let boxed = rt.symbols[symbol + ".boxed"] ?? -1
+      if index >= 0 and boxed >= 0:
+        alternatives[index] = boxed
   // Only applications with finalizers need a resumable unwind. Keep the
   // ordinary resumer and its call graph unchanged for other programs.
-  var alternatives = Dict<i32, i32>()
   if cleanup:
     for symbol in ["resumeState", "control.escape", "request"]:
       let index = rt.symbols[symbol] ?? panic("Missing runtime control function")
@@ -53,12 +82,13 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
   follow(~pending, ~live, bytes: program, calls: user.calls)
   var segments = 0
   var next = 0
+  let remap = not alternatives.is_empty()
   while next < pending.len():
     let index = pending.at(next)
     next += 1
     // Renumber strings before scanning for calls. Changes in signed LEB
     // width can move later operands in the same runtime function.
-    let source = if cleanup: alternatives[index] ?? index else: index
+    let source = if remap: alternatives[index] ?? index else: index
     let body = resolve_tokens(~meta, rt, body: bodies.at(source), index: source)
     bodies[index] = body
     let refs = references(body, program: false)
@@ -95,15 +125,16 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     let signature = leb(declarations, ~type_pos)
     if live.at(i) and (not external or i != 0):
       unsigned(~types, signature)
-      let body = relocate(bodies.at(i), layout, calls: links.at(i).calls)
-      blob(~functions, body.as_bytes())
+      let body = bodies.at(i)
+      unsigned(~functions, body.len())
+      append_relocated(~functions, body, layout: layout, calls: links.at(i).calls)
     i += 1
   var start = ByteBuffer()
   if not lazy:
     unsigned(~start, mapped(layout, initial))
   Linked {
     layout, functions: types.as_bytes(), code: functions.as_bytes(), start: start.as_bytes(),
-    program: relocate(program, layout, calls: user.calls), segments, data
+    calls: user.calls, segments, data
   }
 
 fn resolve_tokens(~meta: Metadata, rt: Runtime, { body: Bytes, index: i32 }) -> Bytes
@@ -130,8 +161,10 @@ fn enqueue(~pending: Array<i32>, ~live: Array<bool>, { index: i32 }) -> void
     pending.push(index)
 
 fn follow(~pending: Array<i32>, ~live: Array<bool>, { bytes: Bytes, calls: Array<i32> }) -> void
+  // Reuse a single mutable LEB cursor for all the operands in a body.
+  var pos = 0
   for at in calls:
-    var pos = at
+    pos = at
     let index = leb(bytes, ~pos)
     enqueue(~pending, ~live, index: index)
 
@@ -142,11 +175,13 @@ pub fn mapped(layout: Layout, index: i32) -> i32
   assert(target >= 0)
   target
 
-pub fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuffer
-  var out = ByteBuffer()
+// The operand width is invariant. Write directly after the existing
+// prefix, whether it is a single body length or a complete module.
+pub fn append_relocated(~out: ByteBuffer, bytes: Bytes, { layout: Layout, calls: Array<i32> }) -> void
   var start = 0
+  var end = 0
   for offset in calls:
-    var end = offset
+    end = offset
     let index = leb(bytes, ~end)
     var target = mapped(layout, index)
     if target == index:
@@ -154,11 +189,35 @@ pub fn relocate(bytes: Bytes, layout: Layout, { calls: Array<i32> }) -> ByteBuff
     out.extend(bytes.slice(from: start, len: offset - start))
     // Removing definitions can only lower indices. Preserve the original
     // LEB width, so body lengths and all source-map offsets remain valid.
-    while out.len() + 1 < end:
+    var width = end - offset
+    while width > 1:
       out.push(bit_or(0x80, bit_and(target, 0x7f)))
       target = shift_right_logical(target, 7)
+      width -= 1
     assert(target >= 0 and target < 0x80)
     out.push(target)
     start = end
   out.extend(bytes.slice(from: start, len: bytes.len() - start))
-  out
+
+// The generic walker accepts every key. Link additional loops for
+// homogeneous arrays used directly by equality or as table keys.
+fn key_elements(meta: Metadata, view: Headers) -> String
+  var keys = Set<String>()
+  for t in view.types:
+    if t.kind is TypeKind::Builtin and (t.name == "Dict" or t.name == "Set") and not t.args.is_empty():
+      keys.insert(t.args.at(0))
+  for s in meta.sites:
+    if s.op == "equal" and not s.types.is_empty():
+      keys.insert(s.types.at(0))
+  var extra = ""
+  for t in view.types:
+    if t.kind is TypeKind::Builtin and (t.name == "Array" or t.name == "FixedArray") and
+      t.args.len() == 1 and keys.contains(t.id):
+      let ty = t.args.at(0)
+      if ty == "i32" or (not scalar(ty) and not text_span(ty)):
+        continue
+      let width = if scalar(ty): ty else: "text"
+      if extra != "" and extra != width:
+        return "packed"
+      extra = width
+  extra
