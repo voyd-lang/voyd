@@ -73,9 +73,12 @@ function decodeArtifact(
 ): Artifact {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(section);
-    if (session && text.length >= 4 * blockSize) {
-      const artifact = readParts(text, session);
-      if (artifact) return artifact;
+    if (text.length >= 4 * blockSize) {
+      const shared = repeatedTargets(text);
+      if (session || shared) {
+        const artifact = readParts(text, session, shared);
+        if (artifact) return artifact;
+      }
     }
     const data: unknown = JSON.parse(text);
     if (!hasHeader(data)) throw new TypeError("Invalid Voyd artifact header");
@@ -105,15 +108,37 @@ const fields = [
 ] as const satisfies readonly (keyof Artifact)[];
 const blockSize = 16 * 1024;
 
-function readParts(text: string, session: ReaderSession): Artifact | undefined {
+const dispatch = '{"op":"dispatch",';
+const targetKey = ',"targets":';
+
+// Scanning even an ordinary module can cost more than a small map.
+// Only look for repeats in multi-megabyte sections. This is a hint.
+// Every reused value below must match exactly.
+function repeatedTargets(text: string) {
+  if (text.length < 2 * 1024 * 1024) return false;
+  const site = text.indexOf(dispatch);
+  if (site < 0) return false;
+  const start = text.indexOf(targetKey, site);
+  if (start < 0) return false;
+  const end = text.indexOf("}}", start);
+  return (
+    end - start >= 2048 && text.includes(text.slice(start, end + 1), end + 1)
+  );
+}
+
+function readParts(
+  text: string,
+  session: ReaderSession | undefined,
+  shared: boolean,
+): Artifact | undefined {
   if (!text.startsWith("{") || !text.endsWith("}")) return;
-  const previous = session.parts?.deref();
+  const previous = session?.parts?.deref();
   const parts: Part[] = [];
   const parse = (source: string): unknown => {
     const old = previous?.[parts.length];
     const value = old?.text === source ? old.value : freeze(JSON.parse(source));
     // Keep slices of only the latest text, even for a hit.
-    parts.push({ text: source, value });
+    if (session) parts.push({ text: source, value });
     return value;
   };
   const data: Record<string, unknown> = {};
@@ -132,7 +157,8 @@ function readParts(text: string, session: ReaderSession): Artifact | undefined {
             : text.indexOf(`,"${fields[index + 1]}":`, offset);
       if (end <= offset) return;
       const source = text.slice(offset, end);
-      data[key] = key === "sites" ? readSites(source, parse) : parse(source);
+      data[key] =
+        key === "sites" ? readSites(source, parse, shared) : parse(source);
       offset = end + 1;
     }
   } catch (error) {
@@ -140,11 +166,15 @@ function readParts(text: string, session: ReaderSession): Artifact | undefined {
     throw error;
   }
   if (!hasHeader(data)) return;
-  session.parts = new WeakRef(parts);
+  if (session) session.parts = new WeakRef(parts);
   return Object.freeze(data);
 }
 
-function readSites(source: string, parse: (text: string) => unknown) {
+function readSites(
+  source: string,
+  parse: (text: string) => unknown,
+  shared: boolean,
+) {
   if (
     source.length <= blockSize ||
     !source.startsWith("[") ||
@@ -152,16 +182,42 @@ function readSites(source: string, parse: (text: string) => unknown) {
   )
     return parse(source);
   const sites: unknown[] = [];
+  const targets = shared ? new Map<string, unknown>() : undefined;
   let start = 1;
   while (start < source.length - 1) {
-    const next = source.indexOf('},{"op":', start + blockSize);
+    const next = source.indexOf(
+      '},{"op":',
+      targets ? start : start + blockSize,
+    );
     const end = next < 0 ? source.length - 1 : next + 1;
-    const block = parse("[" + source.slice(start, end) + "]");
-    if (!Array.isArray(block)) return;
-    for (const site of block) sites.push(site);
+    const part = source.slice(start, end);
+    if (targets) sites.push(readSite(part, parse, targets));
+    else {
+      const block = parse("[" + part + "]");
+      if (!Array.isArray(block)) return;
+      for (const site of block) sites.push(site);
+    }
     start = end + 1;
   }
   return Object.freeze(sites);
+}
+
+// The compiler emits targets last. Validate the enclosing site and
+// its map as complete JSON values before joining them. A misleading
+// delimiter inside a nested value falls back to ordinary JSON parsing.
+function readSite(
+  text: string,
+  parse: (text: string) => unknown,
+  targets: Map<string, unknown>,
+) {
+  if (!text.startsWith(dispatch) || !text.endsWith("}}")) return parse(text);
+  const cut = text.lastIndexOf(targetKey);
+  if (cut < 0) return parse(text);
+  const site = parse(text.slice(0, cut) + "}");
+  if (!record(site)) return;
+  const map = text.slice(cut + targetKey.length, -1);
+  if (!targets.has(map)) targets.set(map, parse(map));
+  return Object.freeze({ ...site, targets: targets.get(map) });
 }
 
 function freeze<T>(data: T): T {

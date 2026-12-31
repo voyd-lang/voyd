@@ -3004,3 +3004,34 @@ modules and all three optimization levels. Verified 204 builds,
 calls in 39 modules. Bootstrap, 1,320 compiler and conformance
 checks, 81 host and SDK checks, diagnostics, public artifacts,
 inspections, four older runtime objects and editor requests passed.
+
+## Decode repeated public dispatch maps once
+
+A 480-site compiler profile attributed a quarter of sampled time to
+decoding and freezing metadata. The public format repeats the complete
+witness map at each site. When the first large map repeats in a
+multi-megabyte section, parse each enclosing site and its final targets
+separately. An exact match in this same section can reuse a frozen map.
+Nested values with misleading delimiters still use full JSON parsing.
+No entry is kept in a process-wide string cache.
+
+| Sites and receivers | ABI bytes | Decode ms before / after | Retained MB before / after |
+| --- | ---: | ---: | ---: |
+| 100 | 479,280 | 0.62 / 0.61 | 0.64 / 0.65 |
+| 400 | 6,237,582 | 21.16 / 5.65 | 15.99 / 0.96 |
+| 650 | 16,087,963 | 58.46 / 13.16 | 31.15 / 1.48 |
+
+Used 27 alternating decodes of distinct module handles, then kept
+four results from each reader for a separate heap probe. Trying to
+detect repeated maps even on small inputs added 0.17–0.28 ms on
+three ordinary 1.27–1.41 MB sections. At the 2 MiB cutoff their
+medians returned to within 0.1 ms. With 650 sites a complete compile
+took 187.53 vs 142.80 ms. Caching the serialized JSON in the compiler
+as well made little consistent difference, so kept the emitter simple.
+
+Compared the readers on 625 accepted and 431 rejected large inputs
+including broken separators, duplicate keys, Unicode and nested
+values. A smaller-fragment trial agreed on 1,968 accepted and
+1,368 rejected inputs. Added host coverage for repeated and different
+maps, freezing, session edits and corrupt data. All 82 host and SDK
+checks and the inventory passed.

@@ -379,6 +379,41 @@ describe("host isolation", () => {
     expect(read(module(text))).toEqual(large(11));
   });
 
+  it("shares only complete, identical dispatch maps within a large artifact", () => {
+    const name = "target".repeat(2048);
+    const sites = Array.from({ length: 180 }, (_, i) => ({
+      op: "dispatch",
+      type: "i32",
+      span: { file: "traits.voyd", start: i, end: i + 1 },
+      inputs: [],
+      targets: { Reader: i % 2 ? name : name + "2" },
+    }));
+    const text = JSON.stringify({
+      instrument: false,
+      strings: [""],
+      sites,
+      types: {},
+      functions: {},
+      exports: {},
+      requirements: {},
+      tests: [],
+    });
+    const read = createArtifactReader();
+    const result = read(module(text));
+    expect(result.sites).toEqual(sites);
+    expect(result.sites[0]!.targets).toBe(result.sites[2]!.targets);
+    expect(result.sites[0]!.targets).not.toBe(result.sites[1]!.targets);
+    expect(Object.isFrozen(result.sites[0]!.targets)).toBe(true);
+    expect(Object.isFrozen(result.sites[0])).toBe(true);
+    const edit = text.replace('"start":0', '"start":7');
+    expect(read(module(edit))).toEqual(JSON.parse(edit));
+    const invalid = text.replace('"start":4', '"start":04');
+    expect(() => read(module(invalid))).toThrow(WebAssembly.LinkError);
+    expect(() => read(module(text.replace('"Reader":', '"Reader":,')))).toThrow(
+      WebAssembly.LinkError,
+    );
+  });
+
   it("prevents a host extension from passing task handles between independent runs", async () => {
     const site = {
       op: "task_await",
