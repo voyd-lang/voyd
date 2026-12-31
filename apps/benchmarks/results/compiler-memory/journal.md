@@ -620,3 +620,22 @@ historical compiler compiling and executing a record return, both mixed
 directions failing validation and an invalid version rejected inside
 the guest. All 1,294 compiler and conformance checks passed. The 311
 repeated-inspection cases also matched.
+
+## Stop the serialization timer at the end of assembly
+
+An intermediate frozen regression run before the packed header change
+reported 216.07 ms full builds and 586,672 / 799,696 KiB peaks. It also
+flagged a serialization regression from 8.52 to 16.20 ms while the SDK
+phase fell from 15.47 to 4.20 ms. Investigated the call sequence with
+a second timestamp at the return from assembly. V-524 and merged main
+both indexed declarations immediately afterwards. Releasing syntax
+before lowering moved indexing earlier. The old timer now continued
+past assembly through transfer back to JS until V8 compilation began.
+
+Restore the previous attribution. Require exactly one return marker,
+and charge transfer to the SDK. All samples, limits and baselines stay
+unchanged. On the same instrumented calls, the old and corrected
+serialization medians were both 8.00 ms on V-524 and both 8.31 ms on
+main. On the latest producer they measured 18.22 vs 5.64 ms. The SDK
+measured 6.38 vs 19.01 ms. The difference is still charged. Six policy
+tests passed. Recheck the SDK cost directly.

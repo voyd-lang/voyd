@@ -52,6 +52,7 @@ export function finish(ms) {
     artifact: "serialize",
     map: "serialize",
     declarations: "sdk",
+    transfer: "sdk",
   };
   let total = 0;
   for (let i = 0; i < times.length - 1; i++) {
@@ -68,7 +69,7 @@ export function finish(ms) {
     if (k !== "validate") assert(phases[k] > 0, "missing " + k);
   const parsed = times.filter(([, name]) => name === "parse").length;
   assert.equal(times.filter(([, name]) => name === "v8").length, 1);
-  for (const phase of ["semantics", "plan", "optimize"])
+  for (const phase of ["semantics", "plan", "optimize", "transfer"])
     assert.equal(times.filter(([, name]) => name === phase).length, 1, phase);
   // A nonzero runtime total can come from reading the object alone.
   // Verify that the linker and its nested metadata build were both timed.
@@ -104,6 +105,9 @@ export function instrument(bytes) {
       "binary::read_runtime": ["read", "resolve"],
       "semantics::analyze": ["semantics", "optimize"],
       "interfaces::index_declarations": ["declarations", "sdk"],
+      // Indexing can precede lowering. Stop serialization at the return
+      // from assembly so SDK transfer belongs to the same phase either way.
+      "linker::assemble": [null, "transfer"],
     },
     "module_syntax.voyd": { "parser::parse": ["parse", "resolve"] },
     "linker.voyd": {
