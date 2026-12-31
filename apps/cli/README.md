@@ -103,7 +103,7 @@ npm test
 npm run dev
 ```
 
-Open the page source for `/people/ada` and look for the profile. Follow Home and choose **Get a tip**, **Save tip** and **Recheck tip**. The [page](templates/vx-ssr/src/pages/home.voyd) shows the change immediately and confirms it with a [JSON endpoint](templates/vx-ssr/src/server/api.voyd) independently of navigation. The [walkthrough](../../packages/reference/docs/language.md#serve-interactive-pages) explains how to add another route.
+Open the page source for `/people/ada/posts?sort=oldest` and find the profile and posts. Edit a draft and change the sort order. The parent keeps the draft while the server loads the new order. Follow Home and choose **Get a tip**, **Save tip** and **Recheck tip**. The [page](templates/vx-ssr/src/pages/home.voyd) shows the change immediately and confirms it with a [JSON endpoint](templates/vx-ssr/src/server/api.voyd) independently of navigation. The [walkthrough](../../packages/reference/docs/language.md#serve-interactive-pages) explains how to add another route.
 
 Use `npm run check` for both entry points. Run `npm run build` to enforce the browser import policy and produce optimized Wasm, then `npm run preview` to exercise that build locally. Only `dist/client/` contains public assets. The server also needs `dist/server.wasm` and a host for page requests and the API. See the [SDK plugin](../../packages/sdk/README.md#serve-vx-pages-with-vite).
 

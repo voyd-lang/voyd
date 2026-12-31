@@ -302,6 +302,7 @@ it.each([false, true])(
     await app.idle();
     expect(mismatch).not.toHaveBeenCalled();
     expect(input()).toBe(original);
+    expect(container.querySelector("#gallery input")).toBe(original);
     expect(run.mock.calls.map(([call]) => call.entryName)).toEqual([
       "request",
       "page",
@@ -366,10 +367,15 @@ async function starter() {
   return starterBuild;
 }
 
-const home = { $variant: "Home", data: { headline: "Home", intro: "Tips" } };
+const home = {
+  location: { path: "/", query: "", params: [] },
+  entries: [
+    { $variant: "src::pages::home::Data", headline: "Home", intro: "Tips" },
+  ],
+};
 const profile = (bio: string) => ({
-  $variant: "Profile",
-  data: { user: "ada", bio },
+  location: { path: "/people/ada", query: "", params: [] },
+  entries: [{ $variant: "src::pages::profile::Data", bio }],
 });
 
 it("keeps the starter editable during loads, ignores stale answers and retries history without pushes", async () => {

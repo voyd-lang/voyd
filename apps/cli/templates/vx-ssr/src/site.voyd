@@ -1,37 +1,21 @@
 use std::vx::all
 use std::vx::ssr::LoadState
 use src::routes::{ Route, path }
-use src::pages::{ home, profile }
+use src::pages::{ home, profile, posts }
 
-// The server sends only this public data to the browser.
-pub union Seed
-  Home { data: home::Data }
-  Profile { data: profile::Data }
+// Only the matched branch is included in each public document.
+// #region tree
+pub type PageData = home::Data | profile::Data | posts::Data
 
-pub fn site() -> ssr::Site<Seed>
-  ssr::Site { path: location, pages, layout, status }
+pub fn site(): () -> ssr::Site<Route, PageData>
+  let pages = () => ssr::pages<Route, PageData>(Route::parse)
+  pages()
+    .add(home::page())
+    .add(profile::page(), children: pages().add(posts::page()))
+    .layout(shell, status: status)
+// #endregion
 
-fn location(seed: Seed) -> String
-  match seed
-    Home: path(Route::Home {})
-    Profile { data }: path(Route::Profile { user: data.user })
-
-fn pages(next: ssr::Transition<Seed>) -> Array<ssr::Active<Seed>>
-  match next.seed
-    Home: [next.activate(home::page(), Route::Home {}, home_data)]
-    Profile { data }: [next.activate(profile::page(), Route::Profile { user: data.user }, profile_data)]
-
-fn home_data(seed: Seed) -> home::Data
-  match seed
-    Home { data }: data
-    else: panic("Expected home data")
-
-fn profile_data(seed: Seed) -> profile::Data
-  match seed
-    Profile { data }: data
-    else: panic("Expected profile data")
-
-fn layout(seed: Seed, children: Array<Html>) -> Html
+fn shell(outlet: Html): ssr::CurrentLocation -> Html
   <main class="mx-auto max-w-2xl px-6 pb-20 text-slate-900">
     <nav class="mb-14 flex flex-wrap items-center gap-5 border-b border-slate-200 py-6 text-sm font-semibold text-teal-800">
       {ssr::link("Home", path(Route::Home {}))}
@@ -39,10 +23,10 @@ fn layout(seed: Seed, children: Array<Html>) -> Html
       <button class="ml-auto rounded-full border border-teal-700 px-4 py-2 hover:bg-teal-50"
         on_click={() => ssr::SiteMsg::refresh()}>Refresh data</button>
     </nav>
-    {children}
+    {outlet}
   </main>
 
-fn status(state: LoadState) -> Html
+fn status(state: LoadState): ssr::CurrentLocation -> Html
   match state
     Idle: fragment([])
     Pending { path }: <p class="fixed bottom-6 left-6" role="status">Loading {path}…</p>

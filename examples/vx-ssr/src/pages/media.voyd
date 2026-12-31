@@ -33,4 +33,4 @@ fn view(data: Data, model: Model) -> Html
   </section>
 
 pub fn page() -> Page<Route::Media, Data, Model, Msg>
-  Page { path: (r) => src::routes::path(r), init, update, view }
+  ssr::simple(init: init, update: update, view: view)

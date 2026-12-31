@@ -15,17 +15,18 @@ fn init(data: Data) -> Model = Model { following: false }
 fn update(model: Model, msg: Msg) -> Model
   Model { following: not model.following }
 
-fn view(data: Data, model: Model) -> Html
+fn view(route: Route::Profile, data: Data, model: Model, outlet: Html): ssr::CurrentLocation -> Html
   let label = if model.following: "Following" else: "Follow"
   <section>
     <h1>{data.name}</h1>
     <p>{data.bio}</p>
     <button id="follow" on_click={() => Msg::follow()}>{label}</button>
     <nav aria_label="Profile tabs">
-      {link("Overview", src::routes::path(Route::Profile { user: data.name }))}
-      {link("Media", src::routes::path(Route::Media { user: data.name }))}
+      {link("Overview", src::routes::path(route))}
+      {link("Media", src::routes::path(Route::Media { user: route.user }))}
     </nav>
+    {outlet}
   </section>
 
 pub fn page() -> Page<Route::Profile, Data, Model, Msg>
-  Page { path: (r) => src::routes::path(r), init, update, view }
+  Page { init, update, view }

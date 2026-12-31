@@ -1,58 +1,26 @@
 use std::vx::all
 use src::pages::{ feed, profile, media }
-use std::vx::ssr::{ Site, Active, SiteMsg, Transition, link }
-use src::routes::Route
+use std::vx::ssr::{ Site, SiteMsg, link }
+use src::routes::{ Route, path }
 
-pub union Seed
-  Feed { posts: feed::Data }
-  Profile { person: profile::Data, tab?: media::Data }
+pub type PageData = feed::Data | profile::Data | media::Data
 
-pub fn site() -> Site<Seed>
-  Site { path: (seed) => location(seed).url(), pages, layout }
+pub fn site() -> Site<Route, PageData>
+  let pages = () => ssr::pages<Route, PageData>(Route::parse)
+  pages()
+    .add(feed::page())
+    .add(profile::page(), children: pages().add(media::page(), layout: gallery))
+    .layout(shell)
 
-pub fn location(seed: Seed) -> Route
-  match seed
-    Feed: Route::Feed {}
-    Profile { person, tab }:
-      if tab is Some: Route::Media { user: person.name }
-      else: Route::Profile { user: person.name }
+fn gallery(route: Route::Media, body: Html) -> Html
+  <aside id="gallery">{body}</aside>
 
-fn feed_data(seed: Seed) -> feed::Data
-  match seed
-    Feed { posts }: posts
-    else: panic("Inactive feed")
-
-fn profile_data(seed: Seed) -> profile::Data
-  match seed
-    Profile { person }: person
-    else: panic("Inactive profile")
-
-fn media_data(seed: Seed) -> media::Data
-  match seed
-    Profile { tab }: tab ?? panic("Inactive tab")
-    else: panic("Inactive profile")
-
-fn pages(next: Transition<Seed>) -> Array<Active<Seed>>
-  let seed = next.seed
-  var children = Array<Active<Seed>>()
-  match seed
-    Feed: children.push(next.activate(feed::page(), Route::Feed {}, feed_data))
-    Profile { person, tab }:
-      let user = person.name
-      children.push(next.activate(profile::page(), Route::Profile { user }, profile_data))
-      if tab is Some:
-        children.push(next.activate(media::page(), Route::Media { user }, media_data))
-  children
-
-fn layout(seed: Seed, children: Array<Html>): () -> Html
-  let featured = match seed
-    Feed: link("Ada", src::routes::path(Route::Profile { user: "ada" }))
-    Profile: fragment([])
+fn shell(outlet: Html): ssr::CurrentLocation -> Html
   <main>
     <nav>
-      {link("Feed", src::routes::path(Route::Feed {}))}
-      {featured}
+      {link("Feed", path(Route::Feed {}))}
+      {link("Ada", path(Route::Profile { user: "ada" }))}
       <button id="refresh" on_click={() => SiteMsg::refresh()}>Refresh</button>
     </nav>
-    {children}
+    {outlet}
   </main>

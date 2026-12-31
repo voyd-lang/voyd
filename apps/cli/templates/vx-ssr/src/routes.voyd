@@ -6,6 +6,8 @@ pub union Route
   Home
   @route("/people/:user")
   Profile { user: String }
+  @route("/people/:user/posts")
+  Posts { user: String }
 
 // Widen a variant to its route family before calling the derived method.
 pub fn path(route: Route) -> String = route.url()

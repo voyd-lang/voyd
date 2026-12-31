@@ -1,5 +1,5 @@
 use std::vx::all
-use src::routes::{ Route, path }
+use src::routes::Route
 
 pub obj Data { headline: String, intro: String }
 pub obj Tip { text: String, saved: bool }
@@ -15,7 +15,7 @@ union Msg
   Answer { result: Result<Tip, String> }
 
 pub fn page() -> ssr::Page<Route::Home, Data, Model, Msg>
-  ssr::Page { path: (r) => path(r), init: (data) => Model { checking: false }, update, view }
+  ssr::simple(init: (data) => Model { checking: false }, update: update, view: view)
 
 fn update(model: Model, msg: Msg) -> Model
   match msg

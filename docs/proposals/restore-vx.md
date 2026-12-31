@@ -151,6 +151,14 @@ The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common al
 
 Voyd could eventually serve as the reference implementation for hosts that already have a tree in a guest. A host holding a JavaScript object or Rust value would need to instantiate or retain another module and transfer the tree back into it. Hydration and patching still require a checked, normalized tree. Keep those existing paths and share policy and tests until measurements justify another crossing.
 
+### Nested server-rendered pages
+
+The [SSR starter](../../apps/cli/templates/vx-ssr/src/site.voyd) shares a derived route union, a flat union of public page records and a page hierarchy between server and browser. Each node matches a whole prefix of the request pathname. Only a complete branch can render. A server-only registry pairs each page with a typed loader. It runs the active loaders in parent-first order. The public document contains a location and the ordered records. VX checks the response against the requested URL and branch before accepting it.
+
+Views compose from leaf to root. A parent places its outlet and may wrap the result in a separate layout. A child owns its event and task scope even when rendered inside a parent. A retained path keeps its model across query changes, refreshes and descendant visits. Leaving a page retires its work. The ordinary `CurrentLocation` trait supplies the same decoded query parameters during loading and rendering without browser access.
+
+Navigation runs as a latest-only task. The visible pages remain interactive until the next document is ready. The [reference](../../packages/reference/docs/language.md#serve-interactive-pages) covers history recovery, optimistic writes, revalidation and the server import boundary.
+
 ### Publishing the journal
 
 The [static blog walkthrough](../../packages/reference/docs/language.md#build-a-static-blog) follows the shipped starter. The [journal](../../apps/cli/templates/vx-static/src/journal.voyd) supplies the content, filenames and layout. The [entry points](../../apps/cli/templates/vx-static/src/main.voyd) pass the journal’s `Site` to a [project-local publisher](../../apps/cli/templates/vx-static/src/lib/site.voyd). It accepts complete documents, keeps its page records private and checks every route and document before changing output. A separate Vite step owns CSS and public assets. The Vite development plugin serializes rebuilds, coalesces saves and reloads after success. A duplicate slug or invalid URL leaves the old development pages available.

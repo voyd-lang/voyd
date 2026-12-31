@@ -169,16 +169,24 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
       }
       const route = data
         ? (url.searchParams.get("path") ?? "")
-        : path === "/index.html"
-          ? "/"
-          : path;
+        : (path === "/index.html" ? "/" : path) + url.search;
+      const split = route.indexOf("?");
+      const query = split < 0 ? "" : route.slice(split);
+      const location = {
+        path: split < 0 ? route : route.slice(0, split),
+        query,
+        params: Array.from(new URLSearchParams(query), ([name, value]) => ({
+          name,
+          value,
+        })),
+      };
       const send = async () => {
         const seed = await sdk.run<
           { $variant: "Some"; value: unknown } | { $variant: "None" }
         >({
           wasm: current.wasm,
           entryName: "request",
-          args: [route],
+          args: [location],
           grants: options.loaders,
         });
         res.setHeader("Cache-Control", "no-store");

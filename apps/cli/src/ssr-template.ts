@@ -15,6 +15,8 @@ export const ssrTemplate = {
         "src/site.voyd",
         "src/pages/home.voyd",
         "src/pages/home/server/load.voyd",
+        "src/pages/posts.voyd",
+        "src/pages/posts/server/load.voyd",
         "src/pages/profile.voyd",
         "src/pages/profile/server/load.voyd",
       ].map((file) => [
@@ -34,19 +36,20 @@ export const ssrTemplate = {
     preview: "vite preview",
   }),
   instructions: `
-Visit / and /people/ada. View source to see the HTML, then inspect the Network
+Visit / and /people/ada/posts?sort=oldest. View source to see the HTML, then inspect the Network
 tab as you navigate. The first render uses the embedded public seed. A click
 loads a new seed and Back restores the matching route. A full reload also
 works with JavaScript disabled.
 
 - Start with src/pages/home.voyd and its adjacent server/load.voyd.
 - Declare paths in src/routes.voyd. Pair a route with its loader in
-  src/server.voyd. Add public data and compose active pages in src/site.voyd.
+  src/server.voyd. Add its Data to PageData and register it in src/site.voyd.
 - Choose Get a tip, Save tip and Recheck tip. The page updates immediately
   and confirms the change with POST /api/tips/1. The demo record in
   src/server/api.voyd is shared and resets on restart. For real writes,
   implement authorization and CSRF protection on the server.
-- Try Refresh data while editing a profile draft. Keep typing as it loads.
+- Type a profile draft. Open Posts, change the sort order and refresh.
+  Your draft follows the parent. Going Home clears it.
 - Keep private modules under server/. Keep secrets out of the public seed.
   Use npm run build to check the browser import boundary. The dev server
   rebuilds on Voyd changes. Tailwind scans src/**/*.voyd and client/index.html.

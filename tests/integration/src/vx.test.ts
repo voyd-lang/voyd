@@ -304,6 +304,59 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       await page.goForward();
       expect(await input.inputValue()).toBe("");
       expect(paths).toEqual(["/people/ada", "/people/ada", "/", "/people/ada"]);
+
+      const posts = "/people/ada/posts";
+      await input.fill("survives descendants");
+      await page.getByRole("link", { name: "Posts", exact: true }).click();
+      const first = page.locator("ol li").first();
+      await first.filter({ hasText: "In the garden" }).waitFor();
+      await page.getByRole("link", { name: "Oldest first" }).click();
+      await first.filter({ hasText: "Morning walk" }).waitFor();
+      expect(page.url()).toBe(url + posts + "?sort=oldest");
+      await page.goBack();
+      await first.filter({ hasText: "In the garden" }).waitFor();
+      await page.goForward();
+      await first.filter({ hasText: "Morning walk" }).waitFor();
+      expect(await input.inputValue()).toBe("survives descendants");
+
+      const query = "?sort=oldest&tag=dogs+only&tag=a%26b";
+      const before = paths.length;
+      const direct = await page.goto(url + posts + query, {
+        waitUntil: "networkidle",
+      });
+      const source = await direct!.text();
+      expect(source).toContain("<h1>@ada</h1>");
+      expect(source).toContain("<li>Morning walk</li>");
+      expect(paths).toHaveLength(before);
+      const doc = JSON.parse(
+        (await page.locator("#vx-seed").textContent())!,
+      ).value;
+      expect(doc.location.params).toEqual([
+        { name: "sort", value: "oldest" },
+        { name: "tag", value: "dogs only" },
+        { name: "tag", value: "a&b" },
+      ]);
+      expect(doc.entries).toHaveLength(2);
+      await page.route(
+        "**/__vx/seed?*",
+        async (route) => {
+          const response = await route.fetch();
+          const json = await response.json();
+          json.value.entries.reverse();
+          await route.fulfill({ response, json });
+        },
+        { times: 1 },
+      );
+      await input.fill("keep on failure");
+      await page.getByRole("button", { name: "Refresh data" }).click();
+      await page
+        .getByRole("alert")
+        .filter({ hasText: "Unexpected page response" })
+        .waitFor();
+      expect(await input.inputValue()).toBe("keep on failure");
+      await page.getByRole("link", { name: "Retry" }).click();
+      await page.getByRole("alert").waitFor({ state: "hidden" });
+      expect(await input.inputValue()).toBe("keep on failure");
     } finally {
       await browser.close();
       await server?.close();

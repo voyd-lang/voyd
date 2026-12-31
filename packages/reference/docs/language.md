@@ -4138,7 +4138,7 @@ npm install
 npm run dev
 ```
 
-Open `/people/ada` directly. View the page source and find Ada's bio. Type a draft and choose **Refresh data**. The bio comes from the server again and the draft stays in place. Visit Home, then go Back. The profile gets a fresh draft because it left the screen.
+Open `/people/ada` and look for the bio in the HTML source. Type a draft, choose **Posts**, then **Oldest first**. Both the profile and its child render again. The draft stays put. Choose **Home**, then go Back. The draft starts empty because the profile left the screen.
 
 #### Define a route once
 
@@ -4154,6 +4154,8 @@ pub union Route
   Home
   @route("/people/:user")
   Profile { user: String }
+  @route("/people/:user/posts")
+  Posts { user: String }
 
 // Widen a variant to its route family before calling the derived method.
 pub fn path(route: Route) -> String = route.url()
@@ -4163,11 +4165,86 @@ pub fn path(route: Route) -> String = route.url()
 
 Use absolute pathnames. Each capture names one `String` field. For example, `/people/:user/posts/:id` expects both `user` and `id`. Values must be nonempty ASCII letters, digits, underscores or hyphens. Validate user input before building a URL. Invalid parameters can panic during generation. Fixed paths win over captures, then declaration order breaks ties. Query strings, fragments and percent decoding are outside this parser.
 
-#### Load public data
+#### Give each page its own data
 
-In `src/pages/profile.voyd`, `ssr::Page<Route::Profile, Data, String, Msg>` describes the route, public data, local draft and messages. Its `path` gives the page a stable identity. `init(data)` creates the draft, `update(model, msg)` edits it, and `view(data, model)` renders both sources of information.
+A page receives the part of the URL that matched it and the public data its loader returned. Start with `src/pages/posts.voyd`. The posts have no local state, so `ssr::read_only` needs only a view.
 
-The adjacent `src/pages/profile/server/load.voyd` runs on the server.
+<!-- example: vx-ssr/pages/posts.voyd -->
+```voyd
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { titles: Array<String> }
+
+pub fn page() -> ssr::ReadOnly<Route::Posts, Data>
+  ssr::read_only(view)
+
+fn view(route: Route::Posts, data: Data): ssr::CurrentLocation -> Html
+  let oldest = (ssr::current().get("sort") ?? "") == "oldest"
+  let target = path(route) + (if oldest: "" else: "?sort=oldest")
+  <article class="prose prose-slate mt-8">
+    <h2>{"Posts by @" + route.user}</h2>
+    {ssr::link(if oldest: "Newest first" else: "Oldest first", target)}
+    <ol>{data.titles.map((title) => <li>{title}</li>)}</ol>
+  </article>
+```
+
+The loader lives beside the page in `src/pages/posts/server/load.voyd`. It reads the same sort order as the view. Opening the sorted URL directly produces the right order in the first HTML response.
+
+<!-- example: vx-ssr/pages/posts/server/load.voyd -->
+```voyd
+use std::vx::ssr
+use src::pages::posts::Data
+use src::routes::Route
+
+pub fn load(route: Route::Posts): ssr::CurrentLocation -> Data
+  if (ssr::current().get("sort") ?? "") == "oldest":
+    return Data { titles: ["Morning walk", "In the garden"] }
+  Data { titles: ["In the garden", "Morning walk"] }
+```
+
+#### Keep a parent's state while changing children
+
+The profile owns an editable draft. Its `Page` arguments are the route variant, public data, local model and message type, in that order. `init` runs when the page enters the screen. `update` handles its messages. `view` places the active child in the `outlet`. On the profile's own URL that outlet is empty.
+
+<!-- example: vx-ssr/pages/profile.voyd -->
+```voyd
+use std::vx::all
+use src::routes::{ Route, path }
+
+pub obj Data { bio: String }
+
+@derive(Messages)
+union Msg
+  Edit { text: String }
+
+pub fn page() -> ssr::Page<Route::Profile, Data, String, Msg>
+  ssr::Page { init: (data) => "", update, view }
+
+fn update(draft: String, msg: Msg) -> String
+  match msg
+    Edit { text }: text
+
+fn view(route: Route::Profile, data: Data, draft: String, outlet: Html): ssr::CurrentLocation -> Html
+  <section>
+    <article class="prose prose-slate">
+      <h1>{"@" + route.user}</h1>
+      <p>{data.bio}</p>
+    </article>
+    <label class="mt-8 block font-semibold">Private draft
+      <input class="mt-2 block w-full rounded-xl border border-slate-300 bg-white p-3 font-normal"
+        placeholder="Write a note…" value={draft} on_input={(e) => Msg::edit(text: e.value)} />
+    </label>
+    <p class="mt-3 text-sm text-slate-600">Opening Posts keeps this draft. Going Home clears it.</p>
+    <nav aria_label="Profile" class="mt-6 flex gap-6 border-b border-slate-200 pb-2 text-sm font-semibold text-teal-800">
+      {ssr::link("Overview", path(route), active_class: "underline")}
+      {ssr::link("Posts", path(Route::Posts { user: route.user }), active_class: "underline")}
+    </nav>
+    {outlet}
+  </section>
+```
+
+The loader returns only the bio. The user name is already in the route. The browser owns the draft.
 
 <!-- example: vx-ssr/pages/profile/server/load.voyd -->
 ```voyd
@@ -4176,44 +4253,92 @@ use src::routes::Route
 
 pub fn load(route: Route::Profile) -> Data
   let bio = if route.user == "ada": "Photographer, gardener and weekend walker." else: "New here."
-  Data { user: route.user, bio }
+  Data { bio }
 ```
-
-`request` in `src/server.voyd` matches the route and calls `ssr::load(profile::page(), route, people::load)`. The compiler checks the route variant and loader result against the page. A loader can require effects. Declare them on `request` and supply the corresponding grants in `vxSsr({ loaders: [...] })` in `vite.config.js`.
-
-Return only fields the visitor may see. The **seed** is the public value used to render this page. Anyone can inspect it in the HTML and request it again at `/__vx/seed?path=/people/ada`. Keep credentials and private records in server code. The SDK rejects browser imports through `server/` or `server.voyd`, including indirect imports. Run `npm run build` to check that boundary.
 
 #### Compose the screen
 
-In `src/site.voyd`, `ssr::Site<Seed>` combines three required functions and optional navigation feedback.
+List the public records in a flat union. Put the hierarchy in the site builder. Both programs import this function from `src/site.voyd`.
 
-| Function | Responsibility |
+<!-- example: vx-ssr/site.voyd#tree -->
+```voyd
+pub type PageData = home::Data | profile::Data | posts::Data
+
+pub fn site(): () -> ssr::Site<Route, PageData>
+  let pages = () => ssr::pages<Route, PageData>(Route::parse)
+  pages()
+    .add(home::page())
+    .add(profile::page(), children: pages().add(posts::page()))
+    .layout(shell, status: status)
+```
+
+For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages().add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
+
+Use the constructor that matches the page's needs.
+
+| Page definition | View arguments | Child placement |
+| --- | --- | --- |
+| `ssr::read_only(view)` returning `ssr::ReadOnly<R, D>` | `route, data` | After the view |
+| `ssr::simple(init: init, update: update, view: view)` | `data, model` | After the view |
+| `ssr::Page { init, update, view }` | `route, data, model, outlet` | Place `{outlet}` once in the view |
+
+Use `.add(media::page(), layout: gallery)` for a reusable wrapper. VX calls `gallery(route, body)` with the page's own route and its already composed view. This works at every level, including leaves. A parent that already positions its children needs no extra layout. The outer `.layout(shell, status: status)` completes the site. The optional `status` function receives `ssr::LoadState` with `Idle`, `Pending { path }` or `Failed { path, error }`. The default shows an alert on failure.
+
+#### Read the current location
+
+While viewing `/people/ada/posts?sort=oldest`, the profile still receives `Route::Profile { user: "ada" }`. Use it to build links for that user. To inspect the whole visit, declare `ssr::CurrentLocation` on a loader, view, layout or helper. VX supplies this effect locally during loading and rendering. It needs no browser grant.
+
+| Expression | Value on this visit |
 | --- | --- |
-| `path(seed)` | Return the URL for this screen. |
-| `pages(next)` | Match `next.seed` and call `next.activate(page, route, data)` once per visible child. The last argument selects the child's data from the current seed. |
-| `layout(seed, children)` | Place the child views in order alongside shared navigation. |
-| `status(state)` | Optionally render `LoadState` alongside the layout. Match `Idle`, `Pending { path }` and `Failed { path, error }`. The default shows an alert on failure. |
+| `ssr::current().path` | `"/people/ada/posts"` |
+| `ssr::current().query` | `"?sort=oldest"`, or `""` without a query |
+| `ssr::current().url()` | `"/people/ada/posts?sort=oldest"` |
+| `ssr::current().get("sort")` | The first decoded value as an `Optional<String>` |
+| `ssr::current().get_all("tag")` | All decoded values in order, here an empty array |
+| `ssr::current().params` | An ordered array of `{ name, value }` records |
 
-Give each active child a distinct path. For a profile with a media tab, activate the profile at `/people/ada` and the tab at `/people/ada/media`. Keep the profile active across both screens so its draft survives. A retained child uses its original data selector on each new seed. Make sure that selector works for every screen where the child stays active.
+A query change reloads data while retaining models at matching pathnames. Changing `ada` to another user starts a fresh profile. Fragments stay in the browser. For a live browser URL including its hash, use [browser navigation](#document-operations) outside server rendering.
 
-The server calls `site().snapshot(seed)` to produce the initial tree without listeners. The browser rebuilds the same view with handlers in `src/browser.voyd`.
+`ssr::link(label, path, class: normal, active_class: active)` renders an anchor. Both classes are optional. The active style applies to exact and descendant paths. Only the exact page gets `aria-current="page"`. Include a query in the target if it should participate in exact matching.
+
+#### Register server loaders
+
+In `src/server.voyd`, pair each page with a function accepting its route variant and returning its data. The compiler checks each pair. The shared hierarchy decides which functions run, in order from parent to child.
+
+<!-- example: vx-ssr/server.voyd#loaders -->
+```voyd
+pub fn request(location: ssr::PageLocation) -> Optional<ssr::PageDocument<PageData>>
+  let loads = ssr::loader(home::page(), welcome::load)
+    .add(profile::page(), people::load)
+    .add(posts::page(), notes::load)
+  site().resolve(location, (route) => loads.run(route))
+```
+
+The SDK passes a `PageLocation` to `request`. A missing route produces `None` and an HTTP 404. A successful `PageDocument<PageData>` carries the location and one record per matched page in `entries`. VX checks the number and types of those records before using a response. To use a database, declare the loader's effects on `request` and supply their grants in `vxSsr({ loaders: [...] })`.
+
+Return only fields the visitor may see. Anyone can inspect the document embedded in the HTML and request it again at `/__vx/seed?path=/people/ada`. Keep credentials and private records in server code. The SDK rejects browser imports through `server/` or `server.voyd`, including indirect imports. Run `npm run build` to check that boundary.
+
+#### Hydrate and navigate
+
+The server calls `site().snapshot(doc)` to produce the initial tree without listeners. The browser rebuilds the same view with handlers in `src/browser.voyd`.
 
 <!-- example: vx-ssr/browser.voyd -->
 ```voyd
 use std::vx::ssr
-use src::site::{ Seed, site }
+use src::site::{ PageData, site }
 
 @capability(id: "app.pages")
 pub trait Pages
-  fn fetch(self, path: String) -> Result<Seed, String>
+  fn fetch(self, path: String) -> Result<ssr::PageDocument<PageData>, String>
 
-pub fn restore(seed: Seed): (ssr::Runtime, Pages) -> void
-  site().hydrate(seed, (path) => Pages::fetch(path))
+pub fn restore(doc: ssr::PageDocument<PageData>): (ssr::Runtime, Pages) -> void
+  let app = site()
+  app.hydrate(doc, (path) => Pages::fetch(path))
 ```
 
-Hydration uses the embedded seed without an extra request. In `client/main.js`, `grant.handler` connects the generated `Pages.fetch` operation to `fetchVxSeed(path, control.signal)`. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
+Hydration uses the embedded document without an extra request. In `client/main.js`, `grant.handler` connects the generated `Pages.fetch` operation to `fetchVxSeed(path, control.signal)`. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
 
-- `ssr::link(label, path)` produces a real link. After hydration an ordinary click loads the seed and pushes a changed path only on success.
+- `ssr::link(label, path)` produces a real link. After hydration an ordinary click loads the document and pushes a changed path only on success.
 - Back and Forward change the address first. Returning to the still visible page cancels the pending visit.
 - `ssr::SiteMsg::refresh()` reloads the address without pushing history. If Back fails, the old page stays usable and refresh retries the address. The starter also offers a **Retry** link for the failed path.
 
@@ -4249,13 +4374,13 @@ pub fn routes(): Routes -> void
       json(Tip { text: "Unknown tip", saved: false }, status: 404)
 ```
 
-Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1", key: "tip", reply: (result) => Msg::Answer { result })` schedules a scoped `ssr::get<Tip>`. **Recheck tip** runs the same read again. Only the tip changes. Use `ssr::SiteMsg::refresh()` when the whole page seed needs updating.
+Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1", key: "tip", reply: (result) => Msg::Answer { result })` schedules a scoped `ssr::get<Tip>`. **Recheck tip** runs the same read again. Only the tip changes. Use `ssr::SiteMsg::refresh()` when all active pages need fresh data.
 
 **Save tip** shows the proposed value immediately and runs `ssr::post<Save, Tip>("/api/tips/1", Save { saved })` inside `perform_latest`. Reusing the key `"tip"` supersedes an older read. The page allows one save at a time. A successful response replaces the tip with the server's value. A network error, unsuccessful HTTP status or invalid response gives an `Err` and the page shows the last confirmed value again. Cancelling a task cannot undo a server write. Recheck the tip if the outcome is uncertain.
 
 Grant `api.read` and `api.write` independently at mount. Both services restrict requests to the same origin under `/api/` and refuse redirects. Server handlers have their own `api` grants, independent of loader grants. The demo shares a single in-memory tip. For real data, authorize each operation on the server and implement CSRF protection for writes.
 
-To add a page, start with a new route variant. Copy the profile page and its loader, add a public seed case, then follow the compiler's matches through `request`, `location` and `pages`. Add a link in `layout`. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
+To add a page, start with a new route variant. Define a page and loader, include its `Data` in `PageData`, register the page under its parent and pair it with the loader in `request`. Add a link in the parent or shell. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
 
 ### Hydrate a server-rendered view
 

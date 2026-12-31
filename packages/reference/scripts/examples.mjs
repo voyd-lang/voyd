@@ -22,6 +22,11 @@ export function exampleSources() {
   const pages = resolve(starter, "../../vx-ssr/src");
   for (const file of [
     "routes.voyd",
+    "site.voyd",
+    "server.voyd",
+    "pages/profile.voyd",
+    "pages/posts.voyd",
+    "pages/posts/server/load.voyd",
     "pages/profile/server/load.voyd",
     "server/api.voyd",
     "browser.voyd",

@@ -86,7 +86,7 @@ pub obj Snapshot {
 }
 
 pub obj Binding {
-  kind: String, options: EventOptions, scope: String,
+  kind: String, options: EventOptions, scope: String, page_bound?: bool,
   handle: fn(Snapshot): (open) -> void
 }
 
@@ -101,23 +101,30 @@ pub fn map_view<A, B>(tree: Html, wrap: fn(A): () -> B, { scope?: String }) -> H
   let prefix = match scope
     Some { value }: child_path(value)
     None: ""
-  map_tree<A, B>(tree, wrap, prefix: prefix)
+  map_tree<A, B>(tree, wrap, prefix: prefix, page: false)
 
-fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String }) -> Html
+/// An outlet is already mapped to site messages. Its handlers must keep
+/// their own task paths even when embedded in a parent of the same Msg type.
+pub fn map_page<A, B>(tree: Html, wrap: fn(A): () -> B, key: String): () -> Html
+  map_tree<A, B>(tree, wrap, prefix: child_path(key), page: true)
+
+fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String, page: bool }) -> Html
   match tree
     Html::Text { value }: Html::Text { value }
     Html::Fragment { children }:
-      Html::Fragment { children: children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix)) }
+      Html::Fragment { children: children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page)) }
     Html::Element { tag, attrs, children, events, key }:
       var mapped = Array<portable::VxEvent<Binding>>()
       for item in events:
         let binding = item.message
+        let scope = if page and (binding.page_bound ?? false): binding.scope else: prefix + binding.scope
         let message = Binding {
-          kind: binding.kind, options: binding.options, scope: prefix + binding.scope,
+          page_bound: page,
+          kind: binding.kind, options: binding.options, scope,
           handle: (data) => forward<A, B>(binding, data, wrap: wrap)
         }
         mapped.push(portable::VxEvent<Binding> { event: item.event, message })
-      let nodes = children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix))
+      let nodes = children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page))
       Html::Element { tag, attrs, children: nodes, events: mapped, key }
 
 fn forward<A, B>(binding: Binding, data: Snapshot, { wrap: fn(A): () -> B }): (Post<B>, open) -> void

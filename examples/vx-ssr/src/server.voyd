@@ -3,9 +3,9 @@ use src::pages::{ feed, profile, media }
 use src::pages::feed::server::load as posts
 use src::pages::profile::server::load as people
 use src::pages::media::server::load as photos
-use std::vx::ssr::load
+use std::vx::ssr
 use src::routes::Route
-use src::social::{ Seed, site }
+use src::social::{ PageData, site }
 
 obj Fixture { revision: i32 }
 impl people::Directory for Fixture
@@ -14,21 +14,13 @@ impl people::Directory for Fixture
       return "Photographer & gardener, edition ${self.revision}"
     "New member"
 
-fn resolve(route: Route): people::Directory -> Seed
-  match route
-    Feed: Seed::Feed { posts: load(feed::page(), route, posts::fetch) }
-    Profile: Seed::Profile { person: load(profile::page(), route, people::fetch) }
-    Media { user }:
-      let parent = Route::Profile { user }
-      Seed::Profile {
-        person: load(profile::page(), parent, people::fetch),
-        tab: load(media::page(), route, photos::fetch)
-      }
-
-pub fn request(path: String, revision: i32) -> Seed
-  let route = Route::parse(path) ?? panic("Unknown path")
+pub fn request(path: String, revision: i32) -> ssr::PageDocument<PageData>
+  let location = ssr::PageLocation { path, query: "", params: [] }
+  let loaders = ssr::loader(feed::page(), posts::fetch)
+    .add(profile::page(), people::fetch)
+    .add(media::page(), photos::fetch)
   with people::Directory = Fixture { revision }
-    resolve(route)
+    site().resolve(location, (route) => loaders.run(route)) ?? panic("Unknown path")
 
-pub fn page(seed: Seed) -> portable::Html<void>
-  site().snapshot(seed)
+pub fn page(doc: ssr::PageDocument<PageData>) -> portable::Html<void>
+  site().snapshot(doc)

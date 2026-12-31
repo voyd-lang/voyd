@@ -213,9 +213,11 @@ The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxS
 
 | Request | Entry in `src/server.voyd` | Additional grants |
 | --- | --- | --- |
-| Page GET | `request(path)` returns an optional public seed. `page(seed)` renders its tree. | `loaders` for `request`, none for `page` |
-| `GET /__vx/seed?path=…` | `request(path)` only | `loaders` |
+| Page GET | `request(location)` returns an optional public page document. `page(doc)` renders its tree. | `loaders` for `request`, none for `page` |
+| `GET /__vx/seed?path=…` | `request(location)` only | `loaders` |
 | `/api/*` | `main()` registers routes with the SDK web host | `api` for request handlers |
+
+Both page requests pass `ssr::PageLocation` with a pathname, the search string including `?` when present and ordered, decoded `params`. The shared site matches the pathname and installs `ssr::CurrentLocation` for the loaders and views. The response contains only the public data of the selected branch. See [nested pages](../reference/docs/language.md#compose-the-screen).
 
 Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. The browser services `api.read` and `api.write` are independent of both lists. Any client can call a page or API URL directly. Enforce authorization and CSRF protection in server code.
 

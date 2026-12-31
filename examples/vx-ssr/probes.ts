@@ -4,7 +4,7 @@ import { src } from "./host.js";
 
 const sdk = createSdk();
 const roots = { src };
-const imports = `use std::vx::ssr::load
+const imports = `use std::vx::ssr
 use src::routes::Route
 use src::pages::{ feed, profile }
 use src::pages::profile::server::load as people
@@ -20,8 +20,7 @@ async function probe(label: string, body: string, error?: RegExp) {
 
 const call = (loader: string) => `
 pub fn main() -> i32
-  let route = Route::Profile { user: "ada" }
-  let loaded = load(profile::page(), route, ${loader})
+  let loads = ssr::loader(profile::page(), ${loader})
   1`;
 await probe(
   "wrong data",
@@ -35,7 +34,9 @@ await probe(
 );
 const forward = `
 pub fn main(): people::Directory -> profile::Data
-  load(profile::page(), Route::Profile { user: "ada" }, people::fetch)`;
+  let loads = ssr::loader(profile::page(), people::fetch)
+  with ssr::CurrentLocation = ssr::PageLocation { path: "/people/ada", query: "", params: [] }
+    loads.run(Route::Profile { user: "ada" })`;
 await probe("open loader", forward);
 await probe(
   "missing effect",

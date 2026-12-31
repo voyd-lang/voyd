@@ -1,21 +1,88 @@
-//! Typed page definitions, child lifetimes and seed-based hydration.
-//! Only the application knows the route union and its public data.
+//! Typed server-rendered pages and interactive navigation.
+//! A document contains only the public data for the matched branch.
 use std::time
 use std::vx::all
 use std::vx::browser::{ Api, ApiRead, ApiWrite }
+use std::vx::events::map_page
 use std::json
 
-/// Shared page behavior. The path identifies a live child across refreshes.
+pub obj Param { name: String, value: String }
+/// Requested pathname and search string, including decoded repeated parameters.
+pub obj PageLocation { path: String, query: String, params: Array<Param> }
+
+impl PageLocation
+  fn url(self) -> String = self.path + self.query
+
+  fn get(self, name: String) -> Optional<String>
+    for param in self.params:
+      if param.name == name:
+        return Some { value: param.value }
+    None {}
+
+  fn get_all(self, name: String) -> Array<String>
+    self.params.filter((p) => p.name == name).map((p) => p.value)
+
+/// Installed per request or render. Reading this trait never consults the browser.
+pub trait CurrentLocation
+  fn get(self) -> PageLocation
+
+impl CurrentLocation for PageLocation
+  fn get(self) -> PageLocation = self
+
+pub fn current(): CurrentLocation -> PageLocation = CurrentLocation::get()
+
+/// Keep a native href for modified clicks, server HTML and no-script visits.
+pub fn link(label: String, path: String, { class?: String, active_class?: String }): CurrentLocation -> Html
+  let here = current()
+  let exact = path == here.path or path == here.url()
+  let inside = path != "/" and here.path.starts_with(path + "/")
+  let style = if (exact or inside) and active_class is Some: active_class else: class
+  let selected: Optional<String> = if exact: Some { value: "page" } else: None {}
+  <a href={path} class={style} aria_current={selected} internal={true}
+    on_click={() => SiteMsg::navigate(path: path)}>{label}</a>
+
+/// Public payload shared between initial HTML and subsequent visits.
+pub obj PageDocument<S> { location: PageLocation, entries: Array<S> }
+
+/// A page owns its model and messages. The outlet contains its composed children.
 pub obj Page<R, D, M, E> {
-  path: fn(R): () -> String,
   init: fn(D): () -> M,
   update: fn(M, E): (schedule::Task<E>, time::Sleep, Api) -> M,
-  view: fn(D, M): () -> Html
+  view: fn(R, D, M, Html): CurrentLocation -> Html
 }
 
-// A loader is an argument at the server call site, never a field.
-pub fn load<R, D, M, E>(page: Page<R, D, M, E>, route: R, loader: fn(R): (open) -> D): (open) -> D
-  loader(route)
+pub obj Idle {}
+pub type ReadOnly<R, D> = Page<R, D, Idle, Idle>
+
+/// Render route and data without allocating application state.
+pub fn read_only<R, D>(view: fn(R, D): CurrentLocation -> Html) -> ReadOnly<R, D>
+  Page { init: (data) => Idle {}, update: (m, e) => m, view: (route, data, m, outlet) => fragment([view(route, data), outlet]) }
+
+/// A view that needs only data and model. Children follow its content.
+pub fn simple<R, D, M, E>({
+  init: fn(D): () -> M,
+  update: fn(M, E): (schedule::Task<E>, time::Sleep, Api) -> M,
+  view: fn(D, M): CurrentLocation -> Html
+}) -> Page<R, D, M, E>
+  Page { init, update, view: (route, data, model, outlet) => fragment([view(data, model), outlet]) }
+
+pub obj Loaders<R, D> { run: fn(R): (CurrentLocation, open) -> D }
+
+/// Pair a page with its server-only loader and retain its effect requirements.
+pub fn loader<R, D, M, E>(page: Page<R, D, M, E>, load: fn(R): (CurrentLocation, open) -> D) -> Loaders<R, D>
+  Loaders { run: load }
+
+impl<R, D> Loaders<R, D>
+  fn add<B, T, M, E>(self, page: Page<B, T, M, E>, load: fn(B): (CurrentLocation, open) -> T) -> Loaders<R | B, D | T>
+    let run: fn(R | B): (CurrentLocation, open) -> D | T = (route) =>
+      let registered = route is R
+      match route
+        B:
+          if registered:
+            panic("Duplicate VX loader")
+          load(route)
+        else: self.run(route)
+    Loaders { run }
 
 @derive(Messages)
 pub union SiteMsg
@@ -23,37 +90,6 @@ pub union SiteMsg
   History { path: String }
   Refresh
   Deliver { apply: fn(): (schedule::Task<SiteMsg>, time::Sleep, Api) -> void }
-
-/// Preserve the native link for modified clicks and before hydration.
-pub fn link(label: String, path: String) -> Html
-  <a href={path} internal={true}
-    on_click={() => SiteMsg::navigate(path: path)}>{label}</a>
-
-// Package the model and message type in closures before mixing children.
-type View<S> = fn(S): () -> Html
-pub obj Active<S> { path: String, view: View<S>, read: fn(): () -> View<S> }
-
-impl<S> Active<S>
-  fn snapshot(self) -> Active<S>
-    Active<S> { ...self, view: self.read() }
-
-pub obj Transition<S> { seed: S, previous: Array<Active<S>> }
-
-impl<S> Transition<S>
-  fn activate<R, D, M, E>(self, page: Page<R, D, M, E>, route: R, data: fn(S): () -> D) -> Active<S>
-    let key = page.path(route)
-    for child in self.previous:
-      if child.path == key:
-        return child
-    // All deliveries, including an older frame's handlers, read the current
-    // model. Only the managed update below writes it. Data comes from the seed.
-    let state = Ref(page.init(data(self.seed)))
-    let send = (message: E) => delivery(page, state, key: key, message: message)
-    // Freeze the value for this frame. No view needs to read mutable storage.
-    let read = () =>
-      let model = state.get()
-      (current: S) => map_view<E, SiteMsg>(page.view(data(current), model), send, scope: key)
-    Active<S> { path: key, view: read(), read }
 
 fn delivery<R, D, M, E>(page: Page<R, D, M, E>, state: Ref<M>, { key: String, message: E }) -> SiteMsg
   SiteMsg::Deliver { apply: () =>
@@ -95,64 +131,227 @@ pub union LoadState
   Pending { path: String }
   Failed { path: String, error: String }
 
-/// A layout receives the current public data and the visible child views.
-pub obj Site<S> {
-  path: fn(S): () -> String,
-  pages: fn(Transition<S>): () -> Array<Active<S>>,
-  layout: fn(S, Array<Html>): () -> Html,
-  status?: fn(LoadState): () -> Html
+type Layout<R> = fn(R, Html): CurrentLocation -> Html
+type Wrap = fn(Html): CurrentLocation -> Html
+type Parse<T> = fn(String): () -> Optional<T>
+type View<S> = fn(PageDocument<S>, Html): () -> Html
+obj Active<S> { path: String, view: View<S>, read: fn(): () -> View<S> }
+
+impl<S> Active<S>
+  fn snapshot(self) -> Active<S>
+    Active<S> { ...self, view: self.read() }
+
+obj PageNode<T, S> {
+  accepts: fn(T): () -> bool,
+  accepts_data: fn(S): () -> bool,
+  mount: fn(PageDocument<S>, T, String, i32): () -> Active<S>,
+  children: Array<PageNode<T, S>>
 }
+
+pub obj Site<T, S> {
+  parse: Parse<T>,
+  roots: Array<PageNode<T, S>>,
+  shell: Wrap,
+  status?: fn(LoadState): CurrentLocation -> Html
+}
+
+pub obj Start<T, S> { parse: Parse<T> }
+pub obj Pages<T, S, A> { parse: Parse<T>, nodes: Array<PageNode<T, S>> }
+
+/// T is the route union. S is the flat union of all public data records.
+pub fn pages<T, S>(parse: Parse<T>) -> Start<T, S> = Start { parse }
+
+fn project<S, D>(value: S) -> Optional<D>
+  let both: S | D = value
+  match both
+    D: Some { value: both }
+    else: None {}
+
+// Erase each page's local types only after checking its route and data together.
+// A retained page reads fresh data from the current document on every frame.
+fn node<T, S, R, D, M, E>(page: Page<R, D, M, E>, children: Array<PageNode<T, S>>, layout: Optional<Layout<R>>) -> PageNode<T, S>
+  let mount = (doc: PageDocument<S>, route: T, key: String, index: i32) =>
+    let r = project<T, R>(route) ?? panic("Mismatched route")
+    let select = (current: PageDocument<S>) =>
+      project<S, D>(current.entries.at(index)) ?? panic("Mismatched page data")
+    let state = Ref(page.init(select(doc)))
+    let send = (message: E) => delivery(page, state, key: key, message: message)
+    let read = () =>
+      let model = state.get()
+      (current: PageDocument<S>, outlet: Html) =>
+        with CurrentLocation = current.location
+          let body = page.view(r, select(current), model, outlet)
+          let wrapped = match layout
+            None: body
+            Some { value }: value(r, body)
+          map_page<E, SiteMsg>(wrapped, send, key)
+    Active { path: key, view: read(), read }
+  PageNode {
+    accepts: (r) => project<T, R>(r) is Some,
+    accepts_data: (d) => project<S, D>(d) is Some,
+    mount, children
+  }
+
+impl<T, S> Start<T, S>
+  fn add<R, D, M, E>(self, page: Page<R, D, M, E>, {layout?: Layout<R>}) -> Pages<T, S, D>
+    Pages { parse: self.parse, nodes: [node<T, S, R, D, M, E>(page,[], layout)] }
+
+  fn add<R, D, M, E, C>(self, page: Page<R, D, M, E>, {children: Pages<T, S, C>, layout?: Layout<R>}) -> Pages<T, S, D | C>
+    Pages { parse: self.parse, nodes: [node<T, S, R, D, M, E>(page, children.nodes, layout)] }
+
+impl<T, S, A> Pages<T, S, A>
+  fn add<R, D, M, E>(self, page: Page<R, D, M, E>, {layout?: Layout<R>}) -> Pages<T, S, A | D>
+    var nodes = self.nodes
+    nodes.push(node<T, S, R, D, M, E>(page,[], layout))
+    Pages { parse: self.parse, nodes }
+
+  fn add<R, D, M, E, C>(self, page: Page<R, D, M, E>, {children: Pages<T, S, C>, layout?: Layout<R>}) -> Pages<T, S, A | D | C>
+    var nodes = self.nodes
+    nodes.push(node<T, S, R, D, M, E>(page, children.nodes, layout))
+    Pages { parse: self.parse, nodes }
+
+// Only a complete set of data types can become a site.
+impl<T, S> Pages<T, S, S>
+  fn layout(self, shell: Wrap, { status?: fn(LoadState): CurrentLocation -> Html }) -> Site<T, S>
+    Site { parse: self.parse, roots: self.nodes, shell, status }
+
+obj Match<T> { route: T, path: String }
+obj Step<T, S> { match_info: Match<T>, node: PageNode<T, S> }
+
+// Search matching URL prefixes in hierarchy order. A matching sibling prefix
+// may be unrelated to the destination, so only accept a complete branch.
+fn branch<T, S>(nodes: Array<PageNode<T, S>>, matches: Array<Match<T>>, {
+  start: i32, parents: Array<Step<T, S>>
+}) -> Optional<Array<Step<T, S>>>
+  for i in start..matches.len():
+    let info = matches.at(i)
+    var found: Optional<PageNode<T, S>> = None {}
+    for item in nodes:
+      if item.accepts(info.route):
+        if found is Some:
+          panic("Duplicate VX page")
+        found = Some { value: item }
+    match found
+      None: continue
+      Some { value }:
+        var stack = parents
+        stack.push(Step { match_info: info, node: value })
+        if i == matches.len() - 1:
+          return Some { value: stack }
+        let child = branch(value.children, matches, start: i + 1, parents: stack)
+        if child is Some:
+          return child
+  None {}
+
+impl<T, S> Site<T, S>
+  priv fn steps(self, target: String) -> Optional<Array<Step<T, S>>>
+    let leaf = self.parse(target)?
+    var matches = Array<Match<T>>()
+    if target != "/":
+      match self.parse("/")
+        Some { value }: matches.push(Match { route: value, path: "/" })
+        None: void
+      var prefix = ""
+      for part in target.split(on: "/"):
+        if part.byte_len() == 0:
+          continue
+        prefix = prefix + "/" + part.to_string()
+        if prefix == target:
+          break
+        match self.parse(prefix)
+          Some { value }: matches.push(Match { route: value, path: prefix })
+          None: void
+    matches.push(Match { route: leaf, path: target })
+    branch(self.roots, matches, start: 0, parents: [])
+
+  /// Run server loaders for exactly the active root-to-leaf branch.
+  fn resolve(self, location: PageLocation, load: fn(T): (CurrentLocation, open) -> S): (open) -> Optional<PageDocument<S>>
+    let steps = self.steps(location.path)?
+    var entries = Array<S>()
+    with CurrentLocation = location
+      for step in steps:
+        let data = load(step.match_info.route)
+        if not step.node.accepts_data(data):
+          panic("Wrong loader data for VX page")
+        entries.push(data)
+    Some { value: PageDocument { location, entries } }
+
+  // A flat union checks each value. Check the ordered association at the boundary.
+  fn valid(self, doc: PageDocument<S>) -> bool
+    let steps = self.steps(doc.location.path) ?? []
+    if steps.len() == 0 or steps.len() != doc.entries.len():
+      return false
+    for i in 0..steps.len():
+      if not steps.at(i).node.accepts_data(doc.entries.at(i)):
+        return false
+    true
 
 // The address changes immediately on Back/Forward, but only after a successful
 // link visit. Keep it separate from the seed still visible during a request.
-obj Model<S> { seed: S, children: Array<Active<S>>, address: String, state: LoadState }
+obj Model<S> { seed: PageDocument<S>, children: Array<Active<S>>, address: String, state: LoadState }
 
 // Keep the application's seed type out of public link and child messages.
-union Event<S>
+union SiteEvent<S>
   Action { msg: SiteMsg }
-  Loaded { path: String, result: Result<S, String> }
+  Loaded { path: String, result: Result<PageDocument<S>, String> }
 
-impl<S> Site<S>
-  priv fn compose(self, seed: S, previous: Array<Active<S>>) -> Model<S>
-    let children = self.pages(Transition { seed, previous })
-    Model<S> { seed, children, address: self.path(seed), state: LoadState::Idle {} }
+impl<T, S> Site<T, S>
+  priv fn compose(self, seed: PageDocument<S>, previous: Array<Active<S>>): () -> Model<S>
+    var children = Array<Active<S>>()
+    let steps = self.steps(seed.location.path) ?? panic("Invalid VX location")
+    for i in 0..steps.len():
+      let step = steps.at(i)
+      let info = step.match_info
+      if i < previous.len() and previous.at(i).path == info.path:
+        children.push(previous.at(i))
+      else:
+        children.push(step.node.mount(seed, info.route, info.path, i))
+    Model<S> { seed, children, address: seed.location.url(), state: LoadState::Idle {} }
 
-  priv fn view(self, model: Model<S>) -> Html
-    let children = model.children.map<Html>((child) => child.view(model.seed))
-    let body = self.layout(model.seed, children)
-    match self.status
-      Some { value }: fragment([body, value(model.state)])
-      None:
-        match model.state
-          Failed { error }: fragment([body, <p role="alert">{error}</p>])
-          else: body
+  priv fn view(self, model: Model<S>): () -> Html
+    var outlet = fragment([])
+    for i in 0..model.children.len():
+      let child = model.children.at(model.children.len() - 1 - i)
+      outlet = child.view(model.seed, outlet)
+    with CurrentLocation = model.seed.location
+      let body = self.shell(outlet)
+      match self.status
+        Some { value }: fragment([body, value(model.state)])
+        None:
+          match model.state
+            Failed { error }: fragment([body, <p role="alert">{error}</p>])
+            else: body
 
   /// Produce public, listener-free markup with the same layout as the first frame.
-  fn snapshot(self, seed: S) -> portable::Html<void>
+  fn snapshot(self, seed: PageDocument<S>) -> portable::Html<void>
+    if not self.valid(seed):
+      return portable::snapshot(<p role="alert">Unexpected page response</p>)
     portable::snapshot(self.view(self.compose(seed, [])))
 
   /// The initial frame uses the embedded seed. Later visits fetch data only.
-  fn hydrate(self, seed: S, fetch: fn(String): (open) -> Result<S, String>): (Runtime, open) -> void
-    run<Model<S>, Event<S>>(
+  fn hydrate(self, seed: PageDocument<S>, fetch: fn(String): (open) -> Result<PageDocument<S>, String>): (Runtime, open) -> void
+    if not self.valid(seed):
+      return void
+    run<Model<S>, SiteEvent<S>>(
       init: () => self.compose(seed, []),
       update: (model, event) => change(self, model, event: event, fetch: fetch),
-      view: (model) => map_view<SiteMsg, Event<S>>(self.view(model),
-        (msg) => Event<S>::Action { msg }, scope: "site"),
-      subscriptions: (model) => sub::location_changes<Event<S>>("vx-location",
-        (where) => Event<S>::Action { msg: SiteMsg::History { path: where.path } })
+      view: (model) => map_view<SiteMsg, SiteEvent<S>>(self.view(model),
+        (msg) => SiteEvent<S>::Action { msg }, scope: "site"),
+      subscriptions: (model) => sub::location_changes<SiteEvent<S>>("vx-location",
+        (where) => SiteEvent<S>::Action { msg: SiteMsg::History { path: where.path + where.query } })
     )
 
 pub type Runtime = AppRuntime & time::Sleep & Api & browser::Navigation
 
-fn change<S>(site: Site<S>, model: Model<S>, {
-  event: Event<S>, fetch: fn(String): (open) -> Result<S, String>
-}): (schedule::Task<Event<S>>, time::Sleep, Api, browser::Navigation, open) -> Model<S>
+fn change<T, S>(site: Site<T, S>, model: Model<S>, {
+  event: SiteEvent<S>, fetch: fn(String): (open) -> Result<PageDocument<S>, String>
+}): (schedule::Task<SiteEvent<S>>, time::Sleep, Api, browser::Navigation, open) -> Model<S>
   let action = match event
     Loaded { path, result }: return finish(site, model, path: path, result: result)
     Action { msg }: msg
   let path = match action
     Deliver { apply }:
-      scoped<SiteMsg, Event<S>, void>("site", (msg) => Event<S>::Action { msg }, apply)
+      scoped<SiteMsg, SiteEvent<S>, void>("site", (msg) => SiteEvent<S>::Action { msg }, apply)
       let children = model.children.map<Active<S>>((child) => child.snapshot())
       return Model<S> { ...model, children }
     History { path }:
@@ -160,7 +359,7 @@ fn change<S>(site: Site<S>, model: Model<S>, {
       // page while a history load is in flight invalidates even a queued answer.
       if model.address == path:
         return model
-      if site.path(model.seed) == path:
+      if model.seed.location.url() == path:
         cancel_latest("vx-page")
         return Model<S> { ...model, address: path, state: LoadState::Idle {} }
       path
@@ -168,18 +367,18 @@ fn change<S>(site: Site<S>, model: Model<S>, {
     Navigate { path }: path
   // The runner retires the previous token before releasing this frame.
   // Only a live token can deliver Loaded, including for same-path retries.
-  perform_latest<Event<S>>("vx-page") do:
-    Event<S>::Loaded { path, result: fetch(path) }
+  perform_latest<SiteEvent<S>>("vx-page") do:
+    SiteEvent<S>::Loaded { path, result: fetch(path) }
   let address = if action is SiteMsg::History: path else: model.address
   Model<S> { ...model, address, state: LoadState::Pending { path } }
 
-fn finish<S>(site: Site<S>, model: Model<S>, {
-  path: String, result: Result<S, String>
+fn finish<T, S>(site: Site<T, S>, model: Model<S>, {
+  path: String, result: Result<PageDocument<S>, String>
 }): browser::Navigation -> Model<S>
   match result
     Err { error }: Model<S> { ...model, state: LoadState::Failed { path, error } }
     Ok { value }:
-      if site.path(value) != path:
+      if value.location.url() != path or not site.valid(value):
         return Model<S> { ...model, state: LoadState::Failed { path, error: "Unexpected page response" } }
       if path != model.address and browser::Navigation::push(path) is Err:
         return Model<S> { ...model, state: LoadState::Failed { path, error: "Could not update the address" } }

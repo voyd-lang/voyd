@@ -1,26 +1,29 @@
 use pkg::web::all
 use std::vx::{ portable, ssr }
-use src::site::{ Seed, site }
+use src::site::{ PageData, site }
 use src::routes::Route
-use src::pages::{ home, profile }
+use src::pages::{ home, profile, posts }
 use src::pages::home::server::load as welcome
 use src::pages::profile::server::load as people
+use src::pages::posts::server::load as notes
 use src::server::api
 
 pub fn main(): HttpServer -> void
   serve(port: 3000) do:
     api::routes()
 
-pub fn request(path: String) -> Optional<Seed>
-  let route = Route::parse(path)?
-  match route
-    Home: Some { value: Seed::Home { data: ssr::load(home::page(), route, welcome::load) } }
-    Profile: Some { value: Seed::Profile { data: ssr::load(profile::page(), route, people::load) } }
+// #region loaders
+pub fn request(location: ssr::PageLocation) -> Optional<ssr::PageDocument<PageData>>
+  let loads = ssr::loader(home::page(), welcome::load)
+    .add(profile::page(), people::load)
+    .add(posts::page(), notes::load)
+  site().resolve(location, (route) => loads.run(route))
+// #endregion
 
-pub fn page(seed: Seed) -> portable::Html<void>
-  site().snapshot(seed)
+pub fn page(doc: ssr::PageDocument<PageData>) -> portable::Html<void>
+  site().snapshot(doc)
 
 test "links round trip and missing pages stay missing"
   let route: Route = Route::Profile { user: "ada" }
   assert(Route::parse(route.url()) == Some { value: route })
-  assert(request("/missing") is None)
+  assert(request(ssr::PageLocation { path: "/missing", query: "", params: [] }) is None)
