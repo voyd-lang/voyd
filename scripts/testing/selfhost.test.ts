@@ -895,7 +895,8 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
 it("preserves the ABI, counters and checked call locations through Binaryen", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
   // Release and the legacy optimize flag use the same post-link step.
-  // Give the reader multiple mapped calls with the same target.
+  // Each caller has repeated mapped calls with the same signature.
+  // Targets and source locations must stay local to each caller.
   const sourceProgram = {
     source: `fn inc(n: i32) -> i32 = n + 1
 pub fn main(n: i32) -> i32
@@ -914,7 +915,11 @@ pub fn assign(n: i32) -> String
 pub fn assign_number(n: i32) -> i32
   var numbers = [1]
   numbers[n] = 2
-  numbers.at(0)`,
+  numbers.at(0)
+fn dec(n: i32) -> i32 = n - 1
+pub fn back(n: i32) -> i32
+  let value = dec(dec(n))
+  value`,
     emitWasmText: true,
     instrument: true,
   };
@@ -940,9 +945,12 @@ pub fn assign_number(n: i32) -> i32
   const measurement = await release.measure(call);
   expect(measurement.value).toBe(42);
   expect(measurement).toEqual(await linked.measure(call));
+  expect(await release.run({ entryName: "back", args: [42] })).toBe(40);
   for (const [entryName, argument, location] of [
     ["main", 2147483647, "3:19"],
     ["main", 2147483646, "3:15"],
+    ["back", -2147483648, "21:19"],
+    ["back", -2147483647, "21:15"],
     ["bounds", 2, "6:3"],
     ["element", -1, "10:3"],
     ["element", 1, "10:3"],

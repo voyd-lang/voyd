@@ -15,7 +15,7 @@ import {
 import { VOYD_BINARYEN_FEATURES } from "@voyd-lang/lib/binaryen-features.js";
 
 /** Binaryen JS reads a module without its input source map. Give each
- * mapped call a distinct, type-correct target while reading it, then
+ * mapped call a type-correct target unique within the caller, then
  * restore the real target and attach its location to the expression.
  * This survives stack-to-tree reordering and discarded unreachable code.
  * The temporary functions are never instantiated or exported. */
@@ -53,6 +53,11 @@ export function readLinkedModule(wasm: Uint8Array) {
 
 type Mark = { offset: number; file: string; line: number; column: number };
 type Alias = Mark & { target: number };
+type Owner = {
+  index: number;
+  calls: Map<number, Alias>;
+  leaf?: Mark & { expression: number };
+};
 function locations(payload: Uint8Array, wasm: Uint8Array) {
   const { sources, mappings } = JSON.parse(inlineSourceMap(payload)) as {
     sources: string[];
@@ -113,9 +118,11 @@ function tagCalls({
   for (let i = 0; i < defined; i++) signatures.push(declarations.u32());
 
   const first = signatures.length;
-  const aliases: Alias[] = [];
-  const owners: number[] = [];
-  const leaves = new Map<number, Mark & { expression: number }>();
+  // The reader does not move expressions between functions. Reuse a
+  // signature's nth stub in each caller and keep the real target and
+  // location with that caller, even for repeated and nested calls.
+  const pools = new Map<number, number[]>();
+  const owners: Owner[] = [];
   const extra: Uint8Array[] = [];
   const bodies: Uint8Array[] = [];
   const input = new WasmReader(wasm, code.payload.byteOffset - wasm.byteOffset);
@@ -129,8 +136,9 @@ function tagCalls({
     if (next === marks.length || marks[next]!.offset >= end) {
       bodies.push(wasm.subarray(start, end));
     } else {
-      const owner = first - count + i;
+      const owner: Owner = { index: first - count + i, calls: new Map() };
       owners.push(owner);
+      const used = new Map<number, number>();
       const parts: Uint8Array[] = [];
       while (next < marks.length && marks[next]!.offset < end) {
         const point = marks[next++]!;
@@ -138,20 +146,26 @@ function tagCalls({
           throw new Error("Invalid Voyd call location");
         const expression = leafExpression(wasm[point.offset]!);
         if (expression !== undefined) {
-          leaves.set(owner, { ...point, expression });
+          owner.leaf = { ...point, expression };
           continue;
         }
-        parts.push(
-          wasm.subarray(input.offset, point.offset + 1),
-          u32(first + aliases.length),
-        );
+        const prefix = wasm.subarray(input.offset, point.offset + 1);
         input.offset = point.offset + 1;
         const target = input.u32();
-        aliases.push({ ...point, target });
         const signature = signatures[target];
         if (signature === undefined)
           throw new Error("Unknown Voyd call target");
-        extra.push(u32(signature));
+        const pool = pools.get(signature) ?? [];
+        if (pool.length === 0) pools.set(signature, pool);
+        const slot = used.get(signature) ?? 0;
+        used.set(signature, slot + 1);
+        if (slot === pool.length) {
+          pool.push(first + extra.length);
+          extra.push(u32(signature));
+        }
+        const alias = pool[slot]!;
+        owner.calls.set(alias, { ...point, target });
+        parts.push(prefix, u32(alias));
       }
       parts.push(wasm.subarray(input.offset, end));
       bodies.push(blob(concat(parts)));
@@ -159,7 +173,7 @@ function tagCalls({
     input.offset = end;
   }
   if (next !== marks.length) throw new Error("Voyd call location outside code");
-  const length = u32(count + aliases.length);
+  const length = u32(count + extra.length);
   functions.bytes = section(3, [
     length,
     functions.payload.subarray(signaturesStart),
@@ -167,8 +181,8 @@ function tagCalls({
   ]);
   // A body containing just unreachable satisfies every result signature.
   const stub = Uint8Array.of(3, 0, 0, 11);
-  code.bytes = section(10, [length, ...bodies, ...aliases.map(() => stub)]);
-  return { first, owners, aliases, leaves };
+  code.bytes = section(10, [length, ...bodies, ...extra.map(() => stub)]);
+  return { first, owners, count: extra.length };
 }
 
 // The JS binding exposes these accessors but omits their declarations.
@@ -195,14 +209,14 @@ const api = binaryen as typeof binaryen & {
 
 function attach(
   mod: binaryen.Module,
-  { first, owners, aliases, leaves }: ReturnType<typeof tagCalls>,
+  { first, owners, count }: ReturnType<typeof tagCalls>,
 ) {
   const files = new Map<string, number>();
   function locate(fn: number, expr: number, { file, line, column }: Mark) {
     if (!files.has(file)) files.set(file, debugFile(mod, file));
     mod.setDebugLocation(fn, expr, files.get(file)!, line, column);
   }
-  const calls = new Map<string, Alias>();
+  const stubs = new Map<string, number>();
   const names = new Map<number, string>();
   const name = (index: number) => {
     const known = names.get(index);
@@ -211,11 +225,10 @@ function attach(
     names.set(index, value);
     return value;
   };
-  aliases.forEach((alias, i) => calls.set(name(first + i), alias));
-  for (const index of owners) {
+  for (let i = first; i < first + count; i++) stubs.set(name(i), i);
+  for (const { index, calls, leaf } of owners) {
     const fn = mod.getFunctionByIndex(index);
     const body = api.Function.getBody(fn);
-    const leaf = leaves.get(index);
     // No call substitution is necessary when the body is one expression.
     if (leaf && binaryen.getExpressionId(body) === leaf.expression)
       locate(fn, body, leaf);
@@ -233,8 +246,10 @@ function attach(
       )
         continue;
       if (id === binaryen.CallId) {
-        const alias = calls.get(api.Call.getTarget(expr));
-        if (alias) {
+        const stub = stubs.get(api.Call.getTarget(expr));
+        if (stub !== undefined) {
+          const alias = calls.get(stub);
+          if (!alias) throw new Error("Unexpected Voyd source-map target");
           api.Call.setTarget(expr, name(alias.target));
           locate(fn, expr, alias);
         }
@@ -260,7 +275,7 @@ function attach(
       }
     }
   }
-  return calls.keys();
+  return stubs.keys();
 }
 
 // Only expression-bearing fields from the Voyd Wasm subset. Never treat

@@ -458,3 +458,21 @@ Hoisting it fixed the construction count but peak went up on both
 inputs. Retain the ordinary source slices for now. Rebuilding only
 changed paths during byte view lowering saved just 4,551 constructions
 and did not justify the additional traversal bookkeeping.
+
+## Reuse temporary source map targets across functions
+
+On the 2,650,450-byte merged compiler output, the JS reader tagged
+14,582 calls in 1,281 functions with temporary stubs. The reader can
+reorder an expression within a body but cannot move it between owners.
+Retain a per-caller mapping and reuse the nth stub of each signature.
+The same module now needs 2,916 stubs. Keep the check for any remaining
+reachable stubs and fail if an owner has no corresponding mark.
+
+Three timing samples after two warmups measured 1,912 vs 1,879 ms
+post-link. Reading took 116 vs 105 ms, restoring locations 31 vs 27
+and pruning 54 vs 43. The release bytes matched on 49 programs
+(6,971,321 bytes), including the compiler, successful conformance
+fixtures, ABI, storage and benchmark programs. The latter fixtures
+also matched in WAT. Reused the SDK fixture to exercise two nested
+call pairs with different targets of the same signature, checking
+both the returned value and all four overflow locations.
