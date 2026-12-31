@@ -95,6 +95,7 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
   expect(WebAssembly.Module.exports(module).map((e) => e.name)).toEqual(
     expect.arrayContaining([
       "compile",
+      "runtime_object_version",
       "compile_project",
       "compile_explained",
       "compile_workspace",
@@ -1007,6 +1008,38 @@ it("rejects a substituted compiler, a damaged measurement object and invalid man
 it("rejects a mismatched runtime without replacing the last good stage", async () => {
   const { file, bytes, module, measured, other, rebuilt } = stage;
   const compiler = await loadSelfHostedCompiler(rebuilt);
+  const version = await compiler.run({
+    wasm: module,
+    entryName: "runtime_object_version",
+    args: [],
+  });
+  expect(version).toBe(
+    JSON.parse(readFileSync(join(dir, "build.json"), "utf8"))
+      .runtimeObjectVersion,
+  );
+  // The v3 bootstrap seed uses linker format 2. Its own compiler and
+  // runtime must remain usable together across the format transition.
+  const seed = join(root, "packages/compiler/seed/v3");
+  const previous = await loadSelfHostedCompiler(join(seed, "compiler.wasm"));
+  const built = await previous.compile({
+    source:
+      "pub obj Pair { x: i32, y: i32 }\npub fn run() -> Pair = Pair { x: 1, y: 2 }",
+    optimizationLevel: "voyd",
+  });
+  if (!built.success) throw new Error(JSON.stringify(built.diagnostics));
+  expect(await built.run({ entryName: "run" })).toEqual({ x: 1, y: 2 });
+  expect(() =>
+    createSelfHostedCompiler({
+      compiler: module,
+      runtime: readFileSync(join(seed, "runtime.wasm")),
+    }),
+  ).toThrow(/runtime object version/);
+  expect(() =>
+    createSelfHostedCompiler({
+      compiler: readFileSync(join(seed, "compiler.wasm")),
+      runtime: stage.normal,
+    }),
+  ).toThrow(/runtime object version/);
   expect(() =>
     createSelfHostedCompiler({ compiler: module, runtime: measured }),
   ).toThrow(/runtime instrumentation/);
@@ -1017,9 +1050,9 @@ it("rejects a mismatched runtime without replacing the last good stage", async (
     new WebAssembly.Module(runtime),
     "voyd.runtime",
   );
-  const version = runtime.indexOf(Buffer.from(table!));
-  expect(version).toBeGreaterThan(0);
-  runtime[version] = 0;
+  const versionOffset = runtime.indexOf(Buffer.from(table!));
+  expect(versionOffset).toBeGreaterThan(0);
+  runtime[versionOffset] = 0;
   expect(() => createSelfHostedCompiler({ compiler: module, runtime })).toThrow(
     /runtime object version/,
   );

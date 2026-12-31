@@ -21,10 +21,14 @@ export function compilerModule(
 export function validateRuntimeObjects(
   runtime: Uint8Array,
   instrumented?: Uint8Array,
+  compiler?: WebAssembly.Module,
 ): void {
-  const normal = library(runtime, false);
+  const version = compiler
+    ? compilerRuntimeVersion(compiler)
+    : runtimeObjectVersion;
+  const normal = library(runtime, false, version);
   if (!instrumented) return;
-  const measured = library(instrumented, true);
+  const measured = library(instrumented, true, version);
   if (
     normal.length !== measured.length ||
     !normal.every((byte, i) => byte === measured[i])
@@ -34,9 +38,15 @@ export function validateRuntimeObjects(
 }
 
 // The first byte of voyd.runtime identifies the private linker format.
-// Bump alongside the shared layout in compiler/src/runtime_schema.voyd
-// when changing symbol conventions or the layout of the reflection image.
-export const runtimeObjectVersion = 2;
+// Keep the runtime builder, record supertype and linker in sync with
+// compiler/src/runtime_schema.voyd. The public host ABI is independent.
+export const runtimeObjectVersion = 3;
+
+// Format 3 introduced this query. Checking its presence avoids running
+// compiler code before the complete set of files has been validated.
+export function compilerRuntimeVersion(compiler: WebAssembly.Module) {
+  return functions(compiler).has("runtime_object_version") ? 3 : 2;
+}
 
 function standalone(input: Uint8Array | WebAssembly.Module, name: string) {
   const module =
@@ -57,7 +67,7 @@ function functions(module: WebAssembly.Module) {
   );
 }
 
-function library(bytes: Uint8Array, instrumented: boolean) {
+function library(bytes: Uint8Array, instrumented: boolean, version: number) {
   const module = standalone(bytes, "runtime");
   const names = functions(module);
   if (!names.has("@op.external"))
@@ -72,7 +82,7 @@ function library(bytes: Uint8Array, instrumented: boolean) {
     return new Uint8Array(sections[0]!);
   };
   const table = section("voyd.runtime");
-  if (table[0] !== runtimeObjectVersion)
+  if (table[0] !== version)
     throw new TypeError("Unsupported Voyd runtime object version");
   if (table[1] !== 0)
     throw new TypeError("Expected the empty string at runtime index zero");

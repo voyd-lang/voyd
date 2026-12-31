@@ -6,6 +6,7 @@ import { strict as assert } from "node:assert";
 import { blob, concat, section, utf8 } from "@voyd-lang/lib/wasm-sections.js";
 import {
   compilerModule,
+  runtimeObjectVersion,
   validateRuntimeObjects,
 } from "@voyd-lang/lib/compiler-assets.js";
 import { readSeed, seedRoot, checkSources, checkFeatures } from "./seed.mjs";
@@ -119,6 +120,7 @@ persist(
       sources: fingerprint(JSON.stringify(request)),
       compiler: fingerprint(third.wasm),
       analysis: fingerprint(analyzer),
+      runtimeObjectVersion,
       runtime: fingerprint(runtime),
       instrumented: fingerprint(instrumented),
     },

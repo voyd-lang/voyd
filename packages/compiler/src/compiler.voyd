@@ -15,12 +15,16 @@ use src::module_syntax::ParseStats
 use src::modules::{ Graph, Request, link }
 use src::parser::{ Document, parse, reparse }
 use src::relink::{ Image, queue_edits, relink }
+use src::runtime_schema::object_version
 use src::semantics::{ Analysis, analyze }
 use src::source::{ Compilation, Diagnostic, SourceFile }
 use src::syntax::{ Parsed, parsed_file }
 use src::view::{ ProgramCodegenView, public_program }
 
 let last_document = Ref<Optional<Document>>(None {})
+
+// Older compiler modules predate this query and link format 2 objects.
+pub fn runtime_object_version() -> i32 = object_version()
 
 pub fn parse_file(input: SourceFile) -> Parsed
   let document = match last_document.get()

@@ -61,7 +61,7 @@ export function createSelfHostedCore(
   const runtime = Uint8Array.from(inputs.runtime);
   const instrumentedRuntime =
     inputs.instrumentedRuntime && Uint8Array.from(inputs.instrumentedRuntime);
-  validateRuntimeObjects(runtime, instrumentedRuntime);
+  validateRuntimeObjects(runtime, instrumentedRuntime, wasm);
   const session = useParseCache(inputs)
     ? createCompilerSession(wasm)
     : undefined;

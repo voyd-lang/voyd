@@ -6,7 +6,7 @@ A record has an ordered key vector, field values and a concrete type token. Copy
 
 A closure pairs a function token with its capture vector. Dynamic calls put captures before arguments. A constant site identifies a closed initializer. Its first read stores a pending marker and publishes a value on success. The [initializer check](../../packages/compiler/src/constants.voyd) rejects cycles through calls, invoked callbacks and witnesses. A pending read at runtime also panics. Unwinding clears the marker, allowing a later attempt in the same instance. The initializer can use its own local handlers and explicitly granted synchronous adapters.
 
-The common Wasm object header contains the kind, type and sharing state. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
+The common Wasm object header contains the kind, type and sharing state. Runtime object format 3 uses packed bytes for the kind and sharing flag and reads them with `struct.get_u`. The type token stays a full `i32`. Only objects with an indirect payload carry a separate payload reference. Records with inline fields, collection rings and text spans omit it. A text span stores a backing byte array, byte offset and length. A separate flag controls ownership of the writable tail.
 
 ## When a read can borrow storage
 

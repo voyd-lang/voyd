@@ -1,12 +1,12 @@
 //! Resolve symbol references in a second pass. The runtime ABI fixes the
 //! vector type and the external adapter stub at index zero in their spaces.
 use src::binary::{ signed, unsigned }
-use src::runtime::declarations::Module
+use src::runtime::declarations::{ Module, Shape }
 use src::runtime_schema::{ dispatch_tables, external_stub, vector_type }
 use src::source::prefix
 
 pub obj Index {
-  heaps: Dict<String, i32>, fields: Array<Dict<String, i32>>, functions: Dict<String, i32>,
+  shapes: Array<Shape>, heaps: Dict<String, i32>, fields: Array<Dict<String, i32>>, functions: Dict<String, i32>,
   globals: Dict<String, i32>, tables: Dict<String, i32>, segments: Dict<String, i32>
 }
 
@@ -20,7 +20,7 @@ pub fn index_of(ids: Dict<String, i32>, name: String) -> i32
 
 pub fn indices(m: Module) -> Index
   var index = Index {
-    heaps: Dict<String, i32>(), fields: [], functions: Dict<String, i32>(),
+    shapes: m.shapes, heaps: Dict<String, i32>(), fields: [], functions: Dict<String, i32>(),
     globals: Dict<String, i32>(), tables: Dict<String, i32>(), segments: Dict<String, i32>()
   }
   assert(m.shapes.at(0).name == vector_type() and m.functions.at(0).name == external_stub())

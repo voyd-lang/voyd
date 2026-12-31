@@ -28,7 +28,7 @@ pub fn typed_fields() -> Array<Slot> = header_fields(record_header())
 fn header_fields(names: Array<String>) -> Array<Slot>
   var fields = Array<Slot>()
   for name in names:
-    fields.push(slot(name, "i32", mutable: mutable_word(name)))
+    fields.push(slot(name, if byte_field(name): "i8" else: "i32", mutable: mutable_word(name)))
   fields
 
 pub fn root_indices() -> Dict<String, i32>

@@ -591,3 +591,32 @@ shared literal. Halving the minimum initial capacity added 46,218
 constructions and increased the frozen median peak. Shortcuts for range
 identity during equality and missing string keys in empty tables also
 failed to help on both inputs.
+
+## Pack object kinds and sharing flags
+
+Both fields hold small nonnegative integers. Use i8 storage with
+unsigned reads and keep full i32 indices and the same field order.
+The assembler chooses the read opcode from the declared field type.
+Record subtypes must exactly repeat this prefix. Version the private
+object format as 3. The SDK validates the complete matched pair before
+execution and still recognizes earlier compilers without the version
+query. Bootstrap uses the pinned seed with its own format 2 objects
+to produce the new compiler and runtime assembler. The public host ABI
+and the pinned files are unchanged.
+
+The prototype had the same construction count, reduced the estimated
+field payload, and took retained heap down by 1.6 MB on main. Three
+rotating short runs measured 353.83 vs 348.29 ms and 976 vs 896 MiB
+on main. Frozen builds measured 215.41 vs 212.97 ms and 708 vs
+553 MiB. Moving both byte fields adjacent gave no extra benefit.
+On Wasmtime the original and two prototypes ran in 1,432, 1,438 and
+1,435 ms. Each emitted exactly the bytes of the corresponding V8
+compiler. These runs link each producer's matching runtime, so the
+binaries differ across producers.
+
+The pinned and local bootstraps reproduced the compiler, analyzer and
+both runtime objects. All 20 self-host tests passed including the
+historical compiler compiling and executing a record return, both mixed
+directions failing validation and an invalid version rejected inside
+the guest. All 1,294 compiler and conformance checks passed. The 311
+repeated-inspection cases also matched.
