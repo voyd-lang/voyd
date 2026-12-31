@@ -3604,3 +3604,29 @@ Both bootstraps, the compiler, conformance, host, SDK, editor and
 inspection comparisons passed. Diagnostics matched in all 538 cases.
 Ten of 84 compiled binaries changed. The alias, append and return
 checks passed all 3,681 cases per optimization level on both engines.
+
+## Use the element type when snapshotting an array read
+
+Use the same snapshot emitter for an explicit copy, a checked vector
+read that retains its element and a borrowed value entering an array.
+The index checks, source marks and choice of transfer boundary stay in
+the caller. An erased or mismatched record still has the generic path.
+
+The merged workload eliminated 15,597 temporary two-element reference
+vectors. Net constructions fell by 14,893 and the native median over
+three warm compiles fell from 706.93 to 690.55 ms. Its output grew
+684 bytes. The compiler and requests benchmark sizes stayed constant.
+
+| Nested record loop in ms | V8 | V8 new | Wasmtime | Wasmtime new |
+| --- | ---: | ---: | ---: | ---: |
+| Chain | 4.86 | 4.65 | 19.31 | 17.19 |
+| Chain after post-link | 5.34 | 4.99 | 14.80 | 13.50 |
+| Optional | 9.11 | 8.52 | 43.16 | 41.28 |
+| Optional after post-link | 8.11 | 7.62 | 30.87 | 28.49 |
+
+The field-order fixture now mutates a record taken from an array and
+checks the original owner and child. Both stages and runtime objects
+matched. Compiler, conformance, SDK and host tests passed, as did the
+editor, inspection and compatibility checks. All 538 diagnostics agreed,
+five binaries changed and all three alias probes passed across engines
+and optimization levels.

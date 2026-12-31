@@ -5,7 +5,7 @@ use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
   rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_field, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_extend_range, rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_literal_get, rt_literal_keep,
+  rt_bytes_extend_range, rt_bytes_push, rt_empty_array, rt_item, rt_literal_get, rt_literal_keep,
   rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size,
   rt_table_index, rt_table_index_i32, rt_table_index_string, rt_table_insert,
   rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_text_checked_range, rt_vector_item
@@ -20,7 +20,7 @@ use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
 use src::storage::accessor
 use src::program::{ IR, fresh_result }
-use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
+use src::wasm::{ Emitter, boxed, checked, constant, copy_value, has_value, helper, local, opcode, store, temporary, unbox }
 
 pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let op = value.name
@@ -132,7 +132,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
       vector:
         helper(~out, rt, name: rt_vector_item())
         if op == "array_at" and not borrow:
-          helper(~out, rt, name: rt_copy())
+          copy_value(~em, ~out, ty: ty)
       borrow:
         helper(~out, rt, name: rt_array_at_ref())
       else: helper(~out, rt, name: rt_array_op(if op == "array_at": "at" else: rt_item()))
@@ -336,7 +336,7 @@ fn can_transfer(em: Emitter, item: IR) -> bool
 fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   array_item(~em, ~out, item: item, depth: depth)
   if not scalar(item.ty) and not can_transfer(em, item):
-    helper(~out, em.runtime, name: rt_copy())
+    copy_value(~em, ~out, ty: item.ty)
 
 // Leave the array and index on the stack for an unchecked load. Mark the
 // panic in the caller so inlining cannot discard the source location.
