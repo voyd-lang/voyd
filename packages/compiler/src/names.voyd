@@ -265,7 +265,8 @@ fn legacy_names() -> Dict<String, String>
     ["std::task", "Task", "TaskError", "TaskOutcome", "TaskRuntime"],
     ["std::time", "Clock", "Duration", "Instant", "Sleep", "SystemTime", "Time"],
     ["std::traits", "Eq", "Hash", "Hasher", "Iterator", "Sequence", "StdCursor"],
-    ["std::vx", "Html", "VxAttrs", "VxEvent", "VxInput", "VxRenderer"]
+    ["std::vx::events", "VxInput"],
+    ["std::vx::portable", "Html", "VxEvent", "VxRenderer"]
   ]:
     let module = group.at(0)
     for i in 1..<group.len():
