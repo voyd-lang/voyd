@@ -115,11 +115,20 @@ pub obj SessionOptions {
   workspace: bool, all_tests: bool, changes: bool, check_only: bool, cache: bool
 }
 
+// One-shot SDK instances have no consumer for a parse snapshot. Only
+// publish it when the caller can reuse the workspace or declaration index.
+fn load_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> LoadedGraph
+  let retain = options.cache or options.changes
+  if options.workspace:
+    load_workspace(request, rt.library, cache: options.cache, retain: retain)
+  else:
+    load(request, rt.library, retain: retain)
+
 /// A check-only request returns the same public analysis without lowering
 /// or transferring every instruction in the optional inspection view.
 pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Changes
   let rt = project_runtime(runtime)
-  let loaded = if options.workspace: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  let loaded = load_session(request, rt, options: options)
   project(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
     partial: true, cache: options.cache, check_only: options.check_only)
 
@@ -209,7 +218,7 @@ fn cached_build(request: Request, rt: Runtime, {
 
 pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Inspection
   let rt = project_runtime(runtime)
-  let loaded = if options.workspace: load_workspace(request, rt.library, cache: options.cache) else: load(request, rt.library)
+  let loaded = load_session(request, rt, options: options)
   take_image()
   let graph = loaded.graph
   let settings = Settings { include_tests: request.include_tests, all_tests: options.all_tests, fold_literals: false }

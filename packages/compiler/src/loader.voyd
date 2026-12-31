@@ -54,7 +54,9 @@ pub fn reopen(request: Request, library: Array<SourceFile>, { cache: ParseCache 
 
 /// A closed workspace needs no candidate lookups across the host boundary.
 /// As in a bootstrap build, only the reachable files are parsed.
-pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: bool = false, editor: bool = false }) -> LoadedGraph
+pub fn load_workspace(request: Request, library: Array<SourceFile>, {
+  cache: bool = false, editor: bool = false, retain: bool = true
+}) -> LoadedGraph
   if cache:
     match reopen(request, library, cache: prior_syntax(editor: editor))
       Some { value }: return value
@@ -62,22 +64,26 @@ pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: boo
   else:
     clear()
   var state = resolver(request, library)
-  state.cache.previous = syntax.get()
+  if retain:
+    state.cache.previous = syntax.get()
   state.cache.editor = editor
   resolve_files(~state)
-  let result = complete(~state)
+  let result = complete(~state, retain: retain)
   if cache:
     remember(request, result.graph, library: library, syntax: state.cache.current)
   result
 
-pub fn load(request: Request, library: Array<SourceFile>): Sources -> LoadedGraph
-  probe(request, library, record: false).result
+pub fn load(request: Request, library: Array<SourceFile>, { retain: bool = true }): Sources -> LoadedGraph
+  probe(request, library, record: false, retain: retain).result
 
-pub fn probe(request: Request, library: Array<SourceFile>, { record: bool, editor: bool = false }): Sources -> Probed
+pub fn probe(request: Request, library: Array<SourceFile>, {
+  record: bool, editor: bool = false, retain: bool = true
+}): Sources -> Probed
   clear()
   var batches = Array<Batch>()
   var state = resolver(request, library)
-  state.cache.previous = syntax.get()
+  if retain:
+    state.cache.previous = syntax.get()
   state.cache.editor = editor
   var seen = Dict<String, bool>()
   var paths = [Reference { module: state.graph.entry, path: state.graph.entry }]
@@ -99,20 +105,22 @@ pub fn probe(request: Request, library: Array<SourceFile>, { record: bool, edito
     if state.queue.is_empty():
       break
     paths = advance(~state)
-  Probed { result: complete(~state), batches }
+  Probed { result: complete(~state, retain: retain), batches }
 
-fn publish(cache: ParseCache, { valid: bool }) -> void
-  let current = cache.current
+fn publish(cache: ParseCache, { valid: bool, retain: bool = true }) -> void
   let counts = cache.stats
   stats.update() do(~last):
     last = counts
-  if valid:
+  // Clients can alternate one-shot and incremental calls. Never report
+  // an unchanged file against the index from before a one-shot request.
+  if valid or not retain:
+    let current = if retain: cache.current else: Dict<String, ModuleSyntax>()
     syntax.update() do(~last):
       last = current
 
-fn complete(~state: Resolver) -> LoadedGraph
+fn complete(~state: Resolver, { retain: bool }) -> LoadedGraph
   let recovered = state.cache.recovered
-  publish(state.cache, valid: state.graph.diagnostics.is_empty() and recovered.is_empty())
+  publish(state.cache, valid: state.graph.diagnostics.is_empty() and recovered.is_empty(), retain: retain)
   var graph = finish(~state)
   // Bind imports and expand derivations before restoring syntax errors.
   // No recovered graph can become a workspace or semantic snapshot.

@@ -184,3 +184,38 @@ the metadata and checked the output digest. After 100 edits the retained
 heap was 99,615,720 bytes. Tests cover malformed trailing bytes, duplicate
 sections, a same-length change, freezing and distinct sessions. Host, SDK
 and bootstrap integration suites passed.
+
+## Integrate main through #804
+
+Fetched and merged `9dc08a8b5b72172fb3beb873ec0c071177237772` in
+`bcb03c22`, including the language server changes. Both a clean checkout
+of main and this branch reproduced the compiler and both runtime
+objects. The combined editor, SDK, host, regression and bootstrap checks
+passed 146 tests.
+
+The larger compiler on main includes the new front end, library features
+and changes to effect and access analysis. Use its own sources as the
+additional fixed project from here on. The clean producer on this project
+took 433.42 ms per full build and 12.18 ms per edit. The three process
+peaks were 1,045,968, 958,048 and 1,022,608 KiB, or 1,207,776, 1,116,112
+and 1,198,192 KiB including post-link. The main producer executed
+19,831,722 constructions, the merge 15,683,633. These are different
+inputs from the preceding experiments.
+
+## Keep single-use loads out of the syntax cache
+
+Use the session entry with caching disabled for an uncached build,
+check or inspection when available. Skip both reading and publishing
+parsed trees for a one-shot request. Invalidate any earlier syntax index
+when a raw client mixes modes. The legacy entry points and the editor
+keep their parse reuse. Covered transitions through both closed and lazy
+loads in the same compiler instance. Reproduced bootstrap and passed 126
+SDK, project and integration checks.
+
+On the starting project, four short rotating runs reduced the median
+peak from 1,026.5 to 719 MiB. A further split to drop syntax before
+emission measured 805.5 MiB and would add an intermediate type and two
+more transfers, so omitted it. On the larger main project, three short
+runs gave 1,132 vs 997 MiB, with full builds at 417.71 vs 417.57 ms.
+These short runs compare the same SDK on both sides. They exclude
+post-link and are separate from the regression gate.

@@ -9,7 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { Read, readArtifact } from "@voyd-lang/js-host";
+import {
+  createCompilerSession,
+  grant,
+  Read,
+  readArtifact,
+} from "@voyd-lang/js-host";
 import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import {
@@ -144,6 +149,46 @@ it("rebuilds the import-free analyzer without a Wasm emitter or linker", () => {
 
 it("matches fresh builds after edits, failures and overlapping requests", () =>
   incrementalBuilds(stage.rebuilt));
+
+it("keeps one-shot loads out of both syntax caches", async () => {
+  const call = createCompilerSession(stage.module);
+  const entry = "/src/main.voyd";
+  const request = {
+    entry,
+    root: "/src",
+    files: [{ file: entry, source: "pub fn main() -> i32 = 42" }],
+    packages: [],
+    include_tests: false,
+    optimize: true,
+  };
+  const check = async (workspace: boolean, cache: boolean) => {
+    const options = {
+      workspace,
+      all_tests: false,
+      changes: cache,
+      check_only: true,
+      cache,
+    };
+    const result = await call({
+      entryName: "compile_session",
+      args: [request, stage.normal, options],
+      grants: [
+        grant.handler("voyd.compiler.sources.read", (control) =>
+          control.tail([]),
+        ),
+      ],
+    });
+    expect(result).toMatchObject({ project: { output: { success: true } } });
+    return call({ entryName: "parse_cache_stats", args: [] });
+  };
+  // Alternate in a single instance so accidental retention is observable.
+  for (const workspace of [true, false]) {
+    await check(true, true);
+    expect(await check(true, true)).toMatchObject({ parsed: 0 });
+    expect(await check(workspace, false)).toMatchObject({ reused: 0 });
+    expect(await check(true, true)).toMatchObject({ reused: 0 });
+  }
+});
 
 it("preserves snapshots and evaluation order when avoiding copies", () =>
   borrowChecks(stage.rebuilt));

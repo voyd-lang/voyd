@@ -105,17 +105,14 @@ export function createSelfHostedCore(
     sources[entry] = inputs.source!;
     const checkOnly = entryName === "check_project";
     const compile = entryName === "compile_project" || checkOnly;
-    const cachedEntry =
-      !explainCosts &&
-      compile &&
-      entries.compile_session &&
-      (session || checkOnly)
+    const sessionEntry =
+      !explainCosts && compile && entries.compile_session
         ? ("compile_session" as const)
-        : entryName === "inspect_project" && entries.inspect_session && session
+        : entryName === "inspect_project" && entries.inspect_session
           ? ("inspect_session" as const)
           : undefined;
     const workspace =
-      cachedEntry ||
+      sessionEntry ||
       (entryName === "compile_project" && entries.compile_workspace)
         ? workspaceFiles(inputs)
         : undefined;
@@ -132,13 +129,13 @@ export function createSelfHostedCore(
     // with a full transfer. The guest alone decides which files match.
     const current = ++generation;
     const previous =
-      !explainCosts && compile && (!checkOnly || cachedEntry)
+      !explainCosts && compile && (!checkOnly || sessionEntry)
         ? lastIndex
         : undefined;
     lastIndex = undefined;
-    const invocation = cachedEntry
+    const invocation = sessionEntry
       ? {
-          entryName: cachedEntry,
+          entryName: sessionEntry,
           args: [
             request,
             object,
@@ -198,7 +195,7 @@ export function createSelfHostedCore(
       );
     }
     if (!compile) return raw;
-    if (checkOnly && !cachedEntry) {
+    if (checkOnly && !sessionEntry) {
       const inspected = raw as Checked;
       return { analysis: analysisOf(inspected, inspected.diagnostics) };
     }
@@ -206,7 +203,7 @@ export function createSelfHostedCore(
       ? (raw as { project: Project; costs: PerformanceCost[] })
       : undefined;
     const changes =
-      !explained && (cachedEntry || previous || workspace)
+      !explained && (sessionEntry || previous || workspace)
         ? (raw as Changes)
         : undefined;
     const project = explained?.project ?? changes?.project ?? (raw as Project);
