@@ -2478,9 +2478,14 @@ async function incrementalBuilds(stage: string) {
   // An unchanged raw request must neither expose the release cache key
   // nor make that key writable by the next in-place edit.
   raw.wasm.fill(0);
+  // Checks can queue several changes without touching those bytes. The
+  // next build can choose yet another revision, or undo the last check.
+  await warm.check({ ...options(1), optimizationLevel: "voyd" });
+  await warm.check({ ...options(4), optimizationLevel: "voyd" });
   const patched = await compare({ ...options(3), optimizationLevel: "voyd" });
   if (!patched.success) throw new Error(JSON.stringify(patched.diagnostics));
   structuredClone(patched.wasm, { transfer: [patched.wasm.buffer] });
+  await warm.check({ ...release, ...options(2) });
   const edited = await compare({ ...release, ...options(3) });
   if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
   expect(await edited.run({ entryName: "main" })).toBe(43);

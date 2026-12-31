@@ -4376,3 +4376,49 @@ requests around those boundaries, incomplete blocks, markup, nesting
 limits and truncated input. The latter included 8,126 requests with
 diagnostics. Bootstrap, 1,420 tests, 538 diagnostics, 84 identical
 binaries, 311 inspections and the separate 720 editor requests passed.
+
+## Keep a weak reference to the last linked image during checks
+
+Checking a project can queue several edits without emitting instructions.
+Keep a weak reference to the private image after a successful check. The
+guest determines whether it can apply the queued edits. A discarded
+image, failed check, fresh instance or intervening checkout still works
+with a full transfer. A release sharing the underlying bytes still
+detaches on the first write.
+
+Across 151 iterations on the merged compiler, medians in ms for the
+whole check and build pair were as follows.
+
+| Checked revision | Built revision | Before | After |
+| --- | --- | ---: | ---: |
+| Current | Current | 2.47 | 0.73 |
+| Edited | Edited | 2.81 | 2.13 |
+| Current | Edited | 2.82 | 2.05 |
+| Edited then reverted | Edited | 3.44 | 2.68 |
+
+A separate run at level none took 2.72 vs 0.87 ms on a hit, 3.17
+vs 2.30 ms after editing. Unchanged release took 1.51 vs 0.95 ms.
+An instruction change still took 1.79–1.83 seconds in release.
+
+Extended the existing private byte transfer case across several checks,
+a detached result and an undo. SDK and integration checks passed.
+Compared 1,321 checks and 622 builds (16 failures, 100 concurrent
+builds) with fresh results across all levels and instrumentation modes.
+In a separate diagnostic, eight forced collections between check and
+build all required a full transfer and eight immediate pairs used
+deltas. Both reproduced the original and edited compiler hashes.
+
+## Recheck the release path for instruction changes
+
+Reversing the comparison in the compiler changed three bytes near the
+end of a function. Inlining and local simplification changed both local
+indices. Of 1,265 protected functions on that input, none retained a
+byte-identical body. Directly copying changed instructions is unsafe.
+
+Two experiments expanded 10,991 checked record reads before inlining.
+Five rotated passes took 1,851 ms normally, 1,820 ms with a branch on
+a successful cast and 1,813 ms with a branch on failure. Preparing and
+pruning those expressions cost about 30 ms more. Running the resulting
+compilers took 346, 352 and 342 ms on V8 and 1,138, 1,138 and 1,139 ms
+on Wasmtime. Nested reads, field updates and loans showed only small
+mixed changes. Left the existing optimizer intact.

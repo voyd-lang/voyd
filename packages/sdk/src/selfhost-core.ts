@@ -81,7 +81,7 @@ export function createSelfHostedCore(
     : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
-  let lastImage: LinkedImage | undefined;
+  let lastImage: LinkedImage | WeakRef<LinkedImage> | undefined;
   let generation = 0;
   async function project({
     entryName,
@@ -134,9 +134,9 @@ export function createSelfHostedCore(
       include_tests: inputs.includeTests ?? false,
       optimize: inputs.optimize ?? false,
     };
-    // Only the immediately preceding successful compile can supply an
-    // index. An inspection, a failed load or a parallel checkout starts
-    // with a full transfer. The guest alone decides which files match.
+    // Reuse the index from the preceding successful build or check.
+    // An inspection, a failed load or a parallel checkout starts with
+    // a full transfer. The guest alone decides which files match.
     const current = ++generation;
     const previous =
       !explainCosts && compile && (!checkOnly || sessionEntry)
@@ -150,7 +150,18 @@ export function createSelfHostedCore(
       entries.compile_delta &&
       sessionEntry === "compile_session" &&
       !checkOnly;
-    const image = canPatch ? lastImage : undefined;
+    // A check may queue edits against the same guest image. Keep its
+    // private bytes available without pinning the last binary throughout
+    // a check-only session. A later compile_delta must confirm a match.
+    const pending =
+      checkOnly && lastImage && !(lastImage instanceof WeakRef)
+        ? new WeakRef(lastImage)
+        : lastImage;
+    const image = canPatch
+      ? pending instanceof WeakRef
+        ? pending.deref()
+        : pending
+      : undefined;
     lastImage = undefined;
     // Transfer a full index in bulk. Existing sessions usually need
     // only a handful of records from the changed files.
@@ -279,8 +290,10 @@ export function createSelfHostedCore(
       // of the last application. Keep the semantic session warm.
       !project.derived &&
       Object.keys(analysis.modules).length === project.sources.length
-    )
+    ) {
       lastIndex = analysis.modules;
+      if (checkOnly) lastImage = pending;
+    }
     return { output, api, analysis, costs: explained?.costs, linked };
   }
   return {
