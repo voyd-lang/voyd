@@ -197,12 +197,17 @@ pub fn generate(input: Generation) -> Emission
       Read: "record.get."
       Write: "record.set."
       Update: "record.local."
-    let name = prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
+      Snapshot: "record.copy."
+    let name = if accessor.kind is AccessKind::Snapshot:
+      prefix + decimal(accessor.layout)
+    else:
+      prefix + decimal(accessor.layout) + "." + decimal(accessor.index)
     names.push(NamedFunction { name, index: base + total })
     match accessor.kind
       Read: signature(~types, ["$ref"], result: accessor.lane)
       Write: signature(~types, ["$ref", accessor.lane], result: "void")
       Update: signature(~types, [accessor.lane, "$ref"], result: "$ref")
+      Snapshot: signature(~types, ["$ref"], result: "$ref")
     unsigned(~indices, type_index + type_count)
     blob(~code, access_body(~em, accessor))
     type_count += 1

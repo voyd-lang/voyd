@@ -14,7 +14,7 @@ use src::byte_views::{ byte_storage, cache_views, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
-use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot, leaf }
+use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot, snapshot_accessor, leaf }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
 use src::names::{ integer_type, text_span }
@@ -428,9 +428,14 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
       helper(~out, rt, name: rt_read_i32())
       return
     boxed(~out, rt, ty: first.ty)
-    if op == "copy" and ty == first.ty and leaf(em.storage, ty) and rt.symbols.contains(rt_copy_leaf()):
-      helper(~out, rt, name: rt_copy_leaf())
-      return
+    if op == "copy" and ty == first.ty and em.meta.optimize:
+      if leaf(em.storage, ty) and rt.symbols.contains(rt_copy_leaf()):
+        helper(~out, rt, name: rt_copy_leaf())
+        return
+      let target = snapshot_accessor(~em.storage, ty)
+      if target >= 0:
+        opcode(~out, 16, operand: target)
+        return
     helper(~out, rt, name: if op == "cell": rt_cell() else: if op == "read": rt_read() else: rt_copy())
     unbox(~out, rt, ty: ty)
     return

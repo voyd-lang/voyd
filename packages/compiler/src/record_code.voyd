@@ -2,9 +2,9 @@
 //! fields in source order. A cast checks field order, scalar tags and
 //! snapshot requirements. Records sharing all three can use the same
 //! struct in the recursive group and keep their nominal type tokens.
-use src::runtime_symbols::{ rt_type, rt_field, rt_record_children, rt_share_leaf, rt_unique_record,
+use src::runtime_symbols::{ rt_type, rt_field, rt_copy, rt_record_children, rt_share_leaf, rt_unique_record,
   rt_unique_value, rt_update_local, rt_write_field }
-use src::runtime_schema::{ record_parent, record_header, record_width, header_type, mutable_word, kind_record,
+use src::runtime_schema::{ record_parent, record_header, object_header, record_width, header_type, mutable_word, kind_record,
   project_keys, project_values, project_references }
 use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
 use src::emit::vector
@@ -105,6 +105,9 @@ pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
   let plan = em.storage
   let layout = plan.layouts.at(accessor.layout)
   let heap = plan.first_heap + accessor.layout
+  let kind = accessor.kind
+  if kind is AccessKind::Snapshot:
+    return snapshot_body(~em, heap, layout: layout)
   let key = layout.keys.at(accessor.index)
   let second = accessor.alternate
   var out = ByteBuffer()
@@ -114,12 +117,11 @@ pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
   record_block(~out, heap)
   // Local updates take the field first so its evaluation can replace
   // the receiver. Both forms of mutation require exclusive storage.
-  let kind = accessor.kind
   local(~out, if kind is AccessKind::Update: 1 else: 0)
-  match kind
-    Read: void
-    Write: helper(~out, em.runtime, name: rt_unique_record())
-    Update: helper(~out, em.runtime, name: rt_unique_value())
+  if kind is AccessKind::Write:
+    helper(~out, em.runtime, name: rt_unique_record())
+  if kind is AccessKind::Update:
+    helper(~out, em.runtime, name: rt_unique_value())
   cast_branch(~out, heap, depth: 0)
   if second >= 0:
     cast_branch(~out, plan.first_heap + second, depth: 1)
@@ -127,21 +129,19 @@ pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
   // A failed cast leaves the checked value on the stack. Only a read
   // can use it directly. A writer needs the original place or value.
   let token = intern(~em.meta, key)
-  match kind
-    Read:
-      constant(~out, token)
-      helper(~out, em.runtime, name: rt_field())
-      unbox(~out, em.runtime, ty: accessor.lane)
-    Write:
-      out.push(26)
-      local(~out, 0)
+  if kind is AccessKind::Read:
+    constant(~out, token)
+    helper(~out, em.runtime, name: rt_field())
+    unbox(~out, em.runtime, ty: accessor.lane)
+  else:
+    out.push(26)
+    local(~out, 0)
+    if kind is AccessKind::Write:
       constant(~out, token)
       local(~out, 1)
       boxed(~out, em.runtime, ty: accessor.lane)
       helper(~out, em.runtime, name: rt_write_field())
-    Update:
-      out.push(26)
-      local(~out, 0)
+    else:
       boxed(~out, em.runtime, ty: accessor.lane)
       local(~out, 1)
       constant(~out, token)
@@ -151,6 +151,64 @@ pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
     access_field(~out, plan.first_heap + second, index: accessor.alternate_index, kind: kind)
   out.push(11)
   out.as_bytes()
+
+// Most snapshots see an already shared record. Test the exact layout
+// once and read its flag directly. Bound the generated code for a first
+// snapshot by expanding only small lists of mutable fields. Children
+// still use the iterative runtime walk, even for recursive types.
+fn snapshot_body(~em: Emitter, heap: i32, { layout: Layout }) -> Bytes
+  var out = ByteBuffer()
+  let direct = layout.references.len() <= 4
+  out.push(if direct: 1 else: 0)
+  if direct:
+    out.push(1)
+    out.push(100) // (ref Record)
+    signed(~out, to_i64(heap))
+  record_block(~out, heap)
+  local(~out, 0)
+  cast_branch(~out, heap, depth: 0)
+  helper(~out, em.runtime, name: rt_copy())
+  out.push(15)
+  out.push(11)
+  if direct:
+    opcode(~out, 34, operand: 1) // local.tee
+  let shared = shared_field()
+  out.push(251)
+  out.push(4) // struct.get_u
+  unsigned(~out, heap)
+  unsigned(~out, shared)
+  out.push(4)
+  out.push(64)
+  local(~out, 0)
+  out.push(15)
+  out.push(11)
+  if direct:
+    // Mark the owner before following any edge back to it.
+    local(~out, 1)
+    constant(~out, 1)
+    out.push(251)
+    out.push(5) // struct.set
+    unsigned(~out, heap)
+    unsigned(~out, shared)
+    for field in layout.references:
+      get(~out, heap, index: field.index, slot: 1)
+      if field.leaf and em.runtime.symbols.contains(rt_share_leaf()):
+        helper(~out, em.runtime, name: rt_share_leaf())
+      else:
+        helper(~out, em.runtime, name: rt_copy())
+        out.push(26)
+  local(~out, 0)
+  if not direct:
+    helper(~out, em.runtime, name: rt_copy())
+  out.push(11)
+  out.as_bytes()
+
+fn shared_field() -> i32
+  let fields = object_header()
+  for i in 0..<fields.len():
+    if fields.at(i) == "shared":
+      return i
+  panic("Missing record sharing flag")
 
 fn record_block(~out: ByteBuffer, heap: i32) -> void
   out.push(2)

@@ -3560,3 +3560,47 @@ All nine pairings of the three private formats accepted matching
 versions and rejected mismatches. The array, append and return probes
 passed 1,185, 1,344 and 1,152 cases per optimization level on both
 engines.
+
+## Snapshot concrete records through their preferred layout
+
+An exact-layout probe reached 4,398,733 snapshot calls on the merged
+project. Six layouts accounted for 3,972,448 of them. On the most
+frequent layout, 2,313,933 of 2,626,235 calls could return immediately
+because the record was already shared.
+
+Allocate a snapshot helper on first use. A checked cast keeps host
+records and other field orders on the generic path. Read the sharing
+flag on the typed receiver. For a first snapshot with up to four
+references, mark the owner before any children. Known collections can
+be marked directly. Any other child goes to the iterative runtime walk.
+This bounds both code growth for wide shapes and stack depth on chains.
+
+| Warm Wasmtime compile in ms | Merged | Frozen |
+| --- | ---: | ---: |
+| Previous runtime | 814.14 | 557.98 |
+| First use | 706.50 | 478.45 |
+| Second use | 732.13 | 486.13 |
+| Fourth use | 735.55 | 489.71 |
+| Ninth use | 744.30 | 486.54 |
+
+These are three-sample medians during development. Delaying the helper
+until another static site saved 3,600 bytes on the merged output but
+missed hot loops with one site. Expanding every field saved about
+11,500 temporary vectors while adding another 2,554 bytes and slowing
+the merged compile relative to the four-field limit. Across three
+alternating V8 pairs, full builds measured 256.93 vs 255.13 ms and
+edits 2.75 vs 2.72 ms on the merged input.
+
+For 262,144 stores and reads of a record with two children, V8 took
+7.06 vs 5.19 ms and Wasmtime 27.55 vs 23.89 ms. Post-linked they
+took 7.79 vs 6.81 and 23.24 vs 18.39 ms respectively. The release
+compiler benchmark grew from 48,239 to 48,331 bytes and the requests
+benchmark from 56,011 to 56,038 bytes. The empty program and ray
+tracer were unchanged in size.
+
+The shared storage fixture runs both constructor orders and checks
+that the emitted snapshot has a direct collection mark and a fallback.
+Both bootstraps, the compiler, conformance, host, SDK, editor and
+inspection comparisons passed. Diagnostics matched in all 538 cases.
+Ten of 84 compiled binaries changed. The alias, append and return
+checks passed all 3,681 cases per optimization level on both engines.

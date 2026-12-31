@@ -21,6 +21,7 @@ pub union AccessKind
   Read
   Write
   Update
+  Snapshot
 
 pub obj Accessor {
   layout: i32, index: i32, lane: String, kind: AccessKind, alternate: i32, alternate_index: i32
@@ -195,7 +196,9 @@ fn install(~plan: Storage, layout: Layout) -> i32
   if orders.len() < 8:
     orders.push(layout.id)
     plan.orders[first] = orders
-  // Three accessor slots per field. Emit a helper on first use.
+  // One slot for snapshots of the whole record, then three per field.
+  // Emit a helper on first use.
+  plan.accesses.push(-1)
   for i in 0..<layout.keys.len():
     plan.accesses.push(-1)
     plan.accesses.push(-1)
@@ -239,6 +242,24 @@ pub fn constructor(plan: Storage, value: IR) -> i32
       return -1
     i += 1
   id
+
+// Use the preferred constructor order. A different order or a host
+// record takes the general snapshot path after the checked cast.
+pub fn snapshot_accessor(~plan: Storage, ty: String) -> i32
+  match plan.families[ty]
+    None: -1
+    Some { value }:
+      let id = value.at(0)
+      let slot = plan.layouts.at(id).first_slot
+      let existing = plan.accesses.at(slot)
+      if existing >= 0:
+        return existing
+      let next = plan.first_accessor + plan.accessors.len()
+      plan.accesses[slot] = next
+      plan.accessors.push(Accessor {
+        layout: id, index: 0, lane: "$ref", kind: AccessKind::Snapshot {}, alternate: -1, alternate_index: -1
+      })
+      next
 
 // Allocate an accessor only when it is used. Cover two field orders.
 // Other layouts, other variants and generic host records use reflection.
@@ -306,7 +327,8 @@ fn field_slot(layout: Layout, key: String, { lane: String }) -> i32
 
 pub fn access_slot(layout: Layout, index: i32, { kind: AccessKind }) -> i32
   let offset = match kind
-    Read: 0
-    Write: 1
-    Update: 2
+    Snapshot: 0
+    Read: 1
+    Write: 2
+    Update: 3
   layout.first_slot + index * 3 + offset

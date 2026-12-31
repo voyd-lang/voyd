@@ -248,6 +248,14 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(w.update_batch(true)).toBe(3);
     if (level === "voyd") {
       const functions = wasmText.split("\n (func ");
+      // Both constructor orders reach this snapshot. The preferred
+      // order can mark the array directly, the other must still detach.
+      const snapshot = functions
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::update_batch "))
+        ?.match(/\(call (\$record\.copy\.\d+)\b/)?.[1];
+      const copy = functions.find((fn) => fn.startsWith(`${snapshot} `));
+      expect(copy).toContain("(call $record.shareLeaf");
+      expect(copy).toMatch(/\(call \$copy\s/);
       for (const op of ["get", "set"]) {
         const accessors = functions.filter((fn) =>
           fn.startsWith(`$record.${op}.`),
