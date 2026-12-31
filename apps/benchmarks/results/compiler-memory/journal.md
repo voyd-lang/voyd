@@ -436,3 +436,25 @@ again and verified 1,294 tests. All 538 diagnostics and 84 binaries
 matched the string change. Full builds were close (355.51 vs 356.34 ms).
 This pair had a higher peak (964 vs 1,043 MiB) and edits measured 6.92
 vs 7.47 ms. Recheck these alongside the effect and lexer changes.
+
+## Cut temporary work in effect evaluation
+
+Construct the observed place once on a load. On a store preserve staged
+places and supply an empty place directly for values. Reserve the slot
+and operand counts that are already known. Skip path folding and row
+processing when the result has no callable sources, and build field
+paths only for actual sources. Keep the read and write observations on
+arguments to calls, requests and dispatches.
+
+On the main workload the change saved 341,787 constructions, reaching
+10,321,185. Three rotating runs measured 354.59 vs 352.84 ms full
+builds, 7.50 vs 7.03 ms edits and 1,088 vs 954 MiB peak. Frozen builds
+were about even at 215.33 vs 215.69 ms and 713 vs 721 MiB. The compiler,
+analyzer, runtimes, 1,294 tests and the two-mode parity probe all passed.
+
+A shared table of ASCII token spellings saved 135,455 spans. Loading
+that constant inside the loop added 135,589 empty argument vectors.
+Hoisting it fixed the construction count but peak went up on both
+inputs. Retain the ordinary source slices for now. Rebuilding only
+changed paths during byte view lowering saved just 4,551 constructions
+and did not justify the additional traversal bookkeeping.
