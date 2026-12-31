@@ -19,12 +19,13 @@ pub obj Site {
 pub obj Metadata {
   strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>, site_base: i32,
   functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
-  tables: Array<DispatchTable>, operations: Array<Operation>,
+  direct_targets: bool, tables: Array<DispatchTable>, operations: Array<Operation>,
   header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packing: ArrayLanes
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
+    direct_targets: false,
     strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], site_base: 0, functions: [], first_function: 0, rows: ByteBuffer(),
     header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     packing: ArrayLanes {
@@ -149,6 +150,49 @@ fn tokens(~m: Metadata, values: Array<String>) -> i32
     ids.push(intern(~m, value))
   row(~m, ids)
 
+// A short reverse search is cheaper than an additional layout check.
+let target_threshold = 64
+
+pub fn wide_dispatch(m: Metadata) -> bool
+  if m.optimize:
+    for table in m.tables:
+      if table.witnesses.len() >= target_threshold:
+        return true
+  false
+
+fn dispatch_row(~m: Metadata, s: Site) -> i32
+  if not m.direct_targets or s.targets.len() < 2 * target_threshold or s.op != "dispatch":
+    return tokens(~m, s.targets)
+  // Intern in site order even if this row turns out to be sparse.
+  // The public artifact always has the original name and target pairs.
+  var pairs = Array<i32>(capacity: s.targets.len())
+  var low = 2147483647
+  var high = 0
+  var i = 0
+  while i < s.targets.len():
+    let id = intern(~m, s.targets.at(i))
+    if id < low:
+      low = id
+    if id > high:
+      high = id
+    pairs.push(id)
+    pairs.push(intern(~m, s.targets.at(i + 1)))
+    i += 2
+  // Token zero is the empty string, never a witness type. It marks a
+  // dense row [0, lowest token, targets...] with zero in any holes.
+  // Include both header words when comparing with the original pairs.
+  let length = high - low + 3
+  if length > pairs.len():
+    return row(~m, pairs)
+  var result = Array<i32>(capacity: length)
+  result.push(0)
+  result.push(low)
+  i = 0
+  while i < pairs.len():
+    indexed(~result, key: pairs.at(i) - low + 2, value: pairs.at(i + 1))
+    i += 2
+  row(~m, result)
+
 fn indexed(~entries: Array<i32>, { key: i32, value: i32 }) -> void
   while entries.len() <= key:
     entries.push(0)
@@ -189,7 +233,7 @@ fn site_table(~m: Metadata) -> i32
     let columns = site_columns<i32>(
       ty: intern(~m, s.ty), reply: reply, name: intern(~m, s.name), inputs: tokens(~m, s.inputs),
       operation: intern(~m, s.op), args: tokens(~m, s.types), fields: tokens(~m, s.names),
-      targets: tokens(~m, s.targets), reads: projections(~m, s, marker: "read:"),
+      targets: dispatch_row(~m, s), reads: projections(~m, s, marker: "read:"),
       writes: projections(~m, s, marker: "write:"), id: intern(~m, id), label: intern(~m, label),
       mutable: mutable, resumes: resumes
     )

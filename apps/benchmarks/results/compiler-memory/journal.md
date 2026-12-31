@@ -2967,3 +2967,40 @@ Changing the receiver set preserves distinct method specializations
 and repeated entries. Bootstrap, 1,320 compiler and conformance
 checks, 81 host and SDK checks, 538 diagnostic results, 84 binaries,
 311 inspections and 720 editor requests passed.
+
+## Index dense witness rows in the linked runtime
+
+Runtime dispatch searched the name and target pairs from the end.
+Index by the difference from the lowest token if a site has at least
+64 entries and the direct array, including its two header words, fits
+in the original pair count. A zero marker distinguishes a dense row
+from a nonempty type name. Zero also denotes a hole or an out-of-range
+lookup. This permits the resolver to keep searching through a wrapped
+trait. The compiler only switches the private representation when
+linking an object that supplies the extended reader. The public
+artifact keeps the same targets and spelling order.
+
+An initial trial for eight or more witnesses raised V8 time for
+16 witnesses from 4.31 to 5.95 ms. The final threshold preserved the
+original bytes at 2, 32 and 63. With 262,144 calls rotating through
+128 receivers, 11 V8 samples and 9 native samples gave these medians
+in ms.
+
+| Engine | Voyd before | Voyd after | Release before | Release after |
+| --- | ---: | ---: | ---: | ---: |
+| V8 | 12.54 | 7.77 | 10.50 | 6.84 |
+| Wasmtime | 65.83 | 24.53 | 24.24 | 16.59 |
+
+At 256 receivers the same Voyd tests went from 19.51 to 7.87 and
+105.56 to 24.07 ms. Repeatedly choosing only the final receiver
+already took one comparison. On V8 that case took 3.71 vs 3.80 ms.
+The linked module at 256 receivers shrank by 457 bytes.
+
+Combined dense and ordinary sites and a receiver mismatch in
+the emitter fixture. An additional matrix of both stages and runtime
+objects covered packed, interleaved and sparse keys, instrumented
+modules and all three optimization levels. Verified 204 builds,
+18,468 V8 calls, the failing receiver at each build and 4,131 native
+calls in 39 modules. Bootstrap, 1,320 compiler and conformance
+checks, 81 host and SDK checks, diagnostics, public artifacts,
+inspections, four older runtime objects and editor requests passed.

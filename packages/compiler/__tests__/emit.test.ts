@@ -203,6 +203,7 @@ pub fn main(offset: i32): Job -> i32
     });
 
     it("specializes value witnesses before planning direct and resumable calls", async () => {
+      const codes = Array.from({ length: 64 }, (_, i) => `Code${i}`);
       const source = `trait Score
   fn points(self) -> i32
 impl Score for i32
@@ -254,7 +255,25 @@ impl Hop for i32
   fn next(self) -> i32
     if self == 0: 42 else: go(self - 1)
 fn go(value: Hop) -> i32 = value.next()
-pub fn tail(n: i32) -> i32 = go(n)`;
+pub fn tail(n: i32) -> i32 = go(n)
+
+trait Code
+  fn digit(self) -> i32
+${codes
+  .map(
+    (name, i) => `obj ${name} {}
+impl Code for ${name}
+  fn digit(self) -> i32 = ${i}`,
+  )
+  .join("\n")}
+pub fn digit(value: Code) -> i32 = value.digit()
+pub fn other() -> Score = 1.0
+pub fn digits() -> i32
+  let values: Array<Code> = [${codes.map((name) => name + " {}").join(", ")}]
+  var sum = 0
+  for value in values:
+    sum += digit(value)
+  sum`;
       const result = await compile({
         entryPath: "src/main.voyd",
         source,
@@ -285,6 +304,23 @@ pub fn tail(n: i32) -> i32 = go(n)`;
       // skip the outer field adapter and reach the original copied Holder.
       expect(w.nested()).toBe(42);
       expect(w.projected()).toBe(61);
+      // A dense row and the smaller pair rows above share one reader.
+      // Reflection still lists every name. A token outside the row
+      // must miss, even when the argument is a valid, unrelated trait.
+      const wide = artifact.sites.find(
+        (site) =>
+          site.op === "dispatch" &&
+          source.slice(site.span.start, site.span.end) === "value.digit()",
+      )!;
+      expect(Object.keys(wide.targets!)).toHaveLength(codes.length);
+      expect(w.digits()).toBe((codes.length * (codes.length - 1)) / 2);
+      const foreign = w.other();
+      const error = panic(
+        w,
+        () => w.digit(foreign),
+        /Missing trait implementation/,
+      );
+      expect(artifact.sites[error]).toEqual(wide);
       expect(!!artifact.exports.tail?.suspending).toBe(!optimize);
       const tail = w.tail(1024);
       expect(optimize ? tail : w["$unbox.i32"](tail)).toBe(42);

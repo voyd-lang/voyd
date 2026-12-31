@@ -4,7 +4,7 @@
 //! same amount as the direct calls, without changing dispatch tokens.
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, leb, read_blob, signed, unsigned }
-use src::metadata::{ Image, Metadata, image, intern }
+use src::metadata::{ Image, Metadata, image, intern, wide_dispatch }
 use src::relocations::{ References, references }
 use src::program::Headers
 
@@ -31,11 +31,20 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
+  // Select the extended reader and its row format together. Older
+  // runtime objects and programs with only small tables keep the
+  // original call graph and pair representation.
+  var alternatives = Dict<i32, i32>()
+  if wide_dispatch(meta):
+    let linear = rt.symbols["siteTarget"] ?? -1
+    let indexed = rt.symbols["siteTarget.indexed"] ?? -1
+    if linear >= 0 and indexed >= 0:
+      alternatives[linear] = indexed
+      meta.direct_targets = true
   // slots.adopt and slots.forType dispatch only on the metadata element
   // column. With no packed entries they always use reference vectors.
   // Private scalarized arrays have their own constructors and can still
   // reach the general load, copy and write helpers.
-  var alternatives = Dict<i32, i32>()
   if meta.packed.is_empty():
     for symbol in ["slots.adopt", "slots.forType"]:
       let index = rt.symbols[symbol] ?? -1
