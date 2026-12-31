@@ -395,6 +395,9 @@ pub fn main() -> i32
   const invalid = { source: source.replace("main()", "'bad\0name'()") };
   const check = await sdk.check(invalid);
   expect(check.diagnostics).toMatchObject([{ code: "constant-hash" }]);
+  expect(await createSdk({ compilerCache: "none" }).check(invalid)).toEqual(
+    check,
+  );
   const failed = await sdk.compile(invalid);
   expect(failed.success).toBe(false);
   expect(failed.diagnostics).toEqual([

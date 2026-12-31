@@ -70,9 +70,26 @@ fn empty_world(types: Types) -> World
 pub fn analyze(graph: Graph, {
   include_tests: bool, all_tests: bool = false, fold_literals: bool = false
 }) -> Analysis
+  select_program(verify_program(graph, include_tests: include_tests, all_tests: all_tests, fold_literals: fold_literals))
+
+// Keep unpruned bodies private to semantics. Once verification returns,
+// selecting reachable functions needs neither the parser nor the World.
+pub obj Verified { priv analysis: Analysis, priv select: bool, priv fold_literals: bool }
+
+pub fn verify_program(graph: Graph, {
+  include_tests: bool, all_tests: bool, fold_literals: bool, check_only: bool = false
+}) -> Verified
   var w = world_for(element_signatures(graph))
   let api = signatures(~w, include_tests: include_tests, all_tests: all_tests)
-  checked_analysis(~w, api, fold_literals: fold_literals)
+  verify(~w, api, fold_literals: fold_literals, check_only: check_only)
+
+pub fn select_program(input: Verified) -> Analysis
+  let analysis = input.analysis
+  if not input.select:
+    return analysis
+  var view = analysis.view
+  reachable(~view, externals: analysis.api.externals, fold_literals: input.fold_literals)
+  Analysis { view, diagnostics: analysis.diagnostics, api: analysis.api, trace: analysis.trace }
 
 // Close all declaration-level inputs before starting the body queue.
 // Incremental and closed builds share this exact order of registration.
@@ -115,6 +132,11 @@ fn concrete_body(graph: Graph, d: Decl) -> bool
 pub fn checked_analysis(~w: World, api: Interfaces, {
   fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace
 }) -> Analysis
+  select_program(verify(~w, api, fold_literals: fold_literals, replay: replay, previous: previous))
+
+fn verify(~w: World, api: Interfaces, {
+  fold_literals: bool, replay: Array<Replacement> = [], previous?: Trace, check_only: bool = false
+}) -> Verified
   let initial = w
   let verified = check_program(~w, [], replay: replay, previous: previous)
   if initial.types.diagnostics.is_empty() and not w.types.diagnostics.is_empty():
@@ -139,13 +161,14 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   if not issues.is_empty():
     issues.extend(w.types.diagnostics)
     w.types.diagnostics = issues
-  if w.trace.enabled:
-    // The editor needs the checked queue for dependency analysis, but
-    // no pruned exports, linked shapes or backend reachability analysis.
+  if w.trace.enabled or check_only:
+    // The editor needs the checked queue for dependency analysis.
+    // A one-shot check consumes the public API and diagnostics only.
     if w.types.diagnostics.is_empty():
       w.types.diagnostics = key_warnings(w.types, w.functions)
     let empty = ProgramCodegenView { functions: [], types: [], tests: [], tables: [], operations: [], requirements: [] }
-    return Analysis { view: empty, diagnostics: w.types.diagnostics, api, trace: w.trace }
+    let analysis = Analysis { view: empty, diagnostics: w.types.diagnostics, api, trace: w.trace }
+    return Verified { analysis, select: false, fold_literals }
   var types = w.types.order
   link_shapes(w.types, ~types)
   var tables = Array<DispatchTable>()
@@ -154,11 +177,12 @@ pub fn checked_analysis(~w: World, api: Interfaces, {
   var operations = Array<Operation>()
   for spec in w.requests:
     operations.push(spec.operation)
-  var view = ProgramCodegenView { functions: w.functions, types, tests: w.tests, tables, operations, requirements: [] }
-  if w.types.diagnostics.len() == 0:
+  let view = ProgramCodegenView { functions: w.functions, types, tests: w.tests, tables, operations, requirements: [] }
+  let select = w.types.diagnostics.is_empty()
+  if select:
     w.types.diagnostics = key_warnings(w.types, w.functions)
-    reachable(~view, externals: api.externals, fold_literals: fold_literals)
-  Analysis { view, diagnostics: w.types.diagnostics, api, trace: w.trace }
+  let analysis = Analysis { view, diagnostics: w.types.diagnostics, api, trace: w.trace }
+  Verified { analysis, select, fold_literals }
 
 // An error can leave partial specializations, locals and inferred types.
 // Probe each unvisited declaration from the last clean snapshot. Register

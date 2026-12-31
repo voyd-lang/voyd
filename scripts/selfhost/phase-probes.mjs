@@ -104,6 +104,10 @@ export function instrument(bytes) {
     "compiler.voyd": {
       "binary::read_runtime": ["read", "resolve"],
       "semantics::analyze": ["semantics", "optimize"],
+      // One-shot compilation can drop syntax between checking all
+      // bodies and selecting the program. Both are semantic work.
+      "semantics::verify_program": ["semantics", null],
+      "semantics::select_program": [null, "optimize"],
       "interfaces::index_declarations": ["declarations", "sdk"],
       // Indexing can precede lowering. Stop serialization at the return
       // from assembly so SDK transfer belongs to the same phase either way.

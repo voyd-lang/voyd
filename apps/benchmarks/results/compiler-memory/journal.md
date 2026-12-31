@@ -1149,3 +1149,30 @@ and a host-supplied array. Both bootstrap runtimes, 1,303 compiler
 and conformance tests, 77 SDK and host tests, 538 diagnostics, 84
 interface comparisons, 311 inspection checks, 432 resized edits and
 24 boundary tests passed.
+
+## Release the source graph before reachability
+
+Verification produces a private semantic result. The SDK can now
+return from loading and checking before selecting exported functions.
+The editor still needs the checked queue and a cached session also
+needs its dependency and replay data. An uncached check only needs the
+public interface, diagnostics and module index. It skips shape linking
+and reachability after computing warnings. The phase probe counts both
+verification and selection as semantics.
+
+On main, the forced-collection diagnostic measured 54.1 MB entering
+reachability and 59.1 MB leaving it, down from 76.9 and 81.8 MB.
+The frozen equivalents fell from 58.5 and 61.8 to 42.2 and 45.6 MB.
+In an initial variant the frame running the optimizer held the
+unpruned input too. Introducing a separate selection frame eliminated
+the extra 5.2 MB. The original checked and lowered bodies still
+overlap during emission.
+
+Eleven alternating uncached checks of each input gave the same
+analysis. Frozen checks measured 145.76 to 140.42 ms, main 214.99 to
+212.79 ms. Three processes per compiler on the merged input measured
+315.96 to 317.27 ms for full builds, 3.78 to 3.70 ms for edits and
+642,448 to 645,616 KiB peak RSS. Two more traces measured 618 and
+620 MiB. The 84 compiled modules were byte-identical. All 538
+diagnostic comparisons, 311 fresh and cached checks and inspections,
+1,303 compiler and conformance tests and 77 SDK and host tests passed.

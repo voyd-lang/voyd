@@ -16,7 +16,7 @@ use src::modules::{ Graph, Request, link }
 use src::parser::{ Document, parse, reparse }
 use src::relink::{ Image, queue_edits, relink }
 use src::runtime_schema::object_version
-use src::semantics::{ Analysis, analyze }
+use src::semantics::{ Analysis, Verified, analyze, select_program, verify_program }
 use src::source::{ Compilation, Diagnostic, SourceFile }
 use src::syntax::{ Parsed, parsed_file }
 use src::view::{ ProgramCodegenView, public_program }
@@ -149,10 +149,15 @@ fn build_session(request: Request, rt: Runtime, { options: SessionOptions }): So
   let ready = prepare_session(request, rt, options: options)
   produce(request, rt, ready: ready, cache: options.cache, check_only: options.check_only)
 
+// End the load frame before selecting reachable functions. Keep the
+// unpruned program out of the caller that will run the optimizer.
 fn prepare_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Prepared
+  select_project(verify_session(request, rt, options: options))
+
+fn verify_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Preparation
   let loaded = load_session(request, rt, options: options)
   prepare(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
-    partial: true, cache: options.cache)
+    partial: true, cache: options.cache, check_only: options.check_only)
 
 pub obj Explained { project: Project, costs: Array<Cost> }
 
@@ -168,7 +173,8 @@ pub fn compile_explained(request: Request, runtime: Bytes, all_tests: bool, work
 fn project(request: Request, rt: Runtime, {
   loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false, report?: Ref<Array<Cost>>
 }) -> Changes
-  let ready = prepare(request, rt, loaded: loaded, all_tests: all_tests, changes: changes, partial: partial, cache: false)
+  let ready = select_project(prepare(request, rt, loaded: loaded, all_tests: all_tests,
+    changes: changes, partial: partial, cache: false))
   publish(produce(request, rt, ready: ready, report: report, cache: false, check_only: false))
 
 // Finish the declaration index before returning from the load and
@@ -179,9 +185,19 @@ obj ProjectIndex {
 }
 obj Prepared { update: Update, image: Optional<Image>, index: ProjectIndex }
 
+obj OneShot { verified: Verified, index: ProjectIndex }
+type Preparation = Prepared | OneShot
+
+fn select_project(input: Preparation) -> Prepared
+  match input
+    Prepared: input
+    OneShot:
+      let update = Update { analysis: checked(select_program(input.verified)), local: false, edits: [] }
+      Prepared { update, image: None {}, index: input.index }
+
 fn prepare(request: Request, rt: Runtime, {
-  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool, cache: bool
-}) -> Prepared
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool, cache: bool, check_only: bool = false
+}) -> Preparation
   let image = take_image()
   let graph = loaded.graph
   var unchanged = Array<String>()
@@ -205,18 +221,19 @@ fn prepare(request: Request, rt: Runtime, {
           items.extend(declarations[prefix..(declarations.len() - suffix)])
         else:
           items.extend(declarations)
-  let index = index_declarations(items, graph)
-  let fold_literals = request.optimize and not rt.instrument
-  let update = if cache:
-    update_analysis(graph, Settings { include_tests: request.include_tests, all_tests, fold_literals }, revision: loaded.revision)
-  else:
-    discard()
-    let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
-    Update { analysis: checked(analysis), local: false, edits: [] }
-  let result = ProjectIndex {
-    derived: not graph.applications.is_empty(), sources: graph.sources, declarations: index, unchanged, edits
+  let index = ProjectIndex {
+    derived: not graph.applications.is_empty(), sources: graph.sources,
+    declarations: index_declarations(items, graph), unchanged, edits
   }
-  Prepared { update, image: pending_image(image, update), index: result }
+  let fold_literals = request.optimize and not rt.instrument
+  if cache:
+    let settings = Settings { include_tests: request.include_tests, all_tests, fold_literals }
+    let update = update_analysis(graph, settings, revision: loaded.revision)
+    return Prepared { update, image: pending_image(image, update), index }
+  discard()
+  let verified = verify_program(graph, include_tests: request.include_tests, all_tests: all_tests,
+    fold_literals: fold_literals, check_only: check_only)
+  OneShot { verified, index }
 
 // Release the checking and lowering frames before relocating code and
 // serializing metadata. Preserve the public index and diagnostics.
