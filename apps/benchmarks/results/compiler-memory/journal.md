@@ -2401,3 +2401,41 @@ unions, bounds, nested boxes, records, tuples and functions. Matched
 another 438 argument cases and 312 method cases in both cache modes.
 Bootstrap, compiler, conformance, host, SDK, inspection and editor
 tests passed, with 538 diagnostic results and 84 binaries unchanged.
+
+## Retain a byte span for slices and appends
+
+A Bytes local can feed indexed reads and also supply the range for a
+slice or bulk append. Keep the original owner in its local and put the
+cached backing storage after the offset and length. The store evaluates
+the owner once. Refresh all three fields on each iteration. All other
+consumers still disqualify the optimization, including a return of the
+original Bytes value. A suspended function keeps its usual frame.
+
+Medians in ms over 262,144 operations, 11 V8 and nine Wasmtime warm
+samples per stage. These functions combined a length or index read
+with a bulk transfer or returned a slice.
+
+| Operation | V8 | V8 new | Wasmtime | Wasmtime new | Wasmtime release | Wasmtime release new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Scan then append | 3.228 | 3.045 | 16.854 | 4.528 | 6.963 | 3.881 |
+| Scan then copy prefix | 2.918 | 2.759 | 16.084 | 4.827 | 6.941 | 4.297 |
+| Return prefix | 0.228 | 0.228 | 6.026 | 4.035 | 3.104 | 1.675 |
+| Check length then append | 2.685 | 2.210 | 5.356 | 3.356 | 3.099 | 2.439 |
+
+Removing the cast alone measured 14.76 and 14.08 ms on the two scans
+on Wasmtime. In the mixed module the read-only control on V8 measured
+1.081 vs 1.195 ms and 1.168 vs 1.162 after release. Compiled alone,
+the control was byte-identical on both levels.
+
+The change saved 42,327 constructions and an estimated 1.31 MB on
+the merged project. Wasmtime measured 1,355.01 vs 1,351.89 ms. Three
+rotations on V8 measured 269.29 vs 268.82 ms on main and 172.42 vs
+173.15 on frozen with respective peaks of 654,800 vs 597,408 and
+488,704 vs 494,928 KiB. The local mixed-use test has a bigger gain.
+
+Extended the storage fixture with a loop carrying distinct ranges and
+an escape check on the dynamic type. Ran 540 cases on each host with
+repeated snapshots, overlapping appends, UTF-8 splits, escaped keys and
+all three optimization levels. Bootstrap, compiler, conformance, SDK,
+host, editor and inspection checks passed. Compared 538 diagnostics and
+84 public surfaces. Three binaries changed in the optimized mode.

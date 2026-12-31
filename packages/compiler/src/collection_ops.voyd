@@ -10,7 +10,7 @@ use src::runtime_symbols::{
   rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_text_checked_range, rt_vector_item
 }
 use src::runtime_schema::{ packed_type, bytes_type, kind_array, vector_type }
-use src::byte_views::span_owner
+use src::byte_views::{ byte_storage, span_owner }
 use src::binary::{ signed, unsigned }
 use src::emit::emit
 use src::metadata::{ intern, literal_slot, site }
@@ -226,7 +226,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     local(~out, value.slot + 1)
     out.push(79) // i32.ge_u catches negative indices too
     checked(~em, ~out, site: access, span: value.span, message: "Bytes index out of bounds")
-    local(~out, args.at(0).slot)
+    local(~out, byte_storage(em, args.at(0).slot, offset: value.slot))
     local(~out, value.slot)
     local(~out, index)
     out.push(106) // i32.add

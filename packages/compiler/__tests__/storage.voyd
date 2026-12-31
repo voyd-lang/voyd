@@ -332,6 +332,23 @@ pub fn append_window(start: i32, count: i32) -> ByteBuffer
   bytes.extend(window.slice(from: start, len: count))
   bytes
 
+pub fn mixed_views(input: String) -> ByteBuffer
+  var out = ByteBuffer()
+  for offset in 0..2:
+    let data = input.slice(bytes: offset, len: 3).to_string().to_bytes()
+    let last = data.len() - 1
+    out.extend(data.slice(from: 0, len: last))
+    out.push(data.at(last))
+    out.extend(data)
+  out
+
+pub fn escaped_view(input: String) -> Bytes
+  let data = input.to_bytes()
+  var out = ByteBuffer()
+  out.extend(data)
+  assert(out.len() == data.len() and data.at(0) == 65)
+  data
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0
