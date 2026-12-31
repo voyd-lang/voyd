@@ -2,6 +2,7 @@ import { optimizeBinaryenModule } from "@voyd-lang/lib/binaryen-optimize.js";
 import { sameBytes } from "@voyd-lang/lib/bytes.js";
 import binaryen from "binaryen";
 import { readLinkedModule } from "./link-map.js";
+import { relocateRelease } from "./relocate-release.js";
 
 /** Shared by Node and browser SDKs. The compiler and its reproducible
  * bootstrap remain independent of the optional host-side optimizer. */
@@ -10,14 +11,22 @@ export function postLink(
   emitWasmText = false,
   cache?: PostLinkCache,
 ) {
-  // Compare the entire freshly linked module, including the ABI and
-  // debug sections. Avoid retaining WAT and never expose cached bytes.
+  // Avoid retaining WAT and never expose cached bytes.
   const last = cache?.last;
-  if (!emitWasmText && last && sameBytes(wasm, last.input)) {
-    // Adopt an equal fresh image too. The next unchanged request can
-    // use identity without keeping two copies of the same module.
-    last.input = wasm;
-    return { wasm: last.bytes.slice(), wasmText: undefined };
+  if (!emitWasmText && cache && last) {
+    if (sameBytes(wasm, last.input)) {
+      // Adopt an equal fresh image too. The next unchanged request can
+      // use identity without keeping two copies of the same module.
+      last.input = wasm;
+      return { wasm: last.bytes.slice(), wasmText: undefined };
+    }
+    const bytes = relocateRelease(wasm, last);
+    if (bytes) {
+      // A module also exposes its custom sections. Only an exact hit
+      // above can reuse an already compiled WebAssembly.Module.
+      cache.last = { input: wasm, bytes };
+      return { wasm: bytes.slice(), wasmText: undefined };
+    }
   }
   const debug = binaryen.getDebugInfo();
   try {

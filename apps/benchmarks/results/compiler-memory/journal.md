@@ -3766,3 +3766,31 @@ records. Bootstrap, 1,335 compiler and conformance tests, 82 SDK and
 host tests, 538 diagnostic comparisons and the inspection, editor,
 incremental link, shape and alias probes passed. Four of the 84 modules
 changed code with all public contracts intact.
+
+## Relocate optimized release metadata across source edits
+
+An edit can change the ABI's source positions or the source map while
+the Wasm instructions, data and names remain identical. Split only the
+linker's known section order. Require equality of the bytes Binaryen
+reads and the precise offsets and file identities it marks. Preserve
+the order and grouping of every source location. Rebuild the output
+map by moving those points while keeping unmapped segments intact.
+An ambiguous position, changed code or unfamiliar encoding falls back
+to the full optimizer. Always publish a new compiled module for changed
+sections. Retain the existing single input and output per session.
+
+On the same compiler and merged input, alternate the old and new SDKs.
+Add spaces before the final operand of the comparison in `source.voyd`,
+then insert a line before the Span declaration. In four rounds the
+median end-to-end release times were 2,010.57 vs 216.89 ms and
+2,017.50 vs 241.92 ms. An exact hit took 0.88 vs 0.82 ms. Changing
+the executable comparison still ran the optimizer at 2,018 vs 2,040 ms.
+Isolated map relocation on the compiler took 8–17 ms and an ABI-only
+replacement about 0.1 ms.
+
+All 556 individual releases matched a fresh Binaryen run byte for byte.
+Of the pairs, 452 had different source metadata, 32 changed code and
+32 were identical. Used instrumented and ordinary programs, comments,
+CRLF, escaped paths, Unicode and column edits. The SDK fixture verifies
+the fast path and both old and new panic locations across files. SDK
+type checks, section and SDK tests and the self-host integration passed.

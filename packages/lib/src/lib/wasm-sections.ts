@@ -14,12 +14,18 @@ export function emitWithSections(
   const last = wasmSections(binary).at(-1);
   if (!sourceMap || last?.name !== "sourceMappingURL")
     throw new Error("Missing trailing Binaryen source map");
-  const url = utf8(prefix + encodeURIComponent(sourceMap));
   return concat([
     binary.subarray(0, binary.length - last.bytes.length),
     ...custom,
-    customSection("sourceMappingURL", blob(url)),
+    sourceMapSection(sourceMap),
   ]);
+}
+
+export function sourceMapSection(sourceMap: string) {
+  return customSection(
+    "sourceMappingURL",
+    blob(utf8(prefix + encodeURIComponent(sourceMap))),
+  );
 }
 
 // Binaryen 125 writes source names directly into a quoted JSON string.

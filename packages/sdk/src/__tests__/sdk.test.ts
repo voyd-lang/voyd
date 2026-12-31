@@ -31,6 +31,7 @@ import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
 import { unpackDeclarations } from "../selfhost/declaration-index.js";
+import { relocateRelease } from "../selfhost/relocate-release.js";
 import {
   analyze,
   createAnalysisSession,
@@ -663,15 +664,13 @@ it.each(["none", "voyd", "release"] as const)(
   async (optimizationLevel) => {
     const stage = process.env.VOYD_SELFHOST_COMPILER;
     const sdk = stage ? await loadSelfHostedCompiler(stage) : createSdk();
-    const result = await sdk.compile({
-      optimizationLevel,
-      files: {
-        "main.voyd":
-          "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
-        "inner.voyd":
-          "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
-      },
-    });
+    const files = {
+      "main.voyd":
+        "use src::inner::load\npub fn main() -> i32\n  let amount = load(43)\n  amount + 1",
+      "inner.voyd":
+        "fn invert(v: i32) -> i32\r\n  128 / v\r\npub fn load(n: i32) -> i32\r\n  invert(n - 43) + 1",
+    };
+    const result = await sdk.compile({ optimizationLevel, files });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     const failure = await captureWasmFailure(() =>
       result.run({ entryName: "main" }),
@@ -686,6 +685,42 @@ it.each(["none", "voyd", "release"] as const)(
     expect(formatVoydStack(failure, module)).toBe(stack);
     expect(formatVoydStack(failure, new Uint8Array())).toBe(raw);
     expect(failure.stack).toBe(raw);
+    if (optimizationLevel !== "release") return;
+
+    const shifted = {
+      "main.voyd": files["main.voyd"].replace("= load", "=    load"),
+      "inner.voyd": "// moved 🪴\r\n" + files["inner.voyd"],
+    };
+    const input = await sdk.compile({ files, optimizationLevel: "voyd" });
+    const next = await sdk.compile({
+      files: shifted,
+      optimizationLevel: "voyd",
+    });
+    const warm = await sdk.compile({ files: shifted, optimizationLevel });
+    if (!input.success || !next.success || !warm.success)
+      throw new Error("Failed to move the panic fixture");
+    const moved = relocateRelease(next.wasm, {
+      input: input.wasm,
+      bytes: result.wasm,
+    });
+    expect(moved).toBeDefined();
+    // Requesting WAT always runs the optimizer from scratch.
+    const fresh = await sdk.compile({
+      files: shifted,
+      optimizationLevel,
+      emitWasmText: true,
+    });
+    if (!fresh.success) throw new Error(JSON.stringify(fresh.diagnostics));
+    expect(Buffer.from(fresh.wasm).equals(moved!)).toBe(true);
+    expect(Buffer.from(fresh.wasm).equals(warm.wasm)).toBe(true);
+    const shiftedError = await captureWasmFailure(() =>
+      warm.run({ entryName: "main" }),
+    );
+    const frames = formatVoydStack(shiftedError, warm.module);
+    expect(frames).toMatch(/inner\.voyd:3:3\)/);
+    expect(frames).toMatch(/inner\.voyd:5:3\)/);
+    expect(frames).toMatch(/main\.voyd:3:19\)/);
+    expect(formatVoydStack(failure, result.wasm)).toBe(stack);
   },
 );
 

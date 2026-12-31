@@ -51,14 +51,20 @@ export function readLinkedModule(wasm: Uint8Array) {
   }
 }
 
-type Mark = { offset: number; file: string; line: number; column: number };
+export type Mark = {
+  offset: number;
+  file: string;
+  line: number;
+  column: number;
+};
 type Alias = Mark & { target: number };
 type Owner = {
   index: number;
   calls: Map<number, Alias>;
   leaf?: Mark & { expression: number };
 };
-function locations(payload: Uint8Array, wasm: Uint8Array) {
+// Keep the source map's zero-based coordinates until attaching a mark.
+export function locations(payload: Uint8Array, wasm: Uint8Array) {
   const { sources, mappings } = JSON.parse(inlineSourceMap(payload)) as {
     sources: string[];
     mappings: string;
@@ -75,7 +81,7 @@ function locations(payload: Uint8Array, wasm: Uint8Array) {
     points.set(offset, {
       offset,
       file: sources[file!]!,
-      line: line! + 1,
+      line: line!,
       column: column!,
     });
   }
@@ -214,7 +220,7 @@ function attach(
   const files = new Map<string, number>();
   function locate(fn: number, expr: number, { file, line, column }: Mark) {
     if (!files.has(file)) files.set(file, debugFile(mod, file));
-    mod.setDebugLocation(fn, expr, files.get(file)!, line, column);
+    mod.setDebugLocation(fn, expr, files.get(file)!, line + 1, column);
   }
   const stubs = new Map<string, number>();
   const names = new Map<number, string>();

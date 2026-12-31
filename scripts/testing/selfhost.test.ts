@@ -2418,8 +2418,8 @@ async function incrementalBuilds(stage: string) {
     expect(await warm.parse(input)).toEqual(await cold.parse(input));
   }
 
-  // The previous release can skip Binaryen only on identical linked
-  // bytes. Neither caller mutations nor a WAT request can use stale data.
+  // Only an exact hit may reuse a compiled release module. Caller
+  // mutations and WAT requests must leave the private bytes intact.
   const release = { ...options(2), optimizationLevel: "release" as const };
   for (let i = 0; i < 3; i++) {
     const result = await compare(release);
