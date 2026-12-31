@@ -986,3 +986,26 @@ from 4.26 to 3.85 ms on the frozen graph and from 5.34 to
 4.92 ms on the merged graph. The optional function increases
 many output modules by about 80 bytes. The 538 diagnostics
 comparisons and the public contracts of 84 binaries matched.
+
+## Keep uploads available while the guest retains them
+
+A CPU profile of 300 edits attributed about 14% of samples to text
+equality. Two thirds came from workspace sources and one third
+from the runtime. Even when the guest still retained its inputs,
+a single collected batch could force replacements and repeated
+byte comparisons for the rest of a session.
+
+Use one weak reference per large input in the last request.
+Request order selects a candidate. Its original contents must
+match in full before reuse. Values remain local to the leased
+machine. In a separate probe forcing collection every eighth edit,
+the median went from 3.60–3.64 ms to 3.00–3.01 ms. Two ordinary
+600-edit runs gave medians of 2.87 and 2.89 ms with p95 of
+5.76 and 5.70 ms. The prior batch had varied from 2.88 to
+3.46 ms depending on when it was collected. Reordering types
+or changing a source without changing its length passed.
+
+Also tested retaining a weak or strong reference to the previous
+metadata section to avoid one custom section extraction per edit.
+p95 improved to 3.64–3.89 ms but process peak rose to 755–842 MiB
+from 469 MiB. Leave the section comparison as it was.

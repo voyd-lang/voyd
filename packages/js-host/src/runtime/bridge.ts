@@ -14,11 +14,6 @@ import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
 import { readBytes, writeBytes } from "./byte-transfer.js";
 import { bindComponent, type ComponentCall } from "./component.js";
 
-type CompilerInputs = {
-  strings: Map<string, unknown>;
-  runtime?: { bytes: Uint8Array; ref: unknown };
-};
-
 /** Translate the checked DTOs and callbacks used by host adapters. Only the
  * creating instance can turn an opaque capture or task result back into a
  * value. The host never needs the layout of an object or continuation. */
@@ -29,12 +24,9 @@ export class Bridge {
     ((vec: unknown) => unknown[]) | null
   >();
   readonly #handles = new WeakMap<object, unknown>();
-  #last?: WeakRef<CompilerInputs>;
-  #originals?: WeakMap<object, string>;
-  #inputs?: {
-    previous?: CompilerInputs;
-    current: CompilerInputs;
-  };
+  #last?: WeakRef<object>[];
+  #inputs?: WeakRef<object>[];
+  #originals?: WeakMap<object, string | Uint8Array>;
   readonly #components = new WeakMap<Operation, ComponentCall | null>();
   readonly #layouts = new WeakMap<
     RecordPlan,
@@ -55,19 +47,13 @@ export class Bridge {
         : api;
   }
 
-  // Only an exclusively leased compiler instance can reuse its uploads.
-  // The input strings are immutable. A file still goes through the usual
-  // source reader and checks before any match here. Keep one weak batch
-  // so dropping a project does not pin its buffers in the host.
+  // Lease only to an exclusive compiler request. Keep weak references
+  // to one batch, so only inputs still held by the guest survive GC.
   async withCompilerInputs<T>(run: () => Promise<T>): Promise<T> {
-    const current: CompilerInputs = { strings: new Map() };
-    this.#inputs = {
-      previous: this.#last?.deref(),
-      current,
-    };
+    this.#inputs = [];
     try {
       const result = await run();
-      this.#last = new WeakRef(current);
+      this.#last = this.#inputs;
       return result;
     } finally {
       this.#inputs = undefined;
@@ -256,45 +242,13 @@ export class Bridge {
         if (type === "u64") return w["$box.u64"](value);
         return w["$box.i64"](value);
       case "string":
-        if (this.#inputs && value.length >= 64) {
-          const { previous, current } = this.#inputs;
-          let ref = previous?.strings.get(value);
-          if (ref === undefined) {
-            ref = this.#text("String", encoder.encode(value));
-            // The compiler can return an unchanged file from an older
-            // snapshot. Remember the original only for the lifetime of
-            // that exact guest string and only if encoding was lossless.
-            if (
-              ref &&
-              typeof ref === "object" &&
-              !/[\ud800-\udfff]/u.test(value)
-            )
-              (this.#originals ??= new WeakMap()).set(ref, value);
-          }
-          current.strings.set(value, ref);
-          return ref;
-        }
-        return this.#text("String", encoder.encode(value));
+        return this.#text(value);
     }
     if (typeof value !== "object")
       throw new TypeError("Unsupported Voyd argument");
     const ref = this.#handles.get(value);
     if (ref !== undefined) return ref;
-    if (value instanceof Uint8Array) {
-      if (this.#inputs && value.length >= 64) {
-        const { previous, current } = this.#inputs;
-        const old = previous?.runtime;
-        // Bytes arrive in mutable views. Compare against a private copy
-        // even when the caller supplies the very same view again.
-        if (old && sameBytes(old.bytes, value)) current.runtime = old;
-        else {
-          const bytes = new Uint8Array(value);
-          current.runtime = { bytes, ref: this.#text("Bytes", bytes) };
-        }
-        return current.runtime.ref;
-      }
-      return this.#text("Bytes", value);
-    }
+    if (value instanceof Uint8Array) return this.#text(value);
     const tag = typeOf(value);
     if (!tag) throw new TypeError("Expected a Voyd value from this instance");
     const id = tag === "Array" && type ? type : tag;
@@ -435,16 +389,52 @@ export class Bridge {
     throw new WebAssembly.LinkError(`Unknown scalar type ${type}`);
   }
 
-  #text(type: string, bytes: Uint8Array) {
+  #text(value: string | Uint8Array) {
+    // Source order is only a hint. Match the complete value after normal
+    // file reads and validation, even when the caller reuses a mutable view.
+    const batch = value.length >= 64 ? this.#inputs : undefined;
+    const slot = batch && this.#last?.[batch.length];
+    const previous = slot?.deref();
+    if (batch && slot && previous) {
+      const old = this.#originals?.get(previous);
+      if (
+        typeof value === "string"
+          ? old === value
+          : old instanceof Uint8Array && sameBytes(old, value)
+      ) {
+        batch.push(slot);
+        return previous;
+      }
+    }
+
+    const string = typeof value === "string";
+    const bytes = string
+      ? encoder.encode(value)
+      : batch
+        ? new Uint8Array(value)
+        : value;
     const buffer = writeBytes(this.#wasm, bytes);
-    return this.#wasm.$text(this.token(type), buffer, 0, bytes.length);
+    const ref = this.#wasm.$text(
+      this.token(string ? "String" : "Bytes"),
+      buffer,
+      0,
+      bytes.length,
+    );
+    if (batch && ref && typeof ref === "object") {
+      // Only recover original strings if encoding was lossless. Retain a
+      // private byte snapshot for comparison and never return it directly.
+      if (!string || !/[\ud800-\udfff]/u.test(value))
+        (this.#originals ??= new WeakMap()).set(ref, string ? value : bytes);
+      batch.push(new WeakRef(ref));
+    }
+    return ref;
   }
 
   #readText(value: unknown, type: string) {
     if (type !== "String" && type !== "Bytes") return this.raw(value);
     if (type === "String" && value && typeof value === "object") {
       const original = this.#originals?.get(value);
-      if (original !== undefined) return original;
+      if (typeof original === "string") return original;
     }
     const bytes = readBytes(this.#wasm, value);
     return type === "String" ? decoder.decode(bytes) : bytes;

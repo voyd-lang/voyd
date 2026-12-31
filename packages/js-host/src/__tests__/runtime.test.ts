@@ -259,6 +259,9 @@ describe("host isolation", () => {
     bytes[0] = 2;
     expect((await upload()).runtime).not.toBe(changed.runtime);
     await first.withCompilerInputs(async () => {
+      expect(first.unpack(first.pack(bytes))).toEqual(bytes);
+      const sameLength = "!" + source.slice(1);
+      expect(first.unpack(first.pack(sameLength))).toBe(sameLength);
       expect(first.unpack(sent.string)).toBe(source);
       expect(first.unpack(first.pack(source + "\ud800"))).toBe(
         source + "\ufffd",
