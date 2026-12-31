@@ -31,9 +31,19 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
+  // slots.adopt and slots.forType dispatch only on the metadata element
+  // column. With no packed entries they always use reference vectors.
+  // Private scalarized arrays have their own constructors and can still
+  // reach the general load, copy and write helpers.
+  var alternatives = Dict<i32, i32>()
+  if meta.packed.is_empty():
+    for symbol in ["slots.adopt", "slots.forType"]:
+      let index = rt.symbols[symbol] ?? -1
+      let boxed = rt.symbols[symbol + ".boxed"] ?? -1
+      if index >= 0 and boxed >= 0:
+        alternatives[index] = boxed
   // Only applications with finalizers need a resumable unwind. Keep the
   // ordinary resumer and its call graph unchanged for other programs.
-  var alternatives = Dict<i32, i32>()
   if cleanup:
     for symbol in ["resumeState", "control.escape", "request"]:
       let index = rt.symbols[symbol] ?? panic("Missing runtime control function")
@@ -53,12 +63,13 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
   follow(~pending, ~live, bytes: program, calls: user.calls)
   var segments = 0
   var next = 0
+  let remap = not alternatives.is_empty()
   while next < pending.len():
     let index = pending.at(next)
     next += 1
     // Renumber strings before scanning for calls. Changes in signed LEB
     // width can move later operands in the same runtime function.
-    let source = if cleanup: alternatives[index] ?? index else: index
+    let source = if remap: alternatives[index] ?? index else: index
     let body = resolve_tokens(~meta, rt, body: bodies.at(source), index: source)
     bodies[index] = body
     let refs = references(body, program: false)

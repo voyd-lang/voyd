@@ -371,6 +371,16 @@ describe.each(levels)("raw ABI (%s)", (level) => {
     wasmText = result.wasmText ?? "";
   });
 
+  it("keeps host arrays usable without linking unused scalar unpackers", () => {
+    const w = instantiate(module);
+    const items = w.$vec(1);
+    const value = w.first();
+    w.$put(items, 0, value);
+    const array = w.$array(0, items);
+    expect(w.$item(array, 0)).toBe(value);
+    if (level === "voyd") expect(wasmText).not.toContain("$slots.unpack.");
+  });
+
   it("stores native arguments in typed WasmGC collections without runtime imports", async () => {
     const types = ["i32", "bool", "i64", "f32", "f64", "String"];
     const result = await compile({

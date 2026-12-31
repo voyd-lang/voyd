@@ -1372,3 +1372,19 @@ without instrumentation. Reproduced stage 3, both runtimes and the
 analyzer. Passed 1,309 compiler and conformance tests and 77 host and
 SDK tests. Matched 538 diagnostic cases, the public surfaces of 84
 binaries and 311 inspections.
+
+## Omit scalar vector conversion when no type needs it
+
+Exporting host value helpers kept all the packed unpackers live even
+for programs handling only bytes. An experiment with two additional
+element types increased the ray program to 16,722 bytes, over its 2%
+limit. Both slots.adopt and slots.forType choose storage only through
+the metadata element column. When it is empty, link the reference
+implementations with identical signatures. Leave private optimized
+constructors and the general load, copy and write paths alone.
+
+This alone reduced ray from 16,490 to 15,987 bytes and requests from
+56,324 to 55,637. The bytecode program stayed at 47,905. Matched 538
+diagnostics and all 84 public surfaces. Sixty binaries shrank by 500
+to 600 bytes each. All 50 emission checks passed, including a host
+vector round trip on the instrumented ABI with no packed entries.

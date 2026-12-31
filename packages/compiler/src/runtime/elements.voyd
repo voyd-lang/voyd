@@ -42,9 +42,17 @@ pub fn define_elements(~m: Module) -> void
     params: [slot("type", "i32"), slot("items", "Vec")],
     results: ["array"], body: adopt
   )
+  define(~m, "slots.adopt.boxed",
+    params: [slot("type", "i32"), slot("items", "Vec")],
+    results: ["array"], body: [local("items")]
+  )
   define(~m, "slots.forType",
     params: [slot("type", "i32"), slot("n", "i32")],
     results: ["array"], body: create
+  )
+  define(~m, "slots.forType.boxed",
+    params: [slot("type", "i32"), slot("n", "i32")],
+    results: ["array"], body: [allocate(vector_type(), local("n"))]
   )
   define(~m, "slots.allocate",
     params: [slot("items", "array"), slot("n", "i32")],
