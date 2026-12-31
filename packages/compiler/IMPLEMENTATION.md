@@ -236,6 +236,7 @@ The compiler's `optimize` flag enables the Voyd passes. These passes use the [ch
 | Keep unaliased arrays in locals, specialize packed reads and writes, and copy contiguous or wrapped storage on growth | [Collection operations](src/collection_ops.voyd), [packed arrays](src/runtime/packed.voyd), [ring storage](src/runtime/rings.voyd) |
 | Cache byte views and emit checked operations and tail loops | [Byte views](src/byte_views.voyd), [emission](src/emit.voyd) |
 | Join adjacent strings with one buffer extension for up to four operands | [Emission](src/emit.voyd), [text runtime](src/runtime/text.voyd) |
+| Compare one to four literal UTF-8 bytes as a little-endian word after checking the span length | [Emission](src/emit.voyd), [key runtime](src/runtime/keys.voyd) |
 | Compact the reflection image and defer scalar initialization | [Metadata](src/metadata.voyd), [linker](src/linker.voyd) |
 
 Scalar callback specialization retains the general entry for callers using the ordinary ABI. The compiler shares tail callees across scalar variants and limits each attempt to 12 functions and 512 IR nodes. It discards the attempt if the input record escapes, the output cannot be projected safely or either limit is reached. Instrumented and suspending calls keep their original frames.

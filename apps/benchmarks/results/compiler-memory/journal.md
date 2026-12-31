@@ -1988,3 +1988,37 @@ to 283.55 ms, 2.94 to 2.92 ms per edit and 626,160 to 616,096 KiB.
 Peak varied up to 853,152 KiB. Frozen full, edit and peak went from
 178.03 to 178.10 ms, 2.25 to 2.25 ms and 514,272 to 507,344 KiB.
 The native main build took 1,395.77 vs 1,390.43 ms.
+
+## Compare short string literals in one word
+
+A profile of the main workload showed 2.39 million calls to the
+literal comparison loop after the initial length check. For one to
+four UTF-8 bytes pass the little-endian operand directly. A helper
+per width checks the length, loads only bytes in the actual span and
+compares the bits. Keep the old paths for empty and longer strings
+and for runtime objects without these helpers. No host ABI changes.
+
+For 262,144 comparisons with alternating hits and misses, equal-length
+inputs, median ms before and after on each host were as follows.
+The chain tests nine literals, with the possible hit last.
+
+| Test | V8 | V8 release | Wasmtime | Wasmtime release |
+| --- | ---: | ---: | ---: | ---: |
+| One byte | 0.321 / 0.235 | 0.351 / 0.222 | 1.496 / 1.167 | 0.971 / 0.569 |
+| Three bytes | 0.398 / 0.375 | 0.384 / 0.385 | 1.627 / 1.284 | 1.114 / 0.825 |
+| Four bytes | 0.498 / 0.431 | 0.512 / 0.435 | 1.855 / 1.341 | 1.328 / 0.882 |
+| Chain | 1.878 / 1.642 | 2.907 / 2.355 | 7.026 / 4.559 | 6.348 / 3.979 |
+
+The combined kernel grew by 312 bytes before post-link and shrank by
+308 after. An isolated single comparison saved 92–132 bytes. The
+prototype changed the full V8 build from 282.27 to 282.40 ms on
+main, 178.76 to 177.46 ms frozen, and 1,393.90 to 1,387.05 ms on
+native main. Four-rotation main peaks ranged from 618,784 to 846,704
+KiB across both stages. No consistent peak improvement.
+
+Tested all four old/new compiler and runtime pairs over 4,584 cases
+including embedded zeros, slices, UTF-8 and edits. Extended the
+relocation fixture to include all four widths. The bootstrap, 1,394
+tests, 311 inspection cases and 54 handler cases passed. On the
+comparison corpus four of 84 binaries changed. Public interfaces
+and all 538 diagnostic results matched.

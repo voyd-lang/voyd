@@ -1,6 +1,6 @@
 //! Hash and compare the same structural leaves, honoring custom equality and hashing.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_literal, rt_key_same_text,
+  rt_at, rt_box, rt_canonical, rt_fail, rt_field, rt_field_type, rt_item, rt_key_same_literal, rt_key_same_text, rt_key_short,
   rt_len, rt_operation, rt_size, rt_sync, rt_table_size, rt_type, rt_unbox, rt_values
 }
 use src::runtime::instructions::all
@@ -649,6 +649,25 @@ pub fn define_keys(~m: Module) -> void
       trap()
     ]
   )
+
+  // For small literal comparisons the caller supplies a little-endian
+  // word. Emit only the loads within the checked byte range.
+  for width in 1..=4:
+    var word = unsigned_item(bytes_type(), local("bytes"), index: local("start"))
+    for offset in 1..<width:
+      let byte = unsigned_item(bytes_type(), local("bytes"), index: i32_add(local("start"), num(offset)))
+      word = i32_or(word, i32_shl(byte, num(offset * 8)))
+    define(~m, rt_key_short(width),
+      params: [slot("a", "eqref"), slot("expected", "i32")], results: ["i32"],
+      locals: [slot("x", "TextSpan"), slot("bytes", "Bytes"), slot("start", "i32")],
+      body: [
+        assign("x", cast("TextSpan", local("a"))),
+        when_true(i32_ne(num(width), field("TextSpan", "length", of: local("x"))), [give(num(0))]),
+        assign("bytes", field("TextSpan", "bytes", of: local("x"))),
+        assign("start", field("TextSpan", "start", of: local("x"))),
+        i32_eq(word, local("expected"))
+      ]
+    )
 
   // The caller supplies the literal's position in the immutable image.
   // Equal-length slices still require a byte comparison unless they refer

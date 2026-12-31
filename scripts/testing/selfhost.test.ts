@@ -1226,7 +1226,13 @@ async function runtimeStrings(
   a.at(i)
 
 pub fn check(s: String) -> bool
-  s == "🍏68"`;
+  s == "🍏68"
+
+pub fn short(s: String) -> bool
+  s == "?" or "é" == s or s == "a\\0b" or s == "🍏"
+
+pub fn offset(s: String) -> bool
+  s.slice(bytes: 1, len: 4).to_string() == "🍏"`;
   for (const runtime of [fixed, normal]) {
     const sdk = createSelfHostedCompiler({ compiler, runtime });
     const build = await sdk.compile({ source, optimizationLevel: "voyd" });
@@ -1240,6 +1246,17 @@ pub fn check(s: String) -> bool
     await expect(
       build.run({ entryName: "check", args: [await at(68)] }),
     ).resolves.toBe(true);
+    for (const text of ["?", "é", "a\0b", "🍏", "", "a\0x", "🍎", "🍏68"]) {
+      await expect(
+        build.run({ entryName: "short", args: [text] }),
+      ).resolves.toBe(["?", "é", "a\0b", "🍏"].includes(text));
+    }
+    await expect(
+      build.run({ entryName: "offset", args: ["-🍏+"] }),
+    ).resolves.toBe(true);
+    await expect(
+      build.run({ entryName: "offset", args: ["-🍎+"] }),
+    ).resolves.toBe(false);
   }
 }
 
