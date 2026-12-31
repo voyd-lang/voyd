@@ -3473,3 +3473,35 @@ boxed numbers, including the distinction between keys and equality.
   runtime fixed points, 1,408 tests, all inspection and editor checks,
   and compatibility with earlier objects. All 32 regression checks
   passed in one round at 475,072 / 685,024 KiB and 165.49 / 2.13 ms.
+
+## Recheck sparse syntax fields
+
+Sharing empty token comments saved 1.13 MB in estimated payload on main.
+Sharing expression annotations and labels saved 2.31 MB. The former
+measured 1,075 vs 1,074 ms on Wasmtime and increased both frozen time
+and peak slightly. The latter measured 1,098 vs 1,074 and raised the
+frozen peak from 463,392 to 575,488 KiB over three processes. Splitting
+the constructors to bypass empty metadata checks still cost 14–15 ms
+on Wasmtime. Kept the direct fields.
+
+## Transfer fresh array elements
+
+Use the checked IR's existing freshness test for optimized appends.
+An input may already have its own snapshot, or it can be a fresh record,
+tuple or collection. A checked read turned into a borrow must still be
+protected. Keep the destination lookup, growth and detach order.
+
+* A prototype recognizing only copies and checked reads reduced calls
+  to the general copy helper to 6,675,751. Including new records and
+  literals took that to 6,627,898. Native main measured 1,079.53 ms
+  originally, 1,072.73 with the narrow test and 1,032.15 with both.
+  V8 medians on main were 255.19, 256.82 and 255.60 ms.
+* For 262,144 appends of newly created records, V8 fell from 3.19
+  to 2.24 ms and Wasmtime from 21.67 to 17.85. Results of direct
+  calls took 3.20 vs 2.03 and 23.74 vs 19.78. Copying existing
+  elements was close on V8 across four alternating trials.
+* Compared 1,185 existing alias cases and 1,344 more for mutable
+  nested records, explicit reads, field destinations and capacity
+  changes at all three levels on V8 and Wasmtime. The two bootstrap
+  stages and runtime objects reproduced. Passed 1,408 tests, public
+  inspections, editor replay and the prior runtime checks.

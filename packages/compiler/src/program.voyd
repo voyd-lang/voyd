@@ -4,7 +4,7 @@
 use src::ids::LocalSlot
 use src::kinds::{ ContinuationMode, InstructionKind }
 use src::names::type_args
-use src::source::Span
+use src::source::{ Span, has_name }
 use src::types::TypeDescriptor
 use src::view::{ DispatchTable, EntryRequirements, TestInfo }
 
@@ -48,6 +48,37 @@ pub fn with_args(value: IR, args: Array<IR>) -> IR
   var next = value
   next.args = args
   next
+
+// A fresh result can move into a retaining consumer. A checked read
+// that later became a borrow no longer takes its own snapshot.
+pub fn fresh_result(value: IR) -> bool
+  if value.kind is InstructionKind::If:
+    return fresh_result(value.args.at(1)) and fresh_result(value.args.at(2))
+  if value.kind is InstructionKind::Block and not value.args.is_empty():
+    return fresh_result(value.args.at(value.args.len() - 1))
+  if value.kind is InstructionKind::Runtime and not value.data.borrowed:
+    if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
+      "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",
+      "array_slice", "fixed_copy", "dict_keys", "dict_values", "record", "tuple", "finally"], value.name):
+      return true
+    if value.name == "read" and temporary_place(value.args.at(0)):
+      return true
+  false
+
+// A chain on a fresh receiver can move its result into the destination.
+// Following a borrowed place through the same chain still needs a copy.
+fn temporary_place(value: IR) -> bool
+  if value.kind is InstructionKind::Runtime and value.name == "cell":
+    return true
+  if not (value.kind is InstructionKind::Block) or value.args.is_empty():
+    return false
+  let last = value.args.at(value.args.len() - 1)
+  if not (last.kind is InstructionKind::Load):
+    return false
+  for item in value.args:
+    if item.kind is InstructionKind::Store and item.slot == last.slot:
+      return temporary_place(item.args.at(0))
+  false
 
 pub fn unit(span: Span) -> IR = ir(InstructionKind::Literal {}, span)
 

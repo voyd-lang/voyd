@@ -19,7 +19,7 @@ use src::names::scalar
 use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
 use src::storage::accessor
-use src::program::IR
+use src::program::{ IR, fresh_result }
 use src::wasm::{ Emitter, boxed, checked, constant, has_value, helper, local, opcode, store, temporary, unbox }
 
 pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
@@ -179,7 +179,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     if op == "array_set":
       helper(~out, rt, name: if native: rt_array_lane("set", item.ty) else: rt_array_set())
     else:
-      let safe = op == "array_push" and not scalar(item.ty) and (em.storage.immutable[item.ty] ?? false)
+      let safe = op == "array_push" and not scalar(item.ty) and can_transfer(em, item)
       let push = if
         native: rt_array_lane("push", item.ty)
         safe: rt_array_push_ref()
@@ -328,9 +328,14 @@ fn array_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   if scalar(item.ty) and not em.meta.packing.supports(item.ty):
     boxed(~out, em.runtime, ty: item.ty)
 
+// A writable destination takes ownership of the new slot. Preserve
+// aliases by marking borrowed inputs before detaching or growing it.
+fn can_transfer(em: Emitter, item: IR) -> bool
+  (em.storage.immutable[item.ty] ?? false) or (em.meta.optimize and fresh_result(item))
+
 fn append_item(~em: Emitter, ~out: ByteBuffer, { item: IR, depth: i32 }) -> void
   array_item(~em, ~out, item: item, depth: depth)
-  if not scalar(item.ty) and not (em.storage.immutable[item.ty] ?? false):
+  if not scalar(item.ty) and not can_transfer(em, item):
     helper(~out, em.runtime, name: rt_copy())
 
 // Leave the array and index on the stack for an unchecked load. Mark the

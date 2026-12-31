@@ -338,6 +338,21 @@ pub fn write_fields(index: i32) -> i32
   row.values[0] = 7
   saved.rows.at(0).values.at(0) * 100 + grid.rows.at(0).values.at(0) * 10 + row.values.at(0)
 
+pub fn appended_rows() -> i32
+  var source = Row { values: [1, 2] }
+  var rows = Array<Row>(capacity: 4)
+  rows.push(Row { values: source.values })
+  rows.push(rows.at(0))
+  var grid = Grid { rows: [] }
+  grid.rows.push(if source.values.len() == 2: rows.at(1) else: Row { values: [0] })
+  source.values[0] = 4
+  rows.update(0) do(~row):
+    row.values[0] = 5
+  grid.rows.update(0) do(~row):
+    row.values[0] = 6
+  source.values.at(0) * 1000 + rows.at(0).values.at(0) * 100 +
+    rows.at(1).values.at(0) * 10 + grid.rows.at(0).values.at(0)
+
 pub fn row_size(rows: Array<Row>, index: i32) -> i32
   rows.at(index).values.len()
 
@@ -598,6 +613,7 @@ describe.each(levels)("collection storage (%s)", (level) => {
 
   it("checks and detaches array fields after evaluating the operands", () => {
     expect(w.write_fields(0)).toBe(147);
+    expect(w.appended_rows()).toBe(4516);
     if (level === "voyd") {
       const functions = wasmText.split("\n (func ");
       const body = functions.find((fn) =>
