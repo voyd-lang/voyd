@@ -2904,3 +2904,42 @@ projection took a median 5.48 ms before and 4.23 ms after. Added
 coverage for empty arrays, supplementary characters, both kinds of
 unpaired surrogate and a non-string element. All 81 JS host, SDK
 and integration checks passed.
+
+## Project full declaration indexes in columns
+
+The merged project returns 5,551 declarations in 155 files. Replaying
+the JS projection of the session result took 10.99 ms on the ordinary
+path and 4.34 ms with string references and a byte column for the
+two UTF-16 spans and flags. The SDK uses this optional entry only for
+a complete index. Existing sessions can transfer a few changed rows.
+The previous entrypoints and the SDK's published result shape, key
+order and immutability remain intact.
+
+* Eleven samples rotating the two compilers in a process took 176.15
+  vs 166.71 ms to check the merged input and 267.03 vs 262.12 ms to
+  compile. Checks on the frozen input took 118.75 vs 113.15 ms and
+  6,000 documented functions took 45.92 vs 38.42 ms.
+* Retained analyses averaged 2.71 vs 2.58 MB on merged sources and
+  6.36 vs 5.87 MB for 20,000 functions. An earlier design encoding
+  every string into the byte stream kept 3.54 and 11.04 MB. A trial
+  interning string content increased the historical peak from about
+  499,200 to 605,120 KiB. Keep guest strings shared by reference.
+* The compiler-only gate passed at 488,720 and 711,664 KiB. Four
+  separate paired repeats before post-link had medians of 831,496
+  vs 598,584 KiB on merged input but 493,976 vs 604,864 KiB on frozen
+  sources. Other repeats reversed both comparisons. In separate
+  traces the third full build could end a collection at about 63 or
+  105 MB on the frozen input. Keep the time and retained-size savings
+  separate from any claim about stability of process peaks.
+* Reproduced the bootstrap. Passed 1,320 compiler and conformance checks,
+  81 host and SDK checks, 311 inspections and 720 editor requests.
+  With reuse enabled and disabled the new and prior stages agreed on
+  538 diagnostic results, serialized analysis objects and 84 compiled
+  binaries. Also checked malformed rows and declarations after long
+  CRLF documentation containing supplementary characters.
+
+Two separate syntax experiments saved 53,038 and 14,225 constructions
+by leaving leaf expressions or every record in a flat list. After
+collection the full retained session grew from 66.97 MB to 72.88 or
+75.67 MB. Native builds took 1,147.46, 1,147.59 and 1,241.70 ms.
+Kept the original archive.

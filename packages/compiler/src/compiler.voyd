@@ -4,6 +4,7 @@
 use src::binary::{ Runtime, read_runtime }
 use src::checked_cache::{ checked, complete, editable_function, live_count }
 use src::costs::Cost
+use src::declaration_index::{ DeclarationIndex, pack_declarations }
 use src::diagnostics::{ Issue, is_error, public_diagnostics }
 use src::expanded_syntax::expansions
 use src::documentation::{ Documentation, document }
@@ -144,6 +145,16 @@ fn load_session(request: Request, rt: Runtime, { options: SessionOptions }): Sou
 pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Changes
   let rt = project_runtime(runtime)
   publish(build_session(request, rt, options: options))
+
+pub obj Indexed { changes: Changes, index: DeclarationIndex }
+
+/// Pack the declaration index only for callers that request it. Earlier
+/// SDKs and callers splicing a few entries keep the record representation.
+pub fn compile_indexed(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Indexed
+  var changes = compile_session(request, runtime, options)
+  let index = pack_declarations(changes.project.declarations)
+  changes.project.declarations = []
+  Indexed { changes, index }
 
 pub obj Delta { changes: Changes, patched: bool, writes: Array<Overwrite> }
 

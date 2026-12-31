@@ -101,6 +101,7 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
       "compile_explained",
       "compile_workspace",
       "compile_session",
+      "compile_indexed",
       "compile_delta",
       "inspect_session",
       "semantic_cache_stats",
@@ -1051,11 +1052,13 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
   const { rebuilt, measured } = stage;
   // A changed input must be rechecked even when the module is reused.
   const compiler = await loadSelfHostedCompiler(rebuilt);
+  const doc = "🧭".repeat(70);
+  const utility = `/// ${doc}\r\npub fn answer() -> i32 = 42`;
   const options = {
     entryPath: "main.voyd",
     files: {
       "main.voyd": "use src::util::answer\npub fn main() -> i32 = answer()",
-      "util.voyd": "pub fn answer() -> i32 = 42",
+      "util.voyd": utility,
     },
   };
   const program = await compiler.compile(options);
@@ -1064,6 +1067,23 @@ it("rechecks reused modules and reports UTF-16 source spans", async () => {
   expect(inspection.diagnostics).toEqual([]);
   expect(inspection.sources).toEqual(program.analysis.sources);
   expect(inspection.modules).toEqual(program.analysis.modules);
+  // Inspection returns ordinary records. A fresh build uses the bulk
+  // index, including UTF-16 positions longer than one LEB128 byte.
+  const file = Object.keys(program.analysis.modules).find((path) =>
+    path.endsWith("/util.voyd"),
+  )!;
+  const utilityModule = program.analysis.modules[file]!;
+  expect(utilityModule.declarations[0]).toMatchObject({
+    name: "answer",
+    doc,
+    name_span: {
+      start: utility.indexOf("answer"),
+      end: utility.indexOf("answer") + "answer".length,
+    },
+  });
+  expect(JSON.stringify(utilityModule)).toBe(
+    JSON.stringify(inspection.modules[file]),
+  );
   expect(
     inspection.view?.functions.some((f) => f.exports.includes("main")),
   ).toBe(true);

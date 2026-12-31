@@ -1,0 +1,30 @@
+//! Keep strings as shared references. Transfer the two UTF-16 ranges
+//! and visibility flags in bulk instead of projecting three records per
+//! declaration. The files of the two spans can differ in expansions.
+use src::binary::unsigned
+use src::interfaces::Declaration
+use src::source::Span
+
+pub obj DeclarationIndex { strings: Array<String>, rows: Bytes }
+
+// The SDK reads each row with WasmReader in selfhost/declaration-index.ts.
+pub fn pack_declarations(items: Array<Declaration>) -> DeclarationIndex
+  var strings = Array<String>(capacity: 7 * items.len())
+  var rows = ByteBuffer()
+  for item in items:
+    strings.push(item.module)
+    strings.push(item.name)
+    strings.push(item.owner)
+    strings.push(item.kind)
+    strings.push(item.span.file)
+    strings.push(item.name_span.file)
+    strings.push(item.doc)
+    location(~rows, item.span)
+    location(~rows, item.name_span)
+    rows.push(if item.visible: 1 else: 0)
+    rows.push(if item.hidden: 1 else: 0)
+  DeclarationIndex { strings, rows: rows.as_bytes() }
+
+fn location(~rows: ByteBuffer, span: Span) -> void
+  unsigned(~rows, span.start)
+  unsigned(~rows, span.end)

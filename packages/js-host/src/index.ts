@@ -106,6 +106,7 @@ export function createCompilerSession(input: WebAssembly.Module) {
       entryName:
         | "compile_project"
         | "compile_session"
+        | "compile_indexed"
         | "compile_delta"
         | "inspect_session"
         | "semantic_cache_stats"

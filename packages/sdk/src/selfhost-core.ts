@@ -23,6 +23,10 @@ import {
   type Documentation,
 } from "./selfhost/documentation.js";
 import { host, program } from "./program.js";
+import {
+  unpackDeclarations,
+  type DeclarationIndex,
+} from "./selfhost/declaration-index.js";
 import type { CachedImage, PostLinkCache } from "./selfhost/post-link.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 import type {
@@ -148,9 +152,20 @@ export function createSelfHostedCore(
       !checkOnly;
     const image = canPatch ? lastImage : undefined;
     lastImage = undefined;
+    // Transfer a full index in bulk. Existing sessions usually need
+    // only a handful of records from the changed files.
+    const indexed =
+      sessionEntry === "compile_session" &&
+      !image &&
+      !previous &&
+      entries.compile_indexed;
     const invocation = sessionEntry
       ? {
-          entryName: image ? ("compile_delta" as const) : sessionEntry,
+          entryName: image
+            ? ("compile_delta" as const)
+            : indexed
+              ? ("compile_indexed" as const)
+              : sessionEntry,
           args: [
             request,
             object,
@@ -210,6 +225,14 @@ export function createSelfHostedCore(
       );
     }
     if (!compile) return raw;
+    if (indexed) {
+      const { changes, index } = raw as {
+        changes: Changes;
+        index: DeclarationIndex;
+      };
+      changes.project.declarations = unpackDeclarations(index);
+      raw = changes;
+    }
     if (checkOnly && !sessionEntry) {
       const inspected = raw as Checked;
       return { analysis: analysisOf(inspected, inspected.diagnostics) };

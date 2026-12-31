@@ -30,6 +30,7 @@ import {
 import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
 import { loadSelfHostedCompiler } from "@voyd-lang/sdk/selfhost";
 import { createSdk as createBrowserSdk } from "@voyd-lang/sdk/browser";
+import { unpackDeclarations } from "../selfhost/declaration-index.js";
 import {
   analyze,
   createAnalysisSession,
@@ -42,6 +43,18 @@ const success = (result: CompileResult) => {
   if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
   return result;
 };
+
+it("rejects incomplete or invalid declaration index rows", () => {
+  const strings = Array<string>(7).fill("entry");
+  const read = (...bytes: number[]) =>
+    unpackDeclarations({ strings, rows: Uint8Array.from(bytes) });
+  expect(() => read(2, 1)).toThrow("declaration span");
+  expect(() => read(1, 3, 1, 3, 2)).toThrow("declaration flag");
+  expect(() => read(1, 3, 1, 3, 0, 128)).toThrow("u32");
+  expect(() => read(1, 3, 1, 3, 0, 1, 0)).toThrow("Trailing declaration data");
+  strings.pop();
+  expect(() => read()).toThrow("Incomplete declaration strings");
+});
 
 describe("synchronous editor sessions", () => {
   const entryPath = "/src/main.voyd";

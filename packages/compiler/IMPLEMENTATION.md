@@ -80,6 +80,7 @@ Call the guest through the [Voyd host ABI](../../docs/architecture/wasm-abi.md).
 | `compile_explained` | Same as `compile_project`, plus a flag selecting a closed workspace | Full project and the optional compiler cost report, collected after aggregate lowering |
 | `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
 | `compile_session` | Request, runtime bytes and [session options](src/compiler.voyd) | Project and index edits, optionally skipping code generation |
+| `compile_indexed` | Same as `compile_session` | Session changes with an empty declaration list and a separate [packed index](src/declaration_index.voyd) for bulk transfer to the SDK |
 | `compile_delta` | Same as `compile_session`, with the previous module held by the caller | Session changes, a `patched` flag and byte overwrites for a fixed layout |
 | `inspect_session` | Same as `compile_session` | Inspection with the session's checked graph |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
