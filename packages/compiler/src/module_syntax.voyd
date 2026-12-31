@@ -14,14 +14,14 @@ pub obj ModuleSyntax {
 pub obj ParseStats { parsed: i32, reused: i32, reused_declarations: i32 }
 
 pub obj ParseCache {
-  editor: bool, recovered: Array<Issue>,
+  compact_spans: bool, editor: bool, recovered: Array<Issue>,
   previous: Dict<String, ModuleSyntax>, current: Dict<String, ModuleSyntax>,
   unchanged: Array<String>, changed: Array<Document>, stats: ParseStats
 }
 
 pub fn empty_cache() -> ParseCache
   ParseCache {
-    editor: false, recovered: [], previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
+    compact_spans: false, editor: false, recovered: [], previous: Dict<String, ModuleSyntax>(), current: Dict<String, ModuleSyntax>(),
     unchanged: [], changed: [], stats: ParseStats { parsed: 0, reused: 0, reused_declarations: 0 }
   }
 
@@ -70,7 +70,7 @@ pub fn module_syntax(~cache: ParseCache, input: SourceFile, { module: String, ro
       // The editor reads syntax on each query. Elsewhere, amortize the
       // per-column arrays over at least sixteen expressions.
       if not cache.editor and estimate >= 16 and d.kind is DeclKind::Function:
-        document.parsed.declarations[i] = d.archived(estimate)
+        document.parsed.declarations[i] = d.archived(estimate, compact: cache.compact_spans)
     if suffix > 0:
       let old = cache.previous[module] ?? panic("Missing parsed suffix")
       let start = old.offsets.len() - 1 - suffix

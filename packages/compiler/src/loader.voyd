@@ -67,6 +67,7 @@ pub fn load_workspace(request: Request, library: Array<SourceFile>, {
   if retain:
     state.cache.previous = syntax.get()
   state.cache.editor = editor
+  state.cache.compact_spans = retain
   resolve_files(~state)
   let result = complete(~state, retain: retain)
   if cache:
@@ -85,6 +86,7 @@ pub fn probe(request: Request, library: Array<SourceFile>, {
   if retain:
     state.cache.previous = syntax.get()
   state.cache.editor = editor
+  state.cache.compact_spans = retain
   var seen = Dict<String, bool>()
   var paths = [Reference { module: state.graph.entry, path: state.graph.entry }]
   while true:

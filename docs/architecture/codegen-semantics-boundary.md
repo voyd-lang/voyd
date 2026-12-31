@@ -40,6 +40,13 @@ session separately retains the [checked snapshot](../../packages/compiler/src/ch
 needed for future edits. A successful incremental relink already has a
 complete module and skips assembly.
 
+The [syntax archive](../../packages/compiler/src/tree.voyd) and checked
+snapshot keep the same compact [source positions](../../packages/compiler/src/source.voyd)
+between SDK requests. Positions use UTF-16 offsets within each body.
+Long spans, distant offsets and positions in another file keep the original
+span. Expansion restores the full positions before inspection or emission.
+One-shot builds share spans directly across the syntax and checked trees.
+
 The guest returns a complete, executable module. For [release builds](../../packages/sdk/README.md#self-hosted-compiler), the SDK loads [Binaryen](../../packages/sdk/src/selfhost/post-link.ts) after linking and before compiling the returned module for the host. It preserves custom sections such as `voyd.2` and rebuilds the [source map](../../packages/sdk/src/selfhost/link-map.ts) at the new byte offsets. The CLI selects the level through the SDK. Bootstrap uses the guest's linked output so the same compiler can reproduce itself on Wasmtime.
 
 ## Optimized values

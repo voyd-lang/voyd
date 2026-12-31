@@ -8,7 +8,7 @@ use src::kinds::InstructionKind
 use src::observations::Trace
 use src::program::{ FunctionView, IR, ProgramCodegenView, ir, unit, with_args }
 use src::semantics::Analysis
-use src::source::Span
+use src::source::{ Span, original_span, position_word }
 
 // Only complete() exposes a program. Never allow a placeholder body
 // to reach code generation, an inspection or an incremental rewrite.
@@ -53,14 +53,14 @@ pub fn retain_program(analysis: Analysis, deps: Dependencies) -> Checked
   if count == 0:
     return result
   var archive = Archive {
-    packed, kinds: Array<InstructionKind>(capacity: count), spans: Array<Span>(capacity: count),
+    packed, kinds: Array<InstructionKind>(capacity: count), positions: Array<i32>(capacity: count), spans: [],
     names: Array<String>(capacity: count), types: Array<String>(capacity: count),
     layout: Array<i32>(capacity: count), singles: [], extra: []
   }
   for i in 0..<functions.len():
     if packed.at(i):
       var f = functions.at(i)
-      write(~archive, f.body)
+      write(~archive, f.body, f.span)
       f.body = unit(f.span)
       result.view.functions[i] = f
   result.archive = Some { value: archive }
@@ -76,12 +76,12 @@ pub fn complete(result: Checked) -> Analysis
       for i in 0..<value.packed.len():
         if value.packed.at(i):
           var f = view.functions.at(i)
-          f.body = read(~index, ~details, value)
+          f.body = read(~index, ~details, value, base: f.span)
           view.functions[i] = f
       assert(index == value.layout.len() and details == value.extra.len())
   Analysis { view, diagnostics: result.diagnostics, api: result.api, trace: result.trace }
 
-// Preorder columns share immutable spans and strings. A nonnegative
+// Preorder columns store relative spans and immutable strings. A nonnegative
 // layout word holds the child count in the low byte, then two tag bits
 // and a 21-bit payload. Store slot + 1, or (when the slot is absent)
 // the index of a single label or type. A negative word encodes -(n + 1)
@@ -93,7 +93,7 @@ let payload_shift = 10
 let max_payload = 0x1fffff
 
 obj Archive {
-  packed: Array<bool>, kinds: Array<InstructionKind>, spans: Array<Span>,
+  packed: Array<bool>, kinds: Array<InstructionKind>, positions: Array<i32>, spans: Array<Span>,
   names: Array<String>, types: Array<String>, layout: Array<i32>, singles: Array<String>, extra: Array<IR>
 }
 
@@ -103,14 +103,17 @@ fn size(v: IR) -> i32
     count += size(child)
   count
 
-fn write(~a: Archive, v: IR) -> void
+fn write(~a: Archive, v: IR, base: Span) -> void
   a.kinds.push(v.kind)
-  a.spans.push(v.span)
+  let word = position_word(v.span, base, fallback: a.spans.len())
+  if word < 0:
+    a.spans.push(v.span)
+  a.positions.push(word)
   a.types.push(v.ty)
   a.names.push(v.name)
   write_layout(~a, v)
   for child in v.args:
-    write(~a, child)
+    write(~a, child, base)
 
 fn write_layout(~a: Archive, v: IR) -> void
   let n = v.args.len()
@@ -127,7 +130,7 @@ fn write_layout(~a: Archive, v: IR) -> void
   a.layout.push(-1 - n)
   a.extra.push(if n == 0: v else: with_args(v, []))
 
-fn read(~index: i32, ~details: i32, a: Archive) -> IR
+fn read(~index: i32, ~details: i32, a: Archive, { base: Span }) -> IR
   let i = index
   index += 1
   let word = a.layout.at(i)
@@ -137,7 +140,7 @@ fn read(~index: i32, ~details: i32, a: Archive) -> IR
   let count = if word < 0: -1 - word else: bit_and(word, arity_mask)
   var args = if count == 0: [] else: Array<IR>(capacity: count)
   for _ in 0..<count:
-    args.push(read(~index, ~details, a))
+    args.push(read(~index, ~details, a, base: base))
   if word < 0:
     let original = a.extra.at(detail)
     if count == 0: original else: with_args(original, args)
@@ -147,5 +150,6 @@ fn read(~index: i32, ~details: i32, a: Archive) -> IR
     let slot = if tag == 0: payload - 1 else: -1
     let labels = if tag == label_tag: [a.singles.at(payload)] else: []
     let types = if tag == type_tag: [a.singles.at(payload)] else: []
-    ir(a.kinds.at(i), a.spans.at(i), ty: a.types.at(i), name: a.names.at(i), slot: slot,
+    let span = original_span(a.positions.at(i), base, a.spans)
+    ir(a.kinds.at(i), span, ty: a.types.at(i), name: a.names.at(i), slot: slot,
       args: args, labels: labels, types: types)

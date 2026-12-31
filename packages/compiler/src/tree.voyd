@@ -3,7 +3,7 @@
 use src::diagnostics::Issue
 use src::kinds::{ ContinuationMode, DeclKind, Directive, ExprKind }
 use src::syntax::{ AttributeArgument, Generics }
-use src::source::Span
+use src::source::{ Span, original_span, position_word }
 
 pub obj Expr {
   kind: ExprKind, span: Span, name: String, annotation: String,
@@ -88,8 +88,10 @@ pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issu
 // editor work with ordinary expressions, as do all semantic consumers.
 pub type SyntaxBody = Expr | PackedBody
 
+// A one-shot build can share the original spans with checked instructions.
+// Only retained bodies have a positions column and sparse fallback spans.
 pub obj PackedBody {
-  priv kinds: Array<ExprKind>, priv spans: Array<Span>, priv names: Array<String>,
+  priv kinds: Array<ExprKind>, priv base: Span, priv positions: Array<i32>, priv spans: Array<Span>, priv names: Array<String>,
   priv arities: Array<i32>, priv extra: Array<Detail>
 }
 
@@ -110,17 +112,19 @@ impl Decl
       Expr { kind }: kind is ExprKind::Missing
       PackedBody: false
 
-  pub fn archived(self, capacity: i32) -> Decl
+  pub fn archived(self, capacity: i32, { compact: bool }) -> Decl
     let body = self.body
     let root = match body
       Expr: body
       PackedBody: return self
     assert(not (root.kind is ExprKind::Missing))
     var data = PackedBody {
-      kinds: Array<ExprKind>(capacity: capacity), spans: Array<Span>(capacity: capacity),
+      kinds: Array<ExprKind>(capacity: capacity), base: root.span,
+      positions: if compact: Array<i32>(capacity: capacity) else: [],
+      spans: if compact: [] else: Array<Span>(capacity: capacity),
       names: Array<String>(capacity: capacity), arities: Array<i32>(capacity: capacity), extra: []
     }
-    store(~data, root)
+    store(~data, root, compact: compact)
     var result = self
     result.body = data
     result
@@ -129,21 +133,31 @@ impl Decl
 // cache lets a leaf with extra metadata use -1 and an ordinary leaf 0.
 obj Detail { annotation: String, labels: Array<String>, spans: Array<Span> }
 
-fn store(~data: PackedBody, e: Expr) -> void
+fn store(~data: PackedBody, e: Expr, { compact: bool }) -> void
   data.kinds.push(e.kind)
   data.names.push(e.name)
-  data.spans.push(e.span)
+  if compact:
+    let word = position_word(e.span, data.base, fallback: data.spans.len())
+    if word < 0:
+      data.spans.push(e.span)
+    data.positions.push(word)
+  else:
+    data.spans.push(e.span)
   if e.annotation == "" and e.labels.is_empty() and e.label_spans.is_empty():
     data.arities.push(e.items.len())
   else:
     data.arities.push(-1 - e.items.len())
     data.extra.push(Detail { annotation: e.annotation, labels: e.labels, spans: e.label_spans })
   for child in e.items:
-    store(~data, child)
+    store(~data, child, compact: compact)
 
 fn expand(~index: i32, ~details: i32, data: PackedBody) -> Expr
   let i = index
   index += 1
+  let span = if data.positions.is_empty():
+    data.spans.at(i)
+  else:
+    original_span(data.positions.at(i), data.base, data.spans)
   let size = data.arities.at(i)
   let extra = details
   if size < 0:
@@ -154,6 +168,6 @@ fn expand(~index: i32, ~details: i32, data: PackedBody) -> Expr
     items.push(expand(~index, ~details, data))
   if size < 0:
     let fields = data.extra.at(extra)
-    return node(data.kinds.at(i), data.spans.at(i), name: data.names.at(i), items: items,
+    return node(data.kinds.at(i), span, name: data.names.at(i), items: items,
       annotation: fields.annotation, labels: fields.labels, label_spans: fields.spans)
-  node(data.kinds.at(i), data.spans.at(i), name: data.names.at(i), items: items)
+  node(data.kinds.at(i), span, name: data.names.at(i), items: items)

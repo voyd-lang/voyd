@@ -4035,3 +4035,48 @@ cannot be promoted. Keep the snapshot decision made earlier.
   binaries, inspections, editor requests and fresh versus reused
   emission. Checked 2,860 range and counter cases per optimization
   level on each engine, including nested arrays and records.
+
+## Pack positions in both persisted trees
+
+Across four pairs of frozen V8 traces the peak occupied two ranges.
+A major collection near the end of the fourth pair of builds left
+about 57 MiB with no build active, or 98 MiB during compilation.
+To identify the live allocations, instrumented GC construction sites
+in a disposable compiler. Sampled about one in ten objects and all large
+arrays into a finalization registry. At a chosen boundary collected twice,
+aborted the run and counted the surviving samples. Treat these as rough
+counts. The probe changes collection timing and finalization is best effort.
+Arrival at effect checking included about 121,000 instructions, 121,000
+array wrappers and 138,000 source spans on the frozen input.
+
+The two archives share many of those spans. Compressing just one leaves
+most objects reachable through the other. Store common positions in a
+word relative to the original body. Keep the full span otherwise. Editors
+use the existing trees. One-shot builds still share spans without the
+cost of reconstructing them. In a separate process for each cell, after
+five alternating edits and diagnostic collections, V8 heap usage in MB was
+
+| Archive change | Frozen check | Frozen compile | Main check | Main compile |
+| --- | ---: | ---: | ---: | ---: |
+| None | 41.98 | 44.49 | 53.55 | 57.21 |
+| Syntax only | 40.74 | 43.25 | 51.89 | 55.55 |
+| Checked only | 41.57 | 44.08 | 52.94 | 56.60 |
+| Both | 37.48 | 40.46 | 47.41 | 51.72 |
+
+A dedicated mutable column object added 137,265 constructions when
+compiling main. Packing even temporary syntax added 136,361. Passing a
+mutable reference for exceptions alone cost about 7 ms on an initial
+cached main check. Kept a shared encoder and decoder with local appends.
+Over six measured rotations main checks rose from 188.81 to 193.50 ms
+and emission after a check from 104.90 to 106.16. Three fresh pairs
+on frozen input measured 160.46 vs 163.23 ms full, 1.99 vs 1.98 edit,
+579,584 vs 496,304 KiB peak. Main gave 250.03 vs 256.36 ms full,
+2.47 vs 2.65 edit and 776,336 vs 702,304 KiB. Earlier trials with
+a reference for exceptions showed less than a 1 ms full build difference.
+
+Expanded the existing 256-element check and relink fixture to cover a
+span longer than 8,191 UTF-16 units. A further 60 generated builds
+with Unicode, offsets up to 530,000 and both instrumentation modes
+matched all fresh bytes and 120 inspections. Rebuilt and checked 1,418
+tests, 538 diagnostics, 84 exact binaries, 311 inspections and 720
+editor queries. All edit and relink stress comparisons passed.
