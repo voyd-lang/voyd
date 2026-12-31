@@ -3824,3 +3824,31 @@ ordinary and instrumented builds at all three levels, 1,956 builds,
 60 errors, 192 checks and 96 inspections matched cold results.
 Bootstrap, compiler and conformance checks, hosts, editor comparisons
 and the earlier span, call, fold and resize probes passed.
+
+## Reuse optimized instructions across passive data edits
+
+A literal can change the last Wasm data section without changing the
+instructions that read it. The linked optimization passes never
+evaluate these passive contents. Require identical bytes through code,
+including the data count, and identical names. Confirm that the previous
+optimizer output copied the data section verbatim. Only replace it with
+the same number of nonempty passive segments with canonical integers.
+Both sections follow the last instruction, so a longer string cannot
+move a program counter. When the previous output omitted the map, check
+that no mapped calls or leaf results have appeared. WAT still runs all
+passes.
+
+Change the compiler diagnostic “Unknown escape sequence” in the merged
+lexer. Over four rounds post-link for “Missing escape sequence” went
+from 1,798.60 to 0.21 ms and the subsequent Unicode message from
+1,795.79 to 0.18 ms. The preceding compiler work still took about
+220 ms. Reusing the existing string “Unknown” changed the code, so
+the optimizer ran again at 1,790.74 vs 1,804.82 ms. All digests matched.
+
+Compared 1,144 fresh and cached releases with repeated literals,
+UTF-8, empty strings, CRLF, length boundaries through 65,897 bytes,
+instrumentation, panic messages, mapped and unmapped output. There
+were 774 changed hits, 50 exact repeats and 276 fallbacks after the
+44 initial builds. Another 556 release comparisons, SDK type checks,
+61 library, SDK and integration tests passed. The SDK regression runs
+the old and new modules after an edit that must change instructions.

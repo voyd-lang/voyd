@@ -5,12 +5,14 @@ import {
   concat,
   inlineSourceMap,
   sourceMapSection,
+  u32,
+  WasmReader,
   wasmSections,
+  type WasmSection,
 } from "@voyd-lang/lib/wasm-sections.js";
 import { locations, type Mark } from "./link-map.js";
 
-/** Comments and whitespace can change spans without changing instructions.
- * Reuse the optimized image only if Binaryen would read the same module,
+/** Reuse optimized code only if Binaryen would read the same instructions,
  * tag the same calls and see the same relationships between locations. */
 export function relocateRelease(
   input: Uint8Array,
@@ -21,6 +23,8 @@ export function relocateRelease(
   if (
     !next ||
     !old ||
+    !!next.data !== !!old.data ||
+    !!next.map !== !!old.map ||
     !sameBytes(next.core, old.core) ||
     !sameBytes(next.names, old.names)
   )
@@ -28,9 +32,38 @@ export function relocateRelease(
 
   // emitWithSections appends the unmodified ABI and the optimized map.
   const output = wasmSections(previous.bytes);
-  const abi = output.at(-2);
-  const map = output.at(-1);
-  if (abi?.name !== ABI_SECTION || map?.name !== "sourceMappingURL") return;
+  const map = takeMap(output);
+  const abi = output.pop();
+  if (abi?.name !== ABI_SECTION) return;
+  if (old.data && next.data && !sameBytes(old.data.bytes, next.data.bytes)) {
+    // The linked passes inline functions and simplify locals and control
+    // flow. None evaluate passive segment contents. Require the original
+    // data to have passed through verbatim, at the end of the code.
+    const data = output.at(-2);
+    const names = output.at(-1);
+    const count = passiveCount(old.data);
+    if (
+      data?.id !== 11 ||
+      names?.name !== "name" ||
+      !sameBytes(data.bytes, old.data.bytes) ||
+      !count ||
+      count !== passiveCount(next.data)
+    )
+      return;
+    data.bytes = next.data.bytes;
+  }
+  const parts = [
+    previous.bytes.subarray(0, 8),
+    ...output.map((s) => s.bytes),
+    next.abi,
+  ];
+  if (!map) {
+    // The linker can supply a map without any calls or leaf results for
+    // Binaryen to mark. Only keep it absent if that is still true.
+    if (next.map && locations(next.map.payload, input).length) return;
+    return concat(parts);
+  }
+  if (!old.map || !next.map) return;
   const relocated = sameBytes(old.map.bytes, next.map.bytes)
     ? map.bytes
     : moveLocations(
@@ -39,36 +72,52 @@ export function relocateRelease(
         map.payload,
       );
   if (!relocated) return;
-  return concat([
-    previous.bytes.subarray(
-      0,
-      abi.bytes.byteOffset - previous.bytes.byteOffset,
-    ),
-    next.abi,
-    relocated,
-  ]);
+  return concat([...parts, relocated]);
 }
 
-// Require the linker's exact section order. In particular, all the code
-// precedes the custom sections, so resizing the ABI cannot shift any PC.
+function takeMap(sections: WasmSection[]) {
+  if (sections.at(-1)?.name === "sourceMappingURL") return sections.pop();
+}
+
+// The linker emits data and custom sections after code. Resizing either
+// cannot shift any instruction or source map offset.
 function split(wasm: Uint8Array) {
   const sections = wasmSections(wasm);
-  const abi = sections.at(-3);
-  const names = sections.at(-2);
-  const map = sections.at(-1);
+  const map = takeMap(sections);
+  const names = sections.pop();
+  const abi = sections.pop();
   if (
     abi?.name !== ABI_SECTION ||
     names?.name !== "name" ||
-    map?.name !== "sourceMappingURL" ||
-    sections.slice(0, -3).some((s) => s.id === 0)
+    sections.some((s) => s.id === 0)
   )
     return;
+  const last = sections.at(-1);
+  const data = last?.id === 11 ? last : undefined;
   return {
-    core: wasm.subarray(0, abi.bytes.byteOffset - wasm.byteOffset),
+    core: wasm.subarray(0, (data ?? abi).bytes.byteOffset - wasm.byteOffset),
+    data,
     names: names.bytes,
     abi: abi.bytes,
     map,
   };
+}
+
+function passiveCount(data: WasmSection) {
+  const reader = new WasmReader(data.payload);
+  const count = reader.u32();
+  // Binaryen re-encodes every integer at its shortest width, including
+  // the section size. Do not copy padding from an unfamiliar producer.
+  let length = 1 + u32(data.payload.length).length + u32(count).length;
+  for (let i = 0; i < count; i++) {
+    if (reader.u32() !== 1) return;
+    const size = reader.u32();
+    if (!size || size > data.payload.length - reader.offset) return;
+    length += 1 + u32(size).length + size;
+    reader.offset += size;
+  }
+  if (reader.offset === data.payload.length && length === data.bytes.length)
+    return count;
 }
 
 function moveLocations(before: Mark[], after: Mark[], payload: Uint8Array) {

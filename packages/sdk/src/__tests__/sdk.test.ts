@@ -724,6 +724,41 @@ it.each(["none", "voyd", "release"] as const)(
   },
 );
 
+it("replaces passive literal data without reusing code after a branch changes", async () => {
+  const sdk = await loadSelfHostedCompiler(process.env.VOYD_SELFHOST_COMPILER);
+  const build = async (literal: string, threshold: number) => {
+    const source = `pub fn pick(n: i32) -> String = if n > ${threshold}: "${literal}" else: "blue"`;
+    const input = success(
+      await sdk.compile({ source, optimizationLevel: "voyd" }),
+    );
+    const result = success(
+      await sdk.compile({ source, optimizationLevel: "release" }),
+    );
+    return { input: input.wasm, bytes: result.wasm, result, source };
+  };
+  const first = await build("red", 1);
+  const longer = "橙".repeat(100);
+  const next = await build(longer, 1);
+  const moved = relocateRelease(next.input, first);
+  expect(moved).toBeDefined();
+  const fresh = success(
+    await sdk.compile({
+      source: next.source,
+      optimizationLevel: "release",
+      emitWasmText: true,
+    }),
+  );
+  expect(Buffer.from(fresh.wasm).equals(moved!)).toBe(true);
+  expect(Buffer.from(fresh.wasm).equals(next.bytes)).toBe(true);
+  const changed = await build("green", 2);
+  expect(relocateRelease(changed.input, next)).toBeUndefined();
+  const pick = (item: typeof first) =>
+    item.result.run({ entryName: "pick", args: [2] });
+  await expect(pick(first)).resolves.toBe("red");
+  await expect(pick(next)).resolves.toBe(longer);
+  await expect(pick(changed)).resolves.toBe("blue");
+});
+
 it("retains failing assertion spans and reports filtered tests in order", async () => {
   const source = `use src::helper::is_valid
 
