@@ -139,11 +139,10 @@ pub fn potential(types: Types, declaration: DeclarationId, {
   expected: Array<String> = [], derived: bool = true
 }) -> Array<Receiver>
   let decl = types.graph.declarations.at(declaration.index)
-  let empty = Dict<String, String>()
   if decl.owner == "":
     if static or qualifier != "":
       return []
-    return [Receiver { bindings: empty, rank: 1, trait_id: "" }]
+    return [Receiver { bindings: Dict<String, String>(), rank: 1, trait_id: "" }]
   let self = decl.params.len() > 0 and decl.params.at(0).name == "self"
   if self == static or receiver == "":
     return []
@@ -232,7 +231,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
           evidence.push(Equation { formal, actual: ty })
   var options = receivers(types, declaration, actual: receiver, required: qualifier, evidence: evidence, keys: keys)
   if options.len() == 0 and static and type_args(receiver).len() == 0 and type_args(decl.owner).len() > 0:
-    options.push(empty)
+    options.push(Dict<String, String>())
   for bindings in options:
     var rank = if decl.trait_name == "": 100 else: if blanket: 40 else: 70
     if home(graph, decl.module) == lexical(graph, module):
@@ -249,7 +248,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
 fn collect_evidence(~evidence: Array<Equation>, formal: String, { actual: String, arg: Expr }) -> void
   if actual == "" or actual == "never" or formal == "" or arg.kind is ExprKind::Lambda:
     return
-  if base_name(formal) == "#tuple" and base_name(actual) == "#tuple":
+  if has_base(formal, "#tuple") and has_base(actual, "#tuple"):
     let inputs = type_args(formal)
     let values = type_args(actual)
     if inputs.len() == values.len() and (not (arg.kind is ExprKind::Tuple) or inputs.len() == arg.items.len()):
@@ -283,8 +282,11 @@ pub fn choose(types: Types, body: Body, {
   let choices = named(types, body, name: name, receiver: receiver, static: static)
   let options = candidates(types, body, choices: choices, receiver: receiver, static: static, qualifier: qualifier,
     hints: hints, labels: labels, written: written, explicit: explicit)
-  var best = missing_candidate()
-  for trial in options:
+  if options.is_empty():
+    return missing_candidate()
+  var best = options.at(0)
+  for i in 1..<options.len():
+    let trial = options.at(i)
     if trial.score == best.score:
       best.ambiguous = true
     if trial.score > best.score:
@@ -316,9 +318,10 @@ pub fn candidates(types: Types, body: Body, {
         written: written, explicit: explicit, receiver: receiver, static: static)
       if trial.index < 0:
         continue
-      let bound = body.bindings["$bound:" + receiver] ?? ""
-      if bound != "" and trial.trait_id != "" and has_name(parents(types, bound), trial.trait_id):
-        trial.score += 100
+      if trial.trait_id != "":
+        let bound = body.bindings["$bound:" + receiver] ?? ""
+        if bound != "" and has_name(parents(types, bound), trial.trait_id):
+          trial.score += 100
       result.push(trial)
   result
 
@@ -352,7 +355,7 @@ fn score(types: Types, decl: Decl, {
     if param.mutable != (arg.kind is ExprKind::Loan) and not (pos == 0 and receiver != "" and not static):
       return missing_candidate()
     var ty = hints.at(pos)
-    if param.optional and (base_name(ty) == "Optional" or base_name(ty) == "Some"):
+    if param.optional and (has_base(ty, "Optional") or has_base(ty, "Some")):
       ty = type_args(ty)[0] ?? ""
     let formal = param.ty
     if formal == "":
@@ -360,14 +363,14 @@ fn score(types: Types, decl: Decl, {
     var known = bindings[formal] ?? formal
     if ty != "" and known == formal and not primitive(formal) and not has_name(generics, formal):
       known = substitute(pattern(types.graph, decl, raw: formal), bindings)
-    if arg.kind is ExprKind::Lambda and base_name(known) == "#fn":
+    if arg.kind is ExprKind::Lambda and has_base(known, "#fn"):
       let arity = type_args(known).len()
       if arg.items.len() > arity:
         return missing_candidate()
       if arg.items.len() == arity:
         rank += 2
     if ty != "" and ty != "never":
-      if base_name(ty) == "#fn" and base_name(known) == "#fn":
+      if has_base(ty, "#fn") and has_base(known, "#fn"):
         if type_args(ty).len() != type_args(known).len():
           return missing_candidate()
         rank += 2
@@ -375,7 +378,7 @@ fn score(types: Types, decl: Decl, {
         return missing_candidate()
       if known == ty:
         rank += 4
-      if base_name(formal) == "#tuple" and base_name(ty) == "#tuple":
+      if has_base(formal, "#tuple") and has_base(ty, "#tuple"):
         let normalized = substitute(pattern(types.graph, decl, raw: formal), bindings)
         let desired = type_args(normalized)
         let actual = type_args(ty)
@@ -392,7 +395,7 @@ fn score(types: Types, decl: Decl, {
       if bindings.contains(formal) and known != ty and not param.optional and
         describe(types, known).kind is TypeKind::Object and describe(types, ty).kind is TypeKind::Object:
         return missing_candidate()
-      if base_name(known) == base_name(ty):
+      if known == ty or base_name(known) == base_name(ty):
         rank += 2
       if not bindings.contains(formal):
         infer_from(~bindings, types, decl: decl, raw: formal, actual: ty)

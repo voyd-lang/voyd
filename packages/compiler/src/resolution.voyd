@@ -22,7 +22,6 @@ pub obj Query {
 pub obj Decision { chosen: Candidate, args: Arguments, request: bool }
 
 pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> Decision
-  let missing = Decision { chosen: missing_candidate(), args, request: query.request }
   var errors = Array<Issue>()
   var options = collect(w, b, ~errors, query: query, args: args)
   // Different traits can export the same operation alias. Imported
@@ -40,12 +39,13 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
       operation.request = true
       let inputs = request_arguments(args, operation)
       options.extend(collect(w, b, ~errors, query: operation, args: inputs))
+  if options.len() == 1:
+    return options.at(0)
+  let missing = Decision { chosen: missing_candidate(), args, request: query.request }
   if options.is_empty():
     if w.types.diagnostics.is_empty():
       w.types.diagnostics = errors
     return missing
-  if options.len() == 1:
-    return options.at(0)
   for arg in args.written:
     if arg.kind is ExprKind::Lambda:
       check_jumps(~w.types, arg, loop: false)
@@ -115,7 +115,9 @@ fn direct(types: Types, b: Body, {
   let choices = candidates(types, b, choices: ids, receiver: query.receiver,
     static: query.static, qualifier: query.qualifier, explicit: query.explicit,
     hints: args.hints, labels: args.labels, written: args.written, request: query.request)
-  var options = Array<Decision>()
+  if choices.is_empty():
+    return []
+  var options = Array<Decision>(capacity: choices.len())
   for chosen in choices:
     options.push(Decision { chosen, args, request: query.request })
   options

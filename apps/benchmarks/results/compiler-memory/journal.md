@@ -422,3 +422,17 @@ two multibyte characters against byte offsets from Node in each of
 debug, optimized and release modes. The bundled sources, both runtime
 objects and the compiler were rebuilt. All 45 library tests passed in
 both modes, along with 1,294 compiler and conformance tests.
+
+## Allocate bindings for viable receiver candidates
+
+A counter at table construction attributed 53,867 of 105,230 calls to
+a single entry in speculative overload resolution. Construct bindings
+in the two branches that use them. Defer the missing decision for
+ordinary single-winner calls, compare common type spellings without
+slicing them and skip lookup of a trait bound when there is no trait.
+
+The integrated compiler executed 10,662,972 constructions. Bootstrapped
+again and verified 1,294 tests. All 538 diagnostics and 84 binaries
+matched the string change. Full builds were close (355.51 vs 356.34 ms).
+This pair had a higher peak (964 vs 1,043 MiB) and edits measured 6.92
+vs 7.47 ms. Recheck these alongside the effect and lexer changes.
