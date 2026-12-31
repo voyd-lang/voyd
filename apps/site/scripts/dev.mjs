@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { developmentCompiler } from "../../../scripts/selfhost/development.mjs";
 import path from "node:path";
+import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -9,7 +10,9 @@ const siteRoot = path.resolve(scriptsDir, "..");
 const repoRoot = path.resolve(siteRoot, "..", "..");
 const referenceRoot = path.resolve(repoRoot, "packages/reference");
 const reactRouterCmd = path.resolve(
-  repoRoot,
+  existsSync(path.join(siteRoot, "node_modules/@react-router/dev"))
+    ? siteRoot
+    : repoRoot,
   "node_modules/.bin",
   process.platform === "win32" ? "react-router.cmd" : "react-router",
 );

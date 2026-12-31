@@ -61,6 +61,12 @@
       "import": "./dist/doc-generation/index.js",
       "default": "./dist/doc-generation/index.js"
     },
+    "./vx-ssr": {
+      "types": "./dist/vx-ssr.d.ts",
+      "voyd-source": "./src/vx-ssr.ts",
+      "import": "./dist/vx-ssr.js",
+      "default": "./dist/vx-ssr.js"
+    },
     "./web": {
       "types": "./dist/web-module.d.ts",
       "voyd-source": "./src/web-module.ts",

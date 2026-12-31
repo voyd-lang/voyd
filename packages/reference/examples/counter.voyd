@@ -1,23 +1,27 @@
 use std::vx::all
 
-pub union Msg
+@derive(Messages)
+union Msg
   Add
   Reset
 
-pub fn init() -> i32 = 0
+fn init() -> i32 = 0
 
-pub fn update(count: i32, message: Msg) -> i32
+fn update(count: i32, message: Msg) -> i32
   message.match
     Add: count + 1
     Reset: 0
 
-pub fn view(count: i32) -> Html<Msg>
+fn view(count: i32) -> Html
   <section>
     <h2>Counter</h2>
     <p>{"Count: ${count}"}</p>
-    <button on_click={Msg::Add {}}>Add one</button>
-    <button disabled={count == 0} on_click={Msg::Reset {}}>Reset</button>
+    <button on_click={() => Msg::add()}>Add one</button>
+    <button disabled={count == 0} on_click={() => Msg::reset()}>Reset</button>
   </section>
+
+pub fn main(): AppRuntime -> void
+  run(init: init, update: update, view: view)
 
 test "reset returns to zero"
   let next = update(init(), Msg::Add {})

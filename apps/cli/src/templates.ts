@@ -1,4 +1,5 @@
-import { staticFiles } from "./static-template.js";
+import { ssrTemplate } from "./ssr-template.js";
+import { staticFiles, staticScripts } from "./static-template.js";
 import { vxInstructions } from "./vx-template.js";
 
 const consoleSource = `fn greeting(name: String) -> String
@@ -19,7 +20,7 @@ type UserRequest = { params: { id: i32 } }
 fn greeting(name: String) -> String
   "Hello, \${name}!"
 
-fn home() -> Html<String>
+fn home() -> Html
   <main>
     <h1>{greeting("Voyd")}</h1>
     <a href="/api/users/7">Read user 7</a>
@@ -28,7 +29,7 @@ fn home() -> Html<String>
 pub fn main(): HttpServer -> void
   serve(port: 3000) do:
     get("/") do:
-      home()
+      portable::snapshot(home())
     get("/favicon.ico") do:
       no_content()
     get("/api/users/:id") do(req: UserRequest):
@@ -40,22 +41,28 @@ test "greets a reader"
 
 const vxSource = `use std::vx::all
 
+@derive(Messages)
 pub union Msg
   Increment
   Reset
 
-pub fn view(n: i32) -> Html<Msg>
+fn init() -> i32 = 0
+
+fn view(n: i32) -> Html
   <main class="prose mx-auto mt-24 px-6">
     <h1>Counter</h1>
     <p class="text-5xl tabular-nums">{"\${n}"}</p>
-    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={Msg::Increment {}}>Add one</button>
-    <button class="ml-2 rounded-lg border px-4 py-2" on_click={Msg::Reset {}}>Reset</button>
+    <button class="rounded-lg bg-teal-700 px-4 py-2 text-white hover:bg-teal-800" on_click={() => Msg::increment()}>Add one</button>
+    <button class="ml-2 rounded-lg border px-4 py-2" on_click={() => Msg::reset()}>Reset</button>
   </main>
 
-pub fn update(n: i32, msg: Msg) -> i32
+fn update(n: i32, msg: Msg) -> i32
   msg.match
     Increment: n + 1
     Reset: 0
+
+pub fn main(): AppRuntime -> void
+  run(init: init, update: update, view: view)
 
 test "reset clears the counter"
   let n = update(3, Msg::Increment {})
@@ -63,17 +70,16 @@ test "reset clears the counter"
   assert(update(n, Msg::Reset {}) == 0)
 `;
 
-const browser = `import { runWasm } from "@voyd-lang/sdk/js-host";
-import { createVoydVxAppRuntime, mountVxApp } from "@voyd-lang/vx-dom/browser";
+const browser = `import { mountVxProgram } from "@voyd-lang/vx-dom/browser";
 import url from "./app.wasm?url";
 
 const container = document.querySelector("#app");
 
 async function start() {
-  const wasm = await WebAssembly.compileStreaming(fetch(url));
-  const host = { run: (options) => runWasm({ wasm, ...options }) };
-  const app = createVoydVxAppRuntime({ host, initialModel: 0 });
-  await mountVxApp({ container, app });
+  const program = await WebAssembly.compileStreaming(fetch(url));
+  const app = mountVxProgram({ container, program });
+  if (import.meta.hot) import.meta.hot.dispose(() => app.dispose());
+  await app.outcome;
 }
 
 start().catch((error) => {
@@ -117,6 +123,7 @@ export const templates = {
     instructions:
       "Open http://127.0.0.1:3000/ or request /api/users/7. Change ports with npm run dev -- --port 3001.",
   },
+  "vx-ssr": ssrTemplate,
   "vx-spa": {
     files: {
       "src/main.voyd": vxSource,
@@ -130,23 +137,37 @@ export const templates = {
       preview: "vite preview",
     }),
     instructions:
-      "Build the browser app with npm run build.\n" + vxInstructions,
+      "Edit `init`, `update` and `view` in `src/main.voyd`. Add actions to the `Msg` union. " +
+      "`@derive(Messages)` gives each action a sender. Calling `Msg::increment()` in a handler " +
+      "posts `Msg::Increment {}`. VX passes the message and the current count to `update`.\n\n" +
+      "Enable optional browser services in client.js. Build with npm run build.\n" +
+      vxInstructions(false),
   },
   "vx-static": {
     files: staticFiles,
-    scripts: (cli: string, checkout: boolean) => ({
-      compile: `${cli} build src --opt --out app.wasm`,
-      build: `npm run compile && node ${checkout ? "--conditions=voyd-source --import tsx " : ""}render.mjs`,
-      dev: "npm run build -- --dev && vite",
-      preview: "vite preview",
-    }),
+    scripts: staticScripts,
     instructions: `
-Edit the posts in \`src/main.voyd\`. The \`pages()\` function returns a title, filename and VX view for each page.
-Use lowercase letters, digits and hyphens before \`.html\`. Keep one \`index.html\` page.
+Start in \`src/journal.voyd\`. Edit \`posts()\` to change the content, \`Document\`
+to change the layout and \`generate_site()\` to add routes. Pass each complete
+HTML document to \`site.add(file, document)\`. Use lowercase letters, digits and
+hyphens for each slug. Keep one \`index.html\` page.
 
-Run \`npm run build\` after edits. The build runs Voyd once, renders the views into the HTML shell and copies \`public/\` into a fresh \`dist/\`.
-Open \`dist/index.html\` directly or use \`npm run preview\`. Deploy only \`dist/\`. The pages work without JavaScript or Wasm.
-${vxInstructions}`,
+\`src/main.voyd\` connects the \`main\` and \`dev\` entry points to the publisher.
+\`src/lib/site.voyd\` belongs to this project. Its \`site.render()\` method checks
+the routes and renders the entire site in memory. The publisher replaces
+changed files by renaming a temporary file, then removes obsolete pages
+listed in \`.voyd-pages\`. Keep that manifest between builds. A new route cannot overwrite
+an unrelated file. Use a single build per directory. If a build is interrupted,
+check for a leftover \`.voyd-next\` file before retrying.
+
+Run \`npm run dev\` to serve \`.voyd-dev/\`. Use \`npm run build\` for \`dist/\` and
+\`npm run preview\` to check the result. The scripts select independent profiles
+from \`grants.json\`. Add any content permissions to the profiles that need
+them. Tests start with no grants. Only the production build lists \`public/\` to check
+for conflicts. Vite compiles \`style.css\` and copies assets from
+\`public/\`. Reserve top-level HTML, \`style.css\` and \`.voyd-*\` for the build.
+Deploy the HTML, CSS and assets in \`dist/\`. Readers need no JavaScript or Wasm.
+${vxInstructions(true)}`,
   },
 };
 

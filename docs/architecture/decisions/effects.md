@@ -11,6 +11,7 @@ The [effect row](../../../packages/reference/docs/language.md#effects) describes
 - A declaration or exact operation set belongs to a particular callable value. It cannot be cached on an interned function type. Preserve it on known bindings, captures and calls to open callback parameters. Fall back to the signature after a possible replacement, a merge of alternatives or storage in a shared type. Defaults belong only to a known declaration.
 - Specialize generic operation signatures by the receiver’s trait arguments and the operation’s own type arguments. A typed clause handles the matching specialization. A closed scope must cover every requested specialization. Preserve the public effect bound independently of the concrete operation IDs used to lower handlers.
 - Record the input parameter and field path for every effect forwarded from a callback. Substitute the actual callback at a call site. Preserve these facts through immutable projections, captures and returned functions. If the body can introduce the same requirement independently, the exported row must still name it. A declared capability in an open callback row remains required with a pure argument.
+- Model array elements as one shared projection per array. Merge callable origins on element writes and propagate them back through writable arguments. A synchronous edit can store an effectful callback. Check the callback's requirements if the editor invokes it. The same rule applies when the element and editor arrive through different parameters.
 
 ## Handler paths and mutable loans
 

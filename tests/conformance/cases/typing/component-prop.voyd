@@ -1,5 +1,5 @@
 use std::vx::all
 
-fn Heading({ title: String }) -> Html<i32> = <h1>{title}</h1>
+fn Heading({ title: String }) -> Html = <h1>{title}</h1>
 
-pub fn main() -> Html<i32> = <Heading text="Hello" />
+pub fn main() -> Html = <Heading text="Hello" />

@@ -1,0 +1,85 @@
+//! One managed application per mount. Keep the model, messages and callbacks in Voyd.
+
+use std::vx::Html
+use std::vx::events::{ Binding, deliver }
+use std::vx::subscriptions::{ Sub, no_subscriptions }
+use std::vx::wire::{ Ui, presentation, Event }
+use std::vx::tasks::{ AppRuntime, Scope, Schedule, Mailbox, turn, tasks, join }
+
+/// Run a managed application until its host stops it. Each event can post zero or
+/// more messages. Apply its updates in order, then present one frame.
+pub fn run<Model, Msg>({
+  init: fn(): (open) -> Model,
+  update: fn(Model, Msg): (open) -> Model,
+  view: fn(Model): () -> Html,
+  subscriptions: fn(Model): () -> Sub<Msg> = (model) => no_subscriptions<Msg>()
+}): (AppRuntime, open) -> void
+  let sequence = Ref(0)
+  let answers = Ref(Dict<i32, Msg>())
+  let mailbox = Mailbox<Msg> { send: (token, message) => store(answers, token, message) }
+  var active = tasks()
+  var frames = Dict<i32, Array<Binding>>()
+  var born = Dict<String, i32>()
+  var id = 1
+  var context = turn(id, sequence)
+  var model = with Scope = context
+    with Schedule<Msg> = mailbox
+      init()
+
+  while true:
+    let changes = context.close()
+    let output = presentation<Msg>(id, view(model), subscriptions(model))
+    for retired in Ui::present(output.frame):
+      if retired >= id or retired <= 0:
+        panic("Invalid VX frame acknowledgement")
+      frames.remove(retired)
+    frames.set(id, output.handlers)
+    var current = Dict<String, i32>()
+    for path in output.scopes:
+      current.set(path, born.get(path) ?? id)
+    born = current
+    let obsolete = active.reconcile(changes, output.scopes)
+    for change in obsolete:
+      join(change, cancel: true)
+      answers.update((~items) => items.remove(change.token))
+    if not changes.is_empty():
+      Ui::release(id)
+
+    // Only tables referenced by queued controls survive a new presentation.
+    // The last event in a burst releases its table even if the child was removed.
+    while true:
+      let delivery = Ui::receive()
+      let messages: Array<Msg> = match delivery.event
+        Stop:
+          for entry in active.active:
+            join(entry.value, cancel: true)
+          return
+        Ready { token }:
+          match active.finish(token)
+            Some { value }: join(value, cancel: false)
+            None: continue
+          match answers.update((~items) => items.remove(token))
+            Some { value }: [value]
+            None: continue
+        Control { frame, slot, data }:
+          let handlers = frames.get(frame) ?? panic("Unknown VX frame")
+          let binding = handlers.get(slot) ?? panic("Unknown VX handler")
+          if delivery.last and frame < id:
+            frames.remove(frame)
+          if not binding.scope.is_empty() and (born.get(binding.scope) ?? (id + 1)) > frame:
+            continue
+          deliver<Msg>(binding, data)
+      if messages.is_empty():
+        continue
+      id += 1
+      context = turn(id, sequence)
+      with Scope = context
+        with Schedule<Msg> = mailbox
+          for msg in messages:
+            model = update(model, msg)
+      break
+
+fn store<M>(answers: Ref<Dict<i32, M>>, token: i32, message: M) -> void
+  answers.update() do(~items):
+    items.set(token, message)
+    void

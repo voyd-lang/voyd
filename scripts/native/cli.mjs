@@ -3,6 +3,7 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import {
   cpSync,
+  existsSync,
   linkSync,
   mkdirSync,
   readFileSync,
@@ -33,8 +34,21 @@ use std::output
 use std::time
 use std::task
 use std::vx::all
-pub fn static_page(): VxRenderer -> String
-  let tree: Html<i32> = <article><p>{"<post>"}</p></article>
+pub fn static_page(): () -> String
+  let rejected: Html = <img src="data:image/svg+xml,test" />
+  assert(render_static(rejected) is Err)
+  let invalid: Html = <div style="color:url(test)" />
+  assert(render_static(invalid) is Err)
+  let tree: Html = <article>
+    <p style="color:#123">{"<post>"}</p>
+    <label html_for="choice">Choice</label>
+    <select id="choice" value="two" on_change={() => messages::post<i32>(1)}>
+      <option selected={true}>one</option>
+      <optgroup label="More"><option>two</option></optgroup>
+    </select>
+    <img src="/image.png" />
+    <canvas draggable={false} on_pointerdown={() => messages::post<i32>(2)} on_pointerup={() => messages::post<i32>(3)} />
+  </article>
   match render_static(tree)
     Ok { value }: value
     Err { error }: panic(error)
@@ -117,6 +131,14 @@ assert.equal(
   "9",
 );
 
+// The same typed trees exercise the legacy Rust grant and the pure path.
+const cases = resolve("tests/integration/fixtures/vx/static.voyd");
+assert(
+  Number(
+    cli("run", cases, "--runtime", "native", "-o", "--grant", "vx.render"),
+  ) > 0,
+);
+
 function checkExit(bin, args, code) {
   const result = spawnSync(
     bin,
@@ -149,23 +171,16 @@ for (const runtime of ["native", "node"]) {
   checkExit(process.execPath, [bin, "run", emitted, "--runtime", runtime], 17);
   const early = spawnSync(
     process.execPath,
-    [bin, "test", demo, "--runtime", runtime, "--grant", "exit"],
+    [bin, "test", demo, "--runtime", runtime, "--grant", "process.exit"],
     { cwd: dir, encoding: "utf8", timeout: 30000 },
   );
   assert.equal(early.status, 1);
   assert.match(early.stderr, /Voyd exited with status 0/);
   assert.equal(
-    cli(
-      "run",
-      emitted,
-      "--runtime",
-      runtime,
-      "--entry",
-      "static_page",
-      "--grant",
-      "vx",
-    ).trim(),
-    "<article><p>&lt;post&gt;</p></article>",
+    cli("run", emitted, "--runtime", runtime, "--entry", "static_page").trim(),
+    '<article><p style="color:#123">&lt;post&gt;</p><label for="choice">Choice</label>' +
+      '<select id="choice"><option>one</option><optgroup label="More"><option selected>two</option></optgroup></select>' +
+      '<img src="/image.png"><canvas draggable="false"></canvas></article>',
   );
   const invoke = (entry, value) =>
     cli(
@@ -199,8 +214,59 @@ pub fn list(path: String): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
   fs::read_dir(path)
 pub fn read(path: String): fs::Read -> Result<String, fs::IoError>
   fs::read_string(path)
+pub fn read_scopes(): fs::Read -> bool
+  assert((read("content/A.md") ?? "") == "home")
+  assert((list("public/") ?? []).len() == 1)
+  assert((read("site/archive/old.md") ?? "") == "archive")
+  assert(list("content") is Ok)
+  assert((read("config.json") ?? "") == "settings")
+  assert((read("notes/é.md") ?? "") == "one")
+  assert((read("notes/archive/a.md") ?? "") == "deep")
+  assert(list("tree") is Ok)
+  assert(list("tree/nested") is Ok)
+  assert((read("tree/nested/post") ?? "") == "nested")
+  for path in ["notes/private.md", "notes/archive/b.txt", "notes/link/a.md", "notes/../notes/é.md", "config.json.bak", "outside.txt"]:
+    assert(match read(path)
+      Ok: false
+      Err { error }: error.code == "EACCES"
+    )
+  assert((read("content/A.md") ?? "") == "home")
+  true
 pub fn write(path: String): fs::Write -> Result<Unit, fs::IoError>
   fs::write(path, "changed")
+pub fn remove(path: String): fs::Write -> Result<Unit, fs::IoError>
+  fs::remove_file(path)
+fn code(result: Result<Unit, fs::IoError>) -> String
+  match result
+    Ok: "ok"
+    Err { error }: error.code
+pub fn changes(hard: String): fs::Write -> bool
+  assert(code(fs::rename("drafts/a.md", to: "drafts/a.txt")) == "EACCES")
+  assert(code(fs::rename("drafts/a.txt", to: "drafts/a.md")) == "EACCES")
+  assert(code(fs::rename("drafts/a.md", to: "dist/a.md")) == "EACCES")
+  let tmp = "dist/publish.tmp"
+  let page = "dist/published.html"
+  for path in [hard, "dist/link", "dist/pipe", "dist/../outside.txt", "dist/occupied/old",
+    "/dist/publish.tmp", "outside.txt", "dist//old", "dist/.", "dist/..", "dist"]:
+    assert(code(fs::remove_file(path)) == "EACCES")
+    assert(code(fs::rename(tmp, to: path)) == "EACCES")
+    assert(code(fs::rename(path, to: tmp)) == "EACCES")
+  assert(code(fs::remove_dir("dist/link")) == "EACCES")
+  assert(code(fs::remove_dir("dist/occupied")) == "ENOTEMPTY")
+  assert(code(fs::remove_dir("dist/")) == "EACCES")
+  assert(code(fs::remove_dir("dist/../content")) == "EACCES")
+  assert(code(fs::remove_dir(tmp)) == "ENOTDIR")
+  assert(code(fs::remove_file("dist/empty")) == "EISDIR")
+  assert(code(fs::rename("dist/empty", to: tmp)) == "EISDIR")
+  assert(code(fs::rename(tmp, to: "dist/empty")) == "EISDIR")
+  assert(code(fs::remove_dir("dist/empty/")) == "ok")
+  assert(code(fs::remove_dir("dist/empty")) == "ENOENT")
+  assert(code(fs::rename(tmp, to: "dist/renamed.tmp")) == "ok")
+  assert(code(fs::rename("dist/renamed.tmp", to: page)) == "ok")
+  assert(code(fs::rename(tmp, to: page)) == "ENOENT")
+  assert(code(fs::remove_file("dist/obsolete.html")) == "ok")
+  assert(code(fs::remove_file("dist/obsolete.html")) == "ENOENT")
+  true
 `,
 );
 const fileWasm = cli("build", files, "--out", join(dir, "files.wasm")).trim();
@@ -210,18 +276,42 @@ writeFileSync(join(content, "z.md"), "é");
 writeFileSync(join(content, "bad.txt"), Buffer.from([0xff]));
 writeFileSync(join(dir, "outside.txt"), "private");
 writeFileSync(join(content, "A.md"), "home");
+mkdirSync(join(dir, "site/archive"), { recursive: true });
+writeFileSync(join(dir, "site/archive/old.md"), "archive");
+mkdirSync(join(dir, "public"));
+writeFileSync(join(dir, "public/asset"), "public");
 symlinkSync("A.md", join(content, "link.md"));
 symlinkSync("content", join(dir, "alias"));
+mkdirSync(join(dir, "dist/occupied"), { recursive: true });
+writeFileSync(join(dir, "dist/occupied/old"), "keep");
+symlinkSync("../outside.txt", join(dir, "dist/link"));
+execFileSync("mkfifo", [join(dir, "dist/pipe")]);
 const policy = join(dir, "files.json");
+writeFileSync(join(dir, "config.json"), "settings");
+mkdirSync(join(dir, "notes/archive"), { recursive: true });
+writeFileSync(join(dir, "notes/é.md"), "one");
+writeFileSync(join(dir, "notes/archive/a.md"), "deep");
+symlinkSync("archive", join(dir, "notes/link"));
+mkdirSync(join(dir, "tree/nested"), { recursive: true });
+writeFileSync(join(dir, "tree/nested/post"), "nested");
 writeFileSync(
   policy,
   JSON.stringify({
-    grants: [
-      "fs.read_dir:content",
-      "fs.read:content",
-      "fs.create_dir:dist",
-      "fs.write:dist",
-    ],
+    profiles: {
+      files: {
+        grants: [
+          "fs.read:content",
+          "fs.read_dir:public",
+          "fs.read_file:site/archive/*.md",
+          "fs.read_file:config.json",
+          "fs.read_file:notes/**/?.md",
+          "fs.read:tree/**",
+          "fs.rename:drafts/*.md",
+          "fs.write:dist",
+        ],
+      },
+      other: { grants: ["fs.read_file:outside.txt"] },
+    },
   }),
 );
 for (const runtime of ["native", "node"]) {
@@ -237,17 +327,21 @@ for (const runtime of ["native", "node"]) {
         "--args",
         JSON.stringify(args),
         "--grants",
-        policy,
+        policy + "#files",
       ),
     );
+  assert.equal(invoke("read_scopes"), true);
+  assert.equal(invoke("read", "public/asset").error.code, "EACCES");
+  assert.equal(invoke("list", "site/archive").error.code, "EACCES");
+  assert.equal(invoke("write", "site/archive/old.md").error.code, "EACCES");
   assert.deepEqual(invoke("list", "content/"), {
     $variant: "Ok",
     value: [
-      { name: "A.md", is_file: true, is_dir: false },
-      { name: "bad.txt", is_file: true, is_dir: false },
-      { name: "folder", is_file: false, is_dir: true },
-      { name: "link.md", is_file: false, is_dir: false },
-      { name: "z.md", is_file: true, is_dir: false },
+      { parent: "content", name: "A.md", is_file: true, is_dir: false },
+      { parent: "content", name: "bad.txt", is_file: true, is_dir: false },
+      { parent: "content", name: "folder", is_file: false, is_dir: true },
+      { parent: "content", name: "link.md", is_file: false, is_dir: false },
+      { parent: "content", name: "z.md", is_file: true, is_dir: false },
     ],
   });
   assert.deepEqual(invoke("main"), { $variant: "Ok", value: 2 });
@@ -257,6 +351,28 @@ for (const runtime of ["native", "node"]) {
   const hardLink = "dist/" + runtime + ".txt";
   linkSync(join(dir, "outside.txt"), join(dir, hardLink));
   assert.equal(invoke("write", hardLink).error.code, "EACCES");
+  mkdirSync(join(dir, "dist/empty"));
+  writeFileSync(join(dir, "dist/publish.tmp"), "new");
+  writeFileSync(join(dir, "dist/published.html"), "stale");
+  writeFileSync(join(dir, "dist/obsolete.html"), "old");
+  assert.equal(invoke("changes", hardLink), true);
+  assert.equal(readFileSync(join(dir, "dist/published.html"), "utf8"), "new");
+  assert.equal(readFileSync(join(dir, "dist/occupied/old"), "utf8"), "keep");
+  for (const path of ["empty", "publish.tmp", "renamed.tmp", "obsolete.html"])
+    assert.equal(existsSync(join(dir, "dist", path)), false);
+  const blocked = cli(
+    "run",
+    fileWasm,
+    "--runtime",
+    runtime,
+    "--entry",
+    "remove",
+    "--args",
+    '["alias/A.md"]',
+    "--grant",
+    "fs.remove_file:alias/*",
+  );
+  assert.equal(JSON.parse(blocked).error.code, "EACCES");
   assert.equal(readFileSync(join(dir, "outside.txt"), "utf8"), "private");
   assert.equal(invoke("read", "content/bad.txt").error.code, "UTF8");
   assert.equal(invoke("read", "content/folder").error.code, "EISDIR");
@@ -426,6 +542,13 @@ for (const runtime of ["native", "node"]) {
 const standalone = join(dir, "demo" + exe);
 cli("build", demo, "--target", "native", "--out", standalone);
 checkExit(standalone, [], 0);
+const consolePolicy = join(dir, "console.json");
+writeFileSync(
+  consolePolicy,
+  JSON.stringify({
+    profiles: { interactive: { grants: ["input", "output", "time"] } },
+  }),
+);
 assert.equal(
   execFileSync(standalone, [], { env, encoding: "utf8" }).trim(),
   "42",
@@ -448,16 +571,7 @@ assert.throws(
 assert.equal(
   execFileSync(
     standalone,
-    [
-      "--entry",
-      "console",
-      "--grant",
-      "input",
-      "--grant",
-      "output",
-      "--grant",
-      "time",
-    ],
+    ["--entry", "console", "--grants", consolePolicy + "#interactive"],
     { env, input: "café\r\n\n", encoding: "utf8" },
   ),
   "café\n\neof\n",

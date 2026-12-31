@@ -576,6 +576,7 @@ body {
 .docs-article :is(th, td) {
   color: var(--foreground);
   border-color: var(--site-border);
+  overflow-wrap: anywhere;
 }
 
 .docs-article table {

@@ -50,7 +50,7 @@ export function prepareResponse({
   const canonical = (key: string) => types[key]?.canonical ?? key;
   const type = canonical(shape);
   const info = types[shape];
-  // Unions flatten, so a route returning Html<Msg> | Response presents
+  // Unions flatten, so a route returning portable::Html<Msg> | Response presents
   // the three nominal HTML variants alongside Response. Project the actual
   // variant's data, then restore the VX discriminator at the view boundary.
   const alternatives = info?.variants ?? [shape];

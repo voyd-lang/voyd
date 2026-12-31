@@ -1,0 +1,113 @@
+//! Optional browser services. Grant each service explicitly at mount time.
+
+pub use std::vx::events::{ Location, StorageChange }
+use std::vx::events::child_path
+
+/// An element ID resolved inside this mount after a successful render.
+pub obj ElementRef { id: String }
+
+/// Use the same reference for the element's id and the operation that targets it.
+pub fn element_ref(id: String, { scope?: String }) -> ElementRef
+  match scope
+    Some { value }: ElementRef { id: child_path(value) + id }
+    None: ElementRef { id }
+
+/// Failures include unavailable elements, browser restrictions and invalid arguments.
+pub type Status = Result<Unit, String>
+
+/// Read same-origin JSON endpoints under /api/. No cross-origin or redirect access.
+@capability(id: "voyd.std.vx.api_read")
+pub trait ApiRead
+  fn get(self, path: String) -> Result<String, String>
+
+/// Send JSON POST requests under /api/ on the same origin. No redirect access.
+@capability(id: "voyd.std.vx.api_write")
+pub trait ApiWrite
+  fn post(self, path: String, body: String) -> Result<String, String>
+
+/// Page updates can combine reads and writes. Each needs its own browser grant.
+pub type Api = ApiRead & ApiWrite
+
+/// Read and change the current route. Leaving the application is a separate effect.
+pub type Routing = LocationRead & Navigation
+
+@capability(id: "voyd.std.vx.location")
+pub trait LocationRead
+  @operation(id: "voyd.std.vx.navigation.location")
+  fn location(self) -> Location
+
+@capability(id: "voyd.std.vx.navigation")
+pub trait Navigation
+  @operation(id: "voyd.std.vx.navigation.push")
+  fn push(self, url: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.replace")
+  fn replace(self, url: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.hash")
+  fn hash(self, fragment: String) -> Status
+  @operation(id: "voyd.std.vx.navigation.go")
+  fn go(self, steps: i32) -> Status
+
+@capability(id: "voyd.std.vx.external_navigation")
+pub trait ExternalNavigation
+  @operation(id: "voyd.std.vx.navigation.external")
+  fn external(self, url: String) -> Status
+
+pub fn back(): Navigation -> Status = Navigation::go(-1)
+pub fn forward(): Navigation -> Status = Navigation::go(1)
+
+@capability(id: "voyd.std.vx.document")
+pub trait Document
+  @operation(id: "voyd.std.vx.document.title")
+  fn title(self, value: String) -> Status
+  @operation(id: "voyd.std.vx.document.focus")
+  fn focus(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.blur")
+  fn blur(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.select")
+  fn select(self, target: ElementRef, start: i32, end: i32) -> Status
+  @operation(id: "voyd.std.vx.document.scroll")
+  fn scroll(self, target: ElementRef, left: f64, top: f64) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_into_view")
+  fn scroll_into_view(self, target: ElementRef) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_window_to")
+  fn scroll_window_to(self, left: f64, top: f64) -> Status
+  @operation(id: "voyd.std.vx.document.scroll_window_by")
+  fn scroll_window_by(self, dx: f64, dy: f64) -> Status
+
+pub union Area
+  Local
+  Session
+
+pub type Storage = StorageRead & StorageWrite
+
+@capability(id: "voyd.std.vx.storage")
+pub trait StorageRead
+  @operation(id: "voyd.std.vx.storage.read")
+  fn read(self, area: Area, key: String) -> Result<Optional<String>, String>
+
+@capability(id: "voyd.std.vx.storage.writer")
+pub trait StorageWrite
+  @operation(id: "voyd.std.vx.storage.write")
+  fn write(self, area: Area, key: String, value: String) -> Status
+  @operation(id: "voyd.std.vx.storage.remove")
+  fn remove(self, area: Area, key: String) -> Status
+  /// Remove every key in this origin's storage area. Prefer remove for shared origins.
+  @operation(id: "voyd.std.vx.storage.clear")
+  fn clear(self, area: Area) -> Status
+
+pub type Clipboard = ClipboardRead & ClipboardWrite
+
+@capability(id: "voyd.std.vx.clipboard")
+pub trait ClipboardRead
+  @operation(id: "voyd.std.vx.clipboard.read")
+  fn read(self) -> Result<String, String>
+
+@capability(id: "voyd.std.vx.clipboard.writer")
+pub trait ClipboardWrite
+  @operation(id: "voyd.std.vx.clipboard.write")
+  fn write(self, text: String) -> Status
+
+@capability(id: "voyd.std.vx.channels")
+pub trait Channels
+  @operation(id: "voyd.std.vx.channels.publish")
+  fn publish(self, channel: String, text: String) -> Status

@@ -60,6 +60,7 @@ to serialize a host result with the same conventions.
   operations also accept `control.tail(value)`. Use `control.end(result)`
   to complete the public entry and cancel remaining work in its run. A handler
   may return a promise for its token. Pass `control.signal` to cancellable I/O.
+- A single `grant.sleep(systemClock)` supplies delays and scheduling. A single `grant.clock(systemClock)` supplies readings.
 - Use `grants: grant.time(systemClock)` for standard time operations. Spread the returned grants when combining them with other grants. For tests,
   bind `grant.time(clock)` to a clock created with `createDeterministicRuntime()`.
   Advance it with `advanceBy(ms)`,

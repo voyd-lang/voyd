@@ -1,0 +1,17 @@
+trait Source
+  fn read(self) -> i32
+
+type Job = fn(): (open) -> i32
+obj Queue { jobs: Array<Job> }
+
+fn replace(~jobs: Array<Job>, work: Job): () -> void
+  jobs.update(0) do(~item):
+    item = work
+
+pub fn main(): () -> i32
+  var queue = Queue { jobs: Array<Job>() }
+  queue.jobs.push(() => 0)
+  replace(~queue.jobs, () => Source::read())
+  for job in queue.jobs:
+    return job()
+  0

@@ -1,0 +1,12 @@
+use std::time
+union Event
+  Deliver { apply: fn(): time::Sleep -> void }
+
+fn collect(callback: fn(Event): (open) -> void): (open) -> void
+  callback(Event::Deliver { apply: () => time::sleep(1i64) })
+
+fn update(msg: Event) -> void
+  match msg
+    Deliver { apply }: apply()
+
+pub fn main(): () -> void = collect(update)

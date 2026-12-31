@@ -131,8 +131,11 @@ pub fn apply(~w: World, ~b: Body, {
           value = function_value(~w, ~b, e: arg, want: hint)
         else:
           let array = arg.kind is ExprKind::ArrayLiteral
-          let context = if param.mutable or (param.optional and not array): "" else: expected
-          value = check(~w, ~b, e: arg, want: context,
+          // A lambda needs the inner signature before its body is checked.
+          // Leave conditionals and matches free to return wrapped values.
+          let contextual = array or arg.kind is ExprKind::Call | ExprKind::Element | ExprKind::Lambda
+          let context = if param.mutable or (param.optional and not contextual): "" else: expected
+          value = check(~w, ~b, e: arg, want: context, hint_only: param.optional,
             defer_literals: infer and array and arg.items.is_empty() and not param.mutable)
     if w.types.diagnostics.len() > 0:
       return dead(span)
@@ -210,7 +213,14 @@ pub fn apply(~w: World, ~b: Body, {
         message += ". Annotate the receiver with its full type"
       else:
         message += ". Supply explicit type arguments"
-      fail(~w.types, span, message: message)
+      // Diagnostics can outlive a speculative call's local target queue.
+      // Retain declaration indices, including the owner of a nested lambda.
+      var caller = w.current
+      while caller >= 0 and w.targets.at(caller).origin < 0:
+        caller = w.parents.at(caller)
+      let origin = if caller < 0: -1 else: w.targets.at(caller).origin
+      let code = DiagnosticCode::Inference { declaration: chosen.index, caller: origin }
+      fail(~w.types, span, code: code, message: message)
       return dead(span)
   for deferred in pending:
     let param = params.at(deferred.pos)

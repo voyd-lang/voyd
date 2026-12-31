@@ -8,7 +8,7 @@ pub union Directive
   Operation
   External
   Intrinsic
-  Text
+  Markup
 
 pub fn directive_name(kind: Directive) -> String
   match kind
@@ -18,7 +18,7 @@ pub fn directive_name(kind: Directive) -> String
     Operation: "operation"
     External: "external"
     Intrinsic: "intrinsic"
-    Text: "text"
+    Markup: "markup"
 
 pub union ExprKind
   ArrayLiteral

@@ -12,9 +12,10 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { build, createServer } from "vite";
 import { installGlobalCli } from "../release/global-cli.mjs";
-import { installArchives } from "../release/local-packages.mjs";
+import { installArchives, offlineNpm } from "../release/local-packages.mjs";
 import { readJson, repoRoot, writeJson } from "../release/manifest.mjs";
 import { run } from "./run.mjs";
 
@@ -48,7 +49,7 @@ run("turbo", [
 const { componentParts } = await import("@voyd-lang/package-adapter");
 const root = mkdtempSync(join(realpathSync(tmpdir()), "voyd-distribution-"));
 try {
-  checkGlobalCli();
+  await checkGlobalCli();
   installArchives(root, products);
   assert(
     !existsSync(join(root, "node_modules/@voyd-lang/compiler")),
@@ -64,10 +65,10 @@ try {
   rmSync(root, { recursive: true, force: true });
 }
 
-function checkGlobalCli() {
+async function checkGlobalCli() {
   // Run before populating the consumer. A missing bundled dependency must
   // never be resolved by walking up to the consumer's node_modules.
-  const prefix = join(root, "global");
+  const prefix = join(root, "global install");
   const checkout = join(root, "checkout");
   const git = (...args) => execFileSync("git", ["-C", checkout, ...args]);
   mkdirSync(checkout);
@@ -101,6 +102,78 @@ function checkGlobalCli() {
   assert(WebAssembly.validate(wasm));
   writeFileSync(join(root, "global.wasm"), wasm);
   assert.equal(cli("vt", ["run", "global.wasm"]).toString().trim(), "42");
+  // A private VX snapshot can be ahead of npm. Its generated starter must
+  // resolve all three packages from the installation, with a registry opt-out.
+  cli("voyd", ["bootstrap", "app", "--template", "vx-spa"]);
+  const app = join(root, "app");
+  const { devDependencies } = readJson(join(app, "package.json"));
+  // Install the local links only. npm interprets file: paths differently
+  // from a URL parser and may create dangling links for paths with spaces.
+  writeJson(join(app, "package.json"), {
+    private: true,
+    devDependencies: Object.fromEntries(
+      Object.entries(devDependencies).filter(([name]) =>
+        name.startsWith("@voyd-lang/"),
+      ),
+    ),
+  });
+  offlineNpm(root, app, ["install", "--no-audit", "--no-fund"]);
+  for (const name of ["cli", "sdk", "vx-dom"]) {
+    const spec = devDependencies["@voyd-lang/" + name];
+    assert.match(spec, /^file:/);
+    const path = fileURLToPath(spec);
+    assert(path.startsWith(prefix));
+    assert.equal(
+      realpathSync(join(app, "node_modules", "@voyd-lang", name)),
+      realpathSync(path),
+    );
+    assert.equal(
+      readJson(join(path, "package.json")).name,
+      "@voyd-lang/" + name,
+    );
+  }
+  cli("voyd", ["check", "src"], app);
+  // Exercise the actual packaged starter with the installed SDK. The compiler
+  // and generated transport must work without a checkout or a Vite server.
+  cli("voyd", ["bootstrap", "pages", "--template", "vx-ssr"]);
+  const pages = join(root, "pages");
+  const bootstrap = readJson(join(pages, "package.json"));
+  const sdk = fileURLToPath(bootstrap.devDependencies["@voyd-lang/sdk"]);
+  const entry = join(sdk, "dist/vx-ssr.js");
+  const { compileVxSite } = await import(pathToFileURL(entry).href);
+  const server = await compileVxSite({ root: pages });
+  assert(server instanceof WebAssembly.Module);
+  assert(
+    WebAssembly.validate(
+      readFileSync(join(pages, "client/generated/app.wasm")),
+    ),
+  );
+  assert.match(
+    readFileSync(join(pages, "client/generated/pages.ts"), "utf8"),
+    /Pages/,
+  );
+  // Exercise both the shipped Voyd files and the lazy filesystem worker
+  // before any parent node_modules can mask an incomplete installation.
+  cli("voyd", ["bootstrap", "journal", "--template", "vx-static"]);
+  const journal = join(root, "journal");
+  const manifest = join(journal, "package.json");
+  const starter = readJson(manifest);
+  const localCli = starter.devDependencies["@voyd-lang/cli"];
+  assert(fileURLToPath(localCli).startsWith(prefix));
+  starter.devDependencies = { "@voyd-lang/cli": localCli };
+  writeJson(manifest, starter);
+  offlineNpm(root, journal, ["install", "--no-audit", "--no-fund"]);
+  offlineNpm(root, journal, ["run", "pages"]);
+  assert.match(
+    readFileSync(join(journal, ".voyd-dev/index.html"), "utf8"),
+    /<title>Salt &amp; Pine<\/title>/,
+  );
+  cli("vt", ["bootstrap", "shared", "--template", "vx-static", "--published"]);
+  const shared = readJson(join(root, "shared", "package.json"));
+  assert.match(shared.devDependencies["@voyd-lang/cli"], /^\^/);
+  assert(!shared.devDependencies["@voyd-lang/vx-dom"]);
+  assert(!shared.devDependencies["@voyd-lang/sdk"]);
+  assert(!existsSync(join(root, "shared/render.mjs")));
   // Add a worktree after installation. Give each launcher a distinct result
   // so matching versions can't hide accidental use of a different tree.
   const linked = join(root, "linked tree");

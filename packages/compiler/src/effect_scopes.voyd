@@ -2,7 +2,7 @@
 //! themselves escape to the surrounding scope. While a request is live,
 //! the clause cannot access a path borrowed by the suspended computation.
 use src::diagnostics::DiagnosticCode
-use src::effect_calls::{ Study, forward, instantiated }
+use src::effect_calls::{ Study, enter, forward }
 use src::effect_values::{
   Access, Event, Frame, Need, Origin, Value, blocked, include, issue, observe, record_need, select_field, temporary
 }
@@ -17,7 +17,7 @@ use src::program::IR
 pub fn scoped(~frame: Frame, study: Study, {
   value: IR, captures: Array<Array<Value>>
 }) -> Value
-  let body = instantiated(study.summaries.at(value.args.at(0).slot), captures.at(0))
+  let body = enter(~frame, study.summaries.at(value.args.at(0).slot), inputs: captures.at(0))
   let open = has_name(value.types, "open")
   let install = value.name == "with"
   var result = temporary(value.span)
@@ -30,7 +30,9 @@ pub fn scoped(~frame: Frame, study: Study, {
       observe(~frame, access.place, write: access.write)
     for event in body.events:
       forward(~frame, event, span: event.span)
-    let cleanup = instantiated(study.summaries.at(value.args.at(1).slot), captures.at(1))
+    let clause = value.args.at(1)
+    let inputs = captured(frame, clause, values: captures.at(1))
+    let cleanup = enter(~frame, study.summaries.at(clause.slot), inputs: inputs)
     for access in cleanup.accesses:
       observe(~frame, access.place, write: access.write)
     for need in cleanup.needs:
@@ -94,7 +96,7 @@ pub fn scoped(~frame: Frame, study: Study, {
       continue
     let callback = value.args.at(chosen + 1)
     let target = study.world.targets.at(callback.slot)
-    var inputs = captures.at(chosen + 1)
+    var inputs = captured(frame, callback, values: captures.at(chosen + 1))
     if not install:
       inputs.push(temporary(callback.span))
     var j = 0
@@ -103,7 +105,7 @@ pub fn scoped(~frame: Frame, study: Study, {
       arg.sources = select_field(event.sent, "." + decimal(j))
       inputs.push(arg)
       j += 1
-    let handler = instantiated(study.summaries.at(callback.slot), inputs)
+    let handler = enter(~frame, study.summaries.at(callback.slot), inputs: inputs)
     for need in handler.needs:
       record_need(~frame, need)
     if target.decl.name == "$resume":
@@ -120,6 +122,18 @@ pub fn scoped(~frame: Frame, study: Study, {
   if not body.pending:
     frame.pending = false
   result
+
+// Handler and cleanup closures capture mutable locations before entering
+// the body. Their reads also see callbacks written while the body ran.
+fn captured(frame: Frame, closure: IR, { values: Array<Value> }) -> Array<Value>
+  var inputs = values
+  for i in 0..<values.len():
+    var arg = values.at(i)
+    let place = arg.place
+    if place.slot >= 0 and closure.args.at(i).ty == "$place":
+      arg.sources = select_field(frame.slots.at(place.slot).sources, place.field)
+      inputs[i] = arg
+  inputs
 
 // A concrete callback selects only its matching clause. For a truly
 // unknown input check every matching implementation, including methods

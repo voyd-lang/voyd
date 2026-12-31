@@ -25,3 +25,54 @@ pub fn explicit(): () -> i32
   let first = readers[0] ?? read
   with Clock = Fixed { time: 21 }
     first() + h.get()
+
+type Job = fn(): (open) -> i32
+
+fn enqueue(~jobs: Array<Job>, work: Job): () -> void
+  jobs.push(work)
+
+pub fn batch(): () -> i32
+  var deferred = Array<Job>()
+  enqueue(~deferred, () => Clock::now())
+  var jobs = Array<Job>()
+  jobs.extend(deferred)
+  let work = jobs.pop() ?? (() => 0)
+  var pure = Array<Job>()
+  enqueue(~pure, () => 21)
+  let other = pure.at(0)
+  let n = other()
+  with Clock = Fixed { time: 21 }
+    n + work()
+
+fn change(~jobs: Array<Job>, edit: fn(~Job): () -> void): () -> void
+  jobs.update(0, edit)
+
+pub fn edit(): () -> i32
+  var deferred = Array<Job>()
+  enqueue(~deferred, () => Clock::now())
+  change(~deferred) do(~item):
+    item = () => 0
+  var pure = Array<Job>()
+  enqueue(~pure, () => 21)
+  change(~pure) do(~item):
+    let n = item()
+    item = () => n * 2
+  let job = pure.at(0)
+  job()
+
+obj Branch { children: Array<Branch>, read: Job, pure: Job }
+
+fn collect(~table: Dict<i32, Branch>, build: fn(): () -> Branch): () -> void
+  table.set(0, build())
+  void
+
+pub fn nested(): () -> i32
+  var table = Dict<i32, Branch>()
+  collect(~table) do:
+    let child = Branch { children: [], read: () => Clock::now(), pure: () => 21 }
+    Branch { children: [child], read: () => 0, pure: () => 0 }
+  let root = table.get(0) ?? panic("missing branch")
+  let leaf = root.children.at(0)
+  let a = leaf.pure()
+  with Clock = Fixed { time: 21 }
+    a + leaf.read()

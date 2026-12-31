@@ -1,5 +1,6 @@
 import { grant } from "@voyd-lang/js-host";
 import type { SourceFile } from "./diagnostics.js";
+import { checkSource } from "./source-policy.js";
 import { normalizePath, type SourceInputs as Inputs } from "./sources.js";
 
 type Lookup = { module: string; package_name: string; path: string };
@@ -16,7 +17,7 @@ const modulePath = (path: string) =>
 // for every possible import. Bound speculative transfer of unused sources.
 // Fall back to individual probes for non-module paths and package layouts.
 export function workspaceFiles(inputs: Inputs): SourceFile[] | undefined {
-  if (!inputs.workspace) return;
+  if (!inputs.workspace || inputs.sourcePolicy) return;
   const root = inputs.sourceRoot!;
   const prefix = root.endsWith("/") ? root : root + "/";
   const files = [{ file: inputs.entryPath, source: inputs.source! }];
@@ -38,6 +39,7 @@ export function workspaceFiles(inputs: Inputs): SourceFile[] | undefined {
 }
 
 export function reader(inputs: Inputs, sources: Record<string, string>) {
+  const files = inputs.sourcePolicy && new Map<string, string>();
   const roots = new Map<string, string | undefined>([["", inputs.sourceRoot]]);
   const missing = new Set<string>();
   return grant.handler(
@@ -64,6 +66,12 @@ export function reader(inputs: Inputs, sources: Record<string, string>) {
           missing.add(file);
           continue;
         }
+        if (files)
+          checkSource(inputs, file, {
+            module,
+            packageName: name || undefined,
+            files,
+          });
         sources[file] = source;
         found.push({ module, file, source });
       }

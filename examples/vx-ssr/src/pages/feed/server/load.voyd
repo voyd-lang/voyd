@@ -1,0 +1,5 @@
+use src::pages::feed::Data
+use src::routes::Route
+
+pub fn fetch(route: Route::Feed) -> Data
+  Data { headline: "From your circle" }

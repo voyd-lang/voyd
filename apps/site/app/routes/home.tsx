@@ -60,7 +60,7 @@ type HeroStar = {
 const FEATURES: Feature[] = [
   {
     id: "types",
-    link: { to: "/playground?example=values", text: "Run the score example" },
+    link: { to: "/playground/?example=values", text: "Run the score example" },
     label: "Values",
     title: "Keep a snapshot",
     description: (
@@ -91,7 +91,7 @@ const FEATURES: Feature[] = [
   },
   {
     id: "syntax",
-    link: { to: "/playground?example=labels", text: "Try labels and output" },
+    link: { to: "/playground/?example=labels", text: "Try labels and output" },
     label: "Functions",
     title: "Name your arguments",
     description: (
@@ -122,7 +122,7 @@ const FEATURES: Feature[] = [
   },
   {
     id: "effects",
-    link: { to: "/playground?example=clock", text: "Try the clock handler" },
+    link: { to: "/playground/?example=clock", text: "Try the clock handler" },
     label: "Effects",
     title: "Bring your own clock",
     description: (
@@ -154,7 +154,10 @@ const FEATURES: Feature[] = [
   },
   {
     id: "web-stack",
-    link: { to: "/docs?p=web-routes", text: "Serve a group of routes locally" },
+    link: {
+      to: "/docs/?p=web-routes",
+      text: "Serve a group of routes locally",
+    },
     label: "The web stack",
     title: "From URL to typed request",
     description: (
@@ -185,7 +188,7 @@ const FEATURES: Feature[] = [
   },
   {
     id: "embedding",
-    link: { to: "/docs?p=sdk", text: "Read the SDK guide" },
+    link: { to: "/docs/?p=sdk", text: "Read the SDK guide" },
     label: "Embedding",
     title: "Run Voyd from JavaScript",
     description: (
@@ -246,7 +249,7 @@ const HERO_STARS: HeroStar[] = Array.from({ length: 220 }, (_, index) => {
 const TOOLING = [
   {
     title: "Test runner",
-    href: "/docs?p=runtime-and-tests#tests",
+    href: "/docs/?p=runtime-and-tests#tests",
     detail:
       "List Voyd tests, filter by title and view failures at their source locations.",
   },
@@ -258,13 +261,13 @@ const TOOLING = [
   },
   {
     title: "Editor tooling",
-    href: "/docs?p=runtime-and-tests#editor-support",
+    href: "/docs/?p=runtime-and-tests#editor-support",
     detail:
       "Inspect types, jump to definitions and get diagnostics in VS Code.",
   },
   {
     title: "JavaScript SDK",
-    href: "/docs?p=sdk",
+    href: "/docs/?p=sdk",
     detail:
       "Compile, run and test with the same public API in Node and your browser.",
   },
@@ -306,10 +309,10 @@ const Hero = () => {
           the same code in a browser, on Node.js or in a standalone executable.
         </p>
         <div className="home-actions">
-          <Link to="/docs" className="home-button home-button-primary">
+          <Link to="/docs/" className="home-button home-button-primary">
             Getting Started
           </Link>
-          <Link to="/playground" className="home-button home-button-secondary">
+          <Link to="/playground/" className="home-button home-button-secondary">
             Try the playground
           </Link>
         </div>
@@ -451,7 +454,7 @@ const FinalCallToAction = () => {
         standard library on GitHub.
       </p>
       <div className="home-actions">
-        <Link to="/docs" className="home-button home-button-primary">
+        <Link to="/docs/" className="home-button home-button-primary">
           Read the docs
         </Link>
         <a

@@ -79,6 +79,8 @@ pub fn main() -> i32
 
 Use `type Pet = Cat | Dog` for existing nominal alternatives. `union` declares new ones. Match exhaustively or add `else:`. Use `is` to narrow a read and `?.` to chain through an optional. Both `??` and postfix `?` unwrap `Some` or `Ok`. On `None` or `Err`, `??` evaluates its fallback and `?` exits the innermost function or closure, whose return type must be compatible. Construct results with `Ok { value: x }` or `Err { error: e }`.
 
+Use [inherent methods](../packages/reference/docs/language.md#transforming-results-and-optionals) on `Result` and `Optional`. Use `.map(f)` for a plain value, `.then(f)` for another result or optional, and `.else(f)` for lazy recovery. Results also have `.map_error(f)` and optionals have `.filter(f)`. Give a standalone variant a union type before calling its methods. Keep the dot on the same line as its receiver.
+
 ## Derivations
 
 Import `use std::debug::Debug` and put `@derive(Debug)` on a named `obj` or `union` to call `value.debug()`. Explicit `priv` fields are omitted. List several templates in one attribute. Keep automatic equality and hashing for collection keys. Inspect expansions with `node apps/cli/bin/vt.js expand src/main.voyd`.
@@ -107,6 +109,12 @@ pub fn main(): () -> i64
 - [Group effects](../packages/reference/docs/language.md#naming-a-group-of-effects) with `type BuildEffects = fs::Fs & output::Stderr`. Prefer `fs::Read` or `fs::Write` when only one is needed. Use `time::Clock` for readings, `time::Sleep` for delays and `time::Time` for both. Install individual traits with `with`.
 - Align handler clauses with `try`. Each normal path in `Clock::now(tail):` ends in one `tail(...)`. A `resume fn` operation allows zero or one resumption. `try open` forwards unhandled operations.
 - Align [`finally:`](../packages/reference/docs/language.md#cleanup-with-finally) with `try`, after any handlers. Cleanup may wait. Handle resumable operations and ordinary errors inside cleanup. An outward `return`, `break`, `continue` or `?` there is an error.
+
+## HTML and VX
+
+- Import `std::vx::all` for the [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
+- Use `@derive(Messages)` on the union. In handlers call `Msg::edited(text: e.value)` or `messages::post<Msg>(value)`. Tasks and subscriptions return message values such as `Msg::Edited { text }`.
+- Start a managed app with `run(init: init, update: update, view: view)`. Use `event::options` for listeners, `sub::every` for timers and `css::classes` for styles. Static rendering uses `render_static` or `render_document`.
 
 ## Modules and public APIs
 

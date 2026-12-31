@@ -4,6 +4,8 @@ Compare Voyd, JavaScript, Rust, Swift, Java and Go on the same HTTP shopping ser
 
 The [portable adapter benchmark](adapters/README.md) measures a different boundary. It exercises typed WIT calls, record and byte transfers, and the Markdown package on Node and Wasmtime. See the [Bunny transport comparison](results/adapter-performance.md).
 
+The [static VX measurements](results/vx-static/README.md) compare pure HTML rendering with the original host operation and time complete journal builds. Run the [opt-in workloads](../../tests/performance/README.md#static-vx-rendering-and-site-builds) to compare two checkouts.
+
 The [self-hosting benchmark](#self-hosting) compares a small compiler written in Voyd, JavaScript, Rust and optionally Java. The [compiler and HTTP measurements](results/compiler-and-http.md) break down reservation, representation and request costs, including optimized build time. See the [original profiles](results/selfhost-performance.md) and [staged compiler improvements](results/selfhost-optimizations.md).
 
 For server performance start with the [seven-condition HTTP comparison](#server-comparison) and `npm run bench:server`.

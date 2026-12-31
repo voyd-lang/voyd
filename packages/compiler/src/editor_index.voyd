@@ -6,14 +6,14 @@ use src::diagnostics::{ is_error, public_diagnostics }
 use src::editor_bindings::{ Binding, Links, Reference, References, bindings, declared_type, link, paths }
 use src::editor_records::{ Records, StructuralField, empty_records, field_source, record_members, record_types }
 use src::editor_tokens::{ name_token, needs_tokens, variant_span }
-use src::elements::element_name
+use src::markup_provider::{ component_name, constructors, tag_name }
 use src::expanded_syntax::signature
 use src::incremental::Update
 use src::kinds::{ DeclKind, declaration_name }
 use src::lexer::{ Token, lex }
 use src::loader::LoadedGraph
 use src::modules::{ Graph, home }
-use src::names::{ base_name, primitive }
+use src::names::{ base_name, leaf, parent, primitive }
 use src::observations::{ Choices, Inferred, InferredEffects, LocalInfo, Trace, members }
 use src::revisions::Revision
 use src::source::{ Diagnostic, SourceFile, Span, origin }
@@ -22,9 +22,11 @@ use src::type_text::type_text
 
 pub obj Index {
   delta: bool, reuse: bool, diagnostics: Array<Diagnostic>, files: Array<Sheet>,
-  bindings: Array<Binding>, references: Array<Reference>, fields: Array<StructuralField>,
+  markup: Array<Tag>, bindings: Array<Binding>, references: Array<Reference>, fields: Array<StructuralField>,
   locals: Array<LocalInfo>, inferred: Array<Inferred>, rows: Array<InferredEffects>, choices: Choices
 }
+
+pub obj Tag { scope: String, name: String, definition: Span }
 
 pub obj Sheet {
   input: SourceFile, module: String, doc: String, prelude: bool,
@@ -58,7 +60,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   let valid = checked.diagnostics.is_empty() or not is_error(checked.diagnostics.at(0))
   var choices = members(trace, success: valid)
   var result = Index {
-    delta, reuse, diagnostics: public_diagnostics(checked.diagnostics), files: [], bindings: [],
+    delta, reuse, diagnostics: public_diagnostics(checked.diagnostics), files: [], bindings: [], markup: [],
     locals: [], references: [], inferred: [], rows: [], fields: [], choices
   }
   var sites = Sites {
@@ -117,6 +119,7 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
     result.files.push(sheet)
   if delta:
     return result
+  result.markup = markup_tags(graph)
   bindings(~links)
   result.bindings = links.bindings
   var refs = References { items: [], seen: Set<Span>() }
@@ -152,6 +155,42 @@ pub fn editor_index(loaded: LoadedGraph, update: Update, { delta: bool, changes:
   result.rows = trace.rows
   result.fields = sites.records.fields
   result
+
+// A provider exports a separate tag namespace. Resolve it here so the
+// editor never needs to infer tag spellings or result types from source.
+fn markup_tags(g: Graph) -> Array<Tag>
+  var result = Array<Tag>()
+  if g.markup.is_empty():
+    return result
+  for entry in g.markup:
+    let scope = entry.key
+    let provider = entry.value
+    if provider == "" or g.trusted.contains(scope):
+      continue
+    for name in g.names[provider] ?? Array<String>():
+      if tag_name(name):
+        for id in constructors(g, scope, provider: provider, tag: name):
+          result.push(Tag { scope, name, definition: g.declarations.at(id).name_span })
+  for group in g.symbols:
+    let scope = parent(group.key)
+    let provider = g.markup[scope] ?? ""
+    if provider == "" or g.trusted.contains(scope):
+      continue
+    let name = leaf(group.key)
+    if component_name(name):
+      let matches = constructors(g, scope, provider: provider, tag: name)
+      if matches.len() == 1:
+        result.push(Tag { scope, name, definition: g.declarations.at(matches.at(0)).name_span })
+  result
+
+fn element_name(g: Graph, d: Decl) -> String
+  if d.kind is DeclKind::Function and d.owner == "" and component_name(d.name):
+    let provider = g.markup[d.module] ?? ""
+    if provider != "":
+      for id in constructors(g, d.module, provider: provider, tag: d.name):
+        if g.declarations.at(id).name_span == d.name_span:
+          return d.name
+  ""
 
 fn declaration(~sites: Sites, g: Graph, {
   d: Decl, tokens: Array<Token>, collect: bool
@@ -241,7 +280,12 @@ fn uses(~sites: Sites, ~refs: References, { trace: Trace }) -> void
   for item in trace.references:
     i += 1
     let tokens = sites.tokens[item.span.file] ?? Array<Token>()
-    let token = name_token(tokens, item.span, name: item.name, last: item.receiver.file != "")
+    // An empty lookup name means the parser already supplied the exact
+    // span, including all tokens of a hyphenated markup label.
+    let token = if item.name == "":
+      item.span
+    else:
+      name_token(tokens, item.span, name: item.name, last: item.receiver.file != "")
     if token.file == "":
       continue
     var target = item.target

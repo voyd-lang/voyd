@@ -13,6 +13,7 @@ export type Index = {
   reuse: boolean;
   diagnostics: Diagnostic[];
   files: Sheet[];
+  markup: { scope: string; name: string; definition: Span }[];
   bindings: {
     scope: string;
     name: string;

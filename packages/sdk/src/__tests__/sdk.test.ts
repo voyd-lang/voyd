@@ -1,5 +1,12 @@
 import { beforeAll, describe, expect, it } from "vitest";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -17,6 +24,7 @@ import {
   type Grant,
   formatVoydStack,
   type CompileResult,
+  type SourcePolicy,
   type TestEvent,
 } from "@voyd-lang/sdk";
 import { captureWasmFailure } from "../../../../scripts/testing/wasm-stack.js";
@@ -663,6 +671,111 @@ pub fn main() -> i32 = 0`;
   const result = success(await sdk.compile({ source: edited }));
   const fresh = success(await createSdk().compile({ source: edited }));
   expect(result.analysis.modules[file]).toEqual(fresh.analysis.modules[file]);
+});
+
+describe("source policy", () => {
+  const sourcePolicy: SourcePolicy = ({ file }) =>
+    file.includes("/archive/") ? "Archive reads disabled" : undefined;
+  const source = "use src::catalog::price\npub fn main() -> i32 = price()";
+  const files = {
+    catalog: "// 🪐\npub use src::archive::prices::price",
+    "archive\\prices": "pub fn price() -> i32 = 42",
+  };
+
+  it("checks only probed files, including warm virtual imports and the entry itself", async () => {
+    for (const sdk of [createSdk(), createBrowserSdk()]) {
+      expect((await sdk.compile({ source, files })).success).toBe(true);
+      const denied = await sdk.compile({ source, files, sourcePolicy });
+      expect(denied.success).toBe(false);
+      expect(denied.diagnostics).toMatchObject([
+        {
+          phase: "resolve",
+          message: expect.stringContaining(
+            "archive/prices.voyd: Archive reads disabled",
+          ),
+          span: {
+            file: expect.stringMatching(/catalog\.voyd$/),
+            start: files.catalog.indexOf("pub use"),
+            end: files.catalog.length,
+          },
+        },
+      ]);
+      expect(Object.values(denied.analysis.sources)).not.toContain(
+        files["archive\\prices"],
+      );
+      expect(
+        (await sdk.check({ source: "pub fn main() = 1", files, sourcePolicy }))
+          .diagnostics,
+      ).toEqual([]);
+      const entry = await sdk.check({
+        entryPath: "archive/prices",
+        files,
+        sourcePolicy,
+      });
+      expect(entry.diagnostics[0].message).toContain("Archive reads disabled");
+      expect(entry.sources).toEqual({});
+      expect((await sdk.compile({ source, files })).success).toBe(true);
+    }
+    expect(
+      analyze({ source, files, sourcePolicy }).diagnostics[0].message,
+    ).toContain("Archive reads disabled");
+  });
+
+  it("checks normalized package candidates without falling back to a second root", async () => {
+    const sdk = createBrowserSdk();
+    const options = {
+      source: "use pkg::prices::price\npub fn main() -> i32 = price()",
+      files: {
+        "archive/@voyd-lang/prices/src/pkg": "pub use self::values::price",
+        "archive/@voyd-lang/prices/src/values": "pub fn price() -> i32 = 1",
+        "public/prices/pkg": "pub fn price() -> i32 = 2",
+      },
+      pkgDirs: ["vendor\\..\\archive", "public"],
+    };
+    expect(
+      await success(await sdk.compile(options)).run({ entryName: "main" }),
+    ).toBe(1);
+    const denied = await sdk.check({ ...options, sourcePolicy });
+    expect(denied.diagnostics[0].message).toContain(
+      "/archive/@voyd-lang/prices/src/pkg.voyd",
+    );
+    const explicit = await sdk.check({
+      ...options,
+      packages: { prices: "public/../archive/@voyd-lang/prices/src" },
+      sourcePolicy: ({ packageName, module }) =>
+        packageName === "prices" && module === "pkg::prices::values"
+          ? "Private table"
+          : undefined,
+    });
+    expect(explicit.diagnostics[0].message).toContain(
+      "src::main -> pkg::prices -> pkg::prices::values",
+    );
+  });
+
+  it("checks real paths behind discovered package aliases", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "voyd-policy-"));
+    try {
+      const archive = path.join(dir, "archive");
+      const modules = path.join(dir, "node_modules");
+      await mkdir(archive);
+      await mkdir(modules);
+      await writeFile(
+        path.join(archive, "pkg.voyd"),
+        "pub fn price() -> i32 = 1",
+      );
+      await symlink(archive, path.join(modules, "prices"), "junction");
+      const options = {
+        roots: { src: dir },
+        source: "pub fn main() -> i32 = pkg::prices::price()",
+      };
+      const sdk = createSdk();
+      expect((await sdk.check(options)).diagnostics).toEqual([]);
+      const result = await sdk.check({ ...options, sourcePolicy });
+      expect(result.diagnostics[0].message).toContain("archive/pkg.voyd");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 it("invalidates a warm module when a file appears, changes, or disappears", async () => {

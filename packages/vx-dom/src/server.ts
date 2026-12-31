@@ -4,7 +4,7 @@ import {
   normalizeVNode,
   voidTags,
 } from "./normalize.js";
-import { encodeHydrationData } from "./payload.js";
+import { encodeHydrationData, encodeVxSeed, type VxSeed } from "./payload.js";
 import type { VNode } from "./types.js";
 
 export type ServerRenderResult = { html: string; hydrationData: string };
@@ -23,6 +23,11 @@ export async function renderVxToString(
   };
 }
 
+/** Only the explicitly selected seed enters the hydration script. */
+export function renderVxPage({ tree, seed }: { tree: unknown; seed: VxSeed }) {
+  return { html: renderNodeToString(tree), seedData: encodeVxSeed(seed) };
+}
+
 export function renderNodeToString(tree: unknown): string {
   return renderNode(normalizeVNode(tree));
 }
@@ -34,7 +39,7 @@ function renderNode(node: VNode): string {
 
   const attrs = Object.entries(domAttributes(node))
     .map(([name, value]) =>
-      name === "checked" || name === "disabled"
+      node.attrs[name] === true && name !== "draggable"
         ? " " + name
         : " " + name + '="' + escapeAttribute(value) + '"',
     )

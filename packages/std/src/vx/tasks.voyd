@@ -1,0 +1,172 @@
+//! App-local scheduling. A task inherits the application's handlers and can only
+//! begin its body after the corresponding view has committed.
+
+use std::task
+use std::time
+use std::async::Cancelled
+use std::vx::wire::Ui
+use std::vx::events::child_path
+
+/// A scoped message destination. The runner installs it during init and update.
+pub trait Schedule<Msg>
+  fn sink(self) -> fn(i32, Msg): () -> void
+
+pub obj Mailbox<Msg> { send: fn(i32, Msg): () -> void }
+
+impl<M> Schedule<M> for Mailbox<M>
+  fn sink(self) -> fn(i32, M): () -> void = self.send
+
+pub obj Change { token: i32, path: String, key: String, child?: task::Task<Unit> }
+pub obj Batch { closed: bool, changes: Array<Change> }
+pub obj Turn { frame: i32, path: String, sequence: Ref<i32>, pending: Ref<Batch> }
+
+/// The current transition. Cancellation and effects without messages use this scope alone.
+pub trait Scope
+  fn current(self) -> Turn
+
+/// The presentation loop and the scheduler supplied by a managed mount.
+pub type AppRuntime = Ui & task::TaskRuntime
+
+/// Stage work in the current transition, with or without a message destination.
+pub type Work = Scope & AppRuntime
+pub type Task<M> = Work & Schedule<M>
+
+impl Scope for Turn
+  fn current(self) -> Turn = self
+
+pub fn turn(frame: i32, sequence: Ref<i32>) -> Turn
+  Turn { frame, sequence, path: "", pending: Ref(Batch { closed: false, changes: [] }) }
+
+impl Turn
+  fn close(self) -> Array<Change>
+    self.pending.update() do(~batch):
+      batch.closed = true
+      let changes = batch.changes
+      batch.changes = []
+      changes
+
+  priv fn stage(self, change: Change) -> void
+    self.pending.update() do(~batch):
+      if batch.closed:
+        panic("VX work must be scheduled during init or update")
+      batch.changes.push(change)
+
+/// Start independent work and deliver its answer through the normal input queue.
+pub fn perform<M>(work: fn(): (open) -> M): (Task<M>, open) -> void
+  schedule<M>("", work)
+
+/// Supersede previous work with the same key in this child or application.
+pub fn perform_latest<M>(key: String, work: fn(): (open) -> M): (Task<M>, open) -> void
+  if key.is_empty():
+    panic("Empty VX task key")
+  schedule<M>(key, work)
+
+fn schedule<M>(key: String, work: fn(): (open) -> M): (Task<M>, open) -> void
+  let deliver = Schedule<M>::sink()
+  stage(key) do(token):
+    deliver(token, work())
+
+/// Run an action after the DOM commit without producing a new message.
+pub fn after_render(work: fn(): (open) -> void): (Work, open) -> void
+  stage("") do(token):
+    work()
+
+/// No open callback escapes into a field or an array. The queue retains a
+/// task handle, so callback requirements still propagate to the caller.
+fn stage(key: String, work: fn(i32): (open) -> void): (Work, open) -> void
+  let current = Scope::current()
+  let token = current.sequence.update() do(~next):
+    next += 1
+    next
+  let frame = current.frame
+  let child = task::spawn<Unit>() do:
+    Ui::wait(frame)
+    try
+      work(token)
+    finally:
+      Ui::ready(token)
+    Unit {}
+  current.stage(Change { token, path: current.path, key, child })
+
+/// Invalidate an answer even if it is already waiting in the host queue.
+pub fn cancel_latest(key: String): Scope -> void
+  if key.is_empty():
+    panic("Empty VX task key")
+  let current = Scope::current()
+  current.stage(Change { token: 0, path: current.path, key })
+
+/// Send a message on a later turn, without recursively calling update.
+pub fn dispatch<M>(message: M): Task<M> -> void
+  perform<M>(() => message)
+
+/// Convenience for an independent delayed message.
+pub fn delay<M>(millis: i64, message: M): (Task<M>, time::Sleep) -> void
+  perform<M>() do:
+    time::sleep(millis)
+    message
+
+/// Run a child's transition with a local key space and a mapped destination.
+pub fn scoped<A, B, T>(key: String, wrap: fn(A): () -> B, work: fn(): (open) -> T): (Scope, Schedule<B>, open) -> T
+  let parent = Schedule<B>::sink()
+  let child = Mailbox<A> { send: (token, msg) => parent(token, wrap(msg)) }
+  var context = Scope::current()
+  context.path = context.path + child_path(key)
+  with Scope = context
+    with Schedule<A> = child
+      work()
+
+/// Index active work by token. A nonempty key is unique within its path.
+pub obj Tasks {
+  active: Dict<i32, Change>, latest: Dict<String, i32>
+}
+
+pub fn tasks() -> Tasks
+  Tasks { active: Dict<i32, Change>(), latest: Dict<String, i32>() }
+
+fn identity(change: Change) -> String
+  child_path(change.key) + change.path
+
+impl Tasks
+  priv fn take(~self, token: i32) -> Optional<Change>
+    let change = self.active.remove(token)?
+    if not change.key.is_empty():
+      self.latest.remove(identity(change))
+    Some { value: change }
+
+  /// Mark obsolete tokens before requesting cancellation.
+  fn reconcile(~self, changes: Array<Change>, scopes: Set<String>) -> Array<Change>
+    var obsolete = Array<Change>()
+    for entry in self.active:
+      if not entry.value.path.is_empty() and not scopes.contains(entry.value.path):
+        match self.take(entry.key)
+          Some { value }: obsolete.push(value)
+          None: void
+    for change in changes:
+      if not change.key.is_empty():
+        let previous = self.latest.get(identity(change)) ?? 0
+        match self.take(previous)
+          Some { value }: obsolete.push(value)
+          None: void
+      if change.child is Some:
+        if not change.path.is_empty() and not scopes.contains(change.path):
+          obsolete.push(change)
+          continue
+        self.active.set(change.token, change)
+        if not change.key.is_empty():
+          self.latest.set(identity(change), change.token)
+    obsolete
+
+  fn finish(~self, token: i32) -> Optional<Change>
+    self.take(token)
+
+/// Joining the handle observes failures even when a task is superseded.
+pub fn join(change: Change, { cancel: bool }): task::TaskRuntime -> void
+  match change.child
+    Some { value }:
+      if cancel:
+        task::cancel(value)
+      match value.await()
+        Ok: void
+        Cancelled: void
+        Err { error }: panic(error.message)
+    None: void

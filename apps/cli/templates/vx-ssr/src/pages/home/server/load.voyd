@@ -1,0 +1,8 @@
+use src::pages::home::Data
+use src::routes::Route
+
+pub fn load(route: Route::Home) -> Data
+  Data {
+    headline: "Start with a page",
+    intro: "This text arrived in the HTML. Try the button for a live API call, or open Ada’s profile to visit another route."
+  }

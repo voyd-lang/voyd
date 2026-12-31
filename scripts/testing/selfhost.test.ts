@@ -155,9 +155,10 @@ it("links runtime strings with and without token relocations", () =>
   runtimeStrings(stage.module, stage.normal));
 
 it("keeps same-named std records distinct across import and specialization order", async () => {
-  // Extend only this runtime's library. The real fs grant checks the nested
-  // DirEntry schema before it supplies a result.
-  const archive = utf8("\0std::archive\0pub obj DirEntry { offset: i32 }");
+  // Collide with both the host's EntryInfo and the public DirEntry that
+  // fs::read_dir constructs after adding the parent directory.
+  const archive = utf8(`\0std::archive\0pub obj EntryInfo { offset: i32 }
+pub obj DirEntry { info: EntryInfo }`);
   const runtime = concat([
     stage.normal.subarray(0, 8),
     ...wasmSections(stage.normal).map(({ name, bytes, payload }) =>
@@ -171,10 +172,9 @@ it("keeps same-named std records distinct across import and specialization order
     "pub fn saved(entry: archive::DirEntry) -> archive::DirEntry = entry";
   const list = `pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
   fs::read_dir("content")`;
-  const reply = {
-    $variant: "Ok",
-    value: [{ name: "item", is_file: true, is_dir: false }],
-  } as const;
+  const child = { name: "item", is_file: true, is_dir: false };
+  const reply = { $variant: "Ok", value: [child] } as const;
+  const archived = { info: { offset: 42 } };
   for (const optimizationLevel of ["none", "voyd", "release"] as const) {
     for (const source of [
       ["use std::archive", "use std::fs", saved, list],
@@ -193,10 +193,13 @@ it("keeps same-named std records distinct across import and specialization order
       );
       await expect(
         build.run({ entryName: "list", grants: [Read.readDir(() => reply)] }),
-      ).resolves.toEqual(reply);
+      ).resolves.toEqual({
+        $variant: "Ok",
+        value: [{ parent: "content", ...child }],
+      });
       await expect(
-        build.run({ entryName: "saved", args: [{ offset: 42 }] }),
-      ).resolves.toEqual({ offset: 42 });
+        build.run({ entryName: "saved", args: [archived] }),
+      ).resolves.toEqual(archived);
     }
   }
 });

@@ -1,0 +1,22 @@
+use pkg::web::all
+use src::pages::home::{ Tip, Save }
+
+type TipRequest = { params: { id: i32 } }
+
+pub fn routes(): Routes -> void
+  // A single shared demo record. Restarting the server resets it.
+  let tip = Ref(Tip { text: "Open the profile, type a draft, then refresh the data.", saved: false })
+  get("/api/status") do:
+    json({ ready: true })
+  get("/api/tips/:id") do(req: TipRequest):
+    if req.params.id == 1:
+      json(tip.get())
+    else:
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)
+  post("/api/tips/:id") do(req: { params: { id: i32 }, body: Save }):
+    if req.params.id == 1:
+      tip.update() do(~item):
+        item.saved = req.body.saved
+      json(tip.get())
+    else:
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)

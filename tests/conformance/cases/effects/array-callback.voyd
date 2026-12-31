@@ -1,0 +1,11 @@
+trait Source
+  fn read(self) -> i32
+
+fn later(work: fn(): (open) -> i32): () -> fn(): (open) -> i32
+  work
+
+pub fn main(): () -> i32
+  var jobs = Array<fn(): (open) -> i32>()
+  jobs.push(later(() => Source::read()))
+  let job = jobs.at(0)
+  job()

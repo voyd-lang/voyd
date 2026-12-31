@@ -6,6 +6,7 @@ use src::context::{ Target, World }
 use src::contracts::method_visible
 use src::effects::trait_row
 use src::effect_values::Summary
+use src::element_inference::derived_parameter
 use src::ids::{ ModuleId, declaration_id }
 use src::kinds::{ DeclKind, ExprKind }
 use src::modules::{ home, resolve, type_index }
@@ -104,7 +105,7 @@ pub fn record_local(~w: World, name: String, {
 
 pub fn inferred(~w: World, target: Target) -> void
   let d = target.decl
-  if d.result == "" and target.origin >= 0 and target.result != "never":
+  if (d.result == "" or derived_parameter(d)) and target.origin >= 0 and target.result != "never":
     let definition = nominal(w.types, target.result)
     w.trace.inferred.push(Inferred { span: d.name_span, ty: short_type(target.result), nominal: definition })
 

@@ -1,0 +1,12 @@
+use std::vx::routing::{ Routes, route }
+
+@derive(Routes)
+pub union Route
+  @route("/")
+  Feed
+  @route("/people/:user")
+  Profile { user: String }
+  @route("/people/:user/media")
+  Media { user: String }
+
+pub fn path(route: Route) -> String = route.url()

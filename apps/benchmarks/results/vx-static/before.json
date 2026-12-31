@@ -1,0 +1,284 @@
+{
+  "revision": "c6c2a73ce7e0c5ec5ec40599eccaf0c7764bf64c",
+  "node": "v26.15.1",
+  "v8": "14.6.202.34-node.59",
+  "cpu": "Apple M5 Ultra",
+  "ram": 274877906944,
+  "os": "darwin 27.3.0",
+  "samples": 20,
+  "compile": {
+    "render": {
+      "ms": {
+        "p50": 121.29,
+        "p95": 127.53
+      },
+      "bytes": 207747
+    },
+    "site-3": {
+      "ms": {
+        "p50": 60.12,
+        "p95": 60.32
+      },
+      "bytes": 112373
+    },
+    "site-100": {
+      "ms": {
+        "p50": 57.35,
+        "p95": 57.66
+      },
+      "bytes": 112383
+    },
+    "site-1000": {
+      "ms": {
+        "p50": 56.32,
+        "p95": 56.76
+      },
+      "bytes": 112383
+    }
+  },
+  "fragments": [
+    {
+      "size": 0,
+      "old": true,
+      "firstMs": 3.715249999999969,
+      "jsonBytes": 105,
+      "sha256": "c52b0ee73e689c7f250ec4b7c94feff0b726c23f116bb22fdeb1ec37e3557248",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 13,
+      "ms": {
+        "p50": 0.08,
+        "p95": 0.12
+      },
+      "perSecond": 12500,
+      "bytesPerSecond": 162500,
+      "wasmtime": {
+        "compileMs": 109.87075,
+        "ms": {
+          "p50": 0.04,
+          "p95": 0.04
+        },
+        "heapBytes": 65536,
+        "instantiateMs": {
+          "p50": 0.01,
+          "p95": 0.01
+        }
+      }
+    },
+    {
+      "size": 1,
+      "old": true,
+      "firstMs": 0.8936670000000504,
+      "jsonBytes": 762,
+      "sha256": "051f400410ac4eb7e7ed67c9eb3ab281d5993f538dadcd5b78cf07a42ccceaf8",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 283,
+      "ms": {
+        "p50": 0.14,
+        "p95": 0.23
+      },
+      "perSecond": 7143,
+      "bytesPerSecond": 2021429,
+      "wasmtime": {
+        "compileMs": 109.59325,
+        "ms": {
+          "p50": 0.24,
+          "p95": 0.24
+        },
+        "heapBytes": 262144,
+        "instantiateMs": {
+          "p50": 0.01,
+          "p95": 0.01
+        }
+      }
+    },
+    {
+      "size": 2,
+      "old": true,
+      "firstMs": 1.403957999999875,
+      "jsonBytes": 17529,
+      "sha256": "2065430772f6e728f5579fa3092e3b2c9c46ae97b6cf1cf6c75232420c11a903",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 20122,
+      "ms": {
+        "p50": 0.87,
+        "p95": 1.02
+      },
+      "perSecond": 1149,
+      "bytesPerSecond": 23128736,
+      "wasmtime": {
+        "compileMs": 109.399416,
+        "ms": {
+          "p50": 2.27,
+          "p95": 2.36
+        },
+        "heapBytes": 262144,
+        "instantiateMs": {
+          "p50": 0.01,
+          "p95": 0.02
+        }
+      }
+    },
+    {
+      "size": -48,
+      "old": true,
+      "firstMs": 0.4925419999999576,
+      "jsonBytes": 3511,
+      "sha256": "c60d000228bd6834fc7be2b28a0df78bf1786b3a7c7386639f60136c17230eef",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 539,
+      "ms": {
+        "p50": 0.27,
+        "p95": 0.31
+      },
+      "perSecond": 3704,
+      "bytesPerSecond": 1996296,
+      "wasmtime": {
+        "compileMs": 109.51516699999999,
+        "ms": {
+          "p50": 0.87,
+          "p95": 0.93
+        },
+        "heapBytes": 1048576,
+        "instantiateMs": {
+          "p50": 0.01,
+          "p95": 0.02
+        }
+      }
+    },
+    {
+      "size": 1000,
+      "old": true,
+      "firstMs": 15.55904099999998,
+      "jsonBytes": 206552,
+      "sha256": "db090743a81922b690eac9ca9174ef5da6eeaf02cbe32f98fb5722af98c5303f",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 70127,
+      "ms": {
+        "p50": 13.9,
+        "p95": 14.36
+      },
+      "perSecond": 72,
+      "bytesPerSecond": 5045108,
+      "wasmtime": {
+        "compileMs": 108.80883299999999,
+        "ms": {
+          "p50": 62.22,
+          "p95": 62.73
+        },
+        "heapBytes": 33554432,
+        "instantiateMs": {
+          "p50": 0.03,
+          "p95": 0.04
+        }
+      }
+    },
+    {
+      "size": 10000,
+      "old": true,
+      "firstMs": 162.41579099999944,
+      "jsonBytes": 2084552,
+      "sha256": "7f8e4c472bb07e61fd9ee4e4c88dfa0657c359b96e6dfeff634af50c4960c60f",
+      "moduleMs": 0.16550000000006548,
+      "bytes": 721127,
+      "ms": {
+        "p50": 147.58,
+        "p95": 163.53
+      },
+      "perSecond": 7,
+      "bytesPerSecond": 4886346,
+      "wasmtime": {
+        "compileMs": 109.764667,
+        "ms": {
+          "p50": 721.4,
+          "p95": 747.44
+        },
+        "heapBytes": 402653184,
+        "instantiateMs": {
+          "p50": 0.06,
+          "p95": 0.06
+        }
+      }
+    }
+  ],
+  "sites": [
+    {
+      "pages": 3,
+      "old": true,
+      "treeJsonBytes": 3387,
+      "sha256": "a46fc785d3ce8709791ea03751e47a80b35cd69dcf570820fd4fb7878808000d",
+      "moduleMs": 0.09945800000059535,
+      "bytes": 2371,
+      "treeAndTransferMs": {
+        "p50": 0.24,
+        "p95": 0.34
+      },
+      "renderMs": {
+        "p50": 0.03,
+        "p95": 0.04
+      },
+      "fsMs": {
+        "p50": 0.16,
+        "p95": 0.21
+      },
+      "ms": {
+        "p50": 0.44,
+        "p95": 0.6
+      },
+      "perSecond": 6818,
+      "bytesPerSecond": 5388636
+    },
+    {
+      "pages": 100,
+      "old": true,
+      "treeJsonBytes": 127387,
+      "sha256": "d3360b0723daa4862e3b2f2672455c4f3073a30480923b58f200afc9df4e35ed",
+      "moduleMs": 0.10558399999717949,
+      "bytes": 82974,
+      "treeAndTransferMs": {
+        "p50": 6.84,
+        "p95": 7.51
+      },
+      "renderMs": {
+        "p50": 0.76,
+        "p95": 1.14
+      },
+      "fsMs": {
+        "p50": 4.36,
+        "p95": 4.69
+      },
+      "ms": {
+        "p50": 11.91,
+        "p95": 12.86
+      },
+      "perSecond": 8396,
+      "bytesPerSecond": 6966751
+    },
+    {
+      "pages": 1000,
+      "old": true,
+      "treeJsonBytes": 1284787,
+      "sha256": "60386ee647163f7063fc4004996669f1e0d074e1e3f902dc8a3d4bbd03a7ba6f",
+      "moduleMs": 0.11449999999967986,
+      "bytes": 836274,
+      "treeAndTransferMs": {
+        "p50": 75.1,
+        "p95": 78.83
+      },
+      "renderMs": {
+        "p50": 7.63,
+        "p95": 8.25
+      },
+      "fsMs": {
+        "p50": 46.15,
+        "p95": 52.62
+      },
+      "ms": {
+        "p50": 130.25,
+        "p95": 152.91
+      },
+      "perSecond": 7678,
+      "bytesPerSecond": 6420530
+    }
+  ],
+  "peakRssKiB": 3868784
+}

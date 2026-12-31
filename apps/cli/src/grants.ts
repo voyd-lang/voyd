@@ -43,7 +43,7 @@ import type {
   Selection as FileSelection,
 } from "./policy.generated.js";
 import { logLevels, type LogLevel } from "./commands.js";
-import { filesystem } from "./filesystem.js";
+import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
 
 type Binding = {
@@ -243,6 +243,7 @@ export async function withGrants<T>(
       process.stderr.write(text);
     },
     logLevel,
+    filesystem: filesystemGrants(),
     read: async () => {
       lines ??= createInterface({ input: process.stdin, crlfDelay: Infinity });
       inputLines ??= lines[Symbol.asyncIterator]();
@@ -272,11 +273,13 @@ export async function withGrants<T>(
   try {
     return await execute(scope(plan.run, false), scope(plan.request, true));
   } finally {
+    io.filesystem.close();
     lines?.close();
   }
 }
 
 const inspectionIO: IO = {
+  filesystem: filesystemGrants(),
   error: () => {},
   logLevel: "info",
   read: async () => undefined,
@@ -323,6 +326,7 @@ export function nativePolicy(plan: Plan, serve: boolean): PolicyFile {
 }
 
 type IO = {
+  filesystem: ReturnType<typeof filesystemGrants>;
   logLevel: LogLevel;
   error(text: string): void;
   read(): Promise<string | undefined>;
@@ -348,39 +352,46 @@ function authorize(
 function standard(names: string[], io: IO) {
   const time = grant.time(systemClock);
   const operations = time.flatMap((group) => group.operations);
-  return names.flatMap<OperationGrant | CapabilityGrant>((name) => {
-    const [id, root] = name.split(":");
-    if (root) return filesystem(id, root);
-    if (name === Output.write.contract.id) return grant.output(io.write);
-    if (name === Stderr.write.contract.id) return grant.stderr(io.error);
-    if (name === Exit.exit.contract.id) return grant.exit();
-    if (name === Log.write.contract.id) {
-      const minimum = logLevels.indexOf(io.logLevel);
-      const labels = {
-        Debug: "debug",
-        Info: "info",
-        Warning: "warn",
-        Error: "error",
-      } as const;
-      return Log.write(({ level, message }) => {
-        const severity = labels[level.$variant];
-        if (logLevels.indexOf(severity) >= minimum)
-          io.error(`[${severity}] ${message}\n`);
-      });
-    }
-    if (name === Input.readLine.contract.id) return grant.input(io.read);
-    if (name === VxRenderer.render.contract.id) return vxRenderer();
-    const capabilities = standardGrant(name)?.capabilities;
-    if (capabilities?.length)
-      return capabilities.map((id) => {
-        const provider = time.find((group) => group.id === id);
-        if (!provider) throw new Error("Unknown host capability " + id);
-        return provider;
-      });
-    const operation = operations.find((member) => member.id === name);
-    if (!operation) throw new Error("Unknown host grant " + name);
-    return operation;
-  });
+  // Each SDK operation has one handler, even when several directories are visible.
+  const groups = Map.groupBy(names, (name) => name.split(":", 1)[0]);
+  return [...groups].flatMap<OperationGrant | CapabilityGrant>(
+    ([name, entries]) => {
+      if (entries[0].includes(":"))
+        return io.filesystem.grant(
+          name,
+          entries.map((entry) => entry.slice(name.length + 1)),
+        );
+      if (name === Output.write.contract.id) return grant.output(io.write);
+      if (name === Stderr.write.contract.id) return grant.stderr(io.error);
+      if (name === Exit.exit.contract.id) return grant.exit();
+      if (name === Log.write.contract.id) {
+        const minimum = logLevels.indexOf(io.logLevel);
+        const labels = {
+          Debug: "debug",
+          Info: "info",
+          Warning: "warn",
+          Error: "error",
+        } as const;
+        return Log.write(({ level, message }) => {
+          const severity = labels[level.$variant];
+          if (logLevels.indexOf(severity) >= minimum)
+            io.error(`[${severity}] ${message}\n`);
+        });
+      }
+      if (name === Input.readLine.contract.id) return grant.input(io.read);
+      if (name === VxRenderer.render.contract.id) return vxRenderer();
+      const capabilities = standardGrant(name)?.capabilities;
+      if (capabilities?.length)
+        return capabilities.map((id) => {
+          const provider = time.find((group) => group.id === id);
+          if (!provider) throw new Error("Unknown host capability " + id);
+          return provider;
+        });
+      const operation = operations.find((member) => member.id === name);
+      if (!operation) throw new Error("Unknown host grant " + name);
+      return operation;
+    },
+  );
 }
 
 export function key(fn: VoydExternalFunctionContract) {

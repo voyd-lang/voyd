@@ -99,7 +99,7 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
     ).toMatchObject([{ label: "now" }]);
     const view = [
       "use std::vx::all",
-      "fn card() -> Html<void>",
+      "fn card() -> Html",
       "  <main><button dis",
     ];
     await client.sendNotification("textDocument/didChange", {
@@ -219,10 +219,13 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
   }
 });
 
-it("checks mutable arrays in the vx-static starter on open and after edits", async () => {
+it("checks the mutable Site in the vx-static journal on open and after edits", async () => {
   const { child, client } = launch();
-  const uri = "file:///voyd-editor-smoke/src/main.voyd";
-  const text = staticFiles["src/main.voyd"];
+  const uri = new URL(
+    "../../../../apps/cli/templates/vx-static/src/journal.voyd",
+    import.meta.url,
+  ).href;
+  const text = staticFiles["src/journal.voyd"];
   const doc = TextDocument.create(uri, "voyd", 1, text);
   const token = (needle: string, length: number) => {
     const offset = text.indexOf(needle);
@@ -232,8 +235,8 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       end: doc.positionAt(offset + length),
     };
   };
-  const receiver = token("links.push", "links".length);
-  const binding = token("var links", "var".length);
+  const receiver = token("site.add", "site".length);
+  const binding = token("var site", "var".length);
   try {
     const { first } = await openDocument(client, uri, text);
     expect(first).toMatchObject({ uri, version: 1, diagnostics: [] });
@@ -244,7 +247,7 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
       }),
     ).toMatchObject({
       contents: {
-        value: expect.stringContaining("links: Array<Html<String>>"),
+        value: expect.stringContaining("site: Site"),
       },
     });
 
@@ -258,7 +261,10 @@ it("checks mutable arrays in the vx-static starter on open and after edits", asy
     };
     expect(await edit(2, "let")).toMatchObject({
       version: 2,
-      diagnostics: [{ code: "access", range: receiver }],
+      diagnostics: [
+        { code: "access", range: receiver },
+        { code: "access", range: token("site.add(post.file()", "site".length) },
+      ],
     });
     expect(await edit(3, "var")).toMatchObject({ version: 3, diagnostics: [] });
   } finally {

@@ -44,47 +44,237 @@ pub fn elements(s: &str) -> bool {
             | "input"
             | "textarea"
             | "a"
+            | "address"
+            | "figure"
+            | "figcaption"
+            | "time"
+            | "mark"
+            | "s"
+            | "sub"
+            | "sup"
+            | "kbd"
+            | "samp"
+            | "abbr"
+            | "cite"
+            | "q"
+            | "dl"
+            | "dt"
+            | "dd"
+            | "caption"
+            | "tfoot"
+            | "details"
+            | "summary"
+            | "img"
+            | "fieldset"
+            | "legend"
+            | "select"
+            | "option"
+            | "optgroup"
+            | "progress"
+            | "output"
+            | "canvas"
     )
 }
 pub fn void_tags(s: &str) -> bool {
-    matches!(s, "input" | "br" | "hr")
+    matches!(s, "input" | "br" | "hr" | "img")
 }
 pub fn common(s: &str) -> bool {
-    matches!(s, "id" | "class" | "title" | "aria_label" | "data_id")
+    matches!(
+        s,
+        "id" | "class"
+            | "title"
+            | "aria_label"
+            | "data_id"
+            | "role"
+            | "aria_hidden"
+            | "aria_live"
+            | "aria_expanded"
+            | "aria_controls"
+            | "aria_describedby"
+            | "aria_labelledby"
+            | "aria_current"
+            | "aria_pressed"
+            | "style"
+            | "tabindex"
+            | "hidden"
+            | "draggable"
+    )
 }
 pub fn form_properties(s: &str) -> bool {
     matches!(
         s,
-        "attributes"
+        "addEventListener"
+            | "attributes"
+            | "blur"
             | "childNodes"
+            | "contains"
+            | "focus"
             | "getAttribute"
+            | "getRootNode"
             | "hasAttribute"
             | "insertBefore"
             | "localName"
             | "nodeName"
             | "nodeType"
             | "ownerDocument"
+            | "querySelectorAll"
             | "remove"
             | "removeAttribute"
+            | "removeEventListener"
             | "setAttribute"
     )
 }
+pub fn form_controls(s: &str) -> bool {
+    matches!(
+        s,
+        "input" | "textarea" | "button" | "select" | "fieldset" | "output" | "img"
+    )
+}
+pub fn alignments(s: &str) -> bool {
+    matches!(s, "left" | "center" | "right")
+}
+pub fn loading_modes(s: &str) -> bool {
+    matches!(s, "lazy" | "eager")
+}
+pub fn style_properties(s: &str) -> bool {
+    matches!(
+        s,
+        "display"
+            | "visibility"
+            | "color"
+            | "background-color"
+            | "opacity"
+            | "width"
+            | "height"
+            | "min-width"
+            | "min-height"
+            | "max-width"
+            | "max-height"
+            | "margin"
+            | "margin-top"
+            | "margin-right"
+            | "margin-bottom"
+            | "margin-left"
+            | "padding"
+            | "padding-top"
+            | "padding-right"
+            | "padding-bottom"
+            | "padding-left"
+            | "border"
+            | "border-radius"
+            | "border-color"
+            | "border-width"
+            | "border-style"
+            | "font-family"
+            | "font-size"
+            | "font-weight"
+            | "font-style"
+            | "line-height"
+            | "text-align"
+            | "text-decoration"
+            | "white-space"
+            | "overflow"
+            | "overflow-x"
+            | "overflow-y"
+            | "flex"
+            | "flex-direction"
+            | "flex-wrap"
+            | "gap"
+            | "align-items"
+            | "justify-content"
+            | "grid-template-columns"
+            | "grid-column"
+            | "grid-row"
+            | "cursor"
+            | "touch-action"
+            | "user-select"
+            | "object-fit"
+            | "box-sizing"
+    )
+}
+pub fn image_protocol(s: &str) -> bool {
+    matches!(s, "http" | "https")
+}
 pub fn protocol(s: &str) -> bool {
     matches!(s, "http" | "https" | "mailto" | "tel")
+}
+pub fn bool_attributes(s: &str) -> bool {
+    matches!(
+        s,
+        "hidden"
+            | "draggable"
+            | "disabled"
+            | "checked"
+            | "readonly"
+            | "required"
+            | "selected"
+            | "open"
+    )
+}
+pub fn i32_attributes(s: &str) -> bool {
+    matches!(
+        s,
+        "tabindex"
+            | "start"
+            | "width"
+            | "height"
+            | "maxlength"
+            | "rows"
+            | "cols"
+            | "colspan"
+            | "rowspan"
+    )
 }
 pub fn additional(tag: &str, field: &str) -> bool {
     matches!(
         (tag, field),
         ("ol", "start")
-            | ("th", "align")
-            | ("td", "align")
+            | ("th", "align" | "colspan" | "rowspan" | "scope")
+            | ("td", "align" | "colspan" | "rowspan")
             | (
                 "input",
-                "disabled" | "type" | "name" | "value" | "placeholder" | "checked"
+                "disabled"
+                    | "type"
+                    | "name"
+                    | "value"
+                    | "placeholder"
+                    | "checked"
+                    | "autocomplete"
+                    | "readonly"
+                    | "required"
+                    | "min"
+                    | "max"
+                    | "step"
+                    | "maxlength"
             )
-            | ("textarea", "disabled" | "name" | "value" | "placeholder")
+            | (
+                "textarea",
+                "disabled"
+                    | "name"
+                    | "value"
+                    | "placeholder"
+                    | "autocomplete"
+                    | "readonly"
+                    | "required"
+                    | "maxlength"
+                    | "rows"
+                    | "cols"
+            )
             | ("button", "disabled" | "type" | "name" | "value")
-            | ("a", "href")
+            | ("a", "href" | "download")
+            | ("img", "src" | "alt" | "width" | "height" | "loading")
+            | ("canvas", "width" | "height")
+            | ("time", "datetime")
+            | ("label", "html_for")
+            | (
+                "select",
+                "disabled" | "name" | "value" | "required" | "autocomplete"
+            )
+            | ("option", "value" | "selected" | "disabled" | "label")
+            | ("optgroup", "label" | "disabled")
+            | ("fieldset", "disabled" | "name")
+            | ("progress", "value" | "max")
+            | ("details", "open")
     )
 }
 pub fn control_types(tag: &str, field: &str) -> bool {
@@ -107,12 +297,400 @@ pub fn control_types(tag: &str, field: &str) -> bool {
                     | "time"
                     | "tel"
                     | "url"
+                    | "range"
+                    | "color"
+                    | "datetime-local"
+                    | "month"
+                    | "week"
+                    | "hidden"
             )
     )
 }
 pub fn event_tags(tag: &str, field: &str) -> bool {
     matches!(
         (tag, field),
-        ("click", "button" | "a") | ("input", "input" | "textarea") | ("submit", "form")
+        (
+            "click",
+            "button" | "a" | "summary" | "div" | "span" | "li" | "canvas"
+        ) | ("input", "input" | "textarea" | "select")
+            | ("change", "input" | "textarea" | "select")
+            | ("submit", "form")
+            | ("reset", "form")
+            | (
+                "keydown",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "keyup",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "focus",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "blur",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "dblclick",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "contextmenu",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "mousedown",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "mouseup",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "mousemove",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "mouseenter",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "mouseleave",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointerdown",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointerup",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointermove",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointercancel",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointerenter",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "pointerleave",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "lostpointercapture",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "wheel",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | ("scroll", "div" | "section" | "main" | "ul" | "textarea")
+            | (
+                "dragstart",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "dragend",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "dragover",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "dragenter",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "dragleave",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
+            | (
+                "drop",
+                "button"
+                    | "a"
+                    | "input"
+                    | "textarea"
+                    | "select"
+                    | "summary"
+                    | "div"
+                    | "span"
+                    | "li"
+                    | "canvas"
+                    | "section"
+                    | "img"
+            )
     )
 }

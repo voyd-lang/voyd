@@ -23,7 +23,8 @@ use src::dependencies::reuse
 use src::dispatch::{ convert_value, finish_tables }
 use src::effects::verify_effects
 use src::effect_values::Summary
-use src::elements::markup_call
+use src::elements::{ markup_call, returns_markup }
+use src::element_inference::{ diagnose_element, element_signatures, local_element_hint }
 use src::external::foreign
 use src::flow::declared
 use src::function_values::function_value
@@ -59,14 +60,14 @@ pub fn world_for(graph: Graph) -> World
   World {
     trace: observations(), types: types_for(graph), targets: [], monomorphic: Dict<i32, i32>(), instances: specializations<FunctionId>(),
     codec_indices: Dict<String, i32>(), parents: [],
-    current: -1, hinting: false, functions: [], tests: [], witnesses: [], dispatches: [],
+    current: -1, hinting: false, diagnostic_element: "", functions: [], tests: [], witnesses: [], dispatches: [],
     checked_keys: 0, requests: [], installations: [], prompts: []
   }
 
 pub fn analyze(graph: Graph, {
   include_tests: bool, all_tests: bool = false, fold_literals: bool = false
 }) -> Analysis
-  var w = world_for(graph)
+  var w = world_for(element_signatures(graph))
   let api = signatures(~w, include_tests: include_tests, all_tests: all_tests)
   checked_analysis(~w, api, fold_literals: fold_literals)
 
@@ -223,6 +224,11 @@ fn check_program(~w: World, verified: Array<Summary>, { replay: Array<Replacemen
       result = verify_effects(~w, verified)
     if i == w.targets.len():
       break
+  if not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    let code = issue.code
+    if code is DiagnosticCode::Inference:
+      diagnose_element(~w, code, span: issue.span)
   result
 
 // Verify generic bodies with fresh abstract inputs even if all observed
@@ -560,9 +566,9 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
     Variant: misplaced(~w.types, e)
     Variants: misplaced(~w.types, e)
 
-fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool }) -> IR
+fn bind_local(~w: World, ~b: Body, { e: Expr, mutable: bool, hint: String = "" }) -> IR
   let span = e.span
-  let ty = type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
+  let ty = if hint != "": hint else: type_for(~w.types, e.annotation, module: b.module, span: span, bindings: b.bindings)
   var initial = check(~w, ~b, e: e.items.at(1), want: ty)
   if row_spec(ty) != "":
     initial.limit = row_spec(ty)
@@ -601,6 +607,24 @@ fn misplaced(~types: Types, e: Expr) -> IR
   fail(~types, e.span, message: "Unsupported expression " + expression_name(e.kind))
   dead(e.span)
 
+fn element_local(~w: World, ~b: Body, { e: Expr, next: Expr, want: String }) -> IR
+  let name = e.items.at(0).name
+  let use_site = if next.kind is ExprKind::Return: next.items.at(0) else: next
+  let hint = if use_site.kind is ExprKind::Name and use_site.name == name:
+    if next.kind is ExprKind::Return: return_type(b) else: want
+  else:
+    local_element_hint(w.types, b, name: name, call: use_site)
+  if hint != "" and hint != "void":
+    var trial = w
+    var scope = b
+    let original = check(~trial, ~scope, e: e, discard: true)
+    if trial.types.diagnostics.is_empty():
+      w = trial
+      b = scope
+      return original
+    return bind_local(~w, ~b, e: e, mutable: false, hint: hint)
+  check(~w, ~b, e: e, discard: true)
+
 fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) -> IR
   let parent = b.scope
   let count = b.vars.len()
@@ -614,8 +638,13 @@ fn check_block(~w: World, ~b: Body, { e: Expr, want: String, discard: bool }) ->
     for expr in e.items:
       i += 1
       let ignore = discard or i < e.items.len()
-      let value = check(~w, ~b, e: expr, want: want, discard: ignore,
-        hint_only: discard and i == e.items.len(), defer_literals: not ignore)
+      let value = if i < e.items.len() and expr.kind is ExprKind::Let and expr.annotation == "" and
+        expr.items.at(0).kind is ExprKind::Bind and returns_markup(expr.items.at(1)):
+        let expected = if i + 1 == e.items.len() and not discard: want else: ""
+        element_local(~w, ~b, e: expr, next: e.items.at(i), want: expected)
+      else:
+        check(~w, ~b, e: expr, want: want, discard: ignore,
+          hint_only: discard and i == e.items.len(), defer_literals: not ignore)
       items.push(value)
       if not w.types.diagnostics.is_empty():
         // Probe later statements on a copy. Their bindings are useful to

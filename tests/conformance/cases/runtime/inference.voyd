@@ -155,9 +155,25 @@ pub fn nested_callback() -> i32
 
 fn accept<T>(a?: T) -> Optional<T> = a
 
+fn notify({ callback?: fn(i32): () -> i32 }) -> i32
+  match callback
+    Some { value }: value(20)
+    None: 0
+
+pub fn optional_callback() -> i32
+  let saved: Optional<fn(i32): () -> i32> = Some { value: (n: i32) => n }
+  assert(notify() == 0 and notify(callback: saved) == 20)
+  notify(callback: (n) => n + 1) + notify(callback: () => 21)
+
 pub fn forwarded_optional() -> i32
   let present: Optional<i32> = Some { value: 42 }
   let copy: Optional<i32> = accept(present)
+  let forwarded: Optional<i32> = accept(if copy is Some: present else: None {})
+  assert(forwarded == present)
+  let list: Optional<Array<i32>> = accept(empty())
+  assert((list ?? [1]).is_empty())
+  let choice: Optional<Box<Array<i32>>> = accept(make(empty()))
+  assert(choice is Some)
   copy ?? 0
 
 trait Access<T>: Unbox<T>

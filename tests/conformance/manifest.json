@@ -1064,6 +1064,82 @@
       ]
     },
     {
+      "id": "effects.array-callback",
+      "entry": "cases/effects/array-callback.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-callback.rejected",
+          "title": "calling an open callback fetched from a mutable array requires its effects",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-cleanup",
+      "entry": "cases/effects/array-cleanup.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-cleanup.rejected",
+          "title": "finally observes the callback written to a captured array by the guarded body",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-edit",
+      "entry": "cases/effects/array-edit.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-edit.rejected",
+          "title": "an in-place edit through a helper preserves the callback requirement when iterating a field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "job()",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Source", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.array-editor",
+      "entry": "cases/effects/array-editor.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.array-editor.rejected",
+          "title": "a synchronous editor cannot invoke an effectful callback in the borrowed element",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "jobs.update(0, edit)",
+            "exact": true,
+            "code": "effect",
+            "mentions": ["Synchronous", "Source"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.callback-overload",
       "entry": "cases/effects/callback-overload.voyd",
       "modes": ["debug", "optimized"],
@@ -2156,6 +2232,33 @@
           }
         },
         {
+          "id": "effects.forwarded-inputs.ignored",
+          "title": "a callback may inspect a union without invoking its open field",
+          "entryName": "ignored",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.returned",
+          "title": "a returned argument's callback stays lazy until invoked under a handler",
+          "entryName": "returned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.factory",
+          "title": "a recursive factory defers a sibling callback's effect until invocation",
+          "entryName": "factory",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "effects.forwarded-inputs.recursive",
           "title": "recursive wrappers preserve pure results and the origin of an input effect",
           "entryName": "recursive",
@@ -2551,6 +2654,24 @@
       ]
     },
     {
+      "id": "effects.inferred-argument",
+      "entry": "cases/effects/inferred-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.inferred-argument.rejected",
+          "title": "an inferred function passed as a callback retains the effect of invoking a field of its argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "collect(update)",
+            "code": "effect",
+            "mentions": ["Sleep", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.open-prefix",
       "entry": "cases/effects/open-prefix.voyd",
       "modes": ["debug", "optimized"],
@@ -2563,6 +2684,24 @@
             "at": "run(() => 42)",
             "code": "effect",
             "mentions": ["Clock", "row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.open-variant",
+      "entry": "cases/effects/open-variant.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.open-variant.rejected",
+          "title": "a dynamic call forwards an open callback stored in a union variant",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "run(handle)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
           }
         }
       ]
@@ -2765,6 +2904,24 @@
       ]
     },
     {
+      "id": "effects.recursive-factory",
+      "entry": "cases/effects/recursive-factory.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-factory.rejected",
+          "title": "recursive factories preserve the effect of an invoked result field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "first.next().next().read()",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.recursive-lambda",
       "entry": "cases/effects/recursive-lambda.voyd",
       "modes": ["debug", "optimized"],
@@ -2905,6 +3062,24 @@
       ]
     },
     {
+      "id": "effects.returned-argument",
+      "entry": "cases/effects/returned-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-argument.rejected",
+          "title": "a callback returned through a function argument retains its effect",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "take((item) => item)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.row-cycle",
       "entry": "cases/effects/row-cycle.voyd",
       "modes": ["debug", "optimized"],
@@ -3026,6 +3201,33 @@
           "id": "effects.stored-callbacks.explicit",
           "title": "explicitly bounded callback fields and arrays retain their handler requirements",
           "entryName": "explicit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.batch",
+          "title": "queuing open callbacks is pure and only the effectful batch needs a handler at invocation",
+          "entryName": "batch",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.edit",
+          "title": "an editor may replace an effectful callback or invoke a pure one",
+          "entryName": "edit",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.stored-callbacks.nested",
+          "title": "recursive records stored by a factory in a dictionary preserve separate callback fields",
+          "entryName": "nested",
           "expect": {
             "kind": "equals",
             "value": 42
@@ -4286,7 +4488,7 @@
       "cases": [
         {
           "id": "runtime.generic-view.nested",
-          "title": "an enclosing generic view supplies message types to fragments and void elements",
+          "title": "a generic view can render an array through a callback, a fragment and void elements",
           "entryName": "nested",
           "expect": {
             "kind": "equals",
@@ -4435,8 +4637,17 @@
           }
         },
         {
+          "id": "runtime.inference.optional-callback",
+          "title": "optional callback parameters supply argument types and allow ignored trailing arguments",
+          "entryName": "optional_callback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.forwarded-optional",
-          "title": "generic optional parameters infer the payload of a supplied optional",
+          "title": "optional parameters pass context to generic payloads and accept wrapped values",
           "entryName": "forwarded_optional",
           "expect": {
             "kind": "equals",
@@ -4672,6 +4883,15 @@
       "modes": ["debug", "optimized"],
       "cases": [
         {
+          "id": "runtime.components.arrays",
+          "title": "VX groups each array child as a fragment and renders its children in order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.components.local",
           "title": "a local component and ordinary calls share a name with a non-HTML overload",
           "entryName": "local_component",
@@ -4682,11 +4902,140 @@
         },
         {
           "id": "runtime.components.imported",
-          "title": "an imported component uses its visible alias, labeled props and the parent message type",
+          "title": "an imported component uses its visible alias, labeled props and child nodes",
           "entryName": "imported_components",
           "expect": {
             "kind": "equals",
             "value": true
+          }
+        },
+        {
+          "id": "runtime.components.static-rendering",
+          "title": "a pure document reuses a component and rendering a live tree never serializes or calls its handler",
+          "entryName": "static_rendering",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.components.inferred",
+          "title": "an inferred component works in static and interactive markup after text",
+          "entryName": "inferred_components",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "runtime.element-family",
+      "entry": "cases/runtime/element-family.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "runtime.element-family.polymorphic",
+          "title": "an independent element library generalizes its own result parameter",
+          "entryName": "main",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.inferred-event",
+      "entry": "cases/typing/inferred-event.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.inferred-event.concrete",
+          "title": "a handler returned through a mapped array still requires its destination",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-conflict",
+      "entry": "cases/typing/component-conflict.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-conflict.siblings",
+          "title": "mapping one child destination preserves a sibling’s unrelated requirement",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-field",
+      "entry": "cases/typing/component-field.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-field.location",
+          "title": "an earlier text node does not hide an invalid field in an inferred component",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.titel",
+            "exact": true,
+            "mentions": ["No field titel", "Post"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-mapped-attribute",
+      "entry": "cases/typing/component-mapped-attribute.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-attribute.location",
+          "title": "a function used for href inside a mapped list points to the attribute value",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "self::file",
+            "exact": true,
+            "mentions": ["Expected String but found fn(", "Post", "-> String"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.component-mapped-child",
+      "entry": "cases/typing/component-mapped-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.component-mapped-child.location",
+          "title": "a non-renderable object inside a mapped list points to the child expression",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "post.author",
+            "exact": true,
+            "mentions": ["Html", "String", "as a child", "Author"],
+            "single": true
           }
         }
       ]
@@ -4739,7 +5088,7 @@
             "kind": "diagnostic",
             "code": "type",
             "at": "<Wrong />",
-            "mentions": ["Wrong", "std::vx::Html"],
+            "mentions": ["Wrong", "child result"],
             "single": true
           }
         }
@@ -4752,7 +5101,7 @@
       "cases": [
         {
           "id": "typing.component-lowercase.rejected",
-          "title": "lowercase tags are reserved for standard HTML builders",
+          "title": "lowercase tags only resolve through provider exports",
           "expect": {
             "kind": "diagnostic",
             "code": "resolve",
@@ -4788,12 +5137,13 @@
       "cases": [
         {
           "id": "typing.component-message.rejected",
-          "title": "a component must return the requested message type",
+          "title": "a nested component cannot post outside the application message type",
           "expect": {
             "kind": "diagnostic",
-            "code": "type",
-            "at": "<Save />",
-            "mentions": ["Html"],
+            "code": "effect",
+            "at": "run(init: () => 0, update: (count, msg: i32) => count + msg, view: view)",
+            "exact": true,
+            "mentions": ["Post<String>"],
             "single": true
           }
         }
@@ -4818,10 +5168,100 @@
       ]
     },
     {
+      "id": "typing.markup-ambiguous",
+      "entry": "cases/typing/markup-ambiguous.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-ambiguous.rejected",
+          "title": "two distinct visible providers are ambiguous even if only one exports the tag",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "overload",
+            "at": "<line />",
+            "mentions": ["Ambiguous markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-missing",
+      "entry": "cases/typing/markup-missing.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-missing.rejected",
+          "title": "importing a tag function alone does not import its provider",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<line />",
+            "mentions": ["No visible markup provider"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-child",
+      "entry": "cases/typing/markup-child.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-child.rejected",
+          "title": "child conversions must return the declared node type",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "type",
+            "at": "child(n: i32)",
+            "mentions": ["child(String)"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "typing.markup-private",
+      "entry": "cases/typing/markup-private.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "typing.markup-private.rejected",
+          "title": "a provider exposes only exported tag functions",
+          "expect": {
+            "kind": "diagnostic",
+            "code": "resolve",
+            "at": "<quiet />",
+            "mentions": ["No visible markup constructor"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "runtime.markup",
       "entry": "cases/runtime/markup.voyd",
       "modes": ["debug", "optimized"],
       "cases": [
+        {
+          "id": "runtime.markup.arrays",
+          "title": "a concrete provider groups mixed mapped, pretyped and empty arrays in source order",
+          "entryName": "array_children",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
+          "id": "runtime.markup.effects",
+          "title": "the selected child conversion forwards its effect to the caller",
+          "entryName": "conversion_effect",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
         {
           "id": "runtime.markup.converted",
           "title": "embedded expressions are evaluated once before the text constructor is applied",

@@ -40,6 +40,7 @@ export type ProjectAnalysis = Pick<
   | "effectAdditions"
   | "members"
   | "imports"
+  | "markup"
   | "exports"
   | "modules"
   | "diagnostics"
@@ -101,6 +102,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     effectAdditions,
     members,
     imports,
+    markup,
     exports,
     modules,
     diagnostics,
@@ -132,6 +134,7 @@ export function analyzeProject(options: ProjectOptions): ProjectAnalysis {
     effectAdditions,
     members,
     imports,
+    markup,
     exports,
     modules,
     diagnostics,

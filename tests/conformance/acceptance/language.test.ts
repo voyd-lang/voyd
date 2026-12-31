@@ -860,27 +860,36 @@ pub fn main(): Format -> i32
   Format::show("seven")
   1`)
 
-  accepts("HTML expressions carry typed VX messages", `
+  accepts("VX handlers can post messages from a pure view", `
 use std::vx::all
 union Msg
   Save
   Cancel
-fn controls(saving: bool, title: String) -> Html<Msg>
+fn controls(saving: bool, title: String) -> Html
   <section>
     <h2>{title}</h2>
-    <button disabled={saving} on_click={Msg::Save {}}>Save</button>
-    <button on_click={Msg::Cancel {}}>Cancel</button>
+    <button disabled={saving} on_click={() => messages::post<Msg>(Msg::Save {})}>Save</button>
+    <button on_click={() => messages::post<Msg>(Msg::Cancel {})}>Cancel</button>
   </section>
 pub fn main() -> i32
   let node = controls(false, "Edit")
   0`)
 
-  reject("a control must emit a message of the view type", /message|Msg|click|bool|type/i, `
+  reject("the view cannot post during construction", /Post|effect/i, `
+use std::vx::all
+fn view(n: i32): () -> Html
+  messages::post<i32>(n) // error
+  <span>{n}</span>
+pub fn main() -> i32
+  let tree = view(1)
+  0`)
+
+  reject("a VX callback must accept the event payload", /PointerEvent/, `
 use std::vx::all
 union Msg
   Save
-fn view() -> Html<Msg>
-  <button on_click={true}>Save</button> // error
+fn view() -> Html
+  <button on_click={(e: bool) => void}>Save</button> // error
 pub fn main() -> i32
   0`)
 

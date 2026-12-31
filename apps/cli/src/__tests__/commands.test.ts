@@ -230,14 +230,18 @@ describe("CLI filesystem contracts", () => {
       name: string;
       serve?: boolean;
       source?: string;
+      profile?: string;
       policy?: unknown;
       expected: unknown;
     }[] = JSON.parse(await readFile(file, "utf8"));
     expect(cases.length).toBeGreaterThan(0);
     const grants = join(root, "grants.json");
-    for (const { name, serve, source, policy, expected } of cases) {
+    for (const { name, serve, source, profile, policy, expected } of cases) {
       await writeFile(grants, source ?? JSON.stringify(policy));
-      const actual = readPolicy({ grant: [], grants }, serve ? "serve" : "run");
+      const actual = readPolicy(
+        { grant: [], grants: profile ? grants + "#" + profile : grants },
+        serve ? "serve" : "run",
+      );
       if (expected === null) await expect(actual, name).rejects.toThrow();
       else expect(await actual, name).toEqual(expected);
     }
@@ -276,6 +280,22 @@ describe("CLI filesystem contracts", () => {
     await expect(bootstrap(target, { template: "web-ssr" })).rejects.toThrow(
       /not empty/,
     );
+  });
+
+  it("ships a standalone SSR starter with private server sources and public assets", async () => {
+    const target = join(root, "pages");
+    await bootstrap(target, { template: "vx-ssr", published: true });
+    const read = (file: string) => readFile(join(target, file), "utf8");
+    const pkg = JSON.parse(await read("package.json"));
+    expect(pkg.scripts.check).toContain("voyd check src/browser.voyd");
+    expect(pkg.devDependencies["@voyd-lang/sdk"]).toMatch(/^\^/);
+    expect(pkg.devDependencies["@voyd-lang/vx-dom"]).toMatch(/^\^/);
+    expect(await read("src/pages/profile/server/load.voyd")).toContain(
+      "Route::Profile",
+    );
+    expect(await read("client/style.css")).toContain("../src/**/*.voyd");
+    expect(await read("vite.config.js")).toContain("@voyd-lang/sdk/vx-ssr");
+    expect(await read(".gitignore")).toContain("client/generated/");
   });
 
   it("resolves checkout browser imports from source before the first build", async () => {

@@ -1,6 +1,6 @@
 import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Site } from "../contract.js";
-import { fromHost, toHost } from "../data.js";
+import { fromHost } from "../data.js";
 import { checkOperation } from "../grants/contracts.js";
 import type { OperationTable } from "../grants/policy.js";
 import { UnhandledCapabilityError, VoydExit } from "./errors.js";
@@ -106,8 +106,7 @@ function argumentsFor(ctx: Invocation, op: Operation, vector: unknown) {
   const { bridge } = ctx.machine;
   const scalars = bridge.readScalarArguments(op.params, vector);
   if (scalars) return scalars;
-  const args = bridge.readArgs(vector);
-  return op.params.map((type, i) => toHost(ctx, type, args[i]));
+  return bridge.projectArguments(ctx, op.params, vector);
 }
 
 function complete({

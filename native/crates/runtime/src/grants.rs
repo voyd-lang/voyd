@@ -191,8 +191,12 @@ impl Grants {
         Ok(handler(args))
     }
 
-    pub fn clock(&mut self) -> Result<()> {
-        let epoch = Instant::now();
+    pub fn time(&mut self) -> Result<()> {
+        self.sleep()?;
+        self.clock()
+    }
+
+    pub fn sleep(&mut self) -> Result<()> {
         self.grant("voyd.std.time.sleep", |args| async move {
             let [arg] = args.as_slice() else {
                 anyhow::bail!("Expected one sleep duration")
@@ -204,7 +208,11 @@ impl Grants {
             );
             tokio::time::sleep(Duration::from_millis(ms as u64)).await;
             Ok(Value::Null)
-        })?;
+        })
+    }
+
+    pub fn clock(&mut self) -> Result<()> {
+        let epoch = Instant::now();
         self.grant_sync("voyd.std.time.monotonic_now", move |_| {
             Ok(json!(epoch.elapsed().as_millis().to_string()))
         })?;

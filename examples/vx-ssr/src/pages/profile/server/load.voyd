@@ -1,0 +1,9 @@
+use src::pages::profile::Data
+use src::routes::Route
+
+pub trait Directory
+  fn lookup(self, key: String) -> String
+
+pub fn fetch(route: Route::Profile): Directory -> Data
+  let key = "vx_private_directory_97f3/" + route.user
+  Data { name: route.user, bio: Directory::lookup(key) }

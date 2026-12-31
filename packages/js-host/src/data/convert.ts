@@ -51,9 +51,8 @@ export const toHost = (ctx: Context, type: string, value: unknown): unknown =>
     direction: "out",
   });
 
-/** Read plain records and arrays directly into their public representation.
- * Only the bridge supplies these raw references. Other shapes, including
- * user-defined conversions, use the full checked graph at the same path. */
+/** Project checked guest values into their public representation in one
+ * pass. Custom conversions and wrapped variants retain the graph reader. */
 export function projectOutput(
   ctx: Context,
   type: string,
@@ -61,10 +60,11 @@ export function projectOutput(
     root: unknown;
     unpack: (value: unknown) => unknown;
     array: (value: unknown) => unknown[] | undefined;
-    record: (
-      value: unknown,
-      plan: RecordPlan,
-    ) => Record<string, unknown> | undefined;
+    records?: {
+      type: (value: unknown) => string | undefined;
+      someValue: (value: unknown) => unknown;
+      layout: (plan: RecordPlan) => ReturnType<typeof prepareFields>;
+    };
   },
 ) {
   function read(
@@ -87,19 +87,36 @@ export function projectOutput(
         return items;
       }
     }
-    if (
-      plan.kind === "record" &&
-      !plan.fields.some((field) => field.optional)
-    ) {
-      const fields = guest.record(ref, plan);
-      if (fields) {
-        for (const field of plan.fields) {
-          fields[field.name] = read(field.type, fields[field.name], {
-            path: fieldPath(path, field.name),
-            depth: depth + 1,
-          });
+    const records = guest.records;
+    if (records && (plan.kind === "record" || plan.kind === "union")) {
+      const id = records.type(ref);
+      const member =
+        plan.kind === "union"
+          ? plan.variants.find(({ payload }) => id === payload.id)
+          : undefined;
+      const payload = plan.kind === "record" ? plan : member?.payload;
+      // Erased names and wrapped payloads need the full conversion below.
+      if (payload && !member?.wrapped && id === payload.id) {
+        const { template, fields } = records.layout(payload);
+        const result: Record<string, unknown> = member
+          ? { $variant: member.tag, ...template }
+          : { ...template };
+        for (const { name, type, optional, get, suffix } of fields) {
+          const at = path + suffix;
+          let item = get(ref);
+          if (optional) {
+            const kind = records.type(item)?.split("<", 1)[0];
+            if (kind === "None") {
+              delete result[name];
+              continue;
+            }
+            if (kind !== "Some")
+              mismatch(at, "Some or None", guest.unpack(item));
+            item = records.someValue(item);
+          }
+          result[name] = read(type, item, { path: at, depth: depth + 1 });
         }
-        return fields;
+        return result;
       }
     }
     return convert(ctx, {
@@ -114,6 +131,26 @@ export function projectOutput(
     path: "$",
     depth: 0,
   });
+}
+
+/** Bind field access and the diagnostic path once per record layout.
+ * Spreading the template defines own keys in declaration order, even for
+ * a field named "__proto__". */
+export function prepareFields(
+  plan: RecordPlan,
+  bind: (name: string) => (ref: unknown) => unknown,
+) {
+  const template = Object.fromEntries(
+    plan.fields.map(({ name }) => [name, undefined]),
+  );
+  const fields = plan.fields.map(({ name, type, optional }) => ({
+    name,
+    type,
+    optional,
+    get: bind(name),
+    suffix: fieldPath("", name),
+  }));
+  return { template, fields };
 }
 
 type Cursor = {

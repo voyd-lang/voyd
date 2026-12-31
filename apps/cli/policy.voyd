@@ -74,24 +74,53 @@ fn standard_grants() -> Array<StandardGrant>
   let sleep = operation("time.sleep", request: true)
   let monotonic = operation("time.monotonic_now", request: true)
   let system = operation("time.system_now", request: true)
-  let clock = qualified("time")
+  let clock = qualified("time.clock")
+  let reader = qualified("fs.reader")
+  let writer = qualified("fs.writer")
+  let reads = [qualified("fs.read"), qualified("fs.read_dir")]
+  let writes = [
+    qualified("fs.write"), qualified("fs.create_dir"), qualified("fs.remove_file"),
+    qualified("fs.remove_dir"), qualified("fs.rename")
+  ]
+  var files = reads
+  for id in writes:
+    files.push(id)
   [
     operation("input.read_line", alias: "input", request: false),
     operation("output.write", alias: "output", request: true),
     operation("stderr.write", alias: "stderr", request: true),
     operation("log.write", alias: "log", request: true),
-    operation("process.exit", alias: "exit", request: false),
-    operation("vx.render", alias: "vx", request: true),
-    operation("fs.read", request: false, directory: true),
-    operation("fs.write", request: false, directory: true),
+    operation("process.exit", short: "exit", request: false),
+    operation("vx.render", short: "vx", request: true),
+    file_operation("fs.read", "fs.read_file"),
+    file_operation("fs.write", "fs.write_file"),
     operation("fs.read_dir", request: false, directory: true),
     operation("fs.create_dir", request: false, directory: true),
+    operation("fs.remove_file", request: false, directory: true),
+    operation("fs.remove_dir", request: false, directory: true),
+    operation("fs.rename", request: false, directory: true),
+    StandardGrant {
+      id: reader, names: ["fs.read", reader], operations: reads,
+      capabilities: [reader], request: false, directory: true
+    },
+    StandardGrant {
+      id: writer, names: ["fs.write", writer], operations: writes,
+      capabilities: [writer], request: false, directory: true
+    },
+    StandardGrant {
+      id: qualified("fs"), names: ["fs", qualified("fs")], operations: files,
+      capabilities: [reader, writer], request: false, directory: true
+    },
     sleep,
     monotonic,
     system,
     StandardGrant {
-      id: clock,
-      names: ["time", clock],
+      id: clock, names: ["time.clock", clock], operations: [monotonic.id, system.id],
+      capabilities: [clock], request: true, directory: false
+    },
+    StandardGrant {
+      id: qualified("time"),
+      names: ["time", qualified("time")],
       operations: [sleep.id, monotonic.id, system.id],
       capabilities: [qualified("time.clock"), qualified("time.timer")],
       request: true,
@@ -99,11 +128,18 @@ fn standard_grants() -> Array<StandardGrant>
     }
   ]
 
-fn operation(name: String, { alias?: String, request: bool, directory: bool = false }) -> StandardGrant
+fn file_operation(name: String, selector: String) -> StandardGrant
+  let id = qualified(name)
+  StandardGrant { id, names: [selector, id], operations: [id], capabilities: [], request: false, directory: true }
+
+fn operation(name: String, { alias?: String, short?: String, request: bool, directory: bool = false }) -> StandardGrant
   let id = qualified(name)
   let names = match alias
     Some { value }: [value, name, qualified(value), id]
-    None: [name, id]
+    None:
+      match short
+        Some { value }: [name, id, value, qualified(value)]
+        None: [name, id]
   StandardGrant { id, names, operations: [id], capabilities: [], request, directory }
 
 fn qualified(name: String) -> String = "voyd.std." + name

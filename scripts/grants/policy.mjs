@@ -14,7 +14,7 @@ pub use std::time::{ Clock, Sleep }
 pub use std::log::Log
 pub use std::env::Env
 pub use std::fs::{ Read, Write }
-pub use std::vx::VxRenderer
+pub use std::vx::portable::VxRenderer
 pub use src::policy::policy_definition`,
       "policy.voyd": await readFile(policy, "utf8"),
     },

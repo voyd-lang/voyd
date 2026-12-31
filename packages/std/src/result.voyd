@@ -12,6 +12,29 @@ pub obj Err<E> { error: E }
 /// Either a successful value or a recoverable error.
 pub type Result<T, E> = Ok<T> | Err<E>
 
+impl<T, E> Result<T, E>
+  /// Transform an Ok value. An Err passes through unchanged.
+  fn map<U>(self, transform: fn(T) -> U): (open) -> Result<U, E>
+    let value = self?
+    Ok { value: transform(value) }
+
+  /// Transform an Err error. An Ok passes through unchanged.
+  fn map_error<F>(self, transform: fn(E) -> F): (open) -> Result<T, F>
+    match self
+      Ok { value }: Ok { value }
+      Err { error }: Err { error: transform(error) }
+
+  /// Run the next fallible step only on Ok. Both steps share the error type.
+  fn then<U>(self, transform: fn(T) -> Result<U, E>): (open) -> Result<U, E>
+    let value = self?
+    transform(value)
+
+  /// Recover from Err with another result. Keep the original value on Ok.
+  fn else<F>(self, recover: fn(E) -> Result<T, F>): (open) -> Result<T, F>
+    match self
+      Ok { value }: Ok { value }
+      Err { error }: recover(error)
+
 /// Return the value on success or the supplied fallback on failure.
 /// The fallback is evaluated even on success. Use `input ?? fallback` for lazy evaluation.
 pub fn unwrap_or<T, E>(input: Result<T, E>, fallback: T) -> T
@@ -19,18 +42,14 @@ pub fn unwrap_or<T, E>(input: Result<T, E>, fallback: T) -> T
     Ok { value }: value
     Err: fallback
 
-/// Transform a successful outcome while preserving the original failure.
+/// Function form of input.map(transform).
 pub fn map<T, E, U>(input: Result<T, E>, transform: fn(T) -> U): (open) -> Result<U, E>
-  let value = input?
-  Ok { value: transform(value) }
+  input.map<U>(transform)
 
-/// Translate the error type while keeping successful values.
+/// Function form of input.map_error(transform).
 pub fn map_error<T, E, F>(input: Result<T, E>, transform: fn(E) -> F): (open) -> Result<T, F>
-  match input
-    Ok { value }: Ok { value }
-    Err { error }: Err { error: transform(error) }
+  input.map_error<F>(transform)
 
-/// Chain operations with the same error type.
+/// Function form of input.then(transform).
 pub fn and_then<T, E, U>(input: Result<T, E>, transform: fn(T) -> Result<U, E>): (open) -> Result<U, E>
-  let value = input?
-  transform(value)
+  input.then<U>(transform)

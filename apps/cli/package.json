@@ -14,7 +14,8 @@
   },
   "files": [
     "bin",
-    "dist"
+    "dist",
+    "templates"
   ],
   "scripts": {
     "build": "npm run clean && tsc -p tsconfig.build.json && node bundle-native.mjs",

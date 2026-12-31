@@ -53,6 +53,7 @@ export const releaseTargets = {
   "@voyd-lang/sdk": npm("packages/sdk", {
     bundle: "dist/browser/",
     required: [
+      "dist/vx-ssr.js",
       "dist/selfhost/build.json",
       "dist/selfhost/compiler.wasm",
       "dist/selfhost/analysis.wasm",
@@ -72,6 +73,13 @@ export const releaseTargets = {
       "bin/launch.js",
       "dist/cli.js",
       "dist/commands.js",
+      "dist/filesystem-worker.js",
+      "templates/vx-static/src/main.voyd",
+      "templates/vx-static/src/journal.voyd",
+      "templates/vx-static/src/lib/site.voyd",
+      "templates/vx-ssr/src/server.voyd",
+      "templates/vx-ssr/src/browser.voyd",
+      "templates/vx-ssr/client/main.js",
       "dist/test.js",
     ],
   }),

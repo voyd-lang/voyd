@@ -1,0 +1,11 @@
+use std::vx::all
+
+obj Post { title: String }
+
+fn file(post: Post) = "index.html"
+
+fn Home({ posts: Array<Post> })
+  <main>
+    <small>A coastal journal</small>
+    <ul>{posts.map((post) => <li><a href={self::file}>{post.title}</a></li>)}</ul>
+  </main>

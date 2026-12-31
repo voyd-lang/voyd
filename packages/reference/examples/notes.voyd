@@ -1,0 +1,75 @@
+// #region app
+use std::time
+use std::vx::all
+
+obj Model { query: String, results: Array<String>, pending: bool }
+
+@derive(Messages)
+union Msg
+  Edited { text: String }
+  Clear
+  Found { titles: Array<String> }
+
+fn init() -> Model
+  Model { query: "", results: [], pending: false }
+
+fn search(query: String) -> Array<String>
+  let notes = ["First ferry", "Garden notes", "Coffee on the dock"]
+  notes.filter((title) => title.contains(query))
+
+fn edit(text: String) -> Model
+  let query = text.trimmed().to_string()
+  if query.is_empty():
+    cancel_latest("notes.search")
+    return init()
+  perform_latest<Msg>("notes.search") do:
+    time::sleep(300i64)
+    Msg::Found { titles: search(query) }
+  Model { query: text, results: [], pending: true }
+
+fn update(model: Model, msg: Msg) -> Model
+  match msg
+    Edited { text }: edit(text)
+    Clear: edit("")
+    Found { titles }:
+      Model { query: model.query, results: titles, pending: false }
+
+fn view(model: Model) -> Html
+  let status = if
+    model.pending: "Searching…"
+    model.query.is_empty(): "Try ferry or Garden"
+    model.results.is_empty(): "No matches"
+    else: model.results.join(separator: ", ")
+  <section>
+    <label>Find a note
+      <input type="search" value={model.query}
+        on_input={(event) => Msg::edited(text: event.value)} />
+    </label>
+    <button on_click={() => Msg::clear()} disabled={model.query.is_empty()}>Clear</button>
+    <p aria_live="polite">{status}</p>
+  </section>
+
+pub fn main(): (AppRuntime, time::Sleep) -> void
+  run(init: init, update: update, view: view)
+// #endregion
+
+// #region hydrate
+pub obj Seed { query: String, results: Array<String> }
+
+fn restored(seed: Seed) -> Model
+  Model { query: seed.query, results: seed.results, pending: false }
+
+pub fn page(seed: Seed) -> portable::Html<void>
+  portable::snapshot(view(restored(seed)))
+
+pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
+  run(init: () => restored(seed), update: update, view: view)
+// #endregion
+
+// #region test
+test "a completed search keeps the original query"
+  let pending = Model { query: "ferry", results: [], pending: true }
+  let next = update(pending, Msg::Found { titles: search("ferry") })
+  assert(next.query == "ferry" and not next.pending)
+  assert(next.results == ["First ferry"])
+// #endregion

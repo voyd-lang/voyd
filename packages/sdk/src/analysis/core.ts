@@ -3,6 +3,7 @@ import type { Diagnostic, SourceFile, Span } from "../diagnostics.js";
 import type { SelfHostedSyntax } from "../selfhost/types.js";
 import type { CompileOptions, CreateSdkOptions } from "../shared.js";
 import { reader, workspaceFiles } from "../project-sources.js";
+import { checkSource } from "../source-policy.js";
 import {
   SourceError,
   useParseCache,
@@ -58,6 +59,7 @@ export function analysisEngine(module: WebAssembly.Module, load: SourceLoader) {
       try {
         const inputs = options.readFile ? overlay(options) : load(options);
         const entry = inputs.entryPath;
+        checkSource(inputs, entry);
         const source = inputs.source!;
         const sources: Record<string, string> = Object.create(null);
         sources[entry] = source;

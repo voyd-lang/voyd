@@ -180,6 +180,12 @@
     "rationale": "Native tests exercise library algorithms for text, numeric conversions, containers, typed JSON and local capability substitutions."
   },
   {
+    "file": "packages/std/src/vx.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "The static renderer owns document structure, metadata escaping, depth limits and separation from fragment rendering."
+  },
+  {
     "file": "packages/voyd_semver/src/pkg.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",
@@ -195,7 +201,13 @@
     "file": "packages/vx-dom/src/__tests__/browser.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",
-    "rationale": "Hydration owns node retention, keyed reconciliation, delegated events and preservation of edits made before mounting."
+    "rationale": "Hydration owns node retention, keyed reconciliation, portable event routing and preservation of edits made before mounting."
+  },
+  {
+    "file": "packages/vx-dom/src/__tests__/managed.test.ts",
+    "owner": "package-unit",
+    "disposition": "package-local",
+    "rationale": "The managed browser adapter validates presentation frames, handles native event options and reconciles subscriptions and queued controls."
   },
   {
     "file": "packages/vx-dom/src/__tests__/normalize.test.ts",
@@ -298,6 +310,12 @@
     "owner": "cross-package-integration",
     "disposition": "cross-package-integration",
     "rationale": "Managed SDK runs exercise stable operation IDs, grants, real suspension, cancellation, child ownership and shared access release."
+  },
+  {
+    "file": "tests/integration/src/vx-managed.test.ts",
+    "owner": "cross-package-integration",
+    "disposition": "cross-package-integration",
+    "rationale": "Compiled VX applications exercise the Voyd runner and SDK host together, including cancellation, keyed lifetimes, task failure, hydration and worker cleanup."
   },
   {
     "file": "tests/integration/src/vx.test.ts",

@@ -1,0 +1,246 @@
+//! Validate the parts of a VX URL that can fail or change its protocol.
+//! Like the hosts, resolve against https://voyd.invalid/ for validation only.
+//! The renderer always escapes and emits the original spelling.
+use std::vx::idna
+
+pub fn protocol(input: String) -> Optional<String>
+  let bytes = clean(input.to_bytes())
+  var scheme = "https:"
+  var start = 0
+  if letter(bytes.get(0) ?? 0):
+    for i in 1..bytes.len():
+      let byte = bytes.at(i)
+      if byte == 58:
+        var name = ByteBuffer()
+        for j in 0..=i:
+          let b = bytes.at(j)
+          name.push(if b >= 65 and b <= 90: b + 32 else: b)
+        match from_utf8(name.as_bytes())
+          Ok { value }: scheme = value
+          Err: return None {}
+        start = i + 1
+        break
+      if not (letter(byte) or digit(byte) or byte == 43 or byte == 45 or byte == 46):
+        break
+  let special = scheme == "https:" or scheme == "http:"
+  var host = start
+  while host < bytes.len() and slash(bytes.at(host), special):
+    host += 1
+  // Only a different special scheme needs a host without two slashes.
+  if host - start >= 2 or scheme == "http:":
+    if not special:
+      host = start + 2
+    if not authority(bytes, start: host, special: special):
+      return None {}
+  Some { value: scheme }
+
+fn letter(b: i32) -> bool
+  (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
+
+fn digit(b: i32) -> bool
+  b >= 48 and b <= 57
+
+fn slash(b: i32, special: bool) -> bool
+  b == 47 or (special and b == 92)
+
+fn ignored(b: i32) -> bool
+  b == 9 or b == 10 or b == 13
+
+// Strip C0 controls and space at the edges. A tab or newline *inside*
+// the scheme can also disguise an otherwise forbidden protocol.
+fn clean(bytes: Bytes) -> Bytes
+  var start = 0
+  var end = bytes.len()
+  while start < end and bytes.at(start) <= 32:
+    start += 1
+  while end > start and bytes.at(end - 1) <= 32:
+    end -= 1
+  for i in start..end:
+    if ignored(bytes.at(i)):
+      var out = ByteBuffer()
+      out.extend(bytes.slice(from: start, len: i - start))
+      for j in (i + 1)..end:
+        if not ignored(bytes.at(j)):
+          out.push(bytes.at(j))
+      return out.as_bytes()
+  bytes.slice(from: start, len: end - start)
+
+fn authority(bytes: Bytes, { start: i32, special: bool }) -> bool
+  var end = start
+  var host = start
+  while end < bytes.len():
+    let b = bytes.at(end)
+    if slash(b, special) or b == 63 or b == 35:
+      break
+    if b == 64:
+      host = end + 1
+    end += 1
+  if end == host:
+    return not special and host == start
+  var i = host
+  if bytes.at(host) == 91:
+    while i < end and bytes.at(i) != 93:
+      i += 1
+    if i == end or not ipv6(bytes.slice(from: host + 1, len: i - host - 1)):
+      return false
+    i += 1
+  else:
+    while i < end and bytes.at(i) != 58:
+      i += 1
+    if i == host or not domain(bytes.slice(from: host, len: i - host), special):
+      return false
+  if i == end:
+    return true
+  if bytes.at(i) != 58:
+    return false
+  var port = 0
+  for index in (i + 1)..end:
+    let b = bytes.at(index)
+    if not digit(b):
+      return false
+    port = port * 10 + b - 48
+    if port > 65535:
+      return false
+  true
+
+fn hex(b: i32) -> i32
+  if
+    digit(b): b - 48
+    b >= 65 and b <= 70: b - 55
+    b >= 97 and b <= 102: b - 87
+    else: -1
+
+fn domain(bytes: Bytes, special: bool) -> bool
+  var decoded = ByteBuffer()
+  var map_host = false
+  var i = 0
+  while i < bytes.len():
+    var b = bytes.at(i)
+    i += 1
+    if special and b == 37:
+      if bytes.len() - i < 2:
+        return false
+      let high = hex(bytes.at(i))
+      let low = hex(bytes.at(i + 1))
+      if high < 0 or low < 0:
+        return false
+      b = high * 16 + low
+      i += 2
+    if (special and (b < 32 or b == 37 or b == 127)) or b == 32 or b == 35 or b == 47 or
+      b == 58 or b == 63 or b == 64 or (b >= 91 and b <= 94) or b == 124:
+      return false
+    // Reject angle brackets after mapping and normalization on special URLs.
+    if not special and (b == 60 or b == 62):
+      return false
+    if b >= 128 or b == 60 or b == 62:
+      map_host = true
+    decoded.push(b)
+  if not special:
+    return true
+  match from_utf8(decoded.as_bytes())
+    Err: false
+    Ok { value }:
+      if map_host:
+        match idna::labels(value)
+          Some { value: mapped }: valid_address(mapped)
+          None: false
+      else:
+        valid_address(value.split(on: "."))
+
+fn valid_address(parts: Array<StringSlice>) -> bool
+  var n = parts.len()
+  if n > 1 and parts.at(n - 1).is_empty():
+    n -= 1
+  let tail = parts.at(n - 1).to_bytes()
+  not ends_in_number(tail) or ipv4(parts, n)
+
+fn ends_in_number(bytes: Bytes) -> bool
+  let hexadecimal = hex_prefix(bytes)
+  let start = if hexadecimal: 2 else: 0
+  for i in start..bytes.len():
+    let b = bytes.at(i)
+    if not digit(b) and (not hexadecimal or hex(b) < 0):
+      return false
+  not bytes.is_empty()
+
+fn hex_prefix(bytes: Bytes) -> bool
+  bytes.len() >= 2 and bytes.at(0) == 48 and (bytes.at(1) == 88 or bytes.at(1) == 120)
+
+// Numeric hosts may use one to four components in decimal, octal or hex.
+fn ipv4(parts: Array<StringSlice>, count: i32) -> bool
+  if count > 4:
+    return false
+  for i in 0..count:
+    let item = parts.at(i).to_bytes()
+    if item.is_empty():
+      return false
+    let base = if
+      hex_prefix(item): 16
+      item.at(0) == 48: 8
+      else: 10
+    let start = if base == 16: 2 else: 0
+    var value = 0i64
+    var limit = 256i64
+    if i == count - 1:
+      for j in count..4:
+        limit *= 256i64
+    for j in start..item.len():
+      let d = hex(item.at(j))
+      if d < 0 or d >= base:
+        return false
+      value = value * base.to_i64() + d.to_i64()
+      if value >= limit:
+        return false
+  true
+
+fn ipv6(bytes: Bytes) -> bool
+  var i = 0
+  var groups = 0
+  var compressed = false
+  if bytes.get(0) == Some { value: 58 }:
+    if bytes.get(1) != Some { value: 58 }:
+      return false
+    i = 2
+    compressed = true
+  while i < bytes.len():
+    let start = i
+    while i < bytes.len() and hex(bytes.at(i)) >= 0:
+      i += 1
+    if i == start or i - start > 4:
+      return false
+    if i < bytes.len() and bytes.at(i) == 46:
+      if not dotted_quad(bytes, start):
+        return false
+      groups += 2
+      break
+    groups += 1
+    if i < bytes.len():
+      if bytes.at(i) != 58 or i + 1 == bytes.len():
+        return false
+      i += 1
+      if bytes.at(i) == 58:
+        if compressed:
+          return false
+        compressed = true
+        i += 1
+  if compressed: groups < 8 else: groups == 8
+
+fn dotted_quad(bytes: Bytes, start: i32) -> bool
+  var i = start
+  for part in 0..4:
+    if part > 0:
+      if i >= bytes.len() or bytes.at(i) != 46:
+        return false
+      i += 1
+    let offset = i
+    var value = 0
+    while i < bytes.len() and digit(bytes.at(i)):
+      if i > offset and value == 0:
+        return false
+      value = value * 10 + bytes.at(i) - 48
+      if value > 255:
+        return false
+      i += 1
+    if offset == i:
+      return false
+  i == bytes.len()

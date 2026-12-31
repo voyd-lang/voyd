@@ -1,13 +1,38 @@
-obj Piece { label: String }
+pub mod shapes
+  pub obj Piece { label: String }
 
-@text()
-fn text(label: String) -> Piece = Piece { label: "[" + label + "]" }
+  pub trait Prefix
+    fn read(self) -> String
 
-fn Box({ children: Array<Piece> }) -> Piece
-  var label = ""
-  for child in children:
-    label += child.label
-  Piece { label }
+  @markup()
+  pub mod notation
+    use super::{ Piece, Prefix }
+
+    pub fn child(value: String) -> Piece = Piece { label: "[" + value + "]" }
+    pub fn child(value: i32) -> Piece = Piece { label: "#${value}" }
+    pub fn child(value: bool): Prefix -> Piece
+      Piece { label: Prefix::read() + "${value}" }
+    pub fn child(value: Piece) -> Piece = panic("A compatible child passes through")
+    pub fn child(values: Array<Piece>) -> Piece
+      Piece { label: "(" + row(children: values).label + ")" }
+
+    pub fn row({ children: Array<Piece> }) -> Piece
+      var label = ""
+      for item in children:
+        label += item.label
+      Piece { label }
+
+    pub fn glyph({ code_point: i32, draw: fn(i32): () -> String }) -> Piece
+      Piece { label: draw(code_point) }
+
+mod facade
+  pub use super::shapes::{ notation as symbols, Piece }
+
+use self::facade::all
+use self::shapes::Prefix
+use self::shapes::notation as duplicate
+
+fn Box({ children: Array<Piece> }) = <row>{children}</row>
 
 fn Words({ children: Array<String> }) -> Piece
   Piece { label: children.join(separator: "|") }
@@ -18,11 +43,39 @@ fn next(~n: i32) -> i32
 
 pub fn markup_children() -> bool
   var n = 0
-  let result = <Box>Count {next(~n) + 1}{Piece { label: "!" }}</Box>
+  let result = <row>{if n == 0: "Count " else: "Wrong"}{next(~n) + 1}{Piece { label: "!" }}</row>
   assert(n == 1)
-  result.label == "[Count ][2]!"
+  result.label == "[Count ]#2!"
 
 pub fn direct_children() -> bool
   let word = "B"
   let result = <Words>A&#000000000000000000065;{word}&#9;C</Words>
   result.label == "AA|B|\tC"
+
+fn batch(~n: i32) -> Array<Piece>
+  [<row>{next(~n)}</row>]
+
+pub fn array_children() -> bool
+  var n = 0
+  let values = [3, 4]
+  let ready = [<row>R</row>]
+  let empty: Array<Piece> = []
+  let prefix = "x"
+  let result =
+    <row>
+      <glyph code-point={next(~n)} draw={(v) => prefix + "${v}"} />
+      {batch(~n)}
+      {values.map((v) => <row>{v}</row>)}
+      {ready}{[]}{empty}
+      <Box>End</Box>
+    </row>
+  assert(n == 2)
+  assert(Box(children: ready).label == "([R])")
+  result.label == "x1(#2)(#3#4)([R])()()([End])"
+
+pub fn conversion_effect(): () -> bool
+  let result = try
+    <row>{true}</row>
+  Prefix::read(tail):
+    tail("value ")
+  result.label == "value true"

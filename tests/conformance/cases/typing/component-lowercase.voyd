@@ -1,5 +1,5 @@
 use std::vx::all
 
-fn card() -> Html<i32> = <p>Card</p>
+fn card() -> Html = <p>Card</p>
 
-pub fn main() -> Html<i32> = <card />
+pub fn main() -> Html = <card />

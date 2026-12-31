@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
-import type { ExecutionLimits } from "@voyd-lang/sdk/grants";
+import { type ExecutionLimits } from "@voyd-lang/sdk/grants";
 import { assertHttpLimits } from "@voyd-lang/sdk/js-host";
-import { validDirectory } from "./filesystem.js";
+import { filePattern } from "./filesystem.js";
 import type { PolicyOptions } from "./commands.js";
 import {
   readPolicy as decodePolicy,
@@ -63,7 +63,7 @@ export async function readPolicy(
             request: { grants: requestGrant, limits: requestLimits },
           }),
         }
-      : parseFile(await readFile(grants)),
+      : await policyFile(grants),
   );
   if (mode !== "serve" && mode !== "inspect" && policy.request !== undefined)
     throw new Error("Request grants require serve or inspect");
@@ -86,7 +86,7 @@ function scope(
       typeof item === "string" &&
       (!item.includes(":") || aliases.has(item.split(":", 1)[0]))
     ) {
-      operations.push(standard(item, seen, { request }));
+      operations.push(...standard(item, seen, { request }));
       continue;
     }
     selections.push(
@@ -100,7 +100,7 @@ function selection(entry: FileSelection, request: boolean): Selection {
   const { provider, capabilities = [] } = entry;
   unique(capabilities, "capabilities");
   const delegated = new Set<string>();
-  const grants = (entry.grants ?? []).map((name) =>
+  const grants = (entry.grants ?? []).flatMap((name) =>
     standard(name, delegated, { request, delegated: true }),
   );
   const external = entry.kind === "external";
@@ -149,20 +149,26 @@ function standard(
       throw new Error(
         "Filesystem grants are only available directly to the program",
       );
-    if (!directory || extra.length || !validDirectory(directory))
-      throw new Error("Expected " + name + ":<relative-directory>");
+    if (!directory || extra.length)
+      throw new Error("Expected " + name + ":<relative-path>");
   } else if (directory !== undefined)
     throw new Error("Unknown host grant " + value);
   if (request && !grant.request)
     throw new Error(
       "HTTP requests cannot read process stdin or exit the program",
     );
-  for (const operation of grant.operations) {
-    if (seen.has(operation))
-      throw new Error("Duplicate operation grant for " + operation);
-    seen.add(operation);
-  }
-  return directory ? grant.id + ":" + directory : grant.id;
+  const keys = grant.operations.map((operation) => {
+    const key = directory
+      ? operation +
+        ":" +
+        filePattern(operation, directory, !!grant.capabilities.length)
+      : operation;
+    if (seen.has(key)) throw new Error("Duplicate operation grant for " + key);
+    seen.add(key);
+    return key;
+  });
+  // Retain capability approvals for explicit groups in portable adapter policies.
+  return directory ? keys : [grant.id];
 }
 
 function unique(entries: string[], name: string) {
@@ -174,6 +180,33 @@ function compact(limits: ExecutionLimits) {
   return Object.fromEntries(
     Object.entries(limits).filter(([, value]) => value !== undefined),
   );
+}
+
+async function policyFile(selector: string) {
+  const [file, profile, ...rest] = selector.split("#");
+  if (!file || rest.length || profile === "")
+    throw new Error("Expected file[#profile]");
+  const value = parseFile(await readFile(file));
+  if (profile === undefined) return value;
+  if (
+    !value ||
+    typeof value !== "object" ||
+    Object.keys(value).length !== 1 ||
+    !Object.hasOwn(value, "profiles") ||
+    !("profiles" in value)
+  )
+    throw new Error("Expected a profiles object");
+  const profiles = value.profiles;
+  if (!profiles || typeof profiles !== "object" || Array.isArray(profiles))
+    throw new Error("Expected named grant profiles");
+  for (const [name, policy] of Object.entries(profiles)) {
+    if (!/^[A-Za-z0-9_-]+$/.test(name))
+      throw new Error("Invalid profile name " + name);
+    decodePolicy(policy);
+  }
+  if (!Object.hasOwn(profiles, profile))
+    throw new Error("Unknown grants profile " + profile);
+  return (profiles as Record<string, unknown>)[profile];
 }
 
 function parseFile(bytes: Uint8Array): unknown {

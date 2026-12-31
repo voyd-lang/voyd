@@ -9,6 +9,7 @@ use src::ids::function_id
 use src::kinds::{ DeclKind, InstructionKind }
 use src::local_edits::local_edit
 use src::modules::Graph
+use src::element_inference::{ element_signatures, implicit_element }
 use src::observations::{ Trace, observations, same_names }
 use src::program::{ Replacement, unit }
 use src::revisions::{ DeclarationKey, Revision, changes, declaration_keys }
@@ -47,7 +48,8 @@ pub fn discard() -> void
     value = None {}
   publish_stats(empty_stats())
 
-pub fn update_analysis(graph: Graph, settings: Settings, { revision?: Revision }) -> Update
+pub fn update_analysis(input: Graph, settings: Settings, { revision?: Revision }) -> Update
+  let graph = element_signatures(input)
   let saved = previous.get()
   discard()
   var stats = empty_stats()
@@ -58,7 +60,10 @@ pub fn update_analysis(graph: Graph, settings: Settings, { revision?: Revision }
         // Only consecutive closed loads can supply a revision. The loader
         // checks every replaced header and the parser proves its unchanged
         // prefix and suffix. A different traversal always compares graphs.
-        let delta = revision ?? changes(old, graph, keys: value.keys)
+        // Inferred component signatures can change when the syntax header
+        // stayed fixed. Compare semantic headers before reusing target slots.
+        let derived = revision is Some and (old.declarations.any(implicit_element) or graph.declarations.any(implicit_element))
+        let delta = if derived: changes(old, graph, keys: value.keys) else: revision ?? changes(old, graph, keys: value.keys)
         if delta.compatible:
           refresh(~stats, value, graph: graph, revision: delta)
         else:

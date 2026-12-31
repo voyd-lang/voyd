@@ -1,6 +1,56 @@
 # Typed HTML and VX
 
-An HTML expression produces an ordinary value. The [VX library](../std/src/vx.voyd) defines `Html<Msg>`, where `Msg` is the type of the messages a control can send to the application.
+Start with [HTML and VX](../reference/docs/language.md#html-and-vx), then [build an application](../reference/docs/language.md#vx-applications) or look up a [function or event](../reference/docs/language.md#vx-reference).
+
+## Managed applications
+
+The [counter](../reference/examples/counter.voyd) and [debounced search](../reference/examples/notes.voyd) both call `run(init: init, update: update, view: view)`. A single Wasm instance holds the model and handlers for the lifetime of the mount. The view returns `Html`. A callback may post zero or more messages. VX calls `update` in posting order and presents one new frame after the last update.
+
+```voyd
+use std::vx::all
+
+obj Model { query: String }
+
+@derive(Messages)
+union Msg
+  Edited { text: String }
+  Clear
+
+fn view(model: Model) -> Html
+  <section>
+    <input value={model.query} on_input={(e) => Msg::edited(text: e.value)} />
+    <button on_click={() => Msg::clear()}>Clear</button>
+  </section>
+```
+
+`@derive(Messages)` generates a sender for each variant. `Msg::clear()` posts `Msg::Clear {}`. For a value you already have, call `messages::post<Msg>(value)`.
+
+A handler can ignore its argument, capture row data or read a typed event. The host applies [event options](../reference/docs/language.md#event-options) during the native event. Put `submit_options={event::options(prevent_default: true)}` next to `on_submit` to handle a form in the app.
+
+To start the compiled notes application in a browser, pass its Wasm bytes, a `WebAssembly.Module` or a successful SDK result.
+
+```ts
+import { mountVxProgram } from "@voyd-lang/vx-dom/browser"
+
+const program = await WebAssembly.compileStreaming(fetch("/app.wasm"))
+const app = mountVxProgram({
+  container: document.querySelector("#app")!,
+  program,
+  services: ["time.sleep"],
+  onError: console.error,
+})
+await app.ready
+```
+
+A mount accepts individual services such as `storage.read`, `clipboard.write` and `canvas.draw`. Use `storage`, `clipboard`, `canvas` or `routing` when the app needs both halves. Routing covers the current location and same-origin history. Loading another page requires `navigation.external`. Use `time.clock` for readings, `time.sleep` for delays and `time` for both. Interval and animation subscriptions have a separate `timers` grant.
+
+Call `await app.dispose()` when the container leaves the page. `await app.outcome` observes termination. A mount supplies the UI bridge and task runtime. Enable only the additional [services](../reference/docs/language.md#browser-runtime) used by the application. For worker isolation pass a compiled SDK result or `programFromModule(module)` from `@voyd-lang/sdk/selfhost/browser` and set `isolation: "worker"`.
+
+For [managed hydration](../reference/docs/language.md#hydrate-a-server-rendered-view), project a static tree in Voyd and call `renderVxPage` with the public seed. Use `hydrateVxProgram` with a matching schema version and a restore entry. The browser reconstructs local callbacks. Keep private fields out of the seed.
+
+## Portable views
+
+A static renderer, JavaScript-owned application or web server can use a portable tree where every message is serializable. For example, the following controls send one of two messages.
 
 ```voyd
 use std::vx::all
@@ -11,12 +61,12 @@ pub union Msg
 
 pub type Model = { title: String, saving: bool }
 
-pub fn view(model: Model) -> Html<Msg>
-  <section>
-    <h2>{model.title}</h2>
-    <button disabled={model.saving} on_click={Msg::Save {}}>Save</button>
-    <button on_click={Msg::Cancel {}}>Cancel</button>
-  </section>
+pub fn view(model: Model) -> portable::Html<Msg>
+  portable::node<Msg>(<section />, [
+    portable::plain<Msg>(<h2>{model.title}</h2>),
+    portable::on<Msg>(<button disabled={model.saving}>Save</button>, event: "click", message: Msg::Save {}),
+    portable::on<Msg>(<button>Cancel</button>, event: "click", message: Msg::Cancel {})
+  ])
 
 pub fn update(model: Model, message: Msg) -> Model
   message.match
@@ -24,37 +74,29 @@ pub fn update(model: Model, message: Msg) -> Model
     Cancel: { title: "Cancelled", saving: false }
 ```
 
-The return annotation supplies the message type to all children, including elements without controls. An incompatible `on_click` or a string in `disabled` is a type error. An embedded string becomes escaped text. Numbers and Booleans can also appear as text. An embedded `Html<Msg>` becomes a child. Use `fragment(items)` to insert an array of siblings.
+An embedded string becomes escaped text. Numbers and Booleans can also appear as text. VX passes an embedded `Html` through and groups an array such as `{items}` with `fragment(items)`.
 
-Use an explicit `-> Html<Msg>` when a single button sends one variant to a
-handler expecting the whole `Msg` union. This preserves the `$variant` tag
-at the wire boundary. Without that context the control can infer just
-`Msg::Save`, whose fields alone represent the message.
-
-```voyd
-fn draft() -> Html<Msg>
-  <button on_click={Msg::Save {}}>Save</button>
-```
+Use `portable::plain<M>` for markup with no listeners. `portable::on<M>` attaches a data message to one element. `portable::node<M>` fills an empty element with portable children. `portable::snapshot(tree)` produces a static copy of any `Html` tree, omitting callbacks without running them.
 
 ## Components
 
-Define a module function whose name starts with an uppercase letter and contains no underscores. Declare its result as `Html<Msg>` or a type alias for it.
+Define a module function with an uppercase name. A component can declare `Html` or let the compiler infer it from markup.
 
 ```voyd
 use std::vx::all
 
-fn PageHeader<Msg>({ title: String }) -> Html<Msg>
+fn PageHeader({ title: String }) -> Html
   <header><h1>{title}</h1></header>
 
-pub fn article(title: String) -> Html<i32>
+fn article(title: String) -> Html
   <article><PageHeader title={title} /></article>
 ```
 
-The parent supplies `i32` for `Msg`. The equivalent direct call is `PageHeader<i32>(title: title)`. The editor follows a tag to its declaration and an attribute to its parameter.
+The equivalent direct call is `PageHeader(title: title)`. The editor follows a tag to its declaration and an attribute to its parameter.
 
 Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
 
-To migrate, remove `@element(name: "...")` and give the function and tag the same UpperCamelCase name. Custom lowercase, hyphenated and namespaced tag mappings are gone. Standard HTML tags keep their lowercase spelling. For direct calls and selective imports, change `vx_article` to `HtmlArticle`, `vx_h1` to `HtmlH1`, and so on. The Markdown component is now imported with `use pkg::markdown::Markdown`. The `@text()` conversion hook remains available.
+Import `std::vx::all` for the VX provider or select `std::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. See the [VX reference](../reference/docs/language.md#vx-reference) for the import list. Components use their visible UpperCamelCase names.
 
 ## Static HTML from Voyd
 
@@ -62,19 +104,27 @@ The [static blog](../../examples/static-blog.voyd) renders typed posts and Markd
 
 ```sh
 mkdir -p build/blog
-node apps/cli/bin/vt.js run examples/static-blog.voyd --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/index.html
-node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant vx --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
+node apps/cli/bin/vt.js run examples/static-blog.voyd --grant external:voyd:markdown/renderer@2::to_static > build/blog/index.html
+node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
 ```
 
-`render_static(tree)` requires `VxRenderer`. It returns `Ok` with an HTML fragment or `Err` with a string explaining the failure. Both Node and native Wasmtime validate the tree and escape text and attributes with their existing VX renderer. The tree, including any messages, must support typed JSON encoding. The output contains no hydration data or event payloads. The example escapes the title separately and supplies its own document shell. The `vx` grant alone gives no file access. SDK callers can supply `grants: [vxRenderer()]` from `@voyd-lang/sdk`.
+`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `markup::without_events(tree)` to remove handlers from an `Html` value or `portable::snapshot(tree)` to export `portable::Html<void>`.
+
+Already compiled programs that request `voyd.std.vx.render` keep the `vx` grant or `grants: [vxRenderer()]` from `@voyd-lang/sdk`. When updating source, remove `VxRenderer` from effect rows that only used it for static rendering. Recompile before dropping the grant. JavaScript callers of `renderNodeToString` and hydration APIs keep their existing renderer.
 
 ## Boundary decisions
 
-VX uses an ordinary Voyd union with three variants. `Text` carries a string, `Fragment` groups siblings, and `Element` carries the tag, typed attributes, children, events and an optional key. The SDK transfers these values using its data codec. For example, Save crosses the boundary as `{ $variant: "Save" }`. An event contains a data value so that a server-rendered view can cross a process boundary without retaining server closures. The application explicitly chooses where updates run.
+A managed host exchanges version 2 frames and typed snapshots with Voyd. The host renders controls and returns the frame ID and listener slot for each interaction. Callbacks, captured values and application messages stay in Voyd. For a UI toolkit or a test host, import `Ui` and the protocol types from [`@voyd-lang/vx-dom/host`](src/host.ts). The [adapter contract](../reference/docs/language.md#implement-a-ui-host) covers delivery, retirement and task ordering. The integration suite runs the [picker](../reference/examples/picker.voyd) with both the DOM adapter and an [in-memory host](../../tests/integration/src/vx-managed.test.ts).
+
+A portable version 1 tree carries data in each event. For example, the Save message crosses the boundary as `{ $variant: "Save" }`. A server can send these trees to a browser without retaining closures.
 
 ## Rendering the same view on a server and in a browser
 
-A [web route](../web/README.md) can return `Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
+Start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages) for a complete mount. The [client](../../apps/cli/templates/vx-ssr/client/main.js) uses `grants: [pageRequests(Pages.fetch)]` to fetch and validate page data against the generated operation contract. A custom handler can call `fetchVxSeed(Pages.fetch, path, control.signal)` and resume with the returned result. Superseding a navigation aborts the seed request. The displayed page remains interactive until the replacement is ready.
+
+Grant `api.read` for `ssr::get<T>` or `ssr::revalidate<T, M>` and `api.write` for `ssr::post<B, T>`. These independent services permit same-origin GET and JSON POST respectively under `/api/` and refuse redirects. The [starter walkthrough](../reference/docs/language.md#call-an-api-from-a-page) shows optimistic rendering and rollback. A cancelled POST may already have taken effect.
+
+A [web route](../web/README.md) can return `portable::Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
 
 For a standalone server, compile the source with the SDK and call the view. Here `program` is a successful SDK compile result.
 
@@ -105,54 +155,21 @@ const app = createVoydVxAppRuntime({
 const mounted = await hydrateVxApp({ ...readVoydHydrationRoot(), app })
 ```
 
-For a client-only application use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `VxInput` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
+For a JavaScript-owned model use `mountVxApp({ container, app })`. A compiled SDK program or a worker proxy implementing `run({ entryName, args })` can serve as the host. Each dispatched message runs `update(model, message)` followed by `view(model)`. The next update waits for both calls. Set `withEvent: true` to pass a third `portable::Input` argument with the event name, current string value and checked state. Override export names with `exports: { view, update }`.
 
 To update externally, pass `dispatch(message, input)` in place of `app` and call `await mounted.render(nextTree)` with the new view. Tests can await `mounted.idle()` to observe queued work. Call `mounted.dispose()` when removing the application.
 
 ## Elements and control behavior
 
-All elements accept `id`, `class`, `title`, `aria_label`, `data_id` and a sibling `key`. The spellings `aria-label` and `data-id` work in markup. Keys must be unique among siblings and preserve node identity when items move. They stay out of the rendered attributes.
+The [elements and attributes](../reference/docs/language.md#elements-and-attributes) and [event labels](../reference/docs/language.md#controls-and-events) in the reference come from the same policy as the tag constructors. The renderer validates the whole tree before writing to the DOM. Keys preserve sibling identity through moves and stay out of rendered attributes. A textarea accepts only text. A select derives the selected option from its controlled value.
 
-| Elements | Additional attributes and messages |
-| --- | --- |
-| `section article header footer main nav aside div` | Common attributes |
-| `h1 h2 h3 h4 h5 h6 p span strong em small b i` | Common attributes |
-| `ul li pre code label br hr blockquote del` | Common attributes |
-| `table thead tbody tr` | Common attributes |
-| `ol` | `start` as an `i32` |
-| `th td` | `align` as `"left"`, `"center"` or `"right"` |
-| `a` | `href`, `on_click` |
-| `button` | `disabled`, `type`, `name`, `value`, `on_click` |
-| `form` | `on_submit` |
-| `input` | `disabled`, `type`, `name`, `value`, `placeholder`, `checked`, `on_input` |
-| `textarea` | `disabled`, `name`, `value`, `placeholder`, `on_input` |
+Portable mounts prevent handled click defaults and native form submission. Managed apps control these behaviors with [event options](../reference/docs/language.md#event-options). Both modes keep edits made before hydration, report mismatches to `onHydrationMismatch` and repair the affected DOM.
 
-Use `<br />`, `<hr />` and `<input />` without children. A textarea may contain only text. Handled clicks suppress default actions. Mounted forms suppress native navigation. Hydration retains matching nodes, reports mismatches to the optional `onHydrationMismatch` callback and repairs the affected DOM. Edits made before hydration are preserved and reported to the corresponding input handler.
-
-The renderer checks the entire tree before writing to the DOM. It accepts only supported elements, attributes and events, and allows relative links, HTTP, HTTPS, mail and telephone links. It rejects active markup, inline styles, nested forms and control names that shadow the form APIs used during rendering. Applications still control navigation, network access and resource limits. Treat messages from a client as untrusted data and validate them at the receiving endpoint.
+Treat messages received by a server as untrusted data. Validate them at the endpoint. Use `allowImages: false` to disable image loads in a preview and choose services and execution limits appropriate to the program's origin.
 
 ## Defining an independent element library
 
-For an independent library, declare an UpperCamelCase function that returns the same type as an `@text()` function in its module. Attributes become labeled arguments in source order, with hyphens mapped to underscores. To allow child content, include a labeled `children: Array<T>` parameter. Omitting that parameter forbids child content. The visible `@text()` function handles values that need conversion to the child type. These functions participate in normal visibility, type and effect checks.
-
-```voyd
-pub obj Piece { label: String, action: i32 }
-
-@text()
-fn phrase(value: String) -> Piece
-  Piece { label: value, action: 0 }
-
-fn Action({ on_click: i32, children: Array<Piece> }) -> Piece
-  var label = ""
-  for child in children:
-    label = label + child.label
-  Piece { label, action: on_click }
-
-pub fn main() -> Piece
-  <Action on_click={7}>Step {2}</Action>
-```
-
-This module returns a `Piece` with label `Step 2` and action `7`. It has no dependency on VX or a DOM renderer.
+See [Markup providers](../reference/docs/language.md#markup-providers) for a complete example without VX. Replace `@text()` with an `@markup()` module that exports your text function as `child`. Add overloads for other accepted values. For example, VX exports `fragment` as `child` to handle arrays.
 
 ## Verification
 
@@ -164,9 +181,9 @@ renders every supported element with all its attributes and checks the
 generated declarations. `npm run check` includes that check.
 
 ```sh
-npx vitest run packages/vx-dom/src tests/integration/src/vx.test.ts
+npx vitest run packages/vx-dom/src tests/integration/src/vx.test.ts tests/integration/src/vx-managed.test.ts
 VOYD_BROWSER='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
   npx vitest run tests/integration/src/vx.test.ts
 ```
 
-The first command runs the renderer tests and both compiler modes with Happy DOM. Set `VOYD_BROWSER` to a local Chromium executable for the additional real-browser check. Playwright opens isolated pages using the sandboxed browser. The browser runs the same Wasm bytes used for the original server render, verifies escaped text and node reuse, sends one typed save message, checks the disabled button, and exercises a checkbox with a typed input argument.
+The first command runs the renderer tests and both compiler modes with Happy DOM. Set `VOYD_BROWSER` to a local Chromium executable for the additional real-browser check. Playwright opens isolated pages using the sandboxed browser. Browser checks cover portable hydration, real input and navigation, denied storage writes, high-density canvas output and rejection of malformed drawing commands.

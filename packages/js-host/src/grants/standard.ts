@@ -37,7 +37,9 @@ export function input(
 }
 
 /** The scheduler travels with Sleep. A timer alone grants no clock readings. */
-export function time(clock: RuntimeClock): CapabilityGrant[] {
+export function sleep(
+  clock: Pick<RuntimeClock, "sleepMillis" | "scheduleTask">,
+): CapabilityGrant {
   const sleep = clock.sleepMillis.bind(clock);
   const timer = handler(Sleep.sleep, async (control, value) => {
     const ms = Number(value);
@@ -46,20 +48,29 @@ export function time(clock: RuntimeClock): CapabilityGrant[] {
     await sleep(ms, control.signal);
     return control.resume();
   });
-  const grants: CapabilityGrant[] = [
-    {
-      kind: "capability",
-      id: Sleep.id,
-      operations: [timer],
-      scheduleTask: clock.scheduleTask?.bind(clock),
-    },
-  ];
+  return {
+    kind: "capability",
+    id: Sleep.id,
+    operations: [timer],
+    scheduleTask: clock.scheduleTask?.bind(clock),
+  };
+}
+
+type Readings = Pick<RuntimeClock, "monotonicNowMillis" | "systemNowMillis">;
+
+export function clock(source: Readings): CapabilityGrant {
   const readings: OperationGrant[] = [];
-  if (clock.monotonicNowMillis)
-    readings.push(Clock.monotonicNow(clock.monotonicNowMillis.bind(clock)));
-  if (clock.systemNowMillis)
-    readings.push(Clock.systemNow(clock.systemNowMillis.bind(clock)));
-  if (readings.length)
-    grants.push({ kind: "capability", id: Clock.id, operations: readings });
+  if (source.monotonicNowMillis)
+    readings.push(Clock.monotonicNow(source.monotonicNowMillis.bind(source)));
+  if (source.systemNowMillis)
+    readings.push(Clock.systemNow(source.systemNowMillis.bind(source)));
+  if (!readings.length) throw new Error("Expected at least one clock reading");
+  return { kind: "capability", id: Clock.id, operations: readings };
+}
+
+export function time(source: RuntimeClock): CapabilityGrant[] {
+  const grants = [sleep(source)];
+  if (source.monotonicNowMillis || source.systemNowMillis)
+    grants.push(clock(source));
   return grants;
 }

@@ -1,0 +1,16 @@
+//! Typed message delivery. Import std::vx::messages::Post to provide a custom destination.
+
+/// A destination available during event delivery. Posting never calls update recursively.
+pub trait Post<M>
+  fn send(self, message: M) -> void
+
+/// Enqueue a message in the current event. The runtime drains posts in order.
+pub fn post<M>(message: M): Post<M> -> void
+  Post<M>::send(message)
+
+/// Generate one snake_case posting method per message variant.
+pub derive Messages for union T
+  impl T
+    each V in T.variants:
+      fn $snake_case(V.name)($params(V.fields)): Post<T> -> void
+        post<T>(T::$V { $args(V.fields) })

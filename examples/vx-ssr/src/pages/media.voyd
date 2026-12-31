@@ -1,0 +1,36 @@
+use std::time
+use std::vx::all
+use src::routes::Route
+use std::vx::ssr::Page
+
+pub obj Data { caption: String }
+
+obj Model { draft: String, preview: String }
+
+@derive(Messages)
+union Msg
+  Edit { text: String }
+  Preview { text: String }
+
+fn init(data: Data) -> Model = Model { draft: "", preview: "" }
+
+fn update(model: Model, msg: Msg): (schedule::Task<Msg>, time::Sleep) -> Model
+  match msg
+    Edit { text }:
+      perform_latest<Msg>("preview") do:
+        time::sleep(200i64)
+        Msg::Preview { text }
+      Model { draft: text, preview: model.preview }
+    Preview { text }: Model { draft: model.draft, preview: text }
+
+fn view(data: Data, model: Model) -> Html
+  <section>
+    <h2>{data.caption}</h2>
+    <label>Comment
+      <input value={model.draft} on_input={(e) => Msg::edit(text: e.value)} />
+    </label>
+    <p id="preview">{model.preview}</p>
+  </section>
+
+pub fn page() -> Page<Route::Media, Data, Model, Msg>
+  ssr::simple(init: init, update: update, view: view)

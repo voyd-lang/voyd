@@ -1,39 +1,41 @@
 //! An element selects exactly one visible constructor. Its attributes
 //! and children then follow ordinary argument order and generic inference.
 use src::application::apply
-use src::context::{ Body, World, snapshot }
-use src::diagnostics::DiagnosticCode
+use src::context::{ Body, World, truncate_bindings }
+use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::dispatch::convert_value
-use src::identifiers::{ is_identifier, uppercase }
-use src::ids::ModuleId
-use src::inference::has_unknown
-use src::kinds::{ Directive, DeclKind, ExprKind }
-use src::modules::{ Graph, declarations, resolve }
-use src::names::{ after, base_name, scalar, type_args }
+use src::ids::{ ModuleId, declaration_id }
+use src::inference::{ has_unknown, infer_from }
+use src::kinds::{ DeclKind, ExprKind }
+use src::markup_provider::{ component_name, constructors, member, node_type, text_overload }
+use src::modules::{ declarations, resolve }
+use src::names::{ base_name, type_args }
 use src::observations::reference
 use src::relations::pattern
-use src::selection::{ Candidate, bind_arguments }
+use src::selection::{ Candidate, bind_arguments, candidates, missing_candidate }
 use src::semantics::check
-use src::source::{ Span, decimal, part }
-use src::tree::{ Decl, Expr, has_attribute, node }
-use src::types::{ Types, describe, fail, type_for }
-use src::program::{ IR, dead, operation, unit }
+use src::source::Span
+use src::tree::{ Decl, Expr, node }
+use src::type_text::type_text
+use src::types::{ Types, describe, fail, instantiate, type_for }
+use src::program::{ IR, dead, unit }
 
 pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  if e.kind is ExprKind::Child:
-    return text_child(~w, ~b, e: e.items.at(0), want: want)
-  let index = constructor(~w.types, b.module, tag: e.name, span: e.span, text: false)
-  if index < 0:
+  let provider = w.types.graph.markup[b.module] ?? ""
+  if provider == "":
+    if w.types.graph.markup.contains(b.module):
+      fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Ambiguous markup provider. Import only one @markup module")
+    else:
+      fail(~w.types, e.span, code: DiagnosticCode::Resolve {}, message: "No visible markup provider for <" + e.name + ">. Import a @markup module")
     return dead(e.span)
-  let d = w.types.graph.declarations.at(index)
-  if w.trace.active:
-    reference(~w.trace, e.span, name: e.name, target: d.name_span)
+  if e.kind is ExprKind::Child:
+    return embedded(~w, ~b, e: e.items.at(0), want: want, provider: provider)
   var items = Array<Expr>()
   var labels = Array<String>()
   var i = 0
   for key in e.labels:
     let label = attribute_label(key)
-    let span = e.label_spans[i] ?? e.items.at(i).span
+    let span = e.label_spans.at(i)
     if label == "children":
       fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Supply children inside <" + e.name + ">")
       return dead(span)
@@ -41,17 +43,27 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Duplicate attribute " + label + " on <" + e.name + ">")
       return dead(span)
     labels.push(label)
+    items.push(e.items.at(i))
+    i += 1
+  let index = constructor(~w.types, b.module, provider: provider, e: e, attrs: labels)
+  if index < 0:
+    return dead(e.span)
+  let d = w.types.graph.declarations.at(index)
+  if w.trace.active:
+    reference(~w.trace, e.span, name: e.name, target: d.name_span)
+  for j in 0..<labels.len():
+    let label = labels.at(j)
+    let key = e.labels.at(j)
+    let span = e.label_spans.at(j)
     var known = false
     for param in d.params:
       if param.label == label:
         if w.trace.active:
-          reference(~w.trace, span, name: key, target: param.span)
+          reference(~w.trace, span, name: "", target: param.span)
         known = true
     if not known:
       fail(~w.types, span, code: DiagnosticCode::Overload {}, message: "Unknown attribute " + key + " on <" + e.name + ">")
       return dead(span)
-    items.push(e.items.at(i))
-    i += 1
   var children = Array<Expr>()
   while i < e.items.len():
     children.push(e.items.at(i))
@@ -61,7 +73,7 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     if param.label == "children":
       accepts = true
       let target = pattern(w.types.graph, d, raw: param.ty)
-      if param.mutable or (base_name(target) != "Array" and not d.generics.names.contains(target)):
+      if param.mutable or param.optional or base_name(target) != "Array":
         fail(~w.types, param.span, message: "Element children must be an ordinary Array parameter")
         return dead(e.span)
   if accepts:
@@ -74,8 +86,89 @@ pub fn markup_call(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let chosen = builder(~w.types, index, labels: labels, span: e.span)
   if chosen.index < 0:
     return dead(e.span)
-  let context = result_context(w.types, d, want: want)
-  return apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
+  var context = result_context(w.types, d, want: want)
+  var errors = Array<Issue>()
+  if context == "" and not w.hinting and not d.generics.names.is_empty() and not children.is_empty():
+    let family = base_name(pattern(w.types.graph, d, raw: d.result))
+    context = child_context(~w, b, ~errors, parent: e, family: family)
+    if context == "" and w.diagnostic_element != "" and family == base_name(w.diagnostic_element):
+      context = w.diagnostic_element
+  let start = b.vars.len()
+  let value = try
+    apply(~w, ~b, chosen: chosen, written: items, first: unit(e.span), dot: false, span: e.span, want: context)
+  finally:
+    truncate_bindings(~b, start)
+  if d.result == "" and value.ty != "never":
+    let text = text_overload(w.types.graph, provider)
+    if text >= 0:
+      let builder = w.types.graph.declarations.at(text)
+      let expected = pattern(w.types.graph, builder, raw: builder.result)
+      if not node_type(w.types.graph, value.ty, text: text):
+        fail(~w.types, e.span, message: "Expected " + type_text(expected) + " from <" + e.name + "> but found " + type_text(value.ty))
+  // An earlier text child can fail to infer its type before the real
+  // check reaches the child that prevented inference. Keep all other
+  // results of the ordinary, source-ordered check.
+  if not errors.is_empty() and not w.types.diagnostics.is_empty():
+    let issue = w.types.diagnostics.at(0)
+    if issue.code is DiagnosticCode::Inference and issue.span.file == e.span.file and
+      issue.span.start >= children.at(0).span.start and issue.span.end <= e.span.end:
+      w.types.diagnostics = errors
+  value
+
+// A typed child may follow literal siblings, even inside another element.
+// Probe in a private world with recursive speculation disabled. Only types
+// whose arguments are in scope escape. The ordinary pass checks each child
+// in order and produces the only code that will run.
+fn child_context(~w: World, b: Body, ~errors: Array<Issue>, { parent: Expr, family: String }) -> String
+  var result = ""
+  for i in parent.labels.len()..<parent.items.len():
+    let child = parent.items.at(i)
+    let element = child.kind is ExprKind::Element
+    let value = if child.kind is ExprKind::Child: child.items.at(0) else: child
+    var ty = ""
+    if not (value.kind is ExprKind::StringLiteral) and (not element or not child.labels.is_empty() or component_name(child.name)):
+      var trial = w
+      var scope = b
+      trial.hinting = true
+      let item = check(~trial, ~scope, e: value)
+      let result_type = if base_name(item.ty) == "Array": type_args(item.ty)[0] ?? "" else: item.ty
+      if trial.types.diagnostics.is_empty() and base_name(result_type) == family:
+        if w.types.table.contains(result_type):
+          ty = result_type
+        else:
+          // A child can introduce a nested nominal type in a private scope.
+          // Recreate it from in-scope arguments, never copy trial IR or locals.
+          var known = true
+          for arg in type_args(result_type):
+            if not w.types.table.contains(arg):
+              let info = describe(trial.types, arg)
+              let table = w.types.table
+              if info.origin < 0 or info.args.is_empty() or info.args.any((part) => not table.contains(part)):
+                known = false
+                break
+              instantiate(~w.types, declaration_id(info.origin), args: info.args, span: child.span)
+          if known:
+            ty = result_type
+      if errors.is_empty() and not trial.types.diagnostics.is_empty():
+        // A missing name, field or attribute is independent of the result
+        // type. Do not report speculative conversions or overload choices.
+        let issue = trial.types.diagnostics.at(0)
+        let field = value.kind is ExprKind::Field and issue.span == value.span
+        let attribute = element and child.label_spans.contains(issue.span)
+        if field or attribute or (issue.code is DiagnosticCode::Resolve and issue.span.file == child.span.file and
+          issue.span.start >= child.span.start and issue.span.end <= child.span.end):
+          errors.push(issue)
+    if ty == "" and element:
+      ty = child_context(~w, b, ~errors, parent: child, family: family)
+    if ty != "":
+      if result != "" and result != ty:
+        if errors.is_empty():
+          let message = "Children of <" + parent.name + "> suggest both " + type_text(result) + " and " +
+            type_text(ty) + ". Specify a common result type"
+          errors.push(error(child.span, code: DiagnosticCode::Type {}, message: message))
+        return ""
+      result = ty
+  result
 
 fn attribute_label(key: String) -> String
   if not key.contains("-"):
@@ -85,13 +178,13 @@ fn attribute_label(key: String) -> String
     parts.push(part.to_string())
   parts.join(separator: "_")
 
-// Embedded expressions are evaluated once. A directly compatible child
-// bypasses @text, even if it is a string or number.
-fn text_child(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
-  let contextual = e.kind is ExprKind::Call or e.kind is ExprKind::Record or returns_markup(e)
-  let hint = if contextual: want else: ""
-  var value = check(~w, ~b, e: e, want: hint, hint_only: true)
-  if value.ty == "never" or e.kind is ExprKind::Element or not w.types.diagnostics.is_empty():
+// Try the declared child element type first. If an expression such as []
+// or a generic map needs array context, retry with the unique array input
+// of child. Only the winning check contributes locals, effects or IR.
+fn embedded(~w: World, ~b: Body, { e: Expr, want: String, provider: String }) -> IR
+  let choices = member(w.types.graph, provider, name: "child")
+  let value = child_value(~w, ~b, e: e, want: want, choices: choices)
+  if value.ty == "never" or not w.types.diagnostics.is_empty():
     return value
   if want != "":
     if value.ty == want:
@@ -103,19 +196,86 @@ fn text_child(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       w = trial
       b = scope
       return converted
-  let index = constructor(~w.types, b.module, tag: "", span: e.span, text: true)
-  if index < 0:
+  else:
+    let text = text_overload(w.types.graph, provider)
+    if node_type(w.types.graph, value.ty, text: text):
+      return value
+
+  // Reuse ordinary argument scoring and conversions on the checked value.
+  // A generic result receives context only after the overload is selected.
+  let options = candidates(w.types, b, choices: choices, receiver: "", static: false, qualifier: "",
+    hints: [value.ty], labels: [""], written: [e], explicit: [])
+  var best = missing_candidate()
+  for option in options:
+    if option.score < best.score:
+      continue
+    var trial = w
+    var scope = b
+    apply(~trial, ~scope, chosen: option, written: [e], first: value, checked_first: true,
+      dot: false, span: e.span, want: "", probe: true)
+    if not trial.types.diagnostics.is_empty():
+      continue
+    if option.score == best.score:
+      best.ambiguous = true
+    else:
+      best = option
+  if best.ambiguous:
+    fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Ambiguous child overload for " + type_text(value.ty))
     return dead(e.span)
-  let d = w.types.graph.declarations.at(index)
-  let chosen = builder(~w.types, index, labels: [""], span: e.span)
-  if chosen.index < 0:
+  if best.index < 0:
+    var inputs = Array<String>()
+    if want != "":
+      inputs.push(type_text(want))
+    for index in choices:
+      let d = w.types.graph.declarations.at(index)
+      if d.params.len() == 1:
+        inputs.push(type_text(d.params.at(0).ty))
+    let message = "Expected " + inputs.join(separator: " or ") + " as a child but found " + type_text(value.ty)
+    fail(~w.types, e.span, code: DiagnosticCode::Child { actual: value.ty }, message: message)
     return dead(e.span)
-  let param = d.params.at(0)
-  if scalar(value.ty) and not has_unknown(param.ty, d.generics.names, bindings: chosen.bindings):
-    let ty = type_for(~w.types, param.ty, module: d.module, span: param.span)
-    if ty == "String":
-      value = operation("text", e.span, ty: "String", args: [snapshot(value)])
-  apply(~w, ~b, chosen: chosen, written: [e], first: value, checked_first: true, dot: false, span: e.span, want: want)
+  apply(~w, ~b, chosen: best, written: [e], first: value, checked_first: true, dot: false, span: e.span, want: want)
+
+fn child_value(~w: World, ~b: Body, { e: Expr, want: String, choices: Array<i32> }) -> IR
+  // Do not force, for example, both branches of a string-valued if to
+  // return a node. Convert the result of the whole expression once.
+  let contextual = (e.kind is ExprKind::Call | ExprKind::Record | ExprKind::ArrayLiteral | ExprKind::Lambda |
+    ExprKind::Number | ExprKind::Unary) or returns_markup(e) or base_name(want) == "Array"
+  let direct = if contextual: want else: ""
+  if want == "" or not (e.kind is ExprKind::ArrayLiteral | ExprKind::Call | ExprKind::If | ExprKind::Match |
+    ExprKind::Block | ExprKind::Try | ExprKind::With | ExprKind::Finally):
+    return check(~w, ~b, e: e, want: direct, hint_only: true)
+  var trial = w
+  var scope = b
+  let value = check(~trial, ~scope, e: e, want: direct, hint_only: true)
+  if not trial.types.diagnostics.is_empty():
+    var hint = ""
+    for id in choices:
+      let d = w.types.graph.declarations.at(id)
+      if d.params.len() != 1:
+        continue
+      let raw = d.params.at(0).ty
+      if base_name(pattern(w.types.graph, d, raw: raw)) != "Array":
+        continue
+      var bindings = Dict<String, String>()
+      infer_from(~bindings, w.types, decl: d, raw: d.result, actual: want)
+      if has_unknown(raw, d.generics.names, bindings: bindings):
+        continue
+      let input = type_for(~w.types, raw, module: d.module, span: e.span, bindings: bindings)
+      if hint != "" and hint != input:
+        hint = ""
+        break
+      hint = input
+    if hint != "" and hint != want:
+      var retry = w
+      var locals = b
+      let array = check(~retry, ~locals, e: e, want: hint, hint_only: true)
+      if retry.types.diagnostics.is_empty() or trial.types.diagnostics.at(0).code is DiagnosticCode::Inference:
+        w = retry
+        b = locals
+        return array
+  w = trial
+  b = scope
+  value
 
 fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> Candidate
   let d = types.graph.declarations.at(index)
@@ -140,7 +300,7 @@ fn result_context(types: Types, d: Decl, { want: String }) -> String
       context = member
   context
 
-fn returns_markup(e: Expr) -> bool
+pub fn returns_markup(e: Expr) -> bool
   let kind = e.kind
   if kind == ExprKind::Element {}:
     return true
@@ -161,66 +321,58 @@ fn returns_markup(e: Expr) -> bool
       return returns_markup(e.items.at(n - 1))
   false
 
-// Only the standard HTML builders have lowercase spellings. Keep the
-// short tag out of the ordinary namespace (in particular, main).
-fn html_builder(tag: String) -> String
-  let first = tag.byte_at(0) ?? 0
-  if first < 97 or first > 122 or not is_identifier(tag):
-    return ""
-  "Html" + part("ABCDEFGHIJKLMNOPQRSTUVWXYZ", start: first - 97, end: first - 96) + after(tag, 1)
-
-fn component_name(name: String) -> bool
-  uppercase(name) and is_identifier(name) and not name.contains("_")
-
-// Use the same declaration rule for editor completions and semantic lookup.
-// A custom element library identifies its own result type through @text.
-pub fn element_name(g: Graph, d: Decl) -> String
-  if not (d.kind is DeclKind::Function) or d.owner != "" or not component_name(d.name):
-    return ""
-  let result = pattern(g, d, raw: d.result)
-  if base_name(result) == "Html" and type_args(result).len() == 1:
-    if d.module == "std::vx" and d.name.starts_with("Html"):
-      let first = d.name.byte_at(4) ?? 0
-      if first >= 65 and first <= 90:
-        return part("abcdefghijklmnopqrstuvwxyz", start: first - 65, end: first - 64) + after(d.name, 5)
-    return d.name
-  if result != "" and result != "void":
-    for builder in g.declarations:
-      if builder.module == d.module and has_attribute(builder, Directive::Text {}) and pattern(g, builder, raw: builder.result) == result:
-        return d.name
-  ""
-
-fn constructor(~types: Types, module: String, { tag: String, text: bool, span: Span }) -> i32
+// Library overloads may add optional labels. Prefer the smallest matching
+// signature. Never let markup affect selection for an ordinary call.
+fn constructor(~types: Types, module: String, { provider: String, e: Expr, attrs: Array<String> }) -> i32
   let g = types.graph
-  var matches = Array<i32>()
-  var found = false
-  if text:
-    for index in 0..<g.declarations.len():
-      let d = g.declarations.at(index)
-      if has_attribute(d, Directive::Text {}) and (module == d.module or g.imported.contains(module + " " + decimal(index))):
-        matches.push(index)
-  else:
-    // The local spelling includes aliases and excludes private imports.
-    let component = component_name(tag)
-    let name = if component: tag else: html_builder(tag)
-    let key = resolve(g, ModuleId { path: module }, name: name)
-    for index in declarations(g, key):
-      let d = g.declarations.at(index)
-      if not (d.kind is DeclKind::Function) or not component_name(d.name):
-        continue
-      if not component and (d.module != "std::vx" or d.name != name):
-        continue
-      found = true
-      if element_name(g, d) != "":
-        matches.push(index)
+  let matches = constructors(g, module, provider: provider, tag: e.name)
+  if matches.is_empty():
+    if component_name(e.name):
+      let key = resolve(g, ModuleId { path: module }, name: e.name)
+      for id in declarations(g, key):
+        if g.declarations.at(id).kind is DeclKind::Function:
+          let text = text_overload(g, provider)
+          let expected = if text < 0: "" else: " " + type_text(g.declarations.at(text).result)
+          fail(~types, e.span, message: "Component <" + e.name + "> must return the provider's child result" + expected)
+          return -1
+    fail(~types, e.span, code: DiagnosticCode::Resolve {}, message: "No visible markup constructor for " + e.name)
+    return -1
   if matches.len() == 1:
     return matches.at(0)
-  let label = if text: "@text" else: tag
-  if
-    matches.len() > 1:
-      fail(~types, span, code: DiagnosticCode::Overload {}, message: "Ambiguous markup constructor for " + label)
-    found:
-      fail(~types, span, message: "Component <" + tag + "> must return std::vx::Html<Msg> or the library's @text result")
-    else:
-      fail(~types, span, code: DiagnosticCode::Resolve {}, message: "No visible markup constructor for " + label)
+  if not component_name(e.name):
+    var remaining = matches
+    for i in 0..<attrs.len():
+      let key = e.labels.at(i)
+      let label = attrs.at(i)
+      var next = Array<i32>()
+      for index in remaining:
+        if g.declarations.at(index).params.any((p) => p.label == label):
+          next.push(index)
+      if next.is_empty():
+        fail(~types, e.label_spans.at(i), code: DiagnosticCode::Overload {}, message: "Unknown attribute " + key + " on <" + e.name + ">")
+        return -1
+      remaining = next
+    var best = -1
+    var size = -1
+    for index in remaining:
+      let d = g.declarations.at(index)
+      var labels = attrs
+      if d.params.any((p) => p.label == "children"):
+        labels.push("children")
+      else:
+        if e.items.len() > e.labels.len():
+          continue
+      if (bind_arguments(d, labels)[0] ?? 0) == -2:
+        continue
+      if size < 0 or d.params.len() < size:
+        best = index
+        size = d.params.len()
+      else:
+        if d.params.len() == size:
+          best = -1
+    if best >= 0:
+      return best
+    if size < 0:
+      return remaining.at(0)
+  fail(~types, e.span, code: DiagnosticCode::Overload {}, message: "Ambiguous markup constructor for " + e.name)
   -1

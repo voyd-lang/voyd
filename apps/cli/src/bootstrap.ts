@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
 import { existsSync, lstatSync } from "node:fs";
 import { mkdir, readdir, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { basename, dirname, join, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { json } from "./files.js";
 import { checkoutFiles, templates } from "./templates.js";
 import { vxFiles } from "./vx-template.js";
@@ -24,15 +24,35 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
     existsSync(join(root, "packages", "sdk", "package.json"))
       ? root
       : undefined;
+  // A private install:global bundle can have the same version as a different
+  // registry release. Its Wasm compiler and browser adapter must agree on
+  // the presentation protocol, even outside the installing Git worktree.
+  const pkg = createRequire(import.meta.url)("../package.json");
+  const snapshot =
+    !checkout &&
+    !options.published &&
+    pkg.voydGitDir &&
+    template.startsWith("vx-")
+      ? fileURLToPath(new URL("../", import.meta.url))
+      : undefined;
   const setup = checkout
     ? "This starter links to the local Voyd checkout. Run `npm ci` there first and keep the checkout available.\n\n"
-    : "";
+    : snapshot
+      ? "This starter links to the Voyd installation from `npm run install:global`. Reinstalling the snapshot updates the linked packages. Use `--published` to create a starter for the registry packages.\n\n"
+      : "";
   const files: Record<string, string> = {
-    "package.json": manifest(target, template, checkout),
+    "package.json": manifest({
+      target,
+      template,
+      checkout,
+      snapshot,
+      version: pkg.version,
+    }),
     ".gitignore": [
       "node_modules/",
       "dist/",
       "app.wasm",
+      ...(template === "vx-ssr" ? ["client/generated/"] : []),
       ...(template === "vx-static" ? [".voyd-dev/"] : []),
       ".env",
       ".env.*",
@@ -50,7 +70,7 @@ ${starter.instructions}
     ...starter.files,
     ...((template === "vx-spa" || template === "vx-static") &&
       vxFiles({ staticSite: template === "vx-static", checkout: !!checkout })),
-    ...(checkout && checkoutFiles),
+    ...((checkout || snapshot) && checkoutFiles),
   };
 
   if (!dryRun) {
@@ -77,14 +97,31 @@ ${starter.instructions}
     );
 };
 
-const manifest = (
-  target: string,
-  template: Bootstrap["template"],
-  checkout?: string,
-): string => {
-  const { version } = createRequire(import.meta.url)("../package.json");
-  const spec = (path: string) =>
-    checkout ? pathToFileURL(join(checkout, path)).href : `^${version}`;
+const manifest = ({
+  target,
+  template,
+  checkout,
+  snapshot,
+  version,
+}: {
+  target: string;
+  template: Bootstrap["template"];
+  checkout?: string;
+  snapshot?: string;
+  version: string;
+}): string => {
+  const spec = (name: string) => {
+    const root = checkout ?? snapshot;
+    if (!root) return `^${version}`;
+    const directory = checkout
+      ? join(checkout, name === "cli" ? "apps" : "packages", name)
+      : name === "cli"
+        ? root
+        : join(root, "node_modules", "@voyd-lang", name);
+    // npm encodes file paths itself. A pre-escaped space becomes a literal
+    // "%20" in the symlink target, e.g. under macOS Application Support.
+    return `file:${directory.split(sep).join("/")}`;
+  };
   const cli = checkout ? "vt" : "voyd";
   const name = basename(target)
     .toLowerCase()
@@ -97,19 +134,20 @@ const manifest = (
       scripts: {
         test: `${cli} test src --fail-empty-tests`,
         check: `${cli} check src`,
-        ...templates[template].scripts(cli, !!checkout),
+        ...templates[template].scripts(cli),
       },
       devDependencies: {
-        "@voyd-lang/cli": spec("apps/cli"),
-        ...((template === "vx-spa" || template === "vx-static") && {
-          "@voyd-lang/sdk": spec("packages/sdk"),
-          "@voyd-lang/vx-dom": spec("packages/vx-dom"),
+        "@voyd-lang/cli": spec("cli"),
+        ...((template === "vx-spa" || template === "vx-ssr") && {
+          "@voyd-lang/sdk": spec("sdk"),
+          "@voyd-lang/vx-dom": spec("vx-dom"),
+        }),
+        ...(template.startsWith("vx-") && {
           vite: "^7.3.8",
           tailwindcss: "^4.3.1",
           "@tailwindcss/vite": "^4.3.1",
           "@tailwindcss/typography": "^0.5.16",
         }),
-        ...(template === "vx-static" && checkout && { tsx: "^4.20.4" }),
       },
     }) + "\n"
   );

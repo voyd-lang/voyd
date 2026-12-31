@@ -37,7 +37,7 @@ fn short_name(name: String) -> Optional<Directive>
     name == "operation": Some { value: Directive::Operation {} }
     name == "external": Some { value: Directive::External {} }
     name == "intrinsic": Some { value: Directive::Intrinsic {} }
-    name == "text": Some { value: Directive::Text {} }
+    name == "markup": Some { value: Directive::Markup {} }
     else: None {}
 
 pub fn reserved(name: String) -> bool

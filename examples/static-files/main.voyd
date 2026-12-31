@@ -5,10 +5,9 @@ pub fn main(): fs::Fs -> Result<i32, fs::IoError>
   fs::create_dir("dist")?
   var pages = 0
   for entry in entries:
-    if entry.is_file and entry.name.ends_with(".md"):
-      let source = fs::read_string("content/" + entry.name)?
-      let stem = entry.name.slice(bytes: 0, len: entry.name.byte_len() - 3).to_string()
-      fs::write("dist/" + stem + ".html", render(source))?
+    if entry.is_file and entry.extension() == ".md":
+      let source = entry.read_string()?
+      fs::write("dist/" + entry.stem() + ".html", render(source))?
       pages += 1
   Ok { value: pages }
 

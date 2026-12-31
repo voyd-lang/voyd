@@ -1,0 +1,16 @@
+trait Clock
+  fn now(self) -> i32
+
+union Command
+  Read { sample: fn(): (open) -> i32 }
+  Skip
+
+fn run(consume: fn(Command): (open) -> i32): (open) -> i32
+  consume(Command::Read { sample: () => Clock::now() })
+
+fn handle(command: Command) -> i32
+  match command
+    Read { sample }: sample()
+    Skip: 0
+
+pub fn main(): () -> i32 = run(handle)

@@ -1,0 +1,10 @@
+use std::vx::all
+
+obj Author { name: String }
+obj Post { author: Author }
+
+fn Home({ posts: Array<Post> })
+  <main>
+    <small>A coastal journal</small>
+    <ul>{posts.map((post) => <li>By {post.author}</li>)}</ul>
+  </main>

@@ -117,6 +117,8 @@ console.log(await program.run({ entryName: "main" })); // 42
 
 For measured builds, also supply `instrumentedRuntimeUrl` for `@voyd-lang/sdk/selfhost/runtime-instrumented.wasm`. When the bytes are already loaded, both SDK entries accept `createSelfHostedCompiler({ compiler, runtime, instrumentedRuntime })`. The browser uses only the supplied sources and omits the Node HTTP listener. Requesting `emitWasmText` loads Binaryen to disassemble the output.
 
+If another worker or a build step already compiled your Voyd program, import `programFromModule` from `@voyd-lang/sdk/selfhost/browser` and pass the `WebAssembly.Module`. This binds the SDK execution methods, including `runManaged` with worker isolation, without loading compiler assets. The [VX playground](../../apps/site/app/playground/preview.ts) uses this path to run the application separately from its compiler.
+
 ### Explain compiler costs
 
 Pass `explainCosts: true` to the self-hosted compiler to include source-level decisions in a successful build. The default result omits `costs`. Ordinary diagnostics and Wasm output are unchanged.
@@ -175,6 +177,55 @@ the entry in `files`. The compiler bundles its trusted standard library and
 rejects `roots.std` overrides. The compiler reuses results only after validating
 current inputs and dependencies. Use `createSdk({ compilerCache: "none" })`
 to disable reuse between requests.
+
+### Restrict project sources
+
+Pass a synchronous `sourcePolicy` to a project operation such as `compile` or
+`check`. Return a diagnostic message to deny a file or `undefined` to allow it.
+
+```ts
+const result = await sdk.compile({
+  entryPath: "src/main.voyd",
+  sourcePolicy: ({ file, packageName }) => {
+    if (file.includes("/archive/")) return "Archive reads disabled";
+    if (packageName === "legacy") return "Use the current catalog";
+  },
+});
+```
+
+The SDK checks the entry and every existing candidate the compiler probes,
+including dependencies of packages. `file` is normalized with forward slashes.
+For dependencies, `module` is the requested module and `packageName` identifies
+an external package. Node checks disk aliases under both their logical and
+real paths. Denial stops resolution even for an alternate candidate or a
+facade. Policy builds skip bulk virtual source transfer. Unprobed files and
+the bundled standard library stay outside the policy.
+
+This controls what enters the compiler. The SDK can read a file to establish
+that it exists. Use filesystem permissions to restrict the SDK itself. On
+denial, async project operations look for a chain of parsed `use` declarations
+in allowed sources. For other references and synchronous editor queries the
+diagnostic can point directly to the denied file.
+
+## Serve VX pages with Vite
+
+The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxSsr()` from `@voyd-lang/sdk/vx-ssr`. Its optional `root` defaults to the working directory. The plugin compiles two programs and serves the browser assets from `client/`.
+
+| Request | Entry in `src/server.voyd` | Additional grants |
+| --- | --- | --- |
+| Page GET | `request(location)` returns an optional public page document. `page(doc)` renders its tree. | `loaders` for `request`, none for `page` |
+| `GET /__vx/seed?path=…` | `request(location)` only | `loaders` |
+| `/api/*` | `main()` registers routes with the SDK web host | `api` for request handlers |
+
+Both page requests pass `ssr::PageLocation` with a pathname, the search string including `?` when present and ordered, decoded `params`. The shared site matches the pathname and installs `ssr::CurrentLocation` for the loaders and views. The response contains only the public data of the selected branch. See [nested pages](../reference/docs/language.md#compose-the-screen).
+
+Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. The browser services `api.read` and `api.write` are independent of both lists. Any client can call a page or API URL directly. Enforce authorization and CSRF protection in server code.
+
+`compileVxSite({ root, optimize })` applies the exported `publicVxSources` policy to `src/browser.voyd`. It rejects transitive imports through a `server/` directory or `server.voyd`. It writes `client/generated/app.wasm` and `pages.ts`, returns the compiled server module and, when optimized, writes `dist/server.wasm`. The browser transport uses a generated `Pages` binding with the same seed shape as the server. Keep the exact `<div id="app"></div>` mount in the HTML shell.
+
+Use the same pathname for a direct visit and a page request. Literal segments can include dots and leading underscores. The plugin redirects `/index.html` to `/` with its query intact. Keep `/api/`, `/__vx/`, `/assets/`, `/generated/`, `/node_modules/` and Vite's `/@` and `/__vite` prefixes free for the host.
+
+Development recompiles on Voyd edits. The plugin publishes browser files and reloads the page only after the matching API starts. A failed compile or startup leaves the previous build running. Preview uses the built files. Both modes start a private loopback HTTP listener for API traffic. Use these servers locally. A deployment needs an SSR host, the private server module and the matching public assets.
 
 ## Inspect generated implementations
 
@@ -339,8 +390,16 @@ display label never dispatches a request. Duplicate grants fail at setup.
 
 The SDK exports `Input`, `Output`, `Stderr`, `Exit`, `Env`, `Read`, `Write`, `Log`, `Clock` and `Sleep` descriptors.
 Use `Read.readDir(handler)`, `Read.read(handler)`, `Write.createDir(handler)` or `Write.write(handler)` independently.
-They have no access to the host until bound. `grant.input(readLine)` treats
-`null` or `undefined` as end of input. `grants: grant.time(systemClock)` supplies
+Bind `Write.removeFile(path => …)`, `Write.removeDir(path => …)`
+and `Write.rename((path, to) => …)` separately. These operations return
+`Ok` with the unit value `{}` or `Err` with an `IoError` containing `code`
+and `message`. An SDK handler defines its own path policy. Authorize both
+names before renaming, including when replacing an existing file. See
+[CLI grants](../../apps/cli/README.md#scoped-file-access) for the standard policy.
+
+Descriptors have no access to the host until bound. `grant.input(readLine)` treats
+`null` or `undefined` as end of input. Use `grants: [grant.sleep(systemClock)]` for delays or `grants: [grant.clock(systemClock)]` for readings.
+`grants: grant.time(systemClock)` supplies
 real time. Spread `...grant.time(systemClock)` inside a longer grant list. Use `grant.time(createDeterministicRuntime())` for a host-driven
 clock. To supply only the wall clock, use `Clock.systemNow(() => 123n)`.
 

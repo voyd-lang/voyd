@@ -3,7 +3,7 @@ use std::vx::all
 union Msg
   Save
 
-fn heading() -> Html<Msg>
+fn heading() -> Html
   <section><h2>Title</section>
 
 pub fn main() -> i32

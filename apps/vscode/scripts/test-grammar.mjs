@@ -58,7 +58,7 @@ const code = [
   "impl Button",
   "  fn render(~self): (Input, open) -> Html<Msg>",
   "    <section><p>Press<strong>here</strong></p>",
-  "      <button disabled={self.busy} on_click={Msg::Save {}}>Save</button>",
+  "      <button disabled={self.busy} on_click={() => Msg::Save {}}>Save</button>",
   '      <h2>{"name: ${Input::read()} \\${literal}"}</h2>',
   "      <hr />",
   "    </section>",
@@ -93,6 +93,10 @@ hasScope(tokens, "on_click", "entity.other.attribute-name");
 hasScope(tokens, "Msg", "entity.name.type");
 hasScope(tokens, "open", "keyword.other.effect-row");
 hasScope(tokens, "read", "entity.name.function.call");
+const chain = tokenize("input.then(parse).else(recover)");
+hasScope(chain, "then", "entity.name.function.call");
+hasScope(chain, "else", "entity.name.function.call");
+hasScope(tokenize("if ready: 1 else: 0"), "else", "keyword.control");
 hasScope(tokens, "each", "entity.name.function.call");
 hasScope(tokenize("each f in T.fields:"), "each", "keyword.control");
 hasScope(tokens, "then", "variable.other");

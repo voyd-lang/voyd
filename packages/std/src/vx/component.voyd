@@ -1,0 +1,28 @@
+//! Explicit keyed local state. Store a Component in the owner's model.
+
+/// Each component instance has its own key space and state type.
+pub obj Component<State> { priv states: Dict<String, State> }
+
+impl<State> Component<State>
+  fn init() -> Component<State>
+    Component<State> { states: Dict<String, State>() }
+
+  /// Initialize new identities once and release removed ones. Order is irrelevant.
+  fn retain(~self, keys: Array<String>, init: fn(String): () -> State) -> void
+    var kept = Dict<String, State>(capacity: keys.len())
+    for key in keys:
+      if key.is_empty() or kept.contains(key):
+        panic("Expected unique, nonempty component keys")
+      kept.set(key, self.states.get(key) ?? init(key))
+    self.states = kept
+
+  /// Read a snapshot. A missing identity has already left the view.
+  fn get(self, key: String) -> Optional<State>
+    self.states.get(key)
+
+  /// Store the value returned by a child update if the identity is still live.
+  fn replace(~self, key: String, state: State) -> bool
+    if not self.states.contains(key):
+      return false
+    self.states.set(key, state)
+    true

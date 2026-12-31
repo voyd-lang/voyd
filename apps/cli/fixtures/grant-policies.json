@@ -1,25 +1,185 @@
 [
   {
-    "name": "independent directories for listing, reading, creating and writing",
+    "name": "independent file scopes and groups",
     "policy": {
       "grants": [
-        "fs.read_dir:site/content",
-        "voyd.std.fs.read:site/content",
-        "fs.create_dir:dist",
-        "fs.write:dist"
+        "fs.read:site/content",
+        "voyd.std.fs.read_dir:public",
+        "fs.read_file:dist/*.html",
+        "fs.read_file:config.json",
+        "fs.write_file:dist/.stage",
+        "fs.write_file:dist/a?.html",
+        "fs.rename:old",
+        "fs.rename:new"
       ]
     },
     "expected": {
       "operations": [
+        "voyd.std.fs.read:site/content/*",
         "voyd.std.fs.read_dir:site/content",
-        "voyd.std.fs.read:site/content",
-        "voyd.std.fs.create_dir:dist",
-        "voyd.std.fs.write:dist"
+        "voyd.std.fs.read_dir:public",
+        "voyd.std.fs.read:dist/*.html",
+        "voyd.std.fs.read:config.json",
+        "voyd.std.fs.write:dist/.stage",
+        "voyd.std.fs.write:dist/a?.html",
+        "voyd.std.fs.rename:old",
+        "voyd.std.fs.rename:new"
       ],
       "selections": [],
       "limits": {},
-      "request": { "operations": [], "selections": [], "limits": {} }
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
     }
+  },
+  {
+    "name": "recursive filesystem",
+    "policy": {
+      "grants": ["fs:out/**"]
+    },
+    "expected": {
+      "operations": [
+        "voyd.std.fs.read:out/**/*",
+        "voyd.std.fs.read_dir:out/**",
+        "voyd.std.fs.write:out/**/*",
+        "voyd.std.fs.create_dir:out/**",
+        "voyd.std.fs.remove_file:out/**/*",
+        "voyd.std.fs.remove_dir:out/**/*",
+        "voyd.std.fs.rename:out/**/*"
+      ],
+      "selections": [],
+      "limits": {},
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "group requires directory",
+    "policy": {
+      "grants": ["fs.write:dist/*.html"]
+    },
+    "expected": null
+  },
+  {
+    "name": "double star requires a complete component",
+    "policy": {
+      "grants": ["fs.read_file:foo/**.txt"]
+    },
+    "expected": null
+  },
+  {
+    "name": "duplicate time group",
+    "policy": {
+      "grants": ["time.clock", "time.system_now"]
+    },
+    "expected": null
+  },
+  {
+    "name": "independent profile",
+    "profile": "build-1",
+    "policy": {
+      "profiles": {
+        "dev": {
+          "grants": ["time"]
+        },
+        "build-1": {
+          "grants": ["time.clock", "time.sleep"]
+        }
+      }
+    },
+    "expected": {
+      "operations": ["voyd.std.time.clock", "voyd.std.time.sleep"],
+      "selections": [],
+      "limits": {},
+      "request": {
+        "operations": [],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "no implicit selection",
+    "policy": {
+      "profiles": {
+        "default": {}
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "missing profile",
+    "profile": "constructor",
+    "policy": {
+      "profiles": {
+        "other": {}
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "no mixing policies and profiles",
+    "profile": "dev",
+    "policy": {
+      "grants": [],
+      "profiles": {
+        "dev": {}
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "no array policies",
+    "profile": "dev",
+    "policy": {
+      "profiles": {
+        "dev": []
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "invalid profile name",
+    "profile": "dev",
+    "policy": {
+      "profiles": {
+        "dev": {},
+        "a.b": {}
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "duplicate profile",
+    "profile": "dev",
+    "source": "{\"profiles\":{\"dev\":{},\"dev\":{}}}",
+    "expected": null
+  },
+  {
+    "name": "unscoped rename",
+    "policy": { "grants": ["fs.rename"] },
+    "expected": null
+  },
+  {
+    "name": "duplicate rename",
+    "policy": { "grants": ["fs.rename:old", "fs.rename:old"] },
+    "expected": null
+  },
+  {
+    "name": "no directory traversal in removal grant",
+    "policy": { "grants": ["fs.remove_dir:build/.."] },
+    "expected": null
+  },
+  {
+    "name": "no request deletion",
+    "serve": true,
+    "policy": { "request": { "grants": ["fs.remove_file:dist"] } },
+    "expected": null
   },
   {
     "name": "unscoped file grant",
@@ -42,8 +202,18 @@
     "expected": null
   },
   {
-    "name": "duplicate scoped operation",
-    "policy": { "grants": ["fs.read:content", "voyd.std.fs.read:other"] },
+    "name": "duplicate read through an alias",
+    "policy": { "grants": ["fs.read:content", "voyd.std.fs.read:content/*"] },
+    "expected": null
+  },
+  {
+    "name": "duplicate listing",
+    "policy": { "grants": ["fs.read_dir:content", "fs.read_dir:content"] },
+    "expected": null
+  },
+  {
+    "name": "duplicate write after expansion",
+    "policy": { "grants": ["fs.write:dist", "voyd.std.fs.write:dist/*"] },
     "expected": null
   },
   {
@@ -78,7 +248,14 @@
   {
     "name": "standard names and upper limits",
     "policy": {
-      "grants": ["voyd.std.input", "output.write", "time", "stderr", "log", "exit"],
+      "grants": [
+        "voyd.std.input",
+        "output.write",
+        "time",
+        "stderr",
+        "log",
+        "exit"
+      ],
       "limits": {
         "timeoutMs": 2147483647,
         "maxTasks": 9007199254740991,
