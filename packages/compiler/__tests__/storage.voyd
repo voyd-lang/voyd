@@ -188,12 +188,17 @@ pub fn count_packet(value: Packet) -> i32 = value.count
 
 obj Batch { priv packet: Packet, priv ids: Array<i32> }
 
-pub fn update_batch() -> i32
-  var batch = Batch { packet: packet(false), ids: [10] }
+pub fn update_batch(reverse: bool) -> i32
+  var batch = if reverse:
+    Batch { ids: [10], packet: packet(true) }
+  else:
+    Batch { packet: packet(false), ids: [10] }
+  batch.ids = [11]
   let saved = batch
   batch.ids.push(20)
   batch.packet.count = 3
   assert(saved.ids.len() == 1 and batch.ids.len() == 2)
+  assert(saved.ids.at(0) == 11 and batch.ids.at(1) == 20)
   assert(saved.packet.count == 17 and (batch.packet.tag ?? 0) == 8)
   batch.packet.count
 

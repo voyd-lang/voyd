@@ -202,8 +202,21 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     }
   });
 
-  it("detaches nested collections before updating a record through a lens", () => {
-    expect(instance().update_batch()).toBe(3);
+  it("reads and writes both field orders and detaches shared nested collections", () => {
+    const w = instance();
+    expect(w.update_batch(false)).toBe(3);
+    expect(w.update_batch(true)).toBe(3);
+    if (level === "voyd") {
+      const functions = wasmText.split("\n (func ");
+      for (const op of ["get", "set"]) {
+        const accessors = functions.filter((fn) =>
+          fn.startsWith(`$record.${op}.`),
+        );
+        expect(
+          accessors.some((fn) => fn.match(/br_on_cast /g)?.length === 2),
+        ).toBe(true);
+      }
+    }
   });
 
   it("distinguishes equal layouts and accepts canonical and erased host tags", () => {

@@ -92,30 +92,31 @@ fn field_get(~out: ByteBuffer, heap: i32, { index: i32 }) -> void
   unsigned(~out, heap)
   unsigned(~out, index + record_width())
 
-// Generic host values and different initialization orders go through
-// ordinary field projection. Only direct, unshared cells can take
-// the fast write path. Both casts leave a typed receiver on the stack.
+// A second constructor order must not send a hot field through
+// reflection just because the other constructor was seen first.
+// Bound the generated path to two layouts, then use the general
+// projection for host records, other layouts and shared writes.
 pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
-  let layout = em.storage.layouts.at(accessor.layout)
-  let heap = em.storage.first_heap + accessor.layout
+  let plan = em.storage
+  let layout = plan.layouts.at(accessor.layout)
+  let heap = plan.first_heap + accessor.layout
+  let key = layout.keys.at(accessor.index)
+  let second = accessor.alternate
   var out = ByteBuffer()
   out.push(0)
-  out.push(2)
-  out.push(100) // block (result (ref Record))
-  signed(~out, to_i64(heap))
+  if second >= 0:
+    record_block(~out, plan.first_heap + second)
+  record_block(~out, heap)
   local(~out, 0)
   if accessor.write:
     helper(~out, em.runtime, name: rt_unique_record())
-  out.push(251)
-  out.push(24) // br_on_cast 0 eqref (ref Record)
-  out.push(1)
-  out.push(0)
-  out.push(109)
-  signed(~out, to_i64(heap))
+  cast_branch(~out, heap, depth: 0)
+  if second >= 0:
+    cast_branch(~out, plan.first_heap + second, depth: 1)
   if accessor.write:
     out.push(26) // drop the failed cast and use the original place
     local(~out, 0)
-  constant(~out, intern(~em.meta, layout.keys.at(accessor.index)))
+  constant(~out, intern(~em.meta, key))
   if accessor.write:
     local(~out, 1)
     boxed(~out, em.runtime, ty: accessor.lane)
@@ -123,18 +124,36 @@ pub fn access_body(~em: Emitter, accessor: Accessor) -> Bytes
   else:
     helper(~out, em.runtime, name: rt_field())
     unbox(~out, em.runtime, ty: accessor.lane)
+  access_field(~out, heap, index: accessor.index, write: accessor.write)
+  if second >= 0:
+    access_field(~out, plan.first_heap + second, index: accessor.alternate_index, write: accessor.write)
+  out.push(11)
+  out.as_bytes()
+
+fn record_block(~out: ByteBuffer, heap: i32) -> void
+  out.push(2)
+  out.push(100) // block (result (ref Record))
+  signed(~out, to_i64(heap))
+
+fn cast_branch(~out: ByteBuffer, heap: i32, { depth: i32 }) -> void
+  out.push(251)
+  out.push(24) // br_on_cast depth eqref (ref Record)
+  out.push(1)
+  out.push(depth)
+  out.push(109)
+  signed(~out, to_i64(heap))
+
+fn access_field(~out: ByteBuffer, heap: i32, { index: i32, write: bool }) -> void
   out.push(15)
   out.push(11)
-  if accessor.write:
+  if write:
     local(~out, 1)
     out.push(251)
     out.push(5) // struct.set
     unsigned(~out, heap)
-    unsigned(~out, record_width() + accessor.index)
+    unsigned(~out, record_width() + index)
   else:
-    field_get(~out, heap, index: accessor.index)
-  out.push(11)
-  out.as_bytes()
+    field_get(~out, heap, index: index)
 
 fn test(~out: ByteBuffer, token: i32, { result: i32 = 64 }) -> void
   local(~out, 1)

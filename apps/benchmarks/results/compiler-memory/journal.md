@@ -288,3 +288,24 @@ another 52,423 in isolation. The combined implementation executed
 11,521,403 constructions. Compared with the dispatch change, all 538
 diagnostic results and 84 successful binaries matched. The compiler and
 conformance tests passed on V8.
+
+## Prevent record order from deoptimizing unrelated code
+
+While testing compact snapshots I added a constructor for checked IR in
+a different field order. It never executes during the closed compile.
+This changed the preferred typed layout. The output hash stayed constant
+but the compiler executed 2,036,880 calls to box an i32 instead of
+889,727. Choosing the old writer's order restored the original count.
+
+Cover two layouts with consecutive checked casts. The second is the most
+common additional field order for that field and lane. Mark both fields
+writable when a setter needs them. The first prototype missed this and
+Wasm validation caught an immutable field. Keep the ordinary fallback
+for a shared record, host value and other orders. Initialization and
+reflection retain the source order.
+
+In three rotating trials the affected case improved from 421.84 to
+364.47 ms. The original took 358.39 vs 358.42 ms. Its emitted module
+grew by about 1 KiB. Added two-order read and write checks including
+a snapshot, then reproduced both runtimes, the compiler and analyzer.
+All 1,291 focused V8 tests passed.
