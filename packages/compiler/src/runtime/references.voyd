@@ -1,6 +1,6 @@
 //! Reference identities, exclusive edits and lazily initialized constants.
 use src::runtime_symbols::{
-  rt_at, rt_cell, rt_copy, rt_fail, rt_len, rt_operation, rt_put, rt_read, rt_vec
+  rt_at, rt_cell, rt_constant_read, rt_copy, rt_fail, rt_len, rt_operation, rt_put, rt_read, rt_vec
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -124,19 +124,27 @@ pub fn define_references(~m: Module) -> void
   define(~m, rt_operation("constant"),
     params: [slot("s", "i32"), slot("a", "eqref")],
     results: ["eqref"],
-    locals: [slot("id", "i32"), slot("state", "eqref")],
+    body: [tail_call(rt_constant_read(), [local("s"), call("siteName", [local("s")])])]
+  )
+
+  define(~m, rt_constant_read(),
+    params: [slot("s", "i32"), slot("id", "i32")],
+    results: ["eqref"],
+    locals: [slot("state", "eqref")],
     body: [
       when_true(
         is_null(global("constants")),
         [set_global("constants", call(rt_vec(), [table_size(target_table())]))]
       ),
-      assign("id", call("siteName", [local("s")])),
       assign("state", call(rt_at(), [global("constants"), local("id")])),
       when_true(
         is_null(local("state")),
         [
-          call(rt_put(), [global("constants"), local("id"), call(rt_vec(), [num(0)])]),
-          tail_call("guardedInitializer", [local("id"), local("a")])
+          // The initializer takes no arguments. Its empty vector can
+          // double as the recursion marker until publication or unwind.
+          assign("state", call(rt_vec(), [num(0)])),
+          call(rt_put(), [global("constants"), local("id"), local("state")]),
+          tail_call("guardedInitializer", [local("id"), local("state")])
         ]
       ),
       when_true(

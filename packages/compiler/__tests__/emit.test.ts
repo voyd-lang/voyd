@@ -80,6 +80,7 @@ for (const level of levels) {
       const result = await compile({
         entryPath: "src/main.voyd",
         level,
+        emitWasmText: level === "voyd",
         source: `obj Pair { x: i32, y: i32 }
 pub fn rotate(n: i32) -> i32
   var p = Pair { x: 1, y: 2 }
@@ -88,6 +89,12 @@ pub fn rotate(n: i32) -> i32
   p.x * 10 + p.y
 
 let offset = 1
+let state = Ref(40)
+pub fn next() -> i32
+  state.update() do(~v):
+    v += 1
+  state.get()
+
 fn apply(f: fn(i32) -> i32) -> i32 = f(39)
 pub fn main() -> i32
   let cell = Ref(apply((n: i32) => n + offset))
@@ -104,6 +111,13 @@ pub fn main() -> i32
       expect(w).not.toHaveProperty("$recordField");
       expect(w.main()).toBe(42);
       expect(w.main()).toBe(42);
+      expect(w.next()).toBe(41);
+      expect(w.next()).toBe(42);
+      expect(instantiate(module).next()).toBe(41);
+      if (level === "voyd") {
+        expect(result.wasmText).toContain("(call $constant.read");
+        expect(result.wasmText).not.toContain("(call $op.constant");
+      }
       expect(w.rotate(1)).toBe(21);
       expect(w.rotate(2)).toBe(13);
     });

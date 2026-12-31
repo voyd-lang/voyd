@@ -15,6 +15,7 @@ pub fn rt_array_lane(action: String, ty: String) -> String = rt_array_op(action)
 
 pub fn rt_apply() -> String = "apply"
 pub fn rt_array() -> String = "array"
+pub fn rt_constant_read() -> String = "constant.read"
 pub fn rt_empty_variant() -> String = "variant.empty"
 pub fn rt_empty_array() -> String = "array.empty"
 pub fn rt_array_at_ref() -> String = "array.at.ref"

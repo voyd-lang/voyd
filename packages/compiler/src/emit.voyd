@@ -3,7 +3,8 @@
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_byte_len, rt_cell, rt_read, rt_copy, rt_write, rt_concat, rt_concat_four, rt_concat_three,
-  rt_bytes_view, rt_cell_i32, rt_enter, rt_empty_variant, rt_field, rt_field_lens, rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
+  rt_bytes_view, rt_cell_i32, rt_constant_read, rt_enter, rt_empty_variant, rt_field, rt_field_lens,
+  rt_guard_finally, rt_is_type, rt_key_same_literal, rt_key_same_text,
   rt_leave, rt_leave_finally, rt_operation, rt_read_i32, rt_source_literal, rt_trait_receiver, rt_type,
   rt_unique_record, rt_write_field, rt_write_i32
 }
@@ -512,12 +513,19 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     return
   let index = site(~em.meta, value)
   constant(~out, index)
-  if not rt.symbols.contains("op." + op):
-    failed(~em, value.span, message: "Unsupported runtime operation " + op)
-    return
-  pack(~em, ~out, args: args, depth: depth)
+  // Keep the site for initializer diagnostics. A direct read also knows
+  // the function token stored in the site's name column.
+  let direct = op == "constant" and value.slot >= 0 and args.is_empty() and rt.symbols.contains(rt_constant_read())
+  let name = if direct: rt_constant_read() else: rt_operation(op)
+  if direct:
+    constant(~out, intern(~em.meta, em.meta.functions.at(value.slot)))
+  else:
+    if not rt.symbols.contains(name):
+      failed(~em, value.span, message: "Unsupported runtime operation " + op)
+      return
+    pack(~em, ~out, args: args, depth: depth)
   mark(~em.locations, WasmOffset { index: out.len() }, span: value.span)
-  helper(~out, rt, name: rt_operation(op))
+  helper(~out, rt, name: name)
   unbox(~out, rt, ty: ty)
 
 // Load the tag once along an uninterrupted sequence of tests on the

@@ -1466,3 +1466,31 @@ conformance tests and 77 SDK and host tests. Matched 538 diagnostic
 cases, 84 public surfaces and 311 inspections. Verified 480 edits and
 24 section width cases. The storage fixture also passed on three
 older runtime pairs in all three modes with and without instrumentation.
+
+## Avoid empty argument vectors on reads of lazy constants
+
+A constant has no arguments. Pass the initializer's already interned
+function token directly and keep its original site for diagnostics.
+Only the first read needs a vector. Its length is zero, so it can also
+act as the in-progress marker until the guard publishes the value or
+clears the slot during unwind. Keep the operation entry point for
+older producers and the general lowering for older runtimes.
+
+In 262,144 reads of an array constant V8 took 0.76 to 0.44 ms, or
+0.77 to 0.47 after release passes. Wasmtime took 3.79 to 2.02 and
+1.60 to 1.17 ms. With the same number of reads through a Ref these
+were 1.13 to 0.91 and 1.16 to 0.88 on V8, 5.15 to 3.38 and 2.86 to
+2.49 on Wasmtime. As above, 11 and nine warm samples respectively.
+An intermediate version still fetched the function token through
+the site and took 0.72 and 3.59 ms for the first loop. Main fell
+from 7,644,029 constructions to 7,590,506. The release bytecode
+fixture shrank by 71 bytes. Ray and requests were unchanged.
+
+Reproduced bootstrap. Passed 1,312 compiler and conformance tests and
+77 SDK and host tests. Matched 538 diagnostic cases, 84 public surfaces,
+311 inspections, 480 edit cases and 24 section boundaries. Checked
+30 combinations of runtime and producer versions, instrumentation and
+optimization on dependent initializers. Across a further 216 changes
+to two constants with up to 310 preceding functions, all warm and
+fresh bytes and executions agreed. Those initializer changes took the
+full invalidation path.
