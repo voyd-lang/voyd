@@ -12,6 +12,7 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
   let wasmText: string;
   let hereShape: number;
   let byteSite: number;
+  let sliceSite: number;
 
   beforeAll(async () => {
     const result = await compile({
@@ -32,6 +33,12 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       (s) =>
         s.op === "bytes_at" &&
         source.slice(s.span.start, s.span.end) === "view.at(index)",
+    );
+    sliceSite = result.artifact.sites.findIndex(
+      (s) =>
+        s.op === "bytes_slice" &&
+        source.slice(s.span.start, s.span.end) ===
+          "window.slice(from: start, len: count)",
     );
     wasmText = result.wasmText!;
   });
@@ -67,6 +74,10 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       );
       expect(body("view_byte")).not.toMatch(/\(call \$(?:bytes\.at|byteLen)\s/);
       expect(body("append_view")).not.toContain("(call $text.cast");
+      for (const name of ["append_view", "append_window"]) {
+        expect(body(name)).toContain("(call $text.checkedRange");
+        expect(body(name)).toContain("(call $bytes.extendRange");
+      }
       expect(body("relay")).toMatch(/\(loop\s/);
       expect(body("relay")).not.toMatch(/\bcall [^\s]+::relay\s/);
     });
@@ -296,8 +307,33 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     const result = w.append_view(text);
     w.$storeByte(bytes, 2, 0xa8);
     expect(decode(w, result)).toBe(">é");
-    const split = packText(w, tokens, "éab").text;
-    expect(() => w.append_view(split)).toThrow(WebAssembly.RuntimeError);
+    for (const input of ["éab", "abéc"]) {
+      const fresh = instance();
+      const split = packText(fresh, tokens, input).text;
+      expect(() => fresh.append_view(split)).toThrow(WebAssembly.RuntimeError);
+      expect(decode(fresh, fresh.$panicMessage())).toMatch(/UTF-8/);
+    }
+  });
+
+  it("appends a nested view into its owner and checks the inner slice site", () => {
+    const w = instance();
+    expect(decode(w, w.append_window(1, 2))).toBe("0abc9bc");
+    expect(decode(w, w.append_window(3, 0))).toBe("0abc9");
+    expect(sliceSite).toBeGreaterThanOrEqual(0);
+    for (const [start, count] of [
+      [-1, 1],
+      [1, -1],
+      [2, 2],
+      [4, 0],
+      [1, 0x7fffffff],
+    ]) {
+      const fresh = instance();
+      expect(() => fresh.append_window(start, count)).toThrow(
+        WebAssembly.RuntimeError,
+      );
+      expect(fresh.$panicSite()).toBe(sliceSite);
+      expect(decode(fresh, fresh.$panicMessage())).toBe("Slice out of bounds");
+    }
   });
 
   it("checks the logical byte range at the original site on both sides", () => {

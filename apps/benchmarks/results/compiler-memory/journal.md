@@ -1339,3 +1339,36 @@ Release timings improved on both hosts. Eleven full builds measured
 write and append helpers, replacement during argument evaluation,
 nested rows, saved snapshots and traps. Matched 538 diagnostics and
 the surface of all 84 binaries. Four binaries gained 4 to 8 bytes.
+
+## Consume checked byte slices without allocating a view
+
+For an immediate append, keep the checked owner, start and count on
+the Wasm stack. Both entry points share the generator for logical bounds
+and UTF-8 checks. Preserve the slice location and use the ordinary
+view helper with runtimes lacking either new helper. Share the capacity
+check in the generator too. An extra runtime call on every ordinary
+append had cost about 14% on Wasmtime. Calling a validator for every
+read-only slice then raised a separate read loop from 3.57 to 4.03 ms.
+The final version emits the checks at both entry points.
+
+Medians in ms over 262,144 operations against the field write change,
+using the same module containing all paths on each host.
+
+| Operation | V8 | V8 new | Wasmtime | Wasmtime new | Wasmtime release | Wasmtime release new |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Nested byte slice | 0.779 | 0.562 | 5.003 | 2.958 | 3.141 | 2.054 |
+| UTF-8 slice | 1.584 | 1.387 | 5.978 | 3.941 | 3.419 | 2.527 |
+| Whole bytes | 1.020 | 1.019 | 2.479 | 2.086 | 1.718 | 1.550 |
+| Push | 0.409 | 0.403 | 1.116 | 0.908 | 1.212 | 0.905 |
+| Read-only slice | 0.202 | 0.201 | 3.566 | 3.536 | 1.633 | 1.609 |
+
+The merged compiler input took 315.73 vs 314.13 ms over ten rotations.
+It used 8,107,163 constructions, down 64,326. The release ray program
+shrunk six bytes and both other release sizes stayed fixed. Checked
+overlapping storage, both ends of a UTF-8 slice, empty and invalid
+ranges and the original panic sites. Four earlier runtime pairs
+reproduced the same nested slice binary in all three modes with and
+without instrumentation. Reproduced stage 3, both runtimes and the
+analyzer. Passed 1,309 compiler and conformance tests and 77 host and
+SDK tests. Matched 538 diagnostic cases, the public surfaces of 84
+binaries and 311 inspections.

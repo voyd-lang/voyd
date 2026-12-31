@@ -1,6 +1,6 @@
 //! Byte and text operations. Keep views within their logical range when storage is shared.
 use src::runtime_symbols::{
-  rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_push, rt_bytes_view,
+  rt_at, rt_box, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend, rt_bytes_extend_range, rt_bytes_push, rt_bytes_view,
   rt_concat, rt_concat_four, rt_concat_three, rt_fail, rt_none, rt_operation, rt_read, rt_text_cast, rt_unbox, rt_write
 }
 use src::runtime::instructions::all
@@ -285,29 +285,30 @@ pub fn define_text(~m: Module) -> void
     ]
   )
 
+  let buffer = [slot("v", "TextSpan"), slot("n", "i32"), slot("end", "i32")]
+  var whole = [assign("count", call(rt_byte_len(), [local("bytes")]))]
+  whole.extend(extend_bytes(num(0)))
   define(~m, rt_bytes_extend(),
     params: [slot("place", "eqref"), slot("bytes", "eqref")],
-    locals: [slot("v", "TextSpan"), slot("n", "i32"), slot("count", "i32")],
-    body: [
-      assign("count", call(rt_byte_len(), [local("bytes")])),
-      when_true(i32_eqz(local("count")), [finish()]),
-      assign("v", call("text.span", [call(rt_read(), [local("place")])])),
-      assign("n", field("TextSpan", "length", of: local("v"))),
-      assign("v", call("bytes.resize", [local("place"), local("v"), i32_add(local("n"), local("count"))])),
-      call("copyBytes",
-        [field("TextSpan", "bytes", of: local("v")), local("n"), local("bytes"), num(0), local("count")]
-      )
-    ]
+    locals: [slot("v", "TextSpan"), slot("n", "i32"), slot("end", "i32"), slot("count", "i32")],
+    body: whole
+  )
+
+  define(~m, rt_bytes_extend_range(),
+    params: [slot("place", "eqref"), slot("bytes", "eqref"), slot("start", "i32"), slot("count", "i32")],
+    locals: buffer,
+    body: extend_bytes(local("start"))
   )
 
   define(~m, rt_bytes_push(),
     params: [slot("s", "i32"), slot("place", "eqref"), slot("b", "i32")],
-    locals: [slot("v", "TextSpan"), slot("n", "i32")],
+    locals: buffer,
     body: [
       when_true(i32_gt_u(local("b"), num(255)), [call(rt_fail(), [local("s"), token("Byte is out of range")])]),
       assign("v", call("text.span", [call(rt_read(), [local("place")])])),
       assign("n", field("TextSpan", "length", of: local("v"))),
-      assign("v", call("bytes.resize", [local("place"), local("v"), i32_add(local("n"), num(1))])),
+      assign("end", i32_add(local("n"), num(1))),
+      resize_bytes(),
       put_item(bytes_type(),
         field("TextSpan", "bytes", of: local("v")),
         index: local("n"),
@@ -316,28 +317,36 @@ pub fn define_text(~m: Module) -> void
     ]
   )
 
-  define(~m, "bytes.resize",
-    params: [slot("place", "eqref"), slot("v", "TextSpan"), slot("n", "i32")],
-    results: ["TextSpan"],
-    body: [
-      when_true(
-        i32_or(
-          field("TextSpan", "shared", of: local("v")),
-          i32_or(
-            i32_eqz(field("TextSpan", "tail", of: local("v"))),
-            i32_gt_u(local("n"), length(field("TextSpan", "bytes", of: local("v"))))
-          )
-        ),
-        [
-          assign("v",
-            call("text.extend", [field("TextSpan", "type", of: local("v")), local("v"), local("n")])
-          ),
-          call(rt_write(), [local("place"), local("v")])
-        ],
-        otherwise: [set_field("TextSpan", "length", of: local("v"), value: local("n"))]
+fn extend_bytes(start: Inst) -> Array<Inst>
+  [
+    when_true(i32_eqz(local("count")), [finish()]),
+    assign("v", call("text.span", [call(rt_read(), [local("place")])])),
+    assign("n", field("TextSpan", "length", of: local("v"))),
+    assign("end", i32_add(local("n"), local("count"))),
+    resize_bytes(),
+    call("copyBytes",
+      [field("TextSpan", "bytes", of: local("v")), local("n"), local("bytes"), start, local("count")]
+    )
+  ]
+
+// Emit the capacity check at each append. Keep the allocation and
+// copy on the cold path shared with ordinary text growth.
+fn resize_bytes() -> Inst
+  when_true(
+    i32_or(
+      field("TextSpan", "shared", of: local("v")),
+      i32_or(
+        i32_eqz(field("TextSpan", "tail", of: local("v"))),
+        i32_gt_u(local("end"), length(field("TextSpan", "bytes", of: local("v"))))
+      )
+    ),
+    [
+      assign("v",
+        call("text.extend", [field("TextSpan", "type", of: local("v")), local("v"), local("end")])
       ),
-      local("v")
-    ]
+      call(rt_write(), [local("place"), local("v")])
+    ],
+    otherwise: [set_field("TextSpan", "length", of: local("v"), value: local("end"))]
   )
 
 // Extend the first string once, then copy each remaining span in order.

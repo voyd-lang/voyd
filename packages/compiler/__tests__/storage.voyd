@@ -300,6 +300,13 @@ pub fn append_view(input: String) -> ByteBuffer
   bytes.extend(input.slice(bytes: 1, len: 2).to_string().to_bytes())
   bytes
 
+pub fn append_window(start: i32, count: i32) -> ByteBuffer
+  var bytes = ByteBuffer()
+  bytes.extend("0abc9".to_bytes())
+  let window = bytes.as_bytes().slice(from: 1, len: 3)
+  bytes.extend(window.slice(from: start, len: count))
+  bytes
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0
