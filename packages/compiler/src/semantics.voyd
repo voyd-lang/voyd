@@ -35,7 +35,7 @@ use src::keys::key_warnings
 use src::literals::{ literal_default, number_literal, pending_literal, resolve_literal }
 use src::loops::{ loop_body, loop_exit }
 use src::modules::{ home, Graph, bundled_body, declarations, type_index }
-use src::names::{ base_name, has_base, numeric, row_spec, type_args, unsigned_type }
+use src::names::{ applied, base_name, has_base, numeric, row_spec, type_args, unsigned_type }
 use src::operations::declared_row
 use src::operators::{ assign, binary }
 use src::patterns::match_cases
@@ -435,7 +435,7 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
       d.kind is DeclKind::Requirement and (target.bindings.contains("$probe") or
         describe(w.types, target.bindings["$self"] ?? "").kind is TypeKind::Parameter):
         value = operation("abstract", d.span, ty: target.result, args: args)
-        value.row = declared_row(w.types.graph, d, bindings: target.bindings)
+        value.data.row = applied("#row", declared_row(w.types.graph, d, bindings: target.bindings))
       d.kind is DeclKind::Requirement and (d.name == "eq" or d.name == "hash"):
         let op = if d.name == "eq": "equal" else: "hash_value"
         value = operation(op, d.span, ty: target.result, args: args, types: [target.params.at(0)])

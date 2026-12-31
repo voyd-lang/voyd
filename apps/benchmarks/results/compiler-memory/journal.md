@@ -3313,3 +3313,33 @@ a root entry and join the smaller component to the larger one.
   executions. Rechecked public inspections, invalid edits, historical
   runtimes and the bootstrap fixed point. The compiler test exercises
   reordered construction and all three reference types in one fixture.
+
+## Retain resolved effect rows with rare instruction data
+
+The mixed record gate ran in 167.81 and 2.33 ms with peak usage
+593,392 and 822,000 KiB. Storing labels, type arguments and effect
+rows together saved 1.7 MB before linking the frozen input but added
+40,595 allocations on main, raised its peak from 569,440 to 727,696 KiB
+and required changing 137 uses. Moving just the effect array saved
+1 MB but introduced nested snapshot work. Native took 1,199.68 vs
+1,162.13 ms. Unrolling expansion of one to three syntax children
+also failed to improve either time or allocations consistently.
+
+Use the same resolved spelling as function signatures for the rare
+row. Ordinary instructions share a closed row without a mutable
+child. Only the effect walker and public inspection need the array.
+Retain the difference between an absent effect limit and a closed
+one. Evaluate open rows and nested generic arguments as before.
+
+* Four interleaved V8 runs with the spelling prototype measured
+  585,744 vs 481,600 KiB and 168.91 vs 168.37 ms on the frozen
+  project. On main they measured 569,776 vs 579,096 KiB and 259.54
+  vs 258.37 ms. Wasmtime measured 1,156.68 ms. With the row accessors
+  in place another frozen run gave 480,344 KiB and 168.08 ms.
+* Retained heap during frozen effect checking fell from 57.1 to
+  56.1 MB. On the merged input the allocation estimate dropped by
+  1.26 MB. The count increased by two. Bootstrap, 1,402 tests, all
+  538 diagnostics and 84 binaries, inspection and editor comparisons
+  passed. Compared 180 additional adapter signatures, including
+  open, duplicate and nested generic effects. All inspections and
+  diagnostics matched and all 99 successes produced identical bytes.

@@ -267,7 +267,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
   if held.len() > 0:
     for place in held:
       observe(~frame, place, write: true)
-  for effect in value.row:
+  for effect in value.data.row_members():
     if effect == "open":
       for input in inputs:
         invoke(~frame, input, span: span, held: held)

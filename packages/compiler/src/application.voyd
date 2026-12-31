@@ -336,7 +336,7 @@ pub fn apply(~w: World, ~b: Body, {
       if intrinsic == "string_slice":
         op.labels = [d.params.at(1).label]
       if d.explicit_row:
-        op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
+        op.data.row = resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings)
       op
     else:
       let id = if target >= 0: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)

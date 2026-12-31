@@ -180,7 +180,7 @@ fn visit(~graph: Sources, value: IR, { caller: FunctionId, w: World }) -> void
   let op = value.name
   if value.kind is InstructionKind::Call or (runtime and (op == "constant" or op == "closure")):
     graph.edges.push(call_edge(caller, function_id(value.slot)))
-  if value.row.len() > 0 or value.data.limit != "":
+  if not value.data.empty_row() or value.data.limit != "":
     activate(~graph.seeds, body(caller))
   if runtime:
     if op == "dispatch":
