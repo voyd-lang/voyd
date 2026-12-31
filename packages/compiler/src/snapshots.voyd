@@ -1,49 +1,48 @@
 //! Track the consumers of every slot and snapshot across direct calls.
 //! Vertex zero represents retention. A path to it means that the copy
 //! must survive. Read-only recursive components need no depth limit.
-use src::call_graph::{ Edge, activate, edge, empty_seeds, solve, synthetic }
+use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, empty_seeds, reachable_callers, synthetic }
 use src::definitions::definitions
 use src::kinds::InstructionKind
 use src::names::primitive
 use src::source::has_name
 use src::program::{ FunctionView, IR, ProgramCodegenView }
 
-obj Graph {
-  edges: Array<Edge>, bases: Array<i32>, next: i32
-}
 obj Scope {
-  base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
+  bases: Array<i32>, base: i32, params: i32, definitions: Dict<i32, IR>, stable: Dict<i32, bool>
 }
-obj Copies { id: i32, retained: Array<bool>, removed: i32 }
+obj Copies { id: i32, sinks: Array<i32>, retained: Array<bool>, removed: i32 }
 
 pub fn elide_snapshots(~view: ProgramCodegenView) -> void
   let count = view.functions.len()
-  var graph = Graph { edges: [], bases: Array<i32>(capacity: count), next: 1 }
+  var bases = Array<i32>(capacity: count)
+  var vertices = 1
   for f in view.functions:
-    graph.bases.push(graph.next)
-    graph.next += f.params.len() + f.locals.len()
-  let first = graph.next
+    bases.push(vertices)
+    vertices += f.params.len() + f.locals.len()
+  var graph = adjacency_list(vertices, links: vertices)
+  var sinks = Array<i32>(capacity: count)
   var ends = Array<i32>(capacity: count)
   var index = 0
   for f in view.functions:
     var scope = Scope {
-      base: graph.bases.at(index), params: f.params.len(),
+      bases, base: bases.at(index), params: f.params.len(),
       definitions: definitions(f.body), stable: Dict<i32, bool>()
     }
-    visit(~graph, ~scope, node: f.body, sink: 0)
-    ends.push(graph.next)
+    visit(~graph, ~sinks, ~scope, node: f.body, sink: 0)
+    ends.push(sinks.len())
     index += 1
   // This is a pure dataflow graph. Even the retention root is synthetic.
   var seeds = empty_seeds()
   activate(~seeds, synthetic(0, functions: 0))
-  let retained = solve(graph.edges, seeds, functions: 0, size: graph.next)
-  var copies = Copies { id: first, retained, removed: 0 }
+  let retained = reachable_callers(graph, seeds)
+  var copies = Copies { id: 0, sinks, retained, removed: 0 }
   var updated = Array<FunctionView>(capacity: count)
   for f in view.functions:
     // A run of retained candidates needs no second walk or new IR.
     let end = ends.at(updated.len())
     var first_change = copies.id
-    while first_change < end and retained.at(first_change):
+    while first_change < end and retains(copies, first_change):
       first_change += 1
     if first_change == end:
       copies.id = end
@@ -54,16 +53,16 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
       updated.push(next)
   view.functions = updated
 
-fn connect(~graph: Graph, input: i32, { sink: i32 }) -> void
+fn connect(~graph: Adjacency, input: i32, { sink: i32 }) -> void
   if sink >= 0:
-    graph.edges.push(edge(synthetic(input, functions: 0), synthetic(sink, functions: 0)))
+    add_caller(~graph, synthetic(input, functions: 0), target: synthetic(sink, functions: 0))
 
 fn candidate(node: IR) -> bool
   node.kind is InstructionKind::Runtime and node.name == "copy" and node.ty == node.args.at(0).ty
 
 // A sink of -1 observes its input without retaining it. Optional getters
 // have their own snapshot at the extraction boundary.
-fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
+fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink: i32, immediate: bool = false }) -> void
   let kind = node.kind
   if kind == InstructionKind::Load {}:
     connect(~graph, scope.base + node.slot, sink: sink)
@@ -72,10 +71,11 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     return
   var receiver = 0
   if candidate(node):
-    let id = graph.next
-    graph.next += 1
-    connect(~graph, id, sink: if immediate or immutable(~scope, node.args.at(0)): sink else: 0)
-    receiver = id
+    // Each candidate has one destination. Pass it straight through
+    // to its input, and remember the destination for the rewrite.
+    if sink != 0 and (immediate or immutable(~scope, node.args.at(0))):
+      receiver = sink
+    sinks.push(receiver)
   else:
     if kind == InstructionKind::Runtime {}:
       if node.name == "field":
@@ -88,7 +88,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     i += 1
     var dest = 0
     if kind == InstructionKind::Call {}:
-      dest = graph.bases.at(node.slot) + i
+      dest = scope.bases.at(node.slot) + i
     if kind == InstructionKind::Store {}:
       dest = scope.base + node.slot
     if kind == InstructionKind::Block {}:
@@ -98,7 +98,7 @@ fn visit(~graph: Graph, ~scope: Scope, { node: IR, sink: i32, immediate: bool = 
     if kind == InstructionKind::Runtime {} and i == 0:
       dest = receiver
     let ready = i == 0 and dest < 0 and kind is InstructionKind::Runtime and immediate_read(node)
-    visit(~graph, ~scope, node: arg, sink: dest, immediate: ready)
+    visit(~graph, ~sinks, ~scope, node: arg, sink: dest, immediate: ready)
 
 // A captured writable array normally needs a snapshot, even in a
 // finalizer. A direct indexed read with an already available index
@@ -140,13 +140,17 @@ fn immutable(~scope: Scope, node: IR) -> bool
     return false
   node.name == "copy" or ((node.name == "field" or node.name == "array_item") and immutable(~scope, node.args.at(0)))
 
+fn retains(copies: Copies, id: i32) -> bool
+  let sink = copies.sinks.at(id)
+  sink >= 0 and copies.retained.at(sink)
+
 fn rewrite(~copies: Copies, node: IR) -> IR
   if node.args.is_empty():
     return node
   if candidate(node):
-    let keep = copies.retained.at(copies.id)
+    let keep_copy = retains(copies, copies.id)
     copies.id += 1
-    if not keep:
+    if not keep_copy:
       copies.removed += 1
       return rewrite(~copies, node.args.at(0))
   let before = copies.removed

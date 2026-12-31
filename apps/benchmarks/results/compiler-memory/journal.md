@@ -1653,3 +1653,32 @@ fell from 6.67 to 3.00 and 12.16 to 7.12 ms. A native compiler
 run measured 1,610 to 1,601 ms. Bootstrap, storage, compiler,
 conformance, host, SDK, inspection, effect and public API checks
 passed. Recompiling the runtime changes the emitted runtime bytes.
+
+## Send snapshot inputs directly to their destination
+
+Each candidate copy has one consumer. Record that consumer for the
+rewrite and send the input directly to it in the retention graph.
+Unknown ownership still goes to vertex zero and an observation has
+no retention edge. Build the reverse adjacency list as loads arrive.
+The general call graph shares the list builder and still handles
+indirect cycles. Keep the scan for writes before the walk. Combining
+them and deferring the ownership decisions in a queue needed more
+temporary storage.
+
+On main, constructions dropped from 7,198,389 to 7,145,041. The
+estimated field and element payload dropped by 1.27 MB. Three
+alternating runs gave 188.22 to 187.19 ms frozen and 295.00 to
+295.46 ms merged. Native compilation moved from 1,602.79 to
+1,583.48 ms on main and 1,025.97 to 1,024.96 ms frozen. Short main
+peak medians were 602,176 and 764,544 KiB. The original also reached
+827,008 KiB. Separate traces showed 583–591 vs 597–601 MiB and a
+similar 81–89 MiB live after later major collections. Bootstrap, the
+compiler, conformance, hosts, SDK, inspections and 54 effect cases
+passed. All 84 comparison binaries were identical.
+
+Also tested keeping ranges of direct edges across cleanup lowering
+in the suspension pass. This reduced the second walk from 1,486 to
+110 functions. It saved a further 17,038 constructions and about
+2 ms in V8. It needed extra state for preserving callback order and
+retiring arms. The native main build took 1,596.52 ms and the
+traces peaked at 609–613 MiB. Leave that pass unchanged.

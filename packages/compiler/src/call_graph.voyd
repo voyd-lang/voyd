@@ -103,24 +103,35 @@ pub obj Adjacency {
   priv head: Array<i32>, priv vertices: Array<i32>, priv next: Array<i32>, priv has_indirect: bool
 }
 
-// Check for indirect edges as we build the reverse adjacency list.
-// Direct-only graphs need no second pass over the edges.
-fn adjacency(edges: Array<Edge>, { size: i32, reverse: bool }) -> Adjacency
+// A dataflow pass can record direct callers as it discovers edges.
+// Indirect calls still need the complete edge list for both directions.
+pub fn adjacency_list(size: i32, { links: i32 }) -> Adjacency
   var head = Array<i32>(capacity: size)
   while head.len() < size:
     head.push(no_link)
-  var vertices = Array<i32>(capacity: edges.len())
-  var next = Array<i32>(capacity: edges.len())
-  var has_indirect = false
-  for link in edges:
-    let from = if reverse: link.to_index else: link.from_index
-    let to = if reverse: link.from_index else: link.to_index
-    next.push(head.at(from))
-    head[from] = vertices.len()
-    vertices.push(to)
-    if link.indirect:
-      has_indirect = true
-  Adjacency { head, vertices, next, has_indirect }
+  Adjacency {
+    head, vertices: Array<i32>(capacity: links), next: Array<i32>(capacity: links), has_indirect: false
+  }
+
+pub fn add_caller(~list: Adjacency, caller: VertexId, { target: VertexId }) -> void
+  link(~list, target.index, caller.index)
+
+fn link(~list: Adjacency, from: i32, to: i32) -> void
+  list.next.push(list.head.at(from))
+  list.head[from] = list.vertices.len()
+  list.vertices.push(to)
+
+// Check for indirect edges as we build the reverse adjacency list.
+// Direct-only graphs need no second pass over the edges.
+fn adjacency(edges: Array<Edge>, { size: i32, reverse: bool }) -> Adjacency
+  var list = adjacency_list(size, links: edges.len())
+  for edge in edges:
+    let from = if reverse: edge.to_index else: edge.from_index
+    let to = if reverse: edge.from_index else: edge.to_index
+    link(~list, from, to)
+    if edge.indirect:
+      list.has_indirect = true
+  list
 
 // Kosaraju's two depth-first walks use explicit stacks. A negative entry
 // marks the second visit to a vertex after visiting all of its successors.
