@@ -3343,3 +3343,37 @@ one. Evaluate open rows and nested generic arguments as before.
   passed. Compared 180 additional adapter signatures, including
   open, duplicate and nested generic effects. All inspections and
   diagnostics matched and all 99 successes produced identical bytes.
+
+## Fit the record layout index beside the object flags
+
+The regular frozen regression after sharing effect rows passed all
+21 checks at 475,296 and 704,752 KiB, 166.92 ms full and 2.13 ms
+per edit. Unchanged thresholds apply.
+
+Testing 400,000 WasmGC objects of each shape showed that replacing
+the layout word by an unsigned half word saved eight bytes on a
+file and two coordinates, a token and a syntax node. Encode the
+same field order in the runtime and every concrete subtype. Bound
+the private layout table to 65,536 entries. Lookup remains available
+at capacity and a new order goes through ordinary key and value vectors.
+
+* The prototype saved 1.4 MB of live heap on the frozen input and
+  1.9 MB on main. The estimated construction payload fell 4.30 MB.
+  Four rotated runs measured 480,344 vs 469,576 KiB frozen and
+  585,224 vs 582,360 on main. One main run still reached 747,120.
+  Native main took 1,159.31 vs 1,136.55 ms. Byte-sized boolean fields
+  saved only 0.1 MB retained with no meaningful timing change and
+  would complicate every typed field access. Left them unchanged.
+* Format 4 adds a layout capacity query. A three by three test of
+  formats 2, 3 and 4 executed each matched pair with and without
+  instrumentation. All six mismatches failed before use. Reproduced
+  both runtime objects and both compiler stages. Passed 1,402 tests,
+  inspection and editor parity, adapter signatures and public API
+  comparisons on 84 changed binaries and 538 diagnostics.
+* In two diagnostic builds displaced the first layout index to 65,535
+  and 65,533 respectively, subtracting the offset only after reading
+  the unsigned field. Both reproduced themselves using the remaining
+  one or three layouts. A program with 312 distinct record types,
+  two field orders, detached array writes and local mutations gave
+  196,560 in all three builds on V8 and Wasmtime, before and after
+  post-link.

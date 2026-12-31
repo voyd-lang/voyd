@@ -16,7 +16,7 @@ use src::module_syntax::ParseStats
 use src::modules::{ Graph, Request, link }
 use src::parser::{ Document, parse, reparse }
 use src::relink::{ Image, Overwrite, queue_edits, relink }
-use src::runtime_schema::object_version
+use src::runtime_schema::{ layout_capacity, object_version }
 use src::semantics::{ Analysis, Verified, analyze, select_program, verify_program }
 use src::source::{ Compilation, Diagnostic, SourceFile }
 use src::syntax::{ Parsed, parsed_file }
@@ -26,6 +26,9 @@ let last_document = Ref<Optional<Document>>(None {})
 
 // Older compiler modules predate this query and link format 2 objects.
 pub fn runtime_object_version() -> i32 = object_version()
+
+// Format 4 bounds the private projection and update tables.
+pub fn runtime_layout_capacity() -> i32 = layout_capacity()
 
 pub fn parse_file(input: SourceFile) -> Parsed
   let document = match last_document.get()

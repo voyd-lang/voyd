@@ -4,7 +4,7 @@
 //! This lets the cast check field order and scalar tags too.
 use src::runtime_symbols::{ rt_field, rt_record_children, rt_share_leaf, rt_unique_record,
   rt_unique_value, rt_update_local, rt_write_field }
-use src::runtime_schema::{ record_parent, record_header, record_width, byte_field, mutable_word, kind_record,
+use src::runtime_schema::{ record_parent, record_header, record_width, header_type, mutable_word, kind_record,
   project_keys, project_values, project_references }
 use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
 use src::emit::vector
@@ -26,7 +26,7 @@ pub fn definitions(~out: ByteBuffer, runtime: Runtime, { plan: Storage }) -> voi
     out.push(95) // struct
     unsigned(~out, record_width() + layout.lanes.len())
     for name in record_header():
-      out.push(if byte_field(name): 120 else: 127)
+      out.push(header_type(name, byte: 120, half: 119, word: 127))
       out.push(if mutable_word(name): 1 else: 0)
     for i in 0..<layout.lanes.len():
       out.push(wasm_type(layout.lanes.at(i)))

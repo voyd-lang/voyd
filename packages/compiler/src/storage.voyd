@@ -6,6 +6,7 @@ use src::source::has_name
 use src::names::scalar
 use src::types::{ TypeDescriptor, field_index }
 use src::program::{ IR, ProgramCodegenView }
+use src::runtime_schema::layout_capacity
 
 pub obj Layout {
   id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
@@ -131,6 +132,10 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
     layout.count += 1
     plan.layouts[id] = layout
   else:
+    // Keep using existing layouts after the last encodable index.
+    // A new field order can still use the general record representation.
+    if plan.layouts.len() >= layout_capacity():
+      return -1
     let info = match plan.types[ty]
       Some { value }: value
       None: return -1

@@ -97,6 +97,7 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
     expect.arrayContaining([
       "compile",
       "runtime_object_version",
+      "runtime_layout_capacity",
       "compile_project",
       "compile_explained",
       "compile_workspace",
@@ -1256,6 +1257,13 @@ it("rejects a mismatched runtime without replacing the last good stage", async (
     JSON.parse(readFileSync(join(dir, "build.json"), "utf8"))
       .runtimeObjectVersion,
   );
+  expect(
+    await compiler.run({
+      wasm: module,
+      entryName: "runtime_layout_capacity",
+      args: [],
+    }),
+  ).toBe(1 << 16);
   // The v3 bootstrap seed uses linker format 2. Its own compiler and
   // runtime must remain usable together across the format transition.
   const seed = join(root, "packages/compiler/seed/v3");

@@ -93,9 +93,10 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
   if op == 258 or op == 261:
     let id = index_of(index.heaps, name)
     let slot = index_of(index.fields.at(id), ins.member)
-    // struct.get_u zero-extends a packed byte into the same i32
-    // consumed by an ordinary tag or flag test.
-    let packed = index.shapes.at(id).fields.at(slot).ty == "i8"
+    // struct.get_u reads both the byte flags and the unsigned
+    // 16-bit layout index as i32.
+    let width = index.shapes.at(id).fields.at(slot).ty
+    let packed = width == "i8" or width == "i16"
     out.push(251)
     out.push(if op == 261: 5 else: if packed: 4 else: 2)
     unsigned(~out, id)

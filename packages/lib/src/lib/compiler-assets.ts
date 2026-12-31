@@ -40,12 +40,14 @@ export function validateRuntimeObjects(
 // The first byte of voyd.runtime identifies the private linker format.
 // Keep the runtime builder, record supertype and linker in sync with
 // compiler/src/runtime_schema.voyd. The public host ABI is independent.
-export const runtimeObjectVersion = 3;
+export const runtimeObjectVersion = 4;
 
-// Format 3 introduced this query. Checking its presence avoids running
+// Check for the queries introduced with each format without running
 // compiler code before the complete set of files has been validated.
 export function compilerRuntimeVersion(compiler: WebAssembly.Module) {
-  return functions(compiler).has("runtime_object_version") ? 3 : 2;
+  const entries = functions(compiler);
+  if (entries.has("runtime_layout_capacity")) return 4;
+  return entries.has("runtime_object_version") ? 3 : 2;
 }
 
 function standalone(input: Uint8Array | WebAssembly.Module, name: string) {

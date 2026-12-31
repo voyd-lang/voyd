@@ -1,6 +1,6 @@
 //! Private Wasm object format shared by the runtime builder and the linker.
 //! The same functions order integer cells and their named Wasm accessors.
-pub fn object_version() -> i32 = 3
+pub fn object_version() -> i32 = 4
 pub fn token_section() -> String = "voyd.tokens"
 
 pub fn field_columns<T>({ name: T, ty: T, optional: T, hidden: T }) -> Array<T>
@@ -31,16 +31,22 @@ pub fn header_size() -> i32
   roots<i32>(empty: 0, strings: 0, sites: 0, types: 0, functions: 0, positions: 0,
     words: 0, bytes: 0, literals: 0).len()
 
-// Only the sharing flag is mutable. Kind tags and sharing flags fit in
-// an unsigned byte. Keep type and layout indices at full width. A record
-// repeats the exact storage types of the runtime supertype.
+// A record repeats the exact storage types of the runtime supertype.
+// Kind and sharing state use one byte each. The type token keeps its
+// full width. Only the index into the private layout tables is bounded.
 pub fn object_header() -> Array<String> = ["kind", "type", "shared"]
 pub fn record_header() -> Array<String>
   var names = object_header()
   names.push("layout")
   names
 pub fn record_width() -> i32 = record_header().len()
-pub fn byte_field(name: String) -> bool = name == "kind" or name == "shared"
+pub fn header_type<T>(name: String, { byte: T, half: T, word: T }) -> T
+  if
+    name == "kind" or name == "shared": byte
+    name == "layout": half
+    else: word
+
+pub fn layout_capacity() -> i32 = 0x10000
 pub fn mutable_word(name: String) -> bool = name == "shared"
 pub let kind_void = 0
 pub let kind_scalar = 1
