@@ -3246,3 +3246,38 @@ comparisons agreed with the prior stage. The bootstrap, compiler,
 conformance, integration, inspection, editor and inventory checks
 passed. The SDK edit regression now tests a compound condition with
 the subjects in reverse declaration order.
+
+## Store a single instruction label or type without its own array
+
+The three frozen rounds after flow analysis took 164.78 ms full,
+2.22 ms for edits and 1,285.73 ms for post-link. Both memory checks
+still failed at 584,976 and 824,736 KiB. In separate forced-collection
+diagnostics the frozen input held 33.7 MB at declaration indexing and
+57.1 MB at effect checking. After linking a reusable session held
+49.6 MB. Omitting the archived instruction columns in a throwaway
+build left 40.3 MB. Extra metadata alone accounted for 4 MB.
+
+Use a layout word with an eight-bit arity and either the slot or an
+index into a column of singleton labels and types. Unusual metadata,
+literal bits and wide instructions retain the full original record
+without its children. This is private to the checked snapshot. Rebuild
+the same typed instructions for inspection and full links. An uncached
+compile does no packing.
+
+* The retained session measured 46.2 MB, down 3.4 MB. The high point
+  at emission after a check moved from 64.6 to 62.4 MB. Checks followed
+  by full links and two edits reproduced both project hashes. Reversing
+  compiler order did not reproduce a large apparent timing win. In the
+  reverse run the merged check was 252.69 vs 252.51 ms and full link
+  134.25 vs 132.53 ms. Do not infer a general speedup.
+* A trial with the same encoding raised the frozen median peak from
+  586,032 to 609,960 KiB but measured 578,080 vs 574,600 KiB on the
+  merged project. A separate syntax experiment packed the span offset,
+  length and arity into one word. It saved another 1.8 MB retained, but
+  recreated 121,387 objects and took the combined merged peak to 734,808
+  KiB. Dropped it and two other range widths.
+* Compared checks, repeated inspections and full compilation from the
+  archive against a fresh SDK on 134 extra programs, including arities
+  255, 256, 257 and bodies wider than 1,000 instructions. Expanded the
+  existing cache test at the first wide arity. Passed bootstrap, compiler,
+  conformance, integration, parity, inspection, editor and inventory checks.

@@ -55,7 +55,7 @@ pub fn retain_program(analysis: Analysis, deps: Dependencies) -> Checked
   var archive = Archive {
     packed, kinds: Array<InstructionKind>(capacity: count), spans: Array<Span>(capacity: count),
     names: Array<String>(capacity: count), types: Array<String>(capacity: count),
-    slots: Array<i32>(capacity: count), arities: Array<i32>(capacity: count), extra: []
+    layout: Array<i32>(capacity: count), singles: [], extra: []
   }
   for i in 0..<functions.len():
     if packed.at(i):
@@ -78,16 +78,23 @@ pub fn complete(result: Checked) -> Analysis
           var f = view.functions.at(i)
           f.body = read(~index, ~details, value)
           view.functions[i] = f
-      assert(index == value.arities.len() and details == value.extra.len())
+      assert(index == value.layout.len() and details == value.extra.len())
   Analysis { view, diagnostics: result.diagnostics, api: result.api, trace: result.trace }
 
-// Preorder columns share immutable spans and strings. An ordinary
-// instruction needs only its arity to delimit the child trees. A negative
-// arity encodes -(count + 1), including leaves, and consumes one entry
-// in extra. Keep that instruction's metadata without retaining its children.
+// Preorder columns share immutable spans and strings. A nonnegative
+// layout word holds the child count in the low byte, then two tag bits
+// and a 21-bit payload. Store slot + 1, or (when the slot is absent)
+// the index of a single label or type. A negative word encodes -(n + 1)
+// and preserves all other metadata in extra, without retaining children.
+let arity_mask = 255
+let label_tag = 256
+let type_tag = 512
+let payload_shift = 10
+let max_payload = 0x1fffff
+
 obj Archive {
   packed: Array<bool>, kinds: Array<InstructionKind>, spans: Array<Span>,
-  names: Array<String>, types: Array<String>, slots: Array<i32>, arities: Array<i32>, extra: Array<IR>
+  names: Array<String>, types: Array<String>, layout: Array<i32>, singles: Array<String>, extra: Array<IR>
 }
 
 fn size(v: IR) -> i32
@@ -101,28 +108,44 @@ fn write(~a: Archive, v: IR) -> void
   a.spans.push(v.span)
   a.types.push(v.ty)
   a.names.push(v.name)
-  a.slots.push(v.slot)
-  if v.labels.is_empty() and v.types.is_empty() and v.row.is_empty() and v.data.limit == "" and v.data.bits == 0i64:
-    a.arities.push(v.args.len())
-  else:
-    a.arities.push(-1 - v.args.len())
-    a.extra.push(if v.args.is_empty(): v else: with_args(v, []))
+  write_layout(~a, v)
   for child in v.args:
     write(~a, child)
+
+fn write_layout(~a: Archive, v: IR) -> void
+  let n = v.args.len()
+  if n <= arity_mask and v.row.is_empty() and v.data.limit == "" and v.data.bits == 0i64 and not v.data.borrowed:
+    if v.labels.is_empty() and v.types.is_empty() and v.slot >= -1 and v.slot < max_payload:
+      a.layout.push(shift_left(v.slot + 1, payload_shift) + n)
+      return
+    if v.slot == -1 and a.singles.len() <= max_payload and v.labels.len() + v.types.len() == 1:
+      let label = v.types.is_empty()
+      let tag = if label: label_tag else: type_tag
+      a.layout.push(shift_left(a.singles.len(), payload_shift) + tag + n)
+      a.singles.push(if label: v.labels.at(0) else: v.types.at(0))
+      return
+  a.layout.push(-1 - n)
+  a.extra.push(if n == 0: v else: with_args(v, []))
 
 fn read(~index: i32, ~details: i32, a: Archive) -> IR
   let i = index
   index += 1
-  let n = a.arities.at(i)
+  let word = a.layout.at(i)
   let detail = details
-  if n < 0:
+  if word < 0:
     details += 1
-  let count = if n < 0: -1 - n else: n
+  let count = if word < 0: -1 - word else: bit_and(word, arity_mask)
   var args = if count == 0: [] else: Array<IR>(capacity: count)
   for _ in 0..<count:
     args.push(read(~index, ~details, a))
-  if n < 0:
+  if word < 0:
     let original = a.extra.at(detail)
     if count == 0: original else: with_args(original, args)
   else:
-    ir(a.kinds.at(i), a.spans.at(i), ty: a.types.at(i), name: a.names.at(i), slot: a.slots.at(i), args: args)
+    let tag = bit_and(word, bit_or(label_tag, type_tag))
+    let payload = shift_right_logical(word, payload_shift)
+    let slot = if tag == 0: payload - 1 else: -1
+    let labels = if tag == label_tag: [a.singles.at(payload)] else: []
+    let types = if tag == type_tag: [a.singles.at(payload)] else: []
+    ir(a.kinds.at(i), a.spans.at(i), ty: a.types.at(i), name: a.names.at(i), slot: slot,
+      args: args, labels: labels, types: types)

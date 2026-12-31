@@ -1744,14 +1744,16 @@ pub fn main(x: i32) -> i32 = walk(2, ${callee}(x + ${n})) + folded()`,
 
   // A check leaves a packed program and no linked image. Inspect it
   // twice, change just the editable function, then force a complete
-  // emission. Preserve effect metadata, field order and literal bits.
+  // emission. Preserve effect metadata, field order, literal bits and
+  // the first argument count that needs more than one byte.
+  const reportValues = ["9223372036854775808u64", ...Array(255).fill("1u64")];
   const report = (n: number) => ({
     source: `pub trait Clock
   fn now(self) -> i32
 obj Report { values: Array<u64>, scale: f64, time: i32 }
 pub fn stamp(n: i32) -> i32 = n + ${n}
 pub fn report(): Clock -> Report
-  Report { time: stamp(Clock::now()), values: [9223372036854775808u64], scale: -0.5 }`,
+  Report { time: stamp(Clock::now()), values: [${reportValues.join(", ")}], scale: -0.5 }`,
     optimizationLevel: "none" as const,
     instrument: true,
   });
