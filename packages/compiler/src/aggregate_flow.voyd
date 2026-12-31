@@ -7,21 +7,24 @@ use src::types::{ TypeDescriptor, field_index }
 use src::source::has_name
 use src::program::{ IR, ProgramCodegenView }
 
-pub obj Region { ty: String, parent: i32, size: i32, boxed: bool, fresh: bool }
+// Roots accumulate both bits across every producer and consumer. Only
+// a fresh component with no boxed use can change representation.
+let boxed_region = 1
+let fresh_region = 2
+
 pub obj Bindings { params: i32, slots: Array<i32>, result: i32 }
 pub obj Flow {
-  input: Sources, arrays: bool, regions: Array<Region>, bindings: Array<Bindings>, first: i32,
-  ends: Array<i32>, constants: Set<i32>
+  input: Sources, arrays: bool, region_types: Array<String>, priv parents: Array<i32>, priv states: Array<i32>,
+  bindings: Array<Bindings>, first: i32, ends: Array<i32>, constants: Set<i32>
 }
 
 pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false, uses: AggregateUses }) -> Flow
   // Zero is the boxed boundary. A projection uses sink -1 because it
-  // consumes just one scalar and never retains the record itself.
-  let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
+  // consumes just one field and never retains the record itself.
   let count = view.functions.len()
   var flow = Flow {
-    input, arrays, regions: [boxed], bindings: Array<Bindings>(capacity: count), first: 0,
-    ends: Array<i32>(capacity: count), constants: Set<i32>()
+    input, arrays, region_types: [""], parents: [-1], states: [boxed_region],
+    bindings: Array<Bindings>(capacity: count), first: 0, ends: Array<i32>(capacity: count), constants: Set<i32>()
   }
   // An untouched function keeps its slot in the binding table. Its
   // callers still need a zero sink for every argument.
@@ -49,13 +52,13 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false,
     index += 1
   // Expression regions follow all slot regions, in preorder. The lowering
   // walk consumes them in that same order without annotating the input IR.
-  flow.first = flow.regions.len()
+  flow.first = flow.region_types.len()
   index = 0
   for f in view.functions:
     if not f.suspending and uses.needs_flow(index, arrays: arrays):
       let own = flow.bindings.at(index)
       visit(~flow, f.body, own: own, sink: own.result)
-    flow.ends.push(flow.regions.len())
+    flow.ends.push(flow.region_types.len())
     index += 1
   flow
 
@@ -77,37 +80,36 @@ pub fn lowers(flow: Flow, index: i32, { start: i32, end: i32 }) -> bool
 fn region(~flow: Flow, ty: String) -> i32
   if not flow.input.shapes.contains(ty):
     return 0
-  let id = flow.regions.len()
-  flow.regions.push(Region { ty, parent: id, size: 1, boxed: false, fresh: false })
+  let id = flow.region_types.len()
+  flow.region_types.push(ty)
+  flow.parents.push(-1)
+  flow.states.push(0)
   id
 
+// A negative entry holds the negated component size. All other
+// entries point towards a larger component.
 fn root(flow: Flow, id: i32) -> i32
   var result = id
-  while flow.regions.at(result).parent != result:
-    result = flow.regions.at(result).parent
+  var parent = flow.parents.at(result)
+  while parent >= 0:
+    result = parent
+    parent = flow.parents.at(result)
   result
 
 pub fn expanded(flow: Flow, id: i32) -> bool
-  if id <= 0:
-    return false
-  let value = flow.regions.at(root(flow, id))
-  value.fresh and not value.boxed
+  id > 0 and flow.states.at(root(flow, id)) == fresh_region
 
 fn mark(~flow: Flow, id: i32, { fresh: bool = false }) -> void
   if id <= 0:
     return
   let index = root(flow, id)
-  var part = flow.regions.at(index)
-  if fresh:
-    part.fresh = true
-  else:
-    part.boxed = true
-  flow.regions[index] = part
+  let flag = if fresh: fresh_region else: boxed_region
+  flow.states[index] = bit_or(flow.states.at(index), flag)
 
 fn join(~flow: Flow, a: i32, { b: i32 }) -> void
   if a == b:
     return
-  if a == 0 or b == 0 or flow.regions.at(a).ty != flow.regions.at(b).ty:
+  if a == 0 or b == 0 or flow.region_types.at(a) != flow.region_types.at(b):
     mark(~flow, a)
     mark(~flow, b)
     return
@@ -115,17 +117,13 @@ fn join(~flow: Flow, a: i32, { b: i32 }) -> void
   let y = root(flow, b)
   if x == y:
     return
-  let larger = flow.regions.at(x).size >= flow.regions.at(y).size
-  let parent = if larger: x else: y
-  let child = if larger: y else: x
-  var group = flow.regions.at(parent)
-  var other = flow.regions.at(child)
-  other.parent = parent
-  group.size += other.size
-  group.boxed = group.boxed or other.boxed
-  group.fresh = group.fresh or other.fresh
-  flow.regions[parent] = group
-  flow.regions[child] = other
+  let left = flow.parents.at(x)
+  let right = flow.parents.at(y)
+  let parent = if left <= right: x else: y
+  let child = if left <= right: y else: x
+  flow.parents[child] = parent
+  flow.parents[parent] = left + right
+  flow.states[parent] = bit_or(flow.states.at(x), flow.states.at(y))
 
 fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
   let kind = node.kind

@@ -3281,3 +3281,35 @@ compile does no packing.
   255, 256, 257 and bodies wider than 1,000 instructions. Expanded the
   existing cache test at the first wide arity. Passed bootstrap, compiler,
   conformance, integration, parity, inspection, editor and inventory checks.
+
+## Pass mixed record fields through private calls
+
+The previous frozen run with the packed checked layout measured
+580,784 and 820,864 KiB. Both checks still failed. Full and edit time
+were 165.62 and 2.35 ms.
+
+Allow immutable String, Bytes and StringSlice fields in a private
+group of producers and consumers that already qualifies for direct
+field passing. Escaping records, mutable places, continuations and
+public signatures keep the existing representation. Use flat vectors
+for the type, component parent and flags. Store the negated size in
+a root entry and join the smaller component to the larger one.
+
+* At 262,144 calls the reordered text, number and flag loop fell
+  from 0.535 to 0.245 ms on V8 and 2.121 to 1.010 ms on Wasmtime.
+  Release measured 0.920 vs 0.326 and 1.380 vs 0.736 ms. A window
+  with four fields fell from 3.743 to 2.735 ms on Wasmtime and a
+  byte view from 2.351 to 1.349 ms. V8 changed little for those two.
+* A generated input with 600 mixed conditional producers shrank
+  from 1,682,511 to 1,634,617 bytes but took 77.61 vs 70.35 ms to
+  compile. Exported records and the scalar controls kept their size.
+  The merged compiler needed 15,477 fewer allocations. Three rotated
+  V8 rounds took 256.06 vs 259.53 ms on main and 164.49 vs 168.81
+  frozen. Five native samples gave 1,152.22 vs 1,167.27 ms. Keep the
+  small extra compile cost for the recurring execution savings. A
+  minimum type length filter and early classification exit gave no
+  clear improvement.
+* Checked 816 generated programs with 1,632 compilations and 1,224
+  executions. Rechecked public inspections, invalid edits, historical
+  runtimes and the bootstrap fixed point. The compiler test exercises
+  reordered construction and all three reference types in one fixture.

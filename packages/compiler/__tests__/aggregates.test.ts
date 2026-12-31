@@ -24,6 +24,18 @@ pub fn lazy(read: bool) -> i32
   let p = if read: guarded else: origin
   p.x
 
+obj Fragment { text: String, index: i32, data: Bytes, part: StringSlice }
+
+fn choose_part(p: Fragment, change: bool) -> Fragment
+  if not change:
+    return p
+  Fragment { part: "🍐".as_slice(), data: p.text.to_bytes(), index: p.index + 1, text: "ok" }
+
+pub fn fragment(change: bool) -> i32
+  let p = Fragment { text: "one", index: 1, data: "abcd".to_bytes(), part: "x".as_slice() }
+  let q = choose_part(p, change)
+  q.text.byte_len() * 1000 + q.index * 100 + q.data.len() * 10 + q.part.byte_len()
+
 fn rotate(p: Pair, n: i32) -> Pair
   if n == 0:
     return p
@@ -103,6 +115,13 @@ describe.each(levels)("record scalar replacement (%s)", (level) => {
     // The caller runs both flow passes. The scalar callee has no
     // aggregate slots, but its argument still needs a destination.
     expect(w.packed_call(41)).toBe(42);
+    const mixed = text
+      .split("\n")
+      .find((line) => line.includes("::choose_part "));
+    expect(mixed).toBeDefined();
+    expect(mixed!.includes("(result eqref i32 eqref eqref)")).toBe(optimize);
+    expect(w.fragment(0)).toBe(3141);
+    expect(w.fragment(1)).toBe(2234);
   });
 
   it("preserves mixed scalar widths, signed zero and guarded initialization", () => {

@@ -59,7 +59,7 @@ pub fn native_functions(program: ProgramCodegenView, {
     next.locals = scope.locals
     native.functions.push(next)
     native.results.push(if expanded(flow, own.result): lanes(flow, f.result) else: result(f))
-  assert(cursor.next == flow.regions.len())
+  assert(cursor.next == flow.region_types.len())
   native.blocks = cursor.blocks
   native
 

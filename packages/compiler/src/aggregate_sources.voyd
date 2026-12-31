@@ -62,15 +62,12 @@ fn eligible(info: TypeDescriptor) -> bool
     return false
   if info.fields.is_empty() or info.fields.len() > 8:
     return false
-  // A single immutable String already has a native reference lane.
-  // Forward it without a second record around the reference. Escaping
-  // values still use the nominal object, including in shared containers.
-  if info.kind is TypeKind::Object and info.fields.len() == 1:
-    let field = info.fields.at(0)
-    if field.ty == "String" and not field.optional:
-      return true
+  // These immutable references can travel alongside scalar fields
+  // without inserting a copy or changing the lifetime of their data.
+  // An escaping or externally visible record still keeps its box.
   for field in info.fields:
-    if field.optional or not scalar(field.ty):
+    let ty = field.ty
+    if field.optional or (not scalar(ty) and ty != "String" and ty != "Bytes" and ty != "StringSlice"):
       return false
   true
 
