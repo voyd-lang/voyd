@@ -8,7 +8,7 @@ use src::program::{ FunctionView, IR }
 use src::source::{ Span, has_name }
 use src::tree::Expr
 
-pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr }) -> bool
+pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, direct: bool }) -> bool
   var signature = old
   signature.body = next.body
   if signature != next or not old.effects.is_empty() or old.suspending:
@@ -17,7 +17,20 @@ pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: 
   if not differences(~edits, before, after: after):
     return false
   var cursor = 0
-  equivalent(~cursor, old.body, next: next.body, edits: edits) and cursor == edits.len()
+  equivalent(~cursor, old.body, next: next.body, edits: edits, direct: direct) and cursor == edits.len()
+
+// Reachability may have renumbered calls or folded nullary calls to
+// literals. Their targets and arguments survived the local edit proof.
+// Keep each call's live representation while taking edits from the
+// original, unpruned function queue.
+pub fn project_edit(live: IR, checked: IR) -> IR
+  let call = checked.kind is InstructionKind::Call
+  if checked.args.is_empty():
+    return if call: live else: checked
+  var result = if call: live else: checked
+  for i in 0..<checked.args.len():
+    result.args[i] = project_edit(live.args.at(i), checked.args.at(i))
+  result
 
 obj Edit { span: Span, kind: ExprKind, before: String, after: String }
 
@@ -53,9 +66,8 @@ let local_ops = ["cell", "read", "write", "copy", "string_to_bytes", "bytes_at",
 
 fn supported(old: IR) -> bool
   let kind = old.kind
-  // The complete body must be independent of the function queue and of
-  // nominal layouts. A call to a literal function can disappear in the
-  // reachable view, so this comparison uses the original checked body.
+  // By default an editable body must be independent of queue slots
+  // and nominal layouts. Only a separate replay proof admits calls.
   if not primitive(old.ty) and old.ty != "Bytes" and old.ty != "$place":
     return false
   if kind is InstructionKind::Runtime:
@@ -64,12 +76,12 @@ fn supported(old: IR) -> bool
     InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
     InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable
 
-fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, direct: bool }) -> bool
   let kind = old.kind
   if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
     old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
     return false
-  if not supported(old):
+  if not supported(old) and not (direct and kind is InstructionKind::Call):
     return false
   if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
     if cursor >= edits.len():
@@ -95,7 +107,7 @@ fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
     cursor += 1
   var i = 0
   for child in old.args:
-    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits):
+    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, direct: direct):
       return false
     i += 1
   true

@@ -1368,6 +1368,39 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     reusedEmission: 3,
   });
 
+  // Removing unused functions renumbers the live targets. The optimized
+  // caller also contains a literal where the checked queue has a call.
+  const direct = (n: number, delta = 2, callee = "incr") => ({
+    source: `fn unused(x: i32) -> i32 = x * 10
+fn folded() -> i32 = 20
+fn incr(x: i32) -> i32 = x + 1
+fn decr(x: i32) -> i32 = x - 1
+fn walk(n: i32, x: i32) -> i32
+  if n <= 0: x else: walk(n - 1, x + ${delta})
+pub fn main(x: i32) -> i32 = walk(2, ${callee}(x + ${n})) + folded()`,
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(direct(63));
+  expect((await compare(direct(64))).stats).toMatchObject({
+    checkedBodies: 1,
+    emitted: 1,
+    reusedEmission: 2,
+  });
+  await warm.check(direct(63));
+  await warm.check(direct(62, 3));
+  const recursive = await compare(direct(62, 3));
+  expect(recursive.stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  if (!recursive.actual.success) throw new Error("Expected a recursive call");
+  await expect(
+    recursive.actual.run({ entryName: "main", args: [5] }),
+  ).resolves.toBe(94);
+  // A new callee changes reachability even at the same source width.
+  expect((await compare(direct(62, 3, "decr"))).stats?.reusedEmission).toBe(0);
+
   // A check leaves a packed program and no linked image. Inspect it
   // twice, change just the editable function, then force a complete
   // emission. Preserve effect metadata, field order and literal bits.

@@ -7,7 +7,7 @@ use src::emit::function_body
 use src::kinds::InstructionKind
 use src::metadata::{ Site, metadata }
 use src::names::primitive
-use src::optimize::optimize_functions
+use src::optimize::promote_locals
 use src::program::{ FunctionView, ProgramCodegenView, Replacement }
 use src::relocations::{ References, references }
 use src::runtime_link::{ Layout, append_relocated }
@@ -68,7 +68,7 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
       return None {}
     let calls = references(old.bytes, program: false)
     let replacements = references(new.bytes, program: false)
-    if not same_calls(old.bytes, new.bytes, layout: image.layout, before: calls, after: replacements):
+    if not same_calls(old.bytes, new.bytes, image: image, before: calls, after: replacements):
       return None {}
     let previous = encoded(old.bytes, image.layout, calls: calls.calls)
     if previous != image.wasm.slice(from: start, len: end - start):
@@ -81,9 +81,12 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     pos = end
   splice(image, patches, sources: sources, remap: remap, delta: delta)
 
-// A changed immediate can move a runtime call. Its target and the
-// reserved width of its operand must still match the linked layout.
-fn same_calls(old: Bytes, new: Bytes, { layout: Layout, before: References, after: References }) -> bool
+// An edit may move calls, but each target and operand width must
+// match. The linker prunes runtime functions individually and shifts
+// every program function by the same base.
+fn same_calls(old: Bytes, new: Bytes, { image: Image, before: References, after: References }) -> bool
+  let layout = image.layout
+  let functions = image.starts.len() - 1
   if before.segments != after.segments or before.calls.len() != after.calls.len():
     return false
   for i in 0..<before.calls.len():
@@ -91,7 +94,8 @@ fn same_calls(old: Bytes, new: Bytes, { layout: Layout, before: References, afte
     var b = after.calls.at(i)
     let id = leb(old, ~a)
     if id != leb(new, ~b) or a - before.calls.at(i) != b - after.calls.at(i) or
-      id >= layout.indices.len() or layout.indices.at(id) < 0:
+      (id < layout.indices.len() and layout.indices.at(id) < 0) or
+      id >= layout.indices.len() + functions:
       return false
   true
 
@@ -185,9 +189,9 @@ fn same_lines(previous: Array<SourceFile>, current: Array<SourceFile>) -> bool
     i += 1
   true
 
-// A local edit already excludes calls, closures, nominal instructions
-// and any change to spans or effects. Exclude aggregate signatures and
-// observer wrappers too. Both can change code in the caller.
+// Local edits exclude closures, nominal instructions, changes to
+// spans or effects and any new call target. Exclude aggregate signatures
+// and observer wrappers too. Both can change code in the caller.
 fn isolated(f: FunctionView) -> bool
   if f.body.kind is InstructionKind::Runtime or not primitive(f.result):
     return false
@@ -203,8 +207,11 @@ obj Body { bytes: Bytes, valid: bool, sites: Array<Site>, locations: Locations, 
 
 fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i32 }) -> Body
   let optimize = image.optimize
-  var view = ProgramCodegenView { functions: [f], types: [], tables: [], operations: [], tests: [], requirements: [] }
-  optimize_functions(~view, optimize: optimize, local_arrays: false)
+  // A singleton view has no callees for whole-program analysis.
+  // Apply the local pass shared by both optimization levels. The old
+  // body must still reproduce the linked bytes exactly.
+  let promoted = promote_locals(f, functions: [], wrappers: Set<i32>(), local_arrays: false)
+  let view = ProgramCodegenView { functions: [promoted], types: [], tables: [], operations: [], tests: [], requirements: [] }
   var em = Emitter {
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(view, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
@@ -214,7 +221,7 @@ fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i
   em.meta.indices = image.tokens
   em.meta.site_base = base
   let strings = em.meta.strings.len()
-  let bytes = function_body(~em, view.functions.at(0), index: index, self_call: false)
+  let bytes = function_body(~em, promoted, index: index, self_call: true)
   let valid = em.diagnostics.is_empty() and em.meta.strings.len() == strings and em.meta.literals.is_empty() and
     em.storage.accessors.is_empty() and em.storage.layouts.is_empty()
   Body { bytes, valid, sites: em.meta.sites, locations: em.locations, locals: em.locals }

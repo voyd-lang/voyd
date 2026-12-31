@@ -1536,3 +1536,36 @@ to 115, including the cache boundary, complete and reversed orders,
 omitted defaults and empty calls. All 108 valid combinations produced
 identical binaries and ran on V8 at all three levels with and without
 instrumentation. The 54 invalid inputs preserved diagnostics.
+
+## Recheck local values inside closed direct calls
+
+A call previously disqualified the entire body from local edits.
+Use the existing non-editor replay proof for expressions over plain
+parameters and fixed, primitive function signatures. Verify the source
+edits against the original queue, including every callee slot, type,
+effect, argument position and span. Keep both representations correct.
+The next dependency check needs the unpruned body. The emitter needs
+the renumbered calls and folded literals in the live body.
+
+Reapply the local promotion pass in isolation. Check tail recursion
+against the live function index. Allow references to retained runtime
+helpers and existing program functions only when every operand width
+and target agree and the old body reproduces the linked bytes exactly.
+Changes to sites, locals or token tables still require a complete link.
+
+Added four functions to the merged input, including an unused helper,
+a literal that is folded and a wrapper around the compiler's digit
+conversion. Alternating a single addition inside a direct call took
+222.57 to 3.33 ms (nine warm measurements). The compiler checked one
+body and emitted one instead of checking 1,639 and emitting 1,488.
+Changing 0 to 1 introduces a panic site and must relink. Checking just
+one body still took that case from 232.20 to 107.72 ms. The merged
+full-build construction count was unchanged.
+
+The existing SDK cache test covers pruning, folded calls, pending checks,
+tail recursion and a change in reachability. Across 1,600 additional
+fresh versus cached builds and 240 checks, tested both optimization
+settings and instrumentation modes, overloads, changed loads, labels,
+recursion, failures and recovery, simultaneous edits and wide call
+indices. Also compared 768 resizes and 24 section boundary cases.
+Bootstrap, compiler, conformance, SDK, host and inspection checks passed.

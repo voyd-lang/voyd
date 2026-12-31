@@ -2,13 +2,13 @@
 //! Syntax has a separate lifetime. Never keep a source reader, task or
 //! grant in this record, and never promote an unsuccessful check.
 use src::source::Span
-use src::checked_cache::{ Checked, checked, replace_live, retain_program }
+use src::checked_cache::{ Checked, checked, editable_function, replace_live, retain_program }
 use src::context::World
 use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated, retained_body }
 use src::diagnostics::is_error
 use src::ids::function_id
 use src::kinds::{ DeclKind, InstructionKind }
-use src::local_edits::local_edit
+use src::local_edits::{ local_edit, project_edit }
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
 use src::observations::{ Trace, observations, replace_frame, same_names }
@@ -250,7 +250,9 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if moved or not local_edit(old, next, before: before, after: after) or
+    // Only the closed primitive replay proof licenses direct calls.
+    let direct = not initial.trace.enabled and saved.deps.reusable.at(slot) and not saved.deps.independent.at(slot)
+    if moved or not local_edit(old, next, before: before, after: after, direct: direct) or
       (initial.trace.enabled and not same_names(before, after)):
       if not reusable or not isolated(w, slot, prior: prior) or
         not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
@@ -258,8 +260,12 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     current.deps.bodies[stored] = next
     let live = saved.deps.live.at(slot)
     if live >= 0:
-      edits.push(Replacement { index: live, previous: old })
-      replace_live(~current.analysis, live, body: next)
+      let previous = editable_function(saved.analysis, live)
+      edits.push(Replacement { index: live, previous })
+      var body = next
+      if direct:
+        body.body = project_edit(previous.body, next.body)
+      replace_live(~current.analysis, live, body: body)
   stats.checked_bodies = checked
   stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
   stats.invalidated_bodies = stats.checked_bodies
