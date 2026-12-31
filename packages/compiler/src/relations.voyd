@@ -115,9 +115,11 @@ pub fn receivers(types: Types, declaration: DeclarationId, {
   let d = types.graph.declarations.at(declaration.index)
   let symbol = method(types.methods, declaration)
   let owner = symbol.owner
-  var equations = [Equation { formal: owner, actual }]
-  if required != "":
-    equations.push(Equation { formal: symbol.trait_name, actual: required })
+  let receiver = Equation { formal: owner, actual }
+  let equations = if required == "":
+    [receiver]
+  else:
+    [receiver, Equation { formal: symbol.trait_name, actual: required }]
   let generics = d.generics.names
   var bounds = Array<Equation>()
   if constrain:

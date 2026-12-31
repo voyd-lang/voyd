@@ -3077,3 +3077,26 @@ memory checks. In five separate V8 collection traces, peak varied
 from 474 to 493 MiB. Collections during builds four and eight went
 from 276–280 to 61–63 MiB. The memory difference between diagnostic
 and regular runs remains a reason to pursue structural savings.
+
+## Delay compound type and key method setup
+
+When the next token cannot extend a type with a union or intersection,
+return the first type before constructing a list. In key resolution
+wait until a declaration has the right trait before applying it to
+the receiver. Build the one or two matching equations together.
+
+This removed 41,594 and 40,760 constructions respectively. The combined
+merged estimate fell from 243.32 to 241.22 MB. Checking 8,000 simple
+documented functions took 52.63 vs 54.91 ms. Compiling 4,000 took
+42.59 vs 42.26 ms and checking the merged compiler took 169.76 vs
+167.40 ms. Starting text joins at the first element instead of the
+empty string saved no additional allocations. Left it unchanged.
+A separate trial skipping syntax packing in one-shot builds took
+261.55 vs 258.48 ms with 877,584 vs 626,336 KiB on the merged input,
+and 561,888 vs 486,080 KiB frozen. Keep the packed bodies.
+
+Bootstrap, compiler, conformance, SDK, JS host, editor, inventory and
+inspection checks passed. All 538 diagnostics and 84 binaries matched.
+Compared 272 type inputs, including malformed continuations, with
+both compilers and both cache modes. All 96 successful examples had
+identical binaries and the other diagnostics also matched.

@@ -22,12 +22,16 @@ pub fn parse_type(~p: Cursor) -> String
   value
 
 fn union_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  if not follows(p, "|"):
+    return first
   var types = [first]
-  while follows(p, "|"):
+  while true:
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(intersection(~p))
-  if types.len() == 1: types.at(0) else: "#union<" + join_text(types, ",") + ">"
+    if not follows(p, "|"):
+      break
+  "#union<" + join_text(types, ",") + ">"
 
 fn intersection(~p: Cursor) -> String
   let indent = current(p).indent
@@ -35,12 +39,16 @@ fn intersection(~p: Cursor) -> String
   intersection_tail(~p, first, indent: indent)
 
 fn intersection_tail(~p: Cursor, first: String, { indent: i32 }) -> String
+  if not follows(p, "&"):
+    return first
   var types = [first]
-  while follows(p, "&"):
+  while true:
     let operator = advance(~p)
     continuation(~p, operator, indent: indent)
     types.push(primary_type(~p))
-  if types.len() == 1: types.at(0) else: "#intersection<" + join_text(types, ",") + ">"
+    if not follows(p, "&"):
+      break
+  "#intersection<" + join_text(types, ",") + ">"
 
 fn primary_type(~p: Cursor) -> String
   if eat(~p, "fn"):

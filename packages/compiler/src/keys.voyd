@@ -57,7 +57,7 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
   let ids = methods_for(types, name, receiver: ty)
   if ids.is_empty():
     return None {}
-  let required = applied(trait, [ty])
+  var required = ""
   for index in ids:
     let d = g.declarations.at(index)
     if not (d.kind is DeclKind::Function) or d.trait_name == "":
@@ -65,6 +65,8 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
     let declaration = declaration_id(index)
     if base_name(method(types.methods, declaration).trait_name) != trait:
       continue
+    if required == "":
+      required = applied(trait, [ty])
     for bindings in receivers(types, declaration, actual: ty, required: required, depth: depth):
       if bounded(types, d, bindings: bindings, depth: depth + 1):
         return Some { value: KeyMethod { index, bindings } }
