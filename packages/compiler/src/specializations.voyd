@@ -9,7 +9,8 @@ let chain_limit = 8
 
 pub obj Specializations<T> {
   priv heads: Array<i32>, priv entries: Array<Specialization>,
-  priv overflow: Dict<Application, i32>
+  priv overflow: Dict<Application, i32>,
+  priv inherited?: Dict<Application, i32>
 }
 
 // Store indices directly. Retaining wrappers in each entry would force
@@ -19,6 +20,17 @@ obj Application { owner: i32, args: Array<String> }
 
 pub fn specializations<T>() -> Specializations<T>
   Specializations<T> { heads: [], entries: [], overflow: Dict<Application, i32>() }
+
+// Fork the concrete index once before checking template bodies. Each
+// trial only writes its own small dictionary, even for new applications
+// whose arguments all have concrete handles.
+pub fn for_templates(cache: Specializations<FunctionId>) -> Specializations<FunctionId>
+  if cache.entries.is_empty() and cache.overflow.is_empty():
+    return cache
+  Specializations<FunctionId> {
+    heads: cache.heads, entries: cache.entries,
+    inherited: cache.overflow, overflow: Dict<Application, i32>()
+  }
 
 // A miss is -1. Only successful results can become a function or type
 // handle. Monomorphic declarations bypass the argument index entirely.
@@ -36,9 +48,12 @@ pub fn specialized<T>(cache: Specializations<T>, owner: DeclarationId, {
     pos = entry.previous
   // A recursive type can acquire its handle after registration. Probe
   // the canonical names on a miss even if every handle exists now.
-  if cache.overflow.is_empty():
+  if cache.overflow.is_empty() and cache.inherited is None:
     return -1
-  cache.overflow[Application { owner: owner.index, args }] ?? -1
+  let key = Application { owner: owner.index, args }
+  match cache.inherited
+    Some { value }: cache.overflow[key] ?? (value[key] ?? -1)
+    None: cache.overflow[key] ?? -1
 
 pub fn remember_type(~cache: Specializations<TypeId>, owner: DeclarationId, {
   args: Array<String>, names: Dict<String, i32>, target: TypeId
@@ -54,6 +69,9 @@ fn remember<T>(~cache: Specializations<T>, owner: DeclarationId, {
   args: Array<String>, names: Dict<String, i32>, target: i32
 }) -> void
   assert(not args.is_empty())
+  if cache.inherited is Some:
+    cache.overflow[Application { owner: owner.index, args }] = target
+    return
   let first = names[args.at(0)] ?? -1
   let previous = if first < 0: -1 else: cache.heads[first] ?? -1
   let depth = if previous < 0: 1 else: cache.entries.at(previous).depth + 1

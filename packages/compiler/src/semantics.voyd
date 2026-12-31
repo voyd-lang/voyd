@@ -42,7 +42,7 @@ use src::operators::{ assign, binary }
 use src::patterns::match_cases
 use src::reachable::reachable
 use src::source::{ Span, decimal }
-use src::specializations::specializations
+use src::specializations::{ for_templates, specializations }
 use src::tree::{ Decl, Expr, attribute, has_attribute, node }
 use src::type_identity::same_type
 use src::type_text::type_text
@@ -309,6 +309,7 @@ fn check_program(~w: World, verified: Array<Summary>, {
 // its own queue so no abstract witness or signature reaches Wasm codegen.
 fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [] }) -> void
   let g = w.types.graph
+  let instances = for_templates(w.instances)
   // A successful check with targets returns one summary per target unless
   // the entire concrete program passed the fast purity check. A probe can
   // still introduce the first effect and need summaries for both parts.
@@ -336,6 +337,7 @@ fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [
         continue
     var trial = w
     trial.types = for_probe(w.types)
+    trial.instances = instances
     var scope = abstract_scope(~trial.types, d, index: index)
     if d.kind is DeclKind::Requirement:
       // The implementation type is unknown. Only the declaring trait and

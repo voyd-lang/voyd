@@ -343,11 +343,11 @@ function functionBody(wat: string, name: string) {
 it("interns recursive types and ordered specializations within one analysis", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
   const source = String.raw`use src::context::register
-use src::ids::{ TypeId, declaration_id, type_id }
+use src::ids::{ FunctionId, TypeId, declaration_id, function_id, type_id }
 use src::modules::{ Request, link }
 use src::semantics::world_for
 use src::source::{ SourceFile, decimal, origin }
-use src::specializations::{ remember_type, specializations, specialized }
+use src::specializations::{ for_templates, remember_function, remember_type, specializations, specialized }
 use src::type_identity::same_type
 use src::types::{ Types, describe, for_probe, type_at, type_count, type_for, type_present, types_for }
 
@@ -355,6 +355,7 @@ fn shared_prefix() -> void
   let owner = declaration_id(0)
   let other = declaration_id(1)
   var index = specializations<TypeId>()
+  var functions = specializations<FunctionId>()
   var names = Dict<String, i32>().set("i32", 0)
   let pending = ["i32", "Node"]
   remember_type(~index, owner, args: pending, names: names, target: type_id(90))
@@ -366,10 +367,21 @@ fn shared_prefix() -> void
     let args = ["i32", name, "i32"]
     remember_type(~index, owner, args: args, names: names, target: type_id(i))
     remember_type(~index, other, args: args, names: names, target: type_id(i + 32))
+    remember_function(~functions, owner, args: args, names: names, target: function_id(i))
+  let shared = for_templates(functions)
+  var trial = shared
+  let fresh = ["Node", "T1"]
+  remember_function(~trial, owner, args: fresh, names: names, target: function_id(80))
+  remember_function(~trial, other, args: ["abstract"], names: names, target: function_id(81))
+  assert(specialized(trial, owner, args: fresh, names: names) == 80)
+  assert(specialized(trial, other, args: ["abstract"], names: names) == 81)
+  assert(specialized(functions, owner, args: fresh, names: names) == -1)
+  assert(specialized(shared, other, args: ["abstract"], names: names) == -1)
   for i in 0..<32:
     let name = "T" + decimal(i)
     let args = ["i32", name, "i32"]
     assert(specialized(index, owner, args: args, names: names) == i)
+    assert(specialized(trial, owner, args: args, names: names) == i)
     assert(specialized(index, other, args: args, names: names) == i + 32)
     assert(specialized(index, owner, args: ["i32", name], names: names) == -1)
     assert(specialized(index, owner, args: ["i32", "i32", name], names: names) == -1)

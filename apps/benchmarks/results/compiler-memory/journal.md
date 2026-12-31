@@ -2112,3 +2112,37 @@ The focused SDK and host suites passed. Tested 829 mixed requests with
 after the final edit, and another 392 edits across optimization and
 instrumentation modes. Added the transition from release to raw to
 patched raw to release in the existing cache comparison.
+
+## Keep temporary function registrations private
+
+A generic body can instantiate another function with either abstract
+or entirely concrete arguments. Each trial used to copy the existing
+overflow dictionary on the first path, or the arrays of concrete
+specializations on the second. Keep the existing chains and read
+through to the inherited dictionary after a private miss. Start each
+trial from the same empty set of changes. The type index already
+uses the private suffix described above.
+
+Three measured checks after three warmups on 6,500 models, in ms.
+Each model has a generic body and a call with a different concrete type.
+
+| Concrete prefix and registration during the trial | Shared on write | Private overflow only | All additions private |
+| --- | ---: | ---: | ---: |
+| Distinct first arguments, new concrete application | 440.66 | 441.86 | 305.22 |
+| Common first argument, new concrete application | 598.90 | 554.03 | 309.10 |
+| Common first argument, new abstract application | 368.33 | 291.44 | 304.30 |
+
+These runs used the prototype. The final code keeps the original empty
+index when there is nothing to inherit. Moving the two work queues to
+their final pages before checking templates made little difference.
+Verified access to both kinds of inherited entries, trial isolation and
+abstract and concrete additions in the existing interning fixture.
+Compared 710 generated programs with and without caching against the
+preceding build, plus conformance, host tests and bootstrap parity.
+
+A separate scanner trial shared a layout object for tokens with the
+same line, indentation and documentation. The smaller tokens cut the
+allocation estimate by about 2.5 MB, but added a dependent load in the
+parser. Frozen time moved from 178.76 to 180.36 ms, and the merged
+workload's median process peak moved from 640,136 to 870,976 KiB
+over four rounds. Kept the original representation.
