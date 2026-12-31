@@ -50,6 +50,32 @@ pub fn remember(request: Request, graph: Graph, {
   last.update() do(~slot):
     slot = Some { value: Workspace { entry: request.entry, root: request.root, paths, library, graph, parts } }
 
+// Validate a changed file before the editor asks the reader for another
+// layer of its imports. Revisit uses the very same document when it patches
+// the bound graph. This cache is private to the attempted traversal.
+pub fn replacement(~cache: ParseCache, file: SourceFile, { module: String }) -> Optional<ModuleSyntax>
+  let previous = match cache.previous[module]
+    Some { value }: value
+    None: return None {}
+  if previous.document.input.file != file.file:
+    return None {}
+  let current = cache.current[module] ?? previous
+  if current.document.input.source == file.source:
+    return Some { value: current }
+  let parsed = previous.document.parsed
+  let syntax = module_syntax(~cache, file, module: module, root: previous.root)
+  let next = syntax.document.parsed
+  if not next.diagnostics.is_empty() or syntax.references != previous.references or
+    next.no_prelude != parsed.no_prelude or next.doc != parsed.doc or
+    next.declarations.len() != parsed.declarations.len():
+    return None {}
+  let first = syntax.document.reused_prefix
+  let suffix = syntax.document.reused - first
+  for n in first..<(next.declarations.len() - suffix):
+    if not same_header(parsed.declarations.at(n), next.declarations.at(n), editor: cache.editor):
+      return None {}
+  Some { value: syntax }
+
 pub fn revisit(~cache: ParseCache, request: Request, { library: Array<SourceFile> }) -> Optional<Revisited>
   match last.get()
     Some { value }:
@@ -62,7 +88,6 @@ pub fn revisit(~cache: ParseCache, request: Request, { library: Array<SourceFile
         if request.files.at(i).file != path:
           return None {}
         i += 1
-      cache.current = cache.previous
       var graph = value.graph
       var changed = Array<i32>()
       i = -1
@@ -74,25 +99,23 @@ pub fn revisit(~cache: ParseCache, request: Request, { library: Array<SourceFile
           cache.unchanged.push(old.file)
           continue
         let file = request.files.at(part.input)
-        let previous = cache.previous[part.module] ?? panic("Missing prior syntax")
-        let parsed = previous.document.parsed
-        let syntax = module_syntax(~cache, file, module: part.module, root: previous.root)
+        let syntax = match replacement(~cache, file, module: part.module)
+          Some { value }: value
+          None: return None {}
         let next = syntax.document.parsed
-        if not next.diagnostics.is_empty() or syntax.references != previous.references or
-          next.no_prelude != parsed.no_prelude or next.doc != parsed.doc or
-          next.declarations.len() != parsed.declarations.len():
-          return None {}
         graph.sources[i] = file
         let prefix = syntax.document.reused_prefix
         let suffix = syntax.document.reused - prefix
         for n in prefix..<(next.declarations.len() - suffix):
-          let d = next.declarations.at(n)
-          if not same_header(parsed.declarations.at(n), d):
-            return None {}
-          graph.declarations[part.first + n] = d
+          graph.declarations[part.first + n] = next.declarations.at(n)
           changed.push(part.first + n)
       var next = value
-      next.graph = graph
+      // Recovery is usable for this query if every import and header
+      // survived. Keep the last strictly parsed graph for future edits.
+      if cache.recovered.is_empty():
+        next.graph = graph
+      else:
+        graph.deferred_errors = cache.recovered
       last.update() do(~slot):
         slot = Some { value: next }
       Some { value: Revisited { graph, revision: Revision { compatible: true, changed } } }

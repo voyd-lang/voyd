@@ -1,0 +1,112 @@
+//! Compare observations only after checking. A moved type or effect
+//! annotation can require fresh semantic slots without changing navigation
+//! in unrelated files. Keep token consumers of any edited file in the scan.
+use src::editor_bindings::Reference
+use src::incremental::Update
+use src::kinds::DeclKind
+use src::loader::LoadedGraph
+use src::modules::Graph
+use src::observations::{ Trace, Use }
+use src::revisions::same_outline
+use src::source::{ SourceFile, Span, same_span }
+
+pub obj Checked { graph: Graph, trace: Trace }
+
+// Keep the exact base for the SDK's last complete projection. A failed
+// revision can read this history but can never replace any part of it.
+pub obj History {
+  previous?: Checked, consecutive: bool, library_tokens: Dict<Span, Span>,
+  references: Dict<String, Array<Reference>>
+}
+
+pub fn empty_history() -> History
+  History { consecutive: false, library_tokens: Dict<Span, Span>(), references: Dict<String, Array<Reference>>() }
+
+pub fn same_files(before: Array<SourceFile>, after: Array<SourceFile>) -> bool
+  if before.len() != after.len():
+    return false
+  for i in 0..<before.len():
+    if before.at(i).file != after.at(i).file:
+      return false
+  true
+
+// A whole file of replayed positional functions has no argument labels
+// to link from another file. Other stable bodies can skip navigation but
+// still need their declaration tokens for callers and receiver queries.
+pub obj Retained { files: Set<String>, bodies: Set<String> }
+
+pub fn retained_files(previous: Checked, loaded: LoadedGraph, {
+  references: Dict<String, Array<Reference>>, update: Update, compatible: bool, valid: bool
+}) -> Retained
+  var kept = Retained { files: Set<String>(), bodies: Set<String>() }
+  let graph = loaded.graph
+  let counts = update.replayed?.counts ?? Dict<String, i32>()
+  let scoped = not graph.scopes.is_empty() or not previous.graph.scopes.is_empty()
+  var changed = Set<String>()
+  var i = -1
+  for source in graph.sources:
+    i += 1
+    if source.source != previous.graph.sources.at(i).source:
+      changed.insert(source.file)
+  var dirty = changed
+  var candidates = Set<String>()
+  for item in loaded.documents:
+    let doc = item.value.document
+    let file = doc.input.file
+    if changed.contains(file) or graph.trusted.contains(item.key):
+      continue
+    let count = counts[item.key] ?? -1
+    let declarations = doc.parsed.declarations
+    if count != declarations.len() and (scoped or (not valid and not compatible)):
+      continue
+    // Re-resolve paths and aliases if even one prior target may have
+    // moved. An import with no matching reference also needs a stable
+    // binding environment before it can be skipped.
+    for ref in references[file] ?? Array<Reference>():
+      if changed.contains(ref.definition.file) or changed.contains(ref.alias?.file ?? ""):
+        dirty.insert(file)
+        break
+    if dirty.contains(file):
+      continue
+    if count == declarations.len():
+      kept.files.insert(file)
+      continue
+    if compatible and count >= 0:
+      var n = count
+      for d in declarations:
+        if d.kind is DeclKind::Import:
+          n += 1
+      if n == declarations.len():
+        kept.files.insert(file)
+        continue
+    candidates.insert(file)
+  if not valid or candidates.is_empty() or (not compatible and not same_outline(previous.graph, graph)):
+    return kept
+  let a = previous.trace
+  let b = update.analysis.trace
+  if update.local or (same(a.references, b.references, dirty: dirty, file: (item) => item.span.file, equal: same_use) and
+    same(a.locals, b.locals, dirty: dirty, file: (item) => item.span.file, equal: (x, y) => x == y) and
+    same(a.inferred, b.inferred, dirty: dirty, file: (item) => item.span.file, equal: (x, y) => x == y)):
+    kept.bodies = candidates
+  kept
+
+fn same_use(a: Use, b: Use) -> bool
+  same_span(a.span, b.span) and same_span(a.target, b.target) and same_span(a.receiver, b.receiver) and
+    a.name == b.name and a.generated == b.generated
+
+// A different visit order is a miss. Re-index the checked trace in that case.
+fn same<T>(before: Array<T>, after: Array<T>, {
+  dirty: Set<String>, file: fn(T): () -> String, equal: fn(T, T): () -> bool
+}) -> bool
+  var cursor = 0
+  for value in after:
+    if dirty.contains(file(value)):
+      continue
+    while cursor < before.len() and dirty.contains(file(before.at(cursor))):
+      cursor += 1
+    if cursor >= before.len() or not equal(before.at(cursor), value):
+      return false
+    cursor += 1
+  while cursor < before.len() and dirty.contains(file(before.at(cursor))):
+    cursor += 1
+  cursor == before.len()

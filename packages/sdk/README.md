@@ -268,6 +268,10 @@ Pass the start of a member token to inspect its receiver. An unresolved call
 can contribute candidates. Inspect diagnostics before applying an edit.
 
 Use `analyze(options)` for a fresh check or keep one session per workspace.
+`session.analyze(options)` returns diagnostics and available navigation facts
+for the supplied text, including incomplete edits. After a failed check, the
+next query compares its inputs with the last successful check. Moving
+`memberAt` refreshes receiver choices even if the source stayed the same.
 `session.stats()` reports module and body reuse when a cached guest is idle.
 `clear()` releases the previous project. Supply `files` for an in-memory tree,
 or `entryPath`, `sourceRoot` and a synchronous `readFile(path)` for an overlay.

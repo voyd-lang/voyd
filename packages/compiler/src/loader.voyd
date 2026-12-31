@@ -33,12 +33,18 @@ pub obj LoadedGraph {
 pub obj Batch { queries: Array<Lookup>, files: Array<Loaded> }
 pub obj Probed { result: LoadedGraph, batches: Array<Batch> }
 
-pub fn reopen(request: Request, library: Array<SourceFile>) -> Optional<LoadedGraph>
+pub fn prior_syntax({ editor: bool }) -> ParseCache
   var parsed = empty_cache()
+  parsed.editor = editor
   parsed.previous = syntax.get()
+  parsed.current = parsed.previous
+  parsed
+
+pub fn reopen(request: Request, library: Array<SourceFile>, { cache: ParseCache }) -> Optional<LoadedGraph>
+  var parsed = cache
   match revisit(~parsed, request, library: library)
     Some { value }:
-      publish(parsed, valid: true)
+      publish(parsed, valid: parsed.recovered.is_empty())
       Some { value: LoadedGraph {
         graph: value.graph, documents: parsed.current,
         unchanged: parsed.unchanged, changed: parsed.changed,
@@ -50,7 +56,7 @@ pub fn reopen(request: Request, library: Array<SourceFile>) -> Optional<LoadedGr
 /// As in a bootstrap build, only the reachable files are parsed.
 pub fn load_workspace(request: Request, library: Array<SourceFile>, { cache: bool = false, editor: bool = false }) -> LoadedGraph
   if cache:
-    match reopen(request, library)
+    match reopen(request, library, cache: prior_syntax(editor: editor))
       Some { value }: return value
       None: void
   else:

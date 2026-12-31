@@ -61,9 +61,22 @@ pub fn issue(~frame: Frame, span: Span, { message: String, code: DiagnosticCode 
 pub fn include(~into: Array<Origin>, items: Array<Origin>, { at: String = "" }) -> void
   for item in items:
     var next = item
-    next.field = at + item.field
-    if not into.contains(next):
+    if at != "":
+      next.field = at + item.field
+    if not contains_origin(into, next):
       into.push(next)
+
+// Most leaves come from distinct projections of the same input. Compare
+// the path before asking for structural equality of masks and nested calls.
+fn contains_origin(sources: Array<Origin>, item: Origin) -> bool
+  for other in sources:
+    if other.input != item.input or other.field != item.field or other.member != item.member or
+      other.trait_id != item.trait_id or other.operation != item.operation or other.cleanup != item.cleanup:
+      continue
+    if (other.mask.is_empty() and item.mask.is_empty() and other.via.is_empty() and item.via.is_empty()) or
+      (other.mask == item.mask and other.via == item.via):
+      return true
+  false
 
 // Array indices share one abstract element. Writing an element can add a
 // callable without replacing the callbacks stored at other indices.

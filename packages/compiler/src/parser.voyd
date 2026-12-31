@@ -571,10 +571,17 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
         decl.result_names = p.positional
   decl.header = extent(p, info.span)
   if follows(p, "="):
+    let start = p.pos
     let sign = advance(~p)
     if newline(p) or done(p):
       report(~p, sign.span, message: "A short '=' body requires an expression on the same line")
     decl.body = expression(~p)
+    if p.recover and not p.template and decl.result != "" and not p.diagnostics.is_empty():
+      // Preserve a complete, explicitly typed header while editing a
+      // short body. As in block recovery, discard the entire expression.
+      synchronize(~p, start)
+      let hole = extent(p, sign.span)
+      decl.body = node(ExprKind::Block {}, hole, items: [node(ExprKind::Missing {}, hole)])
   else:
     let may_omit = requirement or has_attribute(info, Directive::Intrinsic {}) or has_attribute(info, Directive::External {})
     if not may_omit or (not done(p) and current(p).indent > first.indent):

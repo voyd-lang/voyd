@@ -106,11 +106,15 @@ Only a complete index from the immediately preceding successful compile or check
 
 #### Semantic dependencies
 
-Each compiler session owns one successful [checked snapshot](src/incremental.voyd). Its initial world contains the registered signatures before body checking. [Declaration keys](src/revisions.voyd) use the logical module, declaration kind, owner, trait, name and ordinal within the overload group. The entire binding environment guards lookups, including absent overloads, imports and implementations. A change to membership, signatures or declaration order rebuilds the binding snapshot. When an earlier edit only moves an ordinary primitive function without attributes or defaults, the checker can reuse its signature and refresh its positions. Only exact, lookup-free primitive bodies can be replayed across that boundary.
+Each compiler session owns one successful [checked snapshot](src/incremental.voyd). Its initial world contains the registered signatures before body checking. The entire binding environment guards lookups, including absent overloads, imports and implementations. A change to membership, signatures or declaration order rebuilds the binding snapshot. When an earlier edit only moves an ordinary primitive function without attributes or defaults, the checker can reuse its signature and refresh its positions.
+
+After a binding change, only identical, lookup-free primitive functions can replay. The [revision comparison](src/revisions.voyd) matches free functions by qualified name and ordinal in the binder's original overload group. It verifies the physical source and span, comparing the full declaration when the file changed. Aliases, methods and generated specializations cannot stand in for a source declaration.
 
 Within a compatible environment the [dependency graph](src/dependencies.voyd) starts from the changed declarations and follows reverse edges through specializations, direct callers, competing candidates, constants, closures and dispatch targets. The checker replays independent bodies in normal queue order, preserving the unvisited suffix after a diagnostic. It regenerates derived targets, validates generic templates and solves recursive effect summaries again. Missing imports are reported together once re-exports stabilize. The checker can still use the remaining bindings.
 
-After a signature or body error, the checker probes independent declarations from the last clean snapshot for additional diagnostics. The editor also keeps locals, references and inferred return types from successful probes. It can recover these facts after a type declaration fails to resolve without reporting additional errors from those probes. A failed check drops the semantic snapshot. The parser can still reuse valid syntax.
+After a signature or body error, the checker probes independent declarations for additional diagnostics. Each trial starts with the validated types and registers the targets it visits on demand. The editor keeps locals, references and inferred return types from successful probes. It can recover these facts after a type declaration fails to resolve without reporting additional errors from those probes. Failed builds drop the semantic snapshot. The editor keeps its last successful snapshot and compares graphs again if the parser has advanced past it.
+
+The [effect solver](src/effects.voyd) indexes callers of each target, including dispatch alternatives and closures. Each round revisits callers of changed summaries in the original order. The solve owns one mutable cell per new summary and publishes immutable values at convergence. A template probe can reuse the verified concrete prefix while dispatch, handler and request inputs stay fixed. New handler requirements or changed inputs force a full solve.
 
 A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph. The compiler checks the edited function and compares both syntax and typed instructions. Only matching spans, types and dependencies with restricted literal, operator or local read changes qualify. Folded literal functions with potential users take the ordinary dependency path.
 
@@ -129,16 +133,31 @@ analyzer takes only the source reader capability. Its program excludes Wasm
 emission, linking and post-link optimization.
 
 The [editor loader](src/editor_loader.voyd) replays source probes in traversal
-order against the current reader. A changed earlier layer forces resolution
-before following more dependencies. [Observations](src/observations.voyd)
+order against the current reader. Before following a changed file's previous
+dependencies, it checks the parsed paths, prelude and declaration headers.
+Any mismatch restarts discovery. [Observations](src/observations.voyd)
 record local scopes, inferred results, selected overloads and member candidates
 during checking. Speculative candidates can contribute to completion, while
 navigation uses committed choices. [The index](src/editor_index.voyd) resolves
-token ranges, aliases and structural field origins. The SDK can retain unchanged
-file outlines. It reuses all previous body locations only for a local edit whose
-binding names and token ranges still agree. An error discards the successful
-semantic snapshot. [The SDK](../sdk/src/analysis/model.ts) exposes immutable
-source facts without depending on compiler-private IDs or checked IR.
+token ranges, aliases and structural field origins. The editor can reuse
+signatures across positional parameter renames in simple free functions.
+Within the same binding environment, it also replays reads of primitive
+fields on object parameters. A receiver query always revisits the requested
+body. A checked body without calls can replace its observations in place
+when its declaration name stays fixed and its local and reference counts
+still match. Otherwise the checker rebuilds them in queue order.
+
+[The SDK](../sdk/src/analysis/model.ts) exposes immutable source facts. It
+retains unchanged library files and files of replayed positional functions
+with stable imports. [Editor history](src/editor_reuse.voyd) compares the
+checked observations of other files and revisits consumers of moved tokens.
+Even after scanning a file, the guest can retain its reference list if all
+the resolved targets, aliases and ranges still agree. A local edit can reuse
+all body locations only when names and token ranges still agree. The guest
+sends the changed interval of the inferred effect
+rows after comparing the final names, written rows and locations. Both sides
+base updates on the last successful check. A failed query returns current
+diagnostics and available navigation facts without becoming the new base.
 
 ## Runtime assembly and linking
 

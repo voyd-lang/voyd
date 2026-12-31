@@ -30,7 +30,7 @@ pub fn implicit_element(d: Decl) -> bool
   d.result == "" and d.generics.names.is_empty() and returns_markup(d.body)
 
 pub fn element_signatures(graph: Graph) -> Graph
-  if not graph.diagnostics.is_empty():
+  if graph.markup.is_empty() or not graph.diagnostics.is_empty():
     return graph
   var candidates = Array<i32>()
   for index in 0..<graph.declarations.len():

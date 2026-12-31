@@ -3,19 +3,26 @@
 //! grant in this record, and never promote an unsuccessful check.
 use src::source::Span
 use src::context::World
-use src::dependencies::{ Dependencies, dependencies, invalidated }
+use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated }
 use src::diagnostics::is_error
 use src::ids::function_id
 use src::kinds::{ DeclKind, InstructionKind }
 use src::local_edits::local_edit
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
-use src::observations::{ Trace, observations, same_names }
+use src::observations::{ Trace, observations, replace_frame, same_names }
 use src::program::{ Replacement, unit }
-use src::revisions::{ DeclarationKey, Revision, changes, declaration_keys }
+use src::revisions::{ Revision, changes, matching_functions }
 use src::semantics::{ Analysis, check_target, checked_analysis, signatures, world_for }
 
-pub obj Update { analysis: Analysis, local: bool, edits: Array<Replacement> }
+pub obj Update {
+  analysis: Analysis, local: bool, edits: Array<Replacement>,
+  replayed?: Replay
+}
+
+// A new binding environment permits only independent functions to replay.
+// With compatible signatures we can also replay closed calls.
+pub obj Replay { compatible: bool, counts: Dict<String, i32> }
 
 pub obj Settings { include_tests: bool, all_tests: bool, fold_literals: bool, editor?: Span }
 pub obj Stats {
@@ -30,8 +37,7 @@ pub fn empty_stats() -> Stats
   }
 
 obj Snapshot {
-  settings: Settings, keys: Array<DeclarationKey>, initial: World,
-  deps: Dependencies, analysis: Analysis
+  settings: Settings, initial: World, deps: Dependencies, analysis: Analysis
 }
 
 let previous = Ref<Optional<Snapshot>>(None {})
@@ -56,16 +62,22 @@ pub fn update_analysis(input: Graph, settings: Settings, { revision?: Revision }
   let result = match saved
     Some { value }:
       let old = value.initial.types.graph
-      if settings == value.settings:
+      var prior = value.settings
+      if prior.editor is Some and settings.editor is Some:
+        // A receiver query changes observations, never the signatures.
+        prior.editor = settings.editor
+      if settings == prior:
         // Only consecutive closed loads can supply a revision. The loader
         // checks every replaced header and the parser proves its unchanged
         // prefix and suffix. A different traversal always compares graphs.
         // Inferred component signatures can change when the syntax header
         // stayed fixed. Compare semantic headers before reusing target slots.
-        let derived = revision is Some and (old.declarations.any(implicit_element) or graph.declarations.any(implicit_element))
-        let delta = if derived: changes(old, graph, keys: value.keys) else: revision ?? changes(old, graph, keys: value.keys)
+        let derived = revision is Some and not graph.markup.is_empty() and
+          (old.declarations.any(implicit_element) or graph.declarations.any(implicit_element))
+        let supplied = if derived: None {} else: revision
+        let delta = supplied ?? changes(old, graph, editor: settings.editor is Some)
         if delta.compatible:
-          refresh(~stats, value, graph: graph, revision: delta)
+          refresh(~stats, value, graph: graph, revision: delta, settings: settings)
         else:
           start(~stats, graph, settings: settings, prior: saved)
       else:
@@ -73,6 +85,11 @@ pub fn update_analysis(input: Graph, settings: Settings, { revision?: Revision }
     None:
       start(~stats, graph, settings: settings)
   publish_stats(stats)
+  // Editor errors are transient. Keep the last clean graph as the base
+  // for the next comparison, never the partially checked world.
+  if settings.editor is Some and not result.analysis.diagnostics.is_empty() and is_error(result.analysis.diagnostics.at(0)):
+    previous.update() do(~slot):
+      slot = saved
   result
 
 fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) -> Update
@@ -81,9 +98,9 @@ fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) 
     Some { value }: initial.trace = observations(value)
     None: void
   let api = signatures(~initial, include_tests: settings.include_tests, all_tests: settings.all_tests)
-  let keys = declaration_keys(graph)
   var w = initial
   var replay = Array<Replacement>()
+  var counts = Dict<String, i32>()
   var previous: Optional<Trace> = None {}
   if w.types.diagnostics.is_empty():
     match prior
@@ -91,25 +108,30 @@ fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) 
         if initial.trace.enabled:
           previous = Some { value: value.analysis.trace }
         stats.invalidated_bodies = value.deps.origins.len()
+        let matches = matching_functions(value.initial.types.graph, graph)
         var i = -1
         for target in initial.targets:
           i += 1
           if target.origin < 0:
             continue
-          let key = keys.at(target.origin)
-          let id = value.deps.independent[key] ?? -1
-          if id >= 0 and target.decl == value.initial.targets.at(id).decl:
+          let id = value.initial.monomorphic[matches.at(target.origin)] ?? -1
+          if id >= 0 and value.deps.independent.at(id):
             replay.push(Replacement { index: i, previous: value.deps.functions.at(id) })
+            if initial.trace.enabled:
+              count_replay(~counts, target.decl)
             stats.invalidated_bodies -= 1
       None: void
   let result = checked_analysis(~w, api, fold_literals: settings.fold_literals, replay: replay, previous: previous)
-  commit(~stats, w, settings: settings, initial: initial, keys: keys, analysis: result, replay: replay)
+  var update = commit(~stats, w, settings: settings, initial: initial, analysis: result, replay: replay)
+  if not counts.is_empty():
+    update.replayed = Some { value: Replay { compatible: false, counts } }
+  update
 
-fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision }) -> Update
+fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision, settings: Settings }) -> Update
   var initial = saved.initial
   initial.types.graph = graph
   if initial.trace.enabled:
-    initial.trace = observations(initial.trace.member)
+    initial.trace = observations(settings.editor)
   let fixed = initial.targets.len()
   stats.signatures = fixed
   stats.reused_signatures = fixed
@@ -125,15 +147,17 @@ fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision })
       f.span = target.decl.span
       f.body = unit(f.span)
       initial.functions[slot] = f
-  if dirty.is_empty():
+  let same_query = settings.editor == saved.settings.editor and graph.deferred_errors.is_empty()
+  if same_query and dirty.is_empty():
     stats.reused_bodies = saved.deps.origins.len()
     var current = saved
     current.initial = initial
     retain(current)
     return Update { analysis: current.analysis, local: true, edits: [] }
-  match recheck(~stats, saved, initial: initial, revision: revision)
-    Some { value }: return value
-    None: void
+  if same_query:
+    match recheck(~stats, saved, initial: initial, revision: revision)
+      Some { value }: return value
+      None: void
   // Rebuild derived targets in queue order. Re-run the fixed point for
   // effects, including indirect callbacks and recursive groups, against
   // the current bodies before reaching the backend.
@@ -143,25 +167,39 @@ fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision })
       stats.invalidated_bodies += 1
   var w = initial
   var replay = Array<Replacement>()
+  var counts = saved.deps.sheets
+  let query = initial.trace.member
   for i in 0..<fixed:
-    if not changed.at(i) and saved.deps.reusable.at(i):
+    if not saved.deps.reusable.at(i):
+      continue
+    // A cursor probe must revisit its receiver even when the body's
+    // resolved field references are otherwise eligible for replay.
+    let span = initial.targets.at(i).decl.span
+    let requested = query.file == span.file and query.start >= span.start and query.start < span.end
+    if not changed.at(i) and not requested:
       replay.push(Replacement { index: i, previous: saved.deps.functions.at(i) })
+    else:
+      if initial.trace.enabled:
+        count_replay(~counts, initial.targets.at(i).decl, amount: -1)
   var previous: Optional<Trace> = None {}
   if initial.trace.enabled:
     previous = Some { value: saved.analysis.trace }
   let result = checked_analysis(~w, saved.analysis.api,
     fold_literals: saved.settings.fold_literals, replay: replay, previous: previous)
-  commit(~stats, w, settings: saved.settings, initial: initial, keys: saved.keys, analysis: result, replay: replay)
+  var update = commit(~stats, w, settings: settings, initial: initial, analysis: result, replay: replay)
+  if initial.trace.enabled:
+    update.replayed = Some { value: Replay { compatible: true, counts } }
+  update
 
 fn commit(~stats: Stats, w: World, {
-  settings: Settings, initial: World, keys: Array<DeclarationKey>, analysis: Analysis, replay: Array<Replacement>
+  settings: Settings, initial: World, analysis: Analysis, replay: Array<Replacement>
 }) -> Update
   stats.signatures = initial.targets.len()
   if analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0)):
     stats.reused_bodies = replay.len()
     stats.checked_bodies = w.targets.len() - stats.reused_bodies
-    let deps = dependencies(w, analysis.view, fixed: stats.signatures, keys: keys)
-    retain(Snapshot { settings, keys, initial, deps, analysis })
+    let deps = dependencies(w, analysis.view, fixed: stats.signatures)
+    retain(Snapshot { settings, initial, deps, analysis })
   else:
     var complete = 0
     for target in w.targets:
@@ -179,6 +217,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
   var edits = Array<Replacement>()
   var w = initial
   var checked = 0
+  var trace = saved.analysis.trace
   for index in revision.changed:
     let slot = initial.monomorphic[index] ?? -1
     if slot < 0:
@@ -188,10 +227,12 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     if not (d.kind is DeclKind::Function) or target.result == "" or d.owner != "" or not d.attributes.is_empty() or not d.metadata.is_empty():
       return None {}
     let prior = saved.initial.targets.at(slot).decl
-    if prior.span != d.span:
+    let moved = prior.span != d.span or prior.params != d.params
+    let reusable = initial.trace.enabled and initial.trace.member.file == "" and saved.deps.reusable.at(slot)
+    if moved and not reusable:
       return None {}
     let before = prior.body
-    if before == d.body:
+    if not moved and before == d.body:
       continue
     let old = saved.deps.functions.at(slot)
     // A folded constant also changes every direct user. Let normal
@@ -204,10 +245,11 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if not local_edit(old, next, before: before, after: d.body):
-      return None {}
-    if initial.trace.enabled and not same_names(before, d.body):
-      return None {}
+    if moved or not local_edit(old, next, before: before, after: d.body) or
+      (initial.trace.enabled and not same_names(before, d.body)):
+      if not reusable or not isolated(w, slot, prior: prior) or
+        not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
+        return None {}
     current.deps.functions[slot] = next
     let live = saved.deps.live.at(slot)
     if live >= 0:
@@ -216,8 +258,12 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
   stats.checked_bodies = checked
   stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
   stats.invalidated_bodies = stats.checked_bodies
+  current.analysis.trace = trace
   retain(current)
-  Some { value: Update { analysis: current.analysis, local: true, edits } }
+  var result = Update { analysis: current.analysis, local: true, edits }
+  if initial.trace.enabled:
+    result.replayed = Some { value: Replay { compatible: true, counts: saved.deps.sheets } }
+  Some { value: result }
 
 fn retain(snapshot: Snapshot) -> void
   previous.update() do(~value):

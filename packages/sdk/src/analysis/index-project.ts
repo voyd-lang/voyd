@@ -7,13 +7,14 @@ import type {
   Import,
   Module,
   ReceiverMember,
+  Reference,
 } from "./model.js";
 import type { Index, Inferred } from "./wire.js";
 
 type Shared = {
   inferred: Map<string, Inferred>;
-  locals: Definition[];
-  references: Index["references"];
+  locals: Map<string, Definition[]>;
+  uses: Map<string, Reference[]>;
   bindings: Index["bindings"];
   markup: Index["markup"];
   members?: ReceiverMember[];
@@ -23,6 +24,7 @@ export type Projection = {
   analysis: Analysis;
   files: Map<string, FileIndex>;
   shared: Shared;
+  rows: Index["rows"];
 };
 
 /** A delta is legal only after the checker has verified identical
@@ -34,29 +36,28 @@ export function indexProject(index: Index, previous?: Projection): Projection {
   const files = new Map(
     index.delta || index.reuse ? previous?.files : undefined,
   );
-  const shared = index.delta ? previous!.shared : observations(index, files);
+  const shared = index.delta
+    ? previous!.shared
+    : observations(index, files, previous?.shared);
+  const retained = new Set(index.retained);
   for (const sheet of index.files)
     files.set(sheet.input.file, declarations(sheet, shared.inferred));
   const modules: Record<string, Module> = Object.create(null);
-  const localsByFile = new Map<string, Definition[]>();
-  for (const local of shared.locals) {
-    const file = local.span.file;
-    const locals = localsByFile.get(file);
-    if (locals) locals.push(local);
-    else localsByFile.set(file, [local]);
-  }
   const sources: Record<string, string> = Object.create(null);
   const exported: Record<string, Binding[]> = Object.create(null);
   const scopes = new Map<string, Span>();
   const definitions: Definition[] = [];
+  const references: Reference[] = [];
   const imports: Import[] = [];
   for (const [file, unit] of files) {
     sources[file] = unit.source;
+    if (!index.delta)
+      for (const use of shared.uses.get(file) ?? []) references.push(use);
     if (!unit.module) continue;
-    const locals = localsByFile.get(file);
+    const locals = shared.locals.get(file);
     const prior = previous?.files.get(file);
     modules[file] =
-      index.delta && prior === unit
+      (index.delta && prior === unit) || retained.has(file)
         ? previous!.analysis.modules[file]!
         : locals?.length
           ? { ...unit.module, definitions: [...unit.definitions, ...locals] }
@@ -88,24 +89,40 @@ export function indexProject(index: Index, previous?: Projection): Projection {
     const span = scopes.get(scope);
     return span ? [{ scope: span, name, definition }] : [];
   });
+  const rows = effectRows(index, previous?.rows);
+  const sameRows = rows === previous?.rows;
+  // Definitions are frozen through their modules. References and new
+  // effect rows are frozen where they enter the cache. Only the new flat
+  // arrays need freezing here, even on a project with many untouched files.
   const analysis = freeze({
     markup,
     modules,
     sources,
-    definitions,
+    definitions: Object.freeze(definitions),
     imports,
     exports: exported,
     diagnostics: index.diagnostics,
-    references: shared.references,
-    inferredEffects: index.delta
+    references: index.delta
+      ? previous!.analysis.references
+      : Object.freeze(references),
+    inferredEffects: sameRows
       ? previous!.analysis.inferredEffects
-      : index.rows.filter((row) => !("written" in row)),
-    effectAdditions: index.delta
+      : Object.freeze(rows.filter((row) => !("written" in row))),
+    effectAdditions: sameRows
       ? previous!.analysis.effectAdditions
-      : index.rows.filter((row) => "written" in row),
+      : Object.freeze(rows.filter((row) => "written" in row)),
     members: shared.members,
   });
-  return { analysis, files, shared };
+  return { analysis, files, shared, rows };
+}
+
+function effectRows(index: Index, previous: Index["rows"] = []) {
+  const { row_prefix: start = 0, row_suffix: suffix = 0 } = index;
+  const end = previous.length - suffix;
+  if (index.delta || (start === end && !index.rows.length)) return previous;
+  const rows = freeze(index.rows);
+  if (!start && !suffix) return rows;
+  return previous.slice(0, start).concat(rows, previous.slice(end));
 }
 
 export function missingSource(diagnostic: Diagnostic): Analysis {
@@ -126,12 +143,13 @@ export function missingSource(diagnostic: Diagnostic): Analysis {
 function observations(
   index: Index,
   files: ReadonlyMap<string, FileIndex>,
+  previous?: Shared,
 ): Shared {
   const sources = new Map<string, string>();
   for (const [file, unit] of files) sources.set(file, unit.source);
   for (const sheet of index.files)
     sources.set(sheet.input.file, sheet.input.source);
-  const locals = index.locals.map(
+  const definitions = index.locals.map(
     (local): Definition => ({
       kind: local.parameter ? "parameter" : "variable",
       name: local.name,
@@ -144,7 +162,7 @@ function observations(
   );
   for (const field of index.fields) {
     const source = sources.get(field.span.file)!;
-    locals.push({
+    definitions.push({
       kind: "field",
       name: field.name,
       span: field.token,
@@ -169,28 +187,51 @@ function observations(
             : undefined,
       }))
     : undefined;
-  // Checker visits are in dependency order. Navigation follows source order.
-  const order = new Map([...sources.keys()].map((file, i) => [file, i]));
-  index.references.sort(
-    ({ span: a }, { span: b }) =>
-      order.get(a.file)! - order.get(b.file)! ||
-      a.start - b.start ||
-      a.end - b.end,
+  // Keep the compiler-proven unchanged files as immutable units. A later
+  // edit can replace the outline while reusing just its local definitions.
+  const locals = groupByFile(definitions);
+  const uses = groupByFile(
+    index.references.map(({ span, definition, generated, alias }) => ({
+      ...(alias && { alias }),
+      span,
+      definition: generated ? { ...definition, generated } : definition,
+    })),
   );
+  // Checker visits are in dependency order. Navigation follows source order.
+  for (const items of uses.values()) {
+    items.sort(
+      ({ span: a }, { span: b }) => a.start - b.start || a.end - b.end,
+    );
+    freeze(items);
+  }
+  const retained = index.retained ?? [];
+  for (const file of retained) {
+    const names = previous!.locals.get(file);
+    if (names) locals.set(file, names);
+  }
+  for (const file of [...retained, ...(index.retained_references ?? [])]) {
+    const references = previous!.uses.get(file);
+    if (references) uses.set(file, references);
+  }
   return {
     inferred: new Map(index.inferred.map((i) => [key(i.span), i])),
     locals,
     bindings: index.bindings,
     markup: index.markup,
-    references: index.references.map(
-      ({ span, definition, generated, alias }) => ({
-        ...(alias && { alias }),
-        span,
-        definition: generated ? { ...definition, generated } : definition,
-      }),
-    ),
+    uses,
     members,
   };
+}
+
+function groupByFile<T extends { span: Span }>(items: T[]) {
+  const groups = new Map<string, T[]>();
+  for (const item of items) {
+    const file = item.span.file;
+    const group = groups.get(file);
+    if (group) group.push(item);
+    else groups.set(file, [item]);
+  }
+  return groups;
 }
 
 // Mutable consumer data must never be able to poison a later result.

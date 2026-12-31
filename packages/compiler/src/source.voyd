@@ -33,6 +33,10 @@ pub fn position_at(data: Bytes, offset: ByteOffset) -> Optional<Utf16Offset>
 
 pub fn origin(file: String) -> Span = Span { file, start: 0, end: 0 }
 
+// The editor compares whole arrays of locations on every revision.
+pub fn same_span(a: Span, b: Span) -> bool
+  a.start == b.start and a.end == b.end and a.file == b.file
+
 pub fn through(first: Span, last: Span) -> Span
   Span { file: first.file, start: first.start, end: last.end }
 
