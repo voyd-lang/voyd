@@ -14,7 +14,7 @@ use src::loader::{ LoadedGraph, Sources, load, load_workspace, parse_stats }
 use src::module_syntax::ParseStats
 use src::modules::{ Graph, Request, link }
 use src::parser::{ Document, parse, reparse }
-use src::relink::{ Image, queue_edits, relink }
+use src::relink::{ Image, Overwrite, queue_edits, relink }
 use src::runtime_schema::object_version
 use src::semantics::{ Analysis, Verified, analyze, select_program, verify_program }
 use src::source::{ Compilation, Diagnostic, SourceFile }
@@ -145,14 +145,27 @@ pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions
   let rt = project_runtime(runtime)
   publish(build_session(request, rt, options: options))
 
+pub obj Delta { changes: Changes, patched: bool, writes: Array<Overwrite> }
+
+/// The caller holds the last linked bytes from this session. A patched
+/// result sends only the overwrites, including an empty list on a hit.
+/// A full result replaces the caller's copy.
+pub fn compile_delta(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Delta
+  let rt = project_runtime(runtime)
+  let ready = build_session(request, rt, options: options, send_writes: true)
+  let writes = ready.build.writes
+  Delta { changes: publish(ready), patched: writes is Some, writes: writes ?? [] }
+
 // A suspending caller can keep its arguments in the continuation until
 // it returns. End each stage before consuming the next program graph.
-fn build_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Pending<Build>
-  emit_project(plan_session(request, rt, options: options))
+fn build_session(request: Request, rt: Runtime, {
+  options: SessionOptions, send_writes: bool = false
+}): Sources -> Pending<Build>
+  emit_project(plan_session(request, rt, options: options, send_writes: send_writes))
 
-fn plan_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Pending<Planned>
+fn plan_session(request: Request, rt: Runtime, { options: SessionOptions, send_writes: bool }): Sources -> Pending<Planned>
   let ready = prepare_session(request, rt, options: options)
-  plan_project(request, rt, ready: ready, cache: options.cache, check_only: options.check_only)
+  plan_project(request, rt, ready: ready, send_writes: send_writes, cache: options.cache, check_only: options.check_only)
 
 // End the load frame before selecting reachable functions. Keep the
 // unpruned program out of the caller that will run the optimizer.
@@ -243,12 +256,12 @@ fn prepare(request: Request, rt: Runtime, {
 
 // Release the checking and lowering frames before relocating code and
 // serializing metadata. Preserve the public index and diagnostics.
-obj Planned { generation: Generation, diagnostics: Array<Issue>, cached_functions?: i32 }
-obj Build { output: Emission, diagnostics: Array<Issue> }
+obj Planned { generation: Generation, diagnostics: Array<Issue>, cached_functions?: i32, writes?: Array<Overwrite> }
+obj Build { output: Emission, diagnostics: Array<Issue>, writes?: Array<Overwrite> }
 obj Pending<T> { build: T, api: Interfaces, index: ProjectIndex }
 
 fn plan_project(request: Request, rt: Runtime, {
-  ready: Prepared, report?: Ref<Array<Cost>>, cache: bool, check_only: bool
+  ready: Prepared, report?: Ref<Array<Cost>>, send_writes: bool = false, cache: bool, check_only: bool
 }) -> Pending<Planned>
   let update = ready.update
   let analysis = update.analysis
@@ -260,7 +273,7 @@ fn plan_project(request: Request, rt: Runtime, {
     Planned { generation: output, diagnostics: analysis.diagnostics }
   else:
     if cache:
-      cached_build(request, rt, update: update, image: ready.image, sources: ready.index.sources)
+      cached_build(request, rt, update: update, image: ready.image, sources: ready.index.sources, send_writes: send_writes)
     else:
       build(request, rt, analysis: complete(analysis), sources: ready.index.sources, report: report)
   Pending<Planned> { build: pending, api: analysis.api, index: ready.index }
@@ -277,22 +290,24 @@ fn publish(ready: Pending<Build>) -> Changes
   Changes { project, unchanged: index.unchanged, edits: index.edits }
 
 fn cached_build(request: Request, rt: Runtime, {
-  update: Update, image: Optional<Image>, sources: Array<SourceFile>
+  update: Update, image: Optional<Image>, sources: Array<SourceFile>, send_writes: bool
 }) -> Planned
   let analysis = update.analysis
   if update.local:
     match image
       Some { value }:
-        match relink(value, (index) => editable_function(analysis, index), runtime: rt, optimize: request.optimize, sources: sources)
-          Some { value: next }:
+        match relink(value, (index) => editable_function(analysis, index),
+          runtime: rt, optimize: request.optimize, sources: sources, send_writes: send_writes)
+          Some { value: linked }:
             emitted.update() do(~slot):
-              slot = Some { value: next }
+              slot = Some { value: linked.image }
             var stats = last_stats()
             stats.emitted = value.pending.len()
             stats.reused_emission = live_count(analysis) - stats.emitted
             publish_stats(stats)
-            let output = Compilation { success: true, wasm: next.wasm, diagnostics: [] }
-            return Planned { generation: output, diagnostics: analysis.diagnostics }
+            let wasm = if linked.writes is Some: "".to_bytes() else: linked.image.wasm
+            let output = Compilation { success: true, wasm, diagnostics: [] }
+            return Planned { generation: output, diagnostics: analysis.diagnostics, writes: linked.writes }
           None: void
       None: void
   build(request, rt, analysis: complete(analysis), sources: sources, cache: emitted)
@@ -360,7 +375,7 @@ fn emit_build(ready: Planned) -> Build
         Assembly: stats.emitted = value
       publish_stats(stats)
     None: void
-  Build { output, diagnostics: ready.diagnostics }
+  Build { output, diagnostics: ready.diagnostics, writes: ready.writes }
 
 // Keep emission failures first and append any semantic warnings once.
 fn finish(value: Build) -> Compilation

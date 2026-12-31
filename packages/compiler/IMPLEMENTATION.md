@@ -80,6 +80,7 @@ Call the guest through the [Voyd host ABI](../../docs/architecture/wasm-abi.md).
 | `compile_explained` | Same as `compile_project`, plus a flag selecting a closed workspace | Full project and the optional compiler cost report, collected after aggregate lowering |
 | `compile_workspace` | Same as `compile_project`, plus a flag indicating whether the caller has the previous index | Same result as `compile_edits` for a closed source tree, with a full index when the flag is false |
 | `compile_session` | Request, runtime bytes and [session options](src/compiler.voyd) | Project and index edits, optionally skipping code generation |
+| `compile_delta` | Same as `compile_session`, with the previous module held by the caller | Session changes, a `patched` flag and byte overwrites for a fixed layout |
 | `inspect_session` | Same as `compile_session` | Inspection with the session's checked graph |
 | `inspect_project` | Same as `compile_project` | Checked program, diagnostics and public contracts |
 | `document_project` | Request, runtime bytes and a namespace string | Public [signatures and comments](src/documentation.voyd) by module, with diagnostics |
@@ -121,6 +122,8 @@ A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph.
 The snapshot retains original bodies that may participate in replay or a local edit. It [packs the other reachable bodies](src/checked_cache.voyd) in preorder, sharing strings and spans and recording child counts. The first build uses the original checked program. A later full link or inspection restores the packed bodies before exposing the view. A local relink reads only the directly editable functions. The editor already omits this program and pays no packing cost.
 
 #### Executable reuse
+
+The SDK can call `compile_delta` when it still owns a private copy of the last module from the same compiler instance, before post-link. When `patched` is true, the output byte array is empty. Apply each write at its absolute byte offset. No writes means the bytes are unchanged. Otherwise use the full compilation result. The SDK keeps the private copy separate from the bytes returned to callers and the input held by the post-link cache. Checks, inspections and overlapping calls clear eligibility. Older compilers continue to send complete modules.
 
 The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, source marks, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions and verifies the old relocated bytes against the module. Runtime references, marked spans, sites, locals and source line starts must still agree.
 

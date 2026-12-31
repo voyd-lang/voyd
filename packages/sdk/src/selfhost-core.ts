@@ -74,6 +74,7 @@ export function createSelfHostedCore(
     : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
+  let lastImage: Uint8Array | undefined;
   let generation = 0;
   async function project({
     entryName,
@@ -133,9 +134,18 @@ export function createSelfHostedCore(
         ? lastIndex
         : undefined;
     lastIndex = undefined;
+    // Lease the private module bytes from before post-link with the same machine.
+    // An overlapping request cannot patch or publish this generation's copy.
+    const canPatch =
+      session &&
+      entries.compile_delta &&
+      sessionEntry === "compile_session" &&
+      !checkOnly;
+    const image = canPatch ? lastImage : undefined;
+    lastImage = undefined;
     const invocation = sessionEntry
       ? {
-          entryName: sessionEntry,
+          entryName: image ? ("compile_delta" as const) : sessionEntry,
           args: [
             request,
             object,
@@ -202,17 +212,27 @@ export function createSelfHostedCore(
     const explained = explainCosts
       ? (raw as { project: Project; costs: PerformanceCost[] })
       : undefined;
+    const delta = image ? (raw as Delta) : undefined;
     const changes =
-      !explained && (sessionEntry || previous || workspace)
+      delta?.changes ??
+      (!explained && (sessionEntry || previous || workspace)
         ? (raw as Changes)
-        : undefined;
+        : undefined);
     const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
+    if (image && delta?.patched) {
+      for (const { offset, bytes } of delta.writes) image.set(bytes, offset);
+      // Clients may mutate or transfer the result. Post-link may retain its
+      // input as the key for a cached output. Neither can share our buffer.
+      output.wasm = image.slice();
+    }
     const analysis = analysisOf(
       project,
       output.diagnostics,
       previous && changes ? { previous, changes } : undefined,
     );
+    if (canPatch && generation === current && output.success)
+      lastImage = delta?.patched ? image : output.wasm.slice();
     if (
       incremental &&
       generation === current &&
@@ -419,6 +439,11 @@ type Changes = {
   project: Project;
   unchanged: string[];
   edits?: { file: string; prefix: number; suffix: number }[];
+};
+type Delta = {
+  changes: Changes;
+  patched: boolean;
+  writes: { offset: number; bytes: Uint8Array }[];
 };
 
 function analysisOf(

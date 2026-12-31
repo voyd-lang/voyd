@@ -1725,3 +1725,40 @@ just before the local update change retained 65,679,960 bytes vs
 Dropping only the checked data left 49,032,928. Dropping both left
 43,624,920. Dropping the workspace as well left 14,906,488. These
 are overlapping retained sets, measured apart from process peaks.
+
+## Transfer only the function bodies that changed
+
+Repeated edits of one function still moved all 2,573,687 bytes back
+from Wasm. A profile of 547 edits spent 20% of its samples reading
+bytes. An optional compiler entry returns overwrites only after the
+existing local link proofs have verified the previous bytes, function
+lengths, marks, sites and source positions. A no-op has zero writes.
+The compiler remembers the latest replacement for each changed
+function. A full result merges all of them with the new edits in
+function order. Only the new edits can shift offsets.
+
+One private pre-Binaryen byte array per SDK session lets the host apply
+the writes without trusting bytes exposed to callers. This costs one
+module of retained JS buffer space. Keep that copy separate from
+the release cache. An inspection, check, failed or overlapping lease
+leaves the next call requiring a complete transfer. Compatibility with
+older compilers and callers uses the original session entry.
+
+With only the transfer change, two 600-edit runs gave 2.34 and 2.35 ms
+vs 2.79 and 2.84. Also keeping the guest's overwrites apart until a
+full link gave 2.20 and 2.19 ms. The final implementation with explicit
+return values rather than an output parameter took 2.15 and 2.18 ms
+over 650 edits vs 2.80 and 2.78. Peaks were 378 and 402 MiB vs 442 and
+519. Four alternating build and edit runs gave 187.67 to 187.02 ms
+and 2.84 to 2.43 ms frozen, 298.31 to 295.52 and 3.78 to 3.01 on
+main. Main peaks varied widely from 606,480 to 853,440 KiB after.
+
+Bootstrap, 1,316 compiler and conformance tests, 78 SDK, JS host and
+integration tests, 538 diagnostic comparisons, 84 binaries and the
+inspection corpus passed. In a separate stress run, 540 successful
+builds matched fresh results including analysis, artifacts and optional
+WAT. Alternated mutation and transfer of returned buffers, concurrent
+requests, checks, failures, instrumentation and all three optimization
+levels. A further 1,152 comparisons varied code and source lengths.
+The direct session test applies individual writes, flushes them into
+a complete result and runs both exports after a width change.

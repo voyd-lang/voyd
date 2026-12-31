@@ -14,6 +14,7 @@ import {
   grant,
   Read,
   readArtifact,
+  runWasm,
 } from "@voyd-lang/js-host";
 import { createAnalysis } from "@voyd-lang/sdk/analysis/browser";
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
@@ -100,6 +101,7 @@ it("reaches an import-free fixed point from the pinned seed and a verified local
       "compile_explained",
       "compile_workspace",
       "compile_session",
+      "compile_delta",
       "inspect_session",
       "semantic_cache_stats",
       "compile_changes",
@@ -150,6 +152,71 @@ it("rebuilds the import-free analyzer without a Wasm emitter or linker", () => {
 
 it("matches fresh builds after edits, failures and overlapping requests", () =>
   incrementalBuilds(stage.rebuilt));
+
+it("sends only changed bodies until the next complete session image", async () => {
+  const call = createCompilerSession(stage.module);
+  const entry = "/src/main.voyd";
+  const options = {
+    workspace: true,
+    all_tests: false,
+    changes: false,
+    check_only: false,
+    cache: true,
+  };
+  const emit = (a: number, b: number, full = false) => {
+    const source = `pub fn a() -> i32 = ${a}\npub fn b() -> i32 = ${b}`;
+    const request = {
+      entry,
+      root: "/src",
+      files: [{ file: entry, source }],
+      packages: [],
+      include_tests: false,
+      optimize: true,
+    };
+    return call({
+      entryName: full ? "compile_session" : "compile_delta",
+      args: [request, stage.normal, options],
+      grants: [
+        grant.handler("voyd.compiler.sources.read", (control) =>
+          control.tail([]),
+        ),
+      ],
+    });
+  };
+  type Result = { project: { output: { wasm: Uint8Array } } };
+  type Delta = {
+    changes: Result;
+    patched: boolean;
+    writes: { offset: number; bytes: Uint8Array }[];
+  };
+  const { wasm } = ((await emit(61, 11, true)) as Result).project.output;
+  expect(wasm.length).toBeGreaterThan(0);
+  for (const [a, b] of [
+    [62, 11],
+    [62, 12],
+    [63, 12],
+  ] as const) {
+    const result = (await emit(a, b)) as Delta;
+    expect(result.patched).toBe(true);
+    expect(result.changes.project.output.wasm).toHaveLength(0);
+    expect(result.writes).toHaveLength(1);
+    const { offset, bytes } = result.writes[0]!;
+    expect(bytes.length).toBeLessThan(wasm.length);
+    wasm.set(bytes, offset);
+  }
+  expect(await emit(63, 12)).toMatchObject({ patched: true, writes: [] });
+  // A client requesting a full image must see every previous overwrite.
+  const full = (await emit(63, 12, true)) as Result;
+  expect(Buffer.from(full.project.output.wasm).equals(wasm)).toBe(true);
+  expect(await emit(63, 13)).toMatchObject({ patched: true });
+  // Changing the signed LEB width of a must also flush b's pending bytes.
+  const wider = (await emit(64, 13)) as Delta;
+  expect(wider).toMatchObject({ patched: false, writes: [] });
+  const linked = wider.changes.project.output.wasm;
+  expect(linked.length).toBeGreaterThan(wasm.length);
+  expect(await runWasm({ wasm: linked, entryName: "a" })).toBe(64);
+  expect(await runWasm({ wasm: linked, entryName: "b" })).toBe(13);
+});
 
 it("keeps one-shot loads out of both syntax caches", async () => {
   const call = createCompilerSession(stage.module);
@@ -1275,8 +1342,10 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
       emitted: 3,
       reusedEmission: 1,
     });
-    if (actual.success)
+    if (actual.success) {
       expect(await actual.run({ entryName: "main" })).toBe(43 + 2 * n);
+      actual.wasm.fill(0);
+    }
   }
   // Only the most recent image survives.
   const same = await compare(local(5, 7));

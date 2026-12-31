@@ -17,9 +17,15 @@ use src::source_map::{ Locations, Mappings, WasmOffset, line_starts, locations, 
 use src::storage::storage
 use src::wasm::Emitter
 
+pub obj Overwrite { offset: i32, bytes: Bytes }
+pub obj Relink { image: Image, writes?: Array<Overwrite> }
+
 pub obj Image {
   wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
   base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>,
+  // Only the latest fixed-length replacement for each changed body.
+  // All offsets and marks still address the original byte sequence.
+  overlay: Dict<i32, Bytes>,
   artifact_start: i32, positions: SpanIndex,
   size_offset: i32, map_start: i32, marks: Mappings
 }
@@ -44,8 +50,8 @@ pub fn queue_edits(image: Image, edits: Array<Replacement>) -> Image
   next
 
 pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
-  runtime: Runtime, optimize: bool, sources: Array<SourceFile>
-}) -> Optional<Image>
+  runtime: Runtime, optimize: bool, sources: Array<SourceFile>, send_writes: bool
+}) -> Optional<Relink>
   if image.optimize != optimize or image.sources.len() != sources.len():
     return None {}
   // Even a whitespace edit with unchanged offsets can move a source
@@ -58,10 +64,11 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
       return None {}
     if not remap and file.source != old.source and line_starts(file.source) != line_starts(old.source):
       remap = true
-  if image.pending.is_empty() and not remap:
+  if image.pending.is_empty() and not remap and (send_writes or image.overlay.is_empty()):
     var next = image
     next.sources = sources
-    return Some { value: next }
+    let writes = if send_writes: Some { value: Array<Overwrite>() } else: None {}
+    return Some { value: Relink { image: next, writes } }
   var patches = Array<Patch>()
   var changes = Dict<i32, Movement>()
   var delta = 0
@@ -88,7 +95,7 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     if not same_calls(old.bytes, new.bytes, image: image, before: calls, after: replacements):
       return None {}
     let previous = encoded(old.bytes, image.layout, calls: calls.calls)
-    if previous != image.wasm.slice(from: start, len: end - start):
+    if previous != (image.overlay[index] ?? image.wasm.slice(from: start, len: end - start)):
       return None {}
     let bytes = encoded(new.bytes, image.layout, calls: replacements.calls)
     if bytes.len() != previous.len() or old.locations != new.locations:
@@ -96,7 +103,18 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     delta += bytes.len() - previous.len()
     patches.push(Patch { index, bytes, before: old.locations, after: new.locations })
     pos = end
-  splice(image, patches, sources: sources, remap: remap or not changes.is_empty(), delta: delta, changes: changes)
+  remap = remap or not changes.is_empty()
+  if send_writes and not remap:
+    var next = image
+    next.pending = []
+    next.sources = sources
+    var writes = Array<Overwrite>()
+    for patch in patches:
+      writes.push(Overwrite { offset: image.base + image.starts.at(patch.index), bytes: patch.bytes })
+      next.overlay[patch.index] = patch.bytes
+    return Some { value: Relink { image: next, writes } }
+  let next = splice(image, patches, sources: sources, remap: remap, delta: delta, changes: changes)?
+  Some { value: Relink { image: next } }
 
 // The private runtime table omits source positions. Its remaining
 // fields, order and site numbers must all survive unchanged.
@@ -151,11 +169,17 @@ fn splice(image: Image, patches: Array<Patch>, {
     next.base += out.len() - pos
     if not move_offsets(~next, patches):
       return None {}
+  // Flush earlier overwrites together with this link. Only the current
+  // patches can move offsets, and they take precedence over older bytes.
+  var bodies = image.overlay
   for patch in patches:
-    let start = image.base + image.starts.at(patch.index)
+    bodies[patch.index] = patch.bytes
+  for index in bodies.keys().sorted(by: (a, b) => a < b):
+    let start = image.base + image.starts.at(index)
     out.extend(image.wasm.slice(from: pos, len: start - pos))
-    out.extend(patch.bytes)
-    pos = image.base + image.starts.at(patch.index + 1)
+    out.extend(bodies[index] ?? panic("Missing body"))
+    pos = image.base + image.starts.at(index + 1)
+  next.overlay = Dict<i32, Bytes>()
   next.artifact_start += next.base - image.base + delta
   if not changes.is_empty():
     out.extend(image.wasm.slice(from: pos, len: image.artifact_start - pos))

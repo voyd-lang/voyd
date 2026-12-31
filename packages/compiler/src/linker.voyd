@@ -333,7 +333,8 @@ pub fn assemble(result: Emission) -> Compilation
         slot = Some { value: Image {
           wasm, sources, optimize: input.optimize, layout: linked.layout, tokens: meta.indices,
           artifact_start, positions: contract.positions,
-          base: code_start, starts: input.starts, sites: input.sites, pending: [], size_offset, map_start, marks
+          base: code_start, starts: input.starts, sites: input.sites, pending: [], overlay: Dict<i32, Bytes>(),
+          size_offset, map_start, marks
         } }
     None: void
   Compilation { success: true, wasm, diagnostics: [] }
