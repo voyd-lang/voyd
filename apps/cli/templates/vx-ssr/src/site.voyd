@@ -8,10 +8,10 @@ use src::pages::{ home, profile, posts }
 pub type PageData = home::Data | profile::Data | posts::Data
 
 pub fn site(): () -> ssr::Site<Route, PageData>
-  let pages = () => ssr::pages<Route, PageData>(Route::parse)
-  pages()
+  let pages = ssr::pages<Route, PageData>()
+  pages
     .add(home::page())
-    .add(profile::page(), children: pages().add(posts::page()))
+    .add(profile::page(), children: pages.add(posts::page()))
     .layout(shell, status: status)
 // #endregion
 

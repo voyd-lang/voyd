@@ -126,6 +126,11 @@ function internalClick(event: MouseEvent, target: Element) {
   )
     return false;
   const anchor = target as HTMLAnchorElement;
+  // For root-relative links, leave URL normalization and fragment scrolling
+  // to the browser. A different history spelling would trigger a second load.
+  const href = target.getAttribute("href")!;
+  if (href.startsWith("/") && href !== anchor.pathname + anchor.search)
+    return false;
   const location = target.ownerDocument.location;
   return (
     !!location &&

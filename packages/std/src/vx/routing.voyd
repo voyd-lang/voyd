@@ -4,6 +4,10 @@ use std::data::{ DataVariant, DataField, DataString, decode }
 /// Put a colon before each String field in an absolute pathname.
 pub attribute route(path: String) on variant
 
+/// A route family parses absolute pathnames without a receiver or host effect.
+pub trait RouteParser<R>
+  fn parse(path: String) -> Optional<R>
+
 /// Generate url() and parse(). Literal routes take precedence over captures.
 pub derive Routes for union T
   requires V in T.variants: @route
@@ -17,6 +21,7 @@ pub derive Routes for union T
               params.set($field.name, self.$field)
             build($V.attr(route).path, params)
 
+  impl RouteParser<T> for T
     fn parse(path: String) -> Optional<T>
       each V in T.variants:
         if path == $V.attr(route).path and not path.contains(":"):

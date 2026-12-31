@@ -19,7 +19,11 @@ export function checkSource(
   const real = inputs.realPath?.(file);
   const { module, packageName } = dependency ?? {};
   for (const candidate of real && real !== path ? [path, real] : [path]) {
-    const reason = policy({ file: candidate, module, packageName });
+    const sourceRoot =
+      candidate !== path && path.startsWith(inputs.sourceRoot + "/")
+        ? (inputs.realPath?.(inputs.sourceRoot) ?? inputs.sourceRoot)
+        : inputs.sourceRoot;
+    const reason = policy({ file: candidate, sourceRoot, module, packageName });
     if (reason === undefined) continue;
     const target = candidate === path ? path : `${path} (${candidate})`;
     const message = `Source denied: ${target}: ${reason}`;

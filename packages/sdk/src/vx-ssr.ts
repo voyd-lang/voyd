@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { request, type IncomingMessage, type ServerResponse } from "node:http";
 import { join, resolve } from "node:path";
 import type { Plugin, PreviewServer, ViteDevServer } from "vite";
@@ -12,12 +13,16 @@ import {
 } from "./node.js";
 
 /** Browser programs must reach a page through its shared contract. */
-export const publicVxSources: SourcePolicy = ({ file }) =>
-  file
+export const publicVxSources: SourcePolicy = ({ file, sourceRoot }) => {
+  const name = file.startsWith(sourceRoot + "/")
+    ? file.slice(sourceRoot.length + 1)
+    : file;
+  return name
     .split(/[\\/]/)
     .some((part) => part === "server" || part === "server.voyd")
     ? "Server only. Import the shared page instead."
     : undefined;
+};
 
 export type VxSiteOptions = {
   root?: string;
@@ -31,6 +36,12 @@ export async function compileVxSite({
   root = process.cwd(),
   optimize = false,
 }: { root?: string; optimize?: boolean } = {}) {
+  const site = await prepareVxSite(resolve(root), optimize);
+  site.publish();
+  return site.module;
+}
+
+async function prepareVxSite(root: string, optimize = false) {
   const sdk = createSdk();
   const build = async (entry: string, sourcePolicy?: SourcePolicy) => {
     const result = await sdk.compile({
@@ -64,14 +75,26 @@ export async function compileVxSite({
   const server = await build("server");
   const bindings = generateBindings(browser);
   const directory = join(root, "client", "generated");
-  await mkdir(directory, { recursive: true });
-  await writeFile(join(directory, "pages.ts"), bindings);
-  await writeFile(join(directory, "app.wasm"), browser.wasm);
-  if (optimize) {
-    await mkdir(join(root, "dist"), { recursive: true });
-    await writeFile(join(root, "dist", "server.wasm"), server.wasm);
-  }
-  return server.module;
+  return {
+    module: server.module,
+    // Publish in one event-loop turn with the API swap. Vite must never
+    // serve an intermediate build while the new API is still starting.
+    publish() {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(join(directory, "pages.ts"), bindings);
+      writeFileSync(join(directory, "app.wasm"), browser.wasm);
+      if (optimize) {
+        mkdirSync(join(root, "dist"), { recursive: true });
+        writeFileSync(join(root, "dist", "server.wasm"), server.wasm);
+      }
+    },
+  };
+}
+
+function reserved(path: string) {
+  return /^\/(?:api|__vx|node_modules|generated|assets)(?:\/|$)|^\/(?:@|__vite)/.test(
+    path,
+  );
 }
 
 /** Vite supplies browser assets. Voyd owns route matching, data and the API. */
@@ -80,22 +103,34 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
   const src = join(root, "src");
   const client = join(root, "client");
   const out = join(root, "dist", "client");
-  let compiled: WebAssembly.Module;
   const start = async (
     server: ViteDevServer | PreviewServer,
     dev?: ViteDevServer,
   ) => {
     const sdk = createSdk();
-    const launch = async (wasm: WebAssembly.Module) => {
+    const launch = async (wasm: WebAssembly.Module, publish?: () => void) => {
       const api = await sdk.serveWebModule({
         wasm,
         port: 0,
         request: { grants: options.api },
       });
-      await api.ready;
+      try {
+        await api.ready;
+        publish?.();
+      } catch (error) {
+        await api.close();
+        throw error;
+      }
       return { wasm, api };
     };
-    let active = await launch(compiled);
+    const initial = dev ? await prepareVxSite(root) : undefined;
+    let active = initial
+      ? await launch(initial.module, initial.publish)
+      : await launch(
+          await WebAssembly.compile(
+            new Uint8Array(await readFile(join(root, "dist", "server.wasm"))),
+          ),
+        );
     let closed = false;
     server.httpServer?.once("close", () => {
       closed = true;
@@ -112,25 +147,30 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
         while (pending && !closed) {
           pending = false;
           try {
-            const next = await launch(await compileVxSite({ root }));
-            if (closed) {
+            const site = await prepareVxSite(root);
+            if (closed || pending) continue;
+            const next = await launch(site.module);
+            if (closed || pending) {
               await next.api.close();
-              break;
+              continue;
+            }
+            try {
+              site.publish();
+            } catch (error) {
+              await next.api.close();
+              throw error;
             }
             const previous = active;
             active = next;
-            await previous.api.close();
-            if (!pending && !closed) {
-              // Publish the new transport and browser program together, after
-              // the matching server is ready to answer the next request.
-              for (const name of ["pages.ts", "app.wasm"]) {
-                dev.moduleGraph.onFileChange(
-                  join(client, "generated", name).replaceAll("\\", "/"),
-                );
-              }
-              dev.ws.send({ type: "full-reload" });
+            for (const name of ["pages.ts", "app.wasm"]) {
+              dev.moduleGraph.onFileChange(
+                join(client, "generated", name).replaceAll("\\", "/"),
+              );
             }
+            dev.ws.send({ type: "full-reload" });
+            await previous.api.close();
           } catch (error) {
+            if (closed || pending) continue;
             const message =
               error instanceof Error ? error.message : String(error);
             dev.config.logger.error(message);
@@ -156,26 +196,44 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
       const current = active;
       if (path.startsWith("/api/")) return proxyApi(req, res, current.api.port);
       const data = path === "/__vx/seed";
-      if (
-        !data &&
-        path !== "/index.html" &&
-        (!/^\/[a-zA-Z0-9_/-]*$/.test(path) || path.startsWith("/__"))
-      )
-        return next();
+      if (!data) {
+        const dest = req.headers["sec-fetch-dest"];
+        if (
+          reserved(path) ||
+          (typeof dest === "string" &&
+            ["script", "style", "font", "image", "worker"].includes(dest))
+        )
+          return next();
+      }
       if (req.method !== "GET" && req.method !== "HEAD") {
         res.setHeader("Allow", "GET, HEAD");
         res.writeHead(405).end();
         return;
       }
+      if (path === "/index.html") {
+        res.writeHead(302, { Location: "/" + url.search }).end();
+        return;
+      }
       const route = data
         ? (url.searchParams.get("path") ?? "")
-        : (path === "/index.html" ? "/" : path) + url.search;
-      const split = route.indexOf("?");
-      const query = split < 0 ? "" : route.slice(split);
+        : path + url.search;
+      const parsed = URL.parse(route, "http://localhost");
+      if (
+        !parsed ||
+        parsed.pathname + parsed.search !== route ||
+        !route.startsWith("/") ||
+        route.startsWith("//") ||
+        reserved(parsed.pathname) ||
+        parsed.pathname === "/index.html"
+      ) {
+        res.writeHead(404).end();
+        return;
+      }
+      const query = parsed.search;
       const location = {
-        path: split < 0 ? route : route.slice(0, split),
+        path: parsed.pathname,
         query,
-        params: Array.from(new URLSearchParams(query), ([name, value]) => ({
+        params: Array.from(parsed.searchParams, ([name, value]) => ({
           name,
           value,
         })),
@@ -189,6 +247,10 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
           args: [location],
           grants: options.loaders,
         });
+        // Let Vite handle unmatched assets without excluding dots or leading
+        // underscores from the application's route grammar.
+        if (!data && seed.$variant === "None" && path.includes("."))
+          return next();
         res.setHeader("Cache-Control", "no-store");
         if (seed.$variant === "None") {
           res
@@ -242,11 +304,8 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
   return {
     name: "voyd:vx-ssr",
     async config(_, env) {
-      compiled = env.isPreview
-        ? await WebAssembly.compile(
-            new Uint8Array(await readFile(join(root, "dist", "server.wasm"))),
-          )
-        : await compileVxSite({ root, optimize: env.command === "build" });
+      if (env.command === "build")
+        await compileVxSite({ root, optimize: true });
       return {
         root: client,
         appType: "custom",

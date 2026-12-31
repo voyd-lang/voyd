@@ -43,9 +43,11 @@ export type ModuleRoots = {
 /** Return a reason to reject an existing source, or undefined to allow it.
  * Disk aliases are checked under both the requested and real file names.
  * Module and package identify the requested dependency. The initial
- * entry check receives only its file name. */
+ * entry check has no module or package. */
 export type SourcePolicy = (source: {
   file: string;
+  /** Application source directory in the same path space as file. */
+  sourceRoot: string;
   module?: string;
   packageName?: string;
 }) => string | undefined;

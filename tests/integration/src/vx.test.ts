@@ -1,6 +1,6 @@
 import { sdk } from "../../sdk.js";
 import { join } from "node:path";
-import { cp, mkdtemp, readFile, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { vxRenderer, type CompileSuccessResult } from "@voyd-lang/sdk";
 import {
   createVoydVxAppRuntime,
@@ -9,7 +9,7 @@ import {
   renderVxToString,
 } from "@voyd-lang/vx-dom";
 import { Window } from "happy-dom";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const controls = `
 use std::vx::all
@@ -215,6 +215,107 @@ pub fn main() -> Piece
 declare const VoydProbe: typeof import("./vx-client.js");
 
 if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
+  it("keeps the last working SSR build and serves literal routes in Chromium", async () => {
+    const { createServer } = await import("vite");
+    const { vxSsr } = await import("@voyd-lang/sdk/vx-ssr");
+    const { launchChromium } =
+      await import("../../../scripts/testing/headless-chromium.mjs");
+    const repo = join(import.meta.dirname, "../../..");
+    const tmp = await mkdtemp(join(repo, ".tmp-voyd-sdk-pages-"));
+    // Only a server module inside the source tree is private.
+    const root = join(tmp, "server");
+    const browser = await launchChromium();
+    let server: Awaited<ReturnType<typeof createServer>> | undefined;
+    try {
+      await cp(join(repo, "apps/cli/templates/vx-ssr"), root, {
+        recursive: true,
+      });
+      const source = (name: string) => join(root, "src", name + ".voyd");
+      const routes = await readFile(source("routes"), "utf8");
+      await writeFile(
+        source("routes"),
+        routes.replaceAll("/people/", "/__people.v1/"),
+      );
+      const site = await readFile(source("site"), "utf8");
+      await writeFile(
+        source("site"),
+        site.replace(
+          "{outlet}",
+          `
+    <div id="details">{outlet}</div>
+    {ssr::link("Details", "#details")}
+    {ssr::link("Search", "/__people.v1/ada?q=two words")}`,
+        ),
+      );
+      server = await createServer({
+        configFile: false,
+        logLevel: "silent",
+        plugins: [vxSsr({ root })],
+        server: { host: "127.0.0.1", port: 0, watch: null },
+      });
+      await server.listen();
+      const address = server.httpServer?.address();
+      if (!address || typeof address === "string") throw Error("No dev port");
+      const url = "http://127.0.0.1:" + address.port;
+      const page = await browser.newPage();
+      const requests: string[] = [];
+      page.on("request", (req) => {
+        if (req.url().includes("/__vx/seed?")) requests.push(req.url());
+      });
+      await page.goto(url + "/index.html?from=shortcut", {
+        waitUntil: "networkidle",
+      });
+      expect(page.url()).toBe(url + "/?from=shortcut");
+      await page.getByText("Details", { exact: true }).click();
+      expect(page.url()).toBe(url + "/?from=shortcut#details");
+      await page.locator('a[href="/__people.v1/ada"]').click();
+      await page.locator("input").waitFor();
+      expect(requests).toHaveLength(1);
+      await page.goBack();
+      await page.locator("#tip").waitFor();
+      await page.getByText("Search", { exact: true }).click();
+      await page.locator("input").waitFor();
+      expect(page.url()).toBe(url + "/__people.v1/ada?q=two%20words");
+      expect(requests).toHaveLength(2);
+      await page.close();
+
+      const app = join(root, "client/generated/app.wasm");
+      const before = await readFile(app);
+      const main = await readFile(source("server"), "utf8");
+      const errors = vi.spyOn(server.config.logger, "error");
+      const sent = vi.spyOn(server.ws, "send");
+      await writeFile(
+        source("site"),
+        site.replace("Refresh data", "Reload data"),
+      );
+      await writeFile(
+        source("server"),
+        main.replace(
+          /pub fn main[^]*?\n\n/,
+          "pub fn main() -> void\n  void\n\n",
+        ),
+      );
+      server.watcher.emit("all", "change", source("server"));
+      await vi.waitFor(() => expect(errors).toHaveBeenCalled(), {
+        timeout: 20000,
+      });
+      expect((await readFile(app)).equals(before)).toBe(true);
+      expect(await (await fetch(url)).text()).toContain("Refresh data");
+      await writeFile(source("server"), main);
+      server.watcher.emit("all", "change", source("server"));
+      await vi.waitFor(
+        () => expect(sent).toHaveBeenCalledWith({ type: "full-reload" }),
+        { timeout: 20000 },
+      );
+      expect((await readFile(app)).equals(before)).toBe(false);
+      expect(await (await fetch(url)).text()).toContain("Reload data");
+    } finally {
+      await browser.close();
+      await server?.close();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  }, 90000);
+
   it("serves the optimized SSR starter and navigates with public seeds in Chromium", async () => {
     const { build, preview } = await import("vite");
     const { launchChromium } =
@@ -337,26 +438,29 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
         { name: "tag", value: "a&b" },
       ]);
       expect(doc.entries).toHaveLength(2);
-      await page.route(
-        "**/__vx/seed?*",
-        async (route) => {
-          const response = await route.fetch();
-          const json = await response.json();
-          json.value.entries.reverse();
-          await route.fulfill({ response, json });
-        },
-        { times: 1 },
-      );
-      await input.fill("keep on failure");
-      await page.getByRole("button", { name: "Refresh data" }).click();
-      await page
-        .getByRole("alert")
-        .filter({ hasText: "Unexpected page response" })
-        .waitFor();
-      expect(await input.inputValue()).toBe("keep on failure");
-      await page.getByRole("link", { name: "Retry" }).click();
-      await page.getByRole("alert").waitFor({ state: "hidden" });
-      expect(await input.inputValue()).toBe("keep on failure");
+      for (const failure of ["missing field", "wrong order"]) {
+        await page.route(
+          "**/__vx/seed?*",
+          async (route) => {
+            const response = await route.fetch();
+            const json = await response.json();
+            if (failure === "missing field") delete json.value.entries[0].bio;
+            else json.value.entries.reverse();
+            await route.fulfill({ response, json });
+          },
+          { times: 1 },
+        );
+        await input.fill("keep on failure");
+        await page.getByRole("button", { name: "Refresh data" }).click();
+        await page
+          .getByRole("alert")
+          .filter({ hasText: "Unexpected page response" })
+          .waitFor();
+        expect(await input.inputValue()).toBe("keep on failure");
+        await page.getByRole("link", { name: "Retry" }).click();
+        await page.getByRole("alert").waitFor({ state: "hidden" });
+        expect(await input.inputValue()).toBe("keep on failure");
+      }
     } finally {
       await browser.close();
       await server?.close();

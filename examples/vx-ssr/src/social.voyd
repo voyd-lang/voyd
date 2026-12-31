@@ -6,10 +6,10 @@ use src::routes::{ Route, path }
 pub type PageData = feed::Data | profile::Data | media::Data
 
 pub fn site() -> Site<Route, PageData>
-  let pages = () => ssr::pages<Route, PageData>(Route::parse)
-  pages()
+  let pages = ssr::pages<Route, PageData>()
+  pages
     .add(feed::page())
-    .add(profile::page(), children: pages().add(media::page(), layout: gallery))
+    .add(profile::page(), children: pages.add(media::page(), layout: gallery))
     .layout(shell)
 
 fn gallery(route: Route::Media, body: Html) -> Html

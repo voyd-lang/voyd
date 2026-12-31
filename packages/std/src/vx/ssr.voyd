@@ -4,6 +4,7 @@ use std::time
 use std::vx::all
 use std::vx::browser::{ Api, ApiRead, ApiWrite }
 use std::vx::events::map_page
+use std::vx::routing::RouteParser
 use std::json
 
 pub obj Param { name: String, value: String }
@@ -37,6 +38,9 @@ pub fn link(label: String, path: String, { class?: String, active_class?: String
   let exact = path == here.path or path == here.url()
   let inside = path != "/" and here.path.starts_with(path + "/")
   let style = if (exact or inside) and active_class is Some: active_class else: class
+  // Let the browser handle fragment navigation, including native scrolling.
+  if path.contains("#"):
+    return <a href={path} class={style}>{label}</a>
   let selected: Optional<String> = if exact: Some { value: "page" } else: None {}
   <a href={path} class={style} aria_current={selected} internal={true}
     on_click={() => SiteMsg::navigate(path: path)}>{label}</a>
@@ -155,11 +159,11 @@ pub obj Site<T, S> {
   status?: fn(LoadState): CurrentLocation -> Html
 }
 
-pub obj Start<T, S> { parse: Parse<T> }
-pub obj Pages<T, S, A> { parse: Parse<T>, nodes: Array<PageNode<T, S>> }
+pub obj Start<T, S> {}
+pub obj Pages<T, S, A> { nodes: Array<PageNode<T, S>> }
 
 /// T is the route union. S is the flat union of all public data records.
-pub fn pages<T, S>(parse: Parse<T>) -> Start<T, S> = Start { parse }
+pub fn pages<T: RouteParser<T>, S>() -> Start<T, S> = Start<T, S> {}
 
 fn project<S, D>(value: S) -> Optional<D>
   let both: S | D = value
@@ -194,26 +198,26 @@ fn node<T, S, R, D, M, E>(page: Page<R, D, M, E>, children: Array<PageNode<T, S>
 
 impl<T, S> Start<T, S>
   fn add<R, D, M, E>(self, page: Page<R, D, M, E>, {layout?: Layout<R>}) -> Pages<T, S, D>
-    Pages { parse: self.parse, nodes: [node<T, S, R, D, M, E>(page,[], layout)] }
+    Pages { nodes: [node<T, S, R, D, M, E>(page, [], layout)] }
 
   fn add<R, D, M, E, C>(self, page: Page<R, D, M, E>, {children: Pages<T, S, C>, layout?: Layout<R>}) -> Pages<T, S, D | C>
-    Pages { parse: self.parse, nodes: [node<T, S, R, D, M, E>(page, children.nodes, layout)] }
+    Pages { nodes: [node<T, S, R, D, M, E>(page, children.nodes, layout)] }
 
 impl<T, S, A> Pages<T, S, A>
   fn add<R, D, M, E>(self, page: Page<R, D, M, E>, {layout?: Layout<R>}) -> Pages<T, S, A | D>
     var nodes = self.nodes
-    nodes.push(node<T, S, R, D, M, E>(page,[], layout))
-    Pages { parse: self.parse, nodes }
+    nodes.push(node<T, S, R, D, M, E>(page, [], layout))
+    Pages { nodes }
 
   fn add<R, D, M, E, C>(self, page: Page<R, D, M, E>, {children: Pages<T, S, C>, layout?: Layout<R>}) -> Pages<T, S, A | D | C>
     var nodes = self.nodes
     nodes.push(node<T, S, R, D, M, E>(page, children.nodes, layout))
-    Pages { parse: self.parse, nodes }
+    Pages { nodes }
 
 // Only a complete set of data types can become a site.
-impl<T, S> Pages<T, S, S>
+impl<T: RouteParser<T>, S> Pages<T, S, S>
   fn layout(self, shell: Wrap, { status?: fn(LoadState): CurrentLocation -> Html }) -> Site<T, S>
-    Site { parse: self.parse, roots: self.nodes, shell, status }
+    Site { parse: T::parse, roots: self.nodes, shell, status }
 
 obj Match<T> { route: T, path: String }
 obj Step<T, S> { match_info: Match<T>, node: PageNode<T, S> }
@@ -337,9 +341,17 @@ impl<T, S> Site<T, S>
       update: (model, event) => change(self, model, event: event, fetch: fetch),
       view: (model) => map_view<SiteMsg, SiteEvent<S>>(self.view(model),
         (msg) => SiteEvent<S>::Action { msg }, scope: "site"),
-      subscriptions: (model) => sub::location_changes<SiteEvent<S>>("vx-location",
-        (where) => SiteEvent<S>::Action { msg: SiteMsg::History { path: where.path + where.query } })
+      subscriptions: (model) => subscriptions(model)
     )
+
+// A loading view may have no controls at all. Keep each mounted page's
+// task scope until the route leaves the branch, independent of its listeners.
+fn subscriptions<S>(model: Model<S>) -> Sub<SiteEvent<S>>
+  var sources = model.children.map<Sub<SiteMsg>>((child) => sub::keep_alive<SiteMsg>(child.path))
+  sources.push(sub::location_changes<SiteMsg>("vx-location",
+    (where) => SiteMsg::History { path: where.path + where.query }))
+  sub::map<SiteMsg, SiteEvent<S>>(sub::batch(sources),
+    (msg) => SiteEvent<S>::Action { msg }, scope: "site")
 
 pub type Runtime = AppRuntime & time::Sleep & Api & browser::Navigation
 

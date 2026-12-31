@@ -1,3 +1,9 @@
+import {
+  grant,
+  type OperationBinding,
+  type OperationGrant,
+} from "@voyd-lang/js-host";
+import { matchesPageResponse } from "./page-response.js";
 import { createVxDomRenderer, type RenderOptions } from "./dom.js";
 import { decodeHydrationData, decodeVxSeed } from "./payload.js";
 import type { VxAppRuntime, VxInput, VxRenderFrame } from "./types.js";
@@ -141,8 +147,25 @@ export type {
 } from "./managed/mount.js";
 export type { Service as VxService } from "./managed/services.js";
 
+type PageResult<T> =
+  | { $variant: "Ok"; value: T }
+  | { $variant: "Err"; error: string };
+
+/** Connect the generated page operation to the cancellable, checked transport. */
+export function pageRequests<T>(
+  fetchPage: OperationBinding<[string], PageResult<T>>,
+): OperationGrant {
+  return grant.handler(fetchPage, async (control, path) =>
+    control.resume(await fetchVxSeed(fetchPage, path, control.signal)),
+  );
+}
+
 /** Read a subsequent page with the same value codec as the initial seed. */
-export async function fetchVxSeed(path: string, signal?: AbortSignal) {
+export async function fetchVxSeed<T>(
+  fetchPage: OperationBinding<[string], PageResult<T>>,
+  path: string,
+  signal?: AbortSignal,
+): Promise<PageResult<T>> {
   try {
     const response = await fetch(
       "/__vx/seed?path=" + encodeURIComponent(path),
@@ -156,7 +179,10 @@ export async function fetchVxSeed(path: string, signal?: AbortSignal) {
       throw new Error("Page request failed (" + response.status + ")");
     const seed = decodeVxSeed(await response.text());
     if (seed.version !== 1) throw new Error("Reload to update this page");
-    return { $variant: "Ok" as const, value: seed.value };
+    const result = { $variant: "Ok" as const, value: seed.value };
+    if (!matchesPageResponse(fetchPage.contract.result, result))
+      throw new Error("Unexpected page response");
+    return result as PageResult<T>;
   } catch (error) {
     return {
       $variant: "Err" as const,

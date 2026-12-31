@@ -42,8 +42,10 @@ loads a new seed and Back restores the matching route. A full reload also
 works with JavaScript disabled.
 
 - Start with src/pages/home.voyd and its adjacent server/load.voyd.
-- Declare paths in src/routes.voyd. Pair a route with its loader in
-  src/server.voyd. Add its Data to PageData and register it in src/site.voyd.
+- Declare paths in src/routes.voyd. @derive(Routes) supplies the parser
+  for ssr::pages<Route, PageData>(). In src/site.voyd, add each public Data
+  type to PageData and register its page. Pair the page with a loader in
+  src/server.voyd.
 - Choose Get a tip, Save tip and Recheck tip. The page updates immediately
   and confirms the change with POST /api/tips/1. The demo record in
   src/server/api.voyd is shared and resets on restart. For real writes,

@@ -223,7 +223,9 @@ Both grant lists default to empty. Supply an array of SDK grants for each bounda
 
 `compileVxSite({ root, optimize })` applies the exported `publicVxSources` policy to `src/browser.voyd`. It rejects transitive imports through a `server/` directory or `server.voyd`. It writes `client/generated/app.wasm` and `pages.ts`, returns the compiled server module and, when optimized, writes `dist/server.wasm`. The browser transport uses a generated `Pages` binding with the same seed shape as the server. Keep the exact `<div id="app"></div>` mount in the HTML shell.
 
-Development recompiles on Voyd edits. Preview uses the built files. Both modes start a private loopback HTTP listener for API traffic. Use these servers locally. A deployment needs an SSR host, the private server module and the matching public assets.
+Use the same pathname for a direct visit and a page request. Literal segments can include dots and leading underscores. The plugin redirects `/index.html` to `/` with its query intact. Keep `/api/`, `/__vx/`, `/assets/`, `/generated/`, `/node_modules/` and Vite's `/@` and `/__vite` prefixes free for the host.
+
+Development recompiles on Voyd edits. The plugin publishes browser files and reloads the page only after the matching API starts. A failed compile or startup leaves the previous build running. Preview uses the built files. Both modes start a private loopback HTTP listener for API traffic. Use these servers locally. A deployment needs an SSR host, the private server module and the matching public assets.
 
 ## Inspect generated implementations
 

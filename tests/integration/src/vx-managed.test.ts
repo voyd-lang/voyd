@@ -519,7 +519,10 @@ async function tipStarter(write: boolean) {
     return requests[count - 1];
   };
   ask();
-  (await next(1))(JSON.stringify({ text: "First", saved: false }));
+  const first = await next(1);
+  // The page remains mounted even while it has no event listeners.
+  expect(container.querySelector("section button")).toBeNull();
+  first(JSON.stringify({ text: "First", saved: false }));
   await vi.waitFor(() => expect(save().textContent).toBe("Save tip"));
   return { container, app, ask, save, next, fetch };
 }

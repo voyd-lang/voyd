@@ -4265,14 +4265,16 @@ List the public records in a flat union. Put the hierarchy in the site builder. 
 pub type PageData = home::Data | profile::Data | posts::Data
 
 pub fn site(): () -> ssr::Site<Route, PageData>
-  let pages = () => ssr::pages<Route, PageData>(Route::parse)
-  pages()
+  let pages = ssr::pages<Route, PageData>()
+  pages
     .add(home::page())
-    .add(profile::page(), children: pages().add(posts::page()))
+    .add(profile::page(), children: pages.add(posts::page()))
     .layout(shell, status: status)
 ```
 
-For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages().add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
+`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `std::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
+
+For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages.add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
 
 Use the constructor that matches the page's needs.
 
@@ -4299,7 +4301,7 @@ While viewing `/people/ada/posts?sort=oldest`, the profile still receives `Route
 
 A query change reloads data while retaining models at matching pathnames. Changing `ada` to another user starts a fresh profile. Fragments stay in the browser. For a live browser URL including its hash, use [browser navigation](#document-operations) outside server rendering.
 
-`ssr::link(label, path, class: normal, active_class: active)` renders an anchor. Both classes are optional. The active style applies to exact and descendant paths. Only the exact page gets `aria-current="page"`. Include a query in the target if it should participate in exact matching.
+`ssr::link(label, path, class: normal, active_class: active)` renders an anchor. Both classes are optional. The active style applies to exact and descendant paths. Only the exact page gets `aria-current="page"`. Include a query in the target if it should participate in exact matching. Use an encoded, root-relative URL for in-app navigation. The browser handles links with fragments, such as `#details`, and links that need URL normalization.
 
 #### Register server loaders
 
@@ -4336,7 +4338,7 @@ pub fn restore(doc: ssr::PageDocument<PageData>): (ssr::Runtime, Pages) -> void
   app.hydrate(doc, (path) => Pages::fetch(path))
 ```
 
-Hydration uses the embedded document without an extra request. In `client/main.js`, `grant.handler` connects the generated `Pages.fetch` operation to `fetchVxSeed(path, control.signal)`. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
+Hydration uses the embedded document without an extra request. In `client/main.js`, `pageRequests(Pages.fetch)` connects the generated operation to the page endpoint. It checks each response against the generated public data types before passing it to Voyd. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
 
 - `ssr::link(label, path)` produces a real link. After hydration an ordinary click loads the document and pushes a changed path only on success.
 - Back and Forward change the address first. Returning to the still visible page cancels the pending visit.
