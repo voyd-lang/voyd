@@ -15,6 +15,14 @@ pub struct Turn<'a> {
     pub instance: Instance,
 }
 
+// An older compiler could give a quoted public entry the same Wasm name
+// as a newer optional accessor. New compilers alias the public entry.
+fn is_public_entry(meta: &Metadata, name: &str) -> bool {
+    meta.exports
+        .get(name)
+        .is_some_and(|entry| entry.wasm_name.as_deref().unwrap_or(name) == name)
+}
+
 // Link the optional accessor groups once. A minimal module may omit whole
 // groups. When present, their function signatures must match exactly.
 macro_rules! bindings {
@@ -23,9 +31,10 @@ macro_rules! bindings {
             $(pub $name:Option<TypedFunc<$args,$result>>),+
         }
         impl Bindings {
-            pub fn new(store:&mut Store<crate::adapters::State>,instance:Instance)->Result<Self>{
+            pub fn new(store:&mut Store<crate::adapters::State>,instance:Instance,meta:&Metadata)->Result<Self>{
                 Ok(Self{
                     $($name:instance.get_func(&mut *store,$symbol)
+                        .filter(|_| !is_public_entry(meta,$symbol))
                         .map(|f| f.typed::<$args,$result>(&*store))
                         .transpose().map_err(anyhow::Error::from).with_context(||concat!("Invalid signature for ",$symbol))?),+
                 })

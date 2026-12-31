@@ -60,6 +60,8 @@ export function projectOutput(
     root: unknown;
     unpack: (value: unknown) => unknown;
     array: (value: unknown) => unknown[] | undefined;
+    // Each read returns an owned copy of a verified guest Bytes value.
+    bytes?: (value: unknown) => Uint8Array | undefined;
     records?: {
       type: (value: unknown) => string | undefined;
       someValue: (value: unknown) => unknown;
@@ -73,8 +75,13 @@ export function projectOutput(
     { path, depth }: Pick<Cursor, "path" | "depth">,
   ): unknown {
     checkDepth(depth, path);
-    if (plan.kind === "primitive")
+    if (plan.kind === "primitive") {
+      if (plan.scalar === "Bytes") {
+        const bytes = guest.bytes?.(ref);
+        if (bytes) return bytes;
+      }
       return scalar(plan.scalar, guest.unpack(ref), path);
+    }
     if (plan.kind === "array") {
       const items = guest.array(ref);
       if (items) {

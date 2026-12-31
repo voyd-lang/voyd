@@ -960,3 +960,29 @@ snapshot. File reads, decoding, grants, concurrency and the rule
 for discarding a failed machine stay in place. No cache is used
 for arbitrary programs. Added coverage for mutation, slices,
 lossy encoding, BOMs, multibyte text and separate machines.
+
+## Bound byte transfers and avoid copying fresh output twice
+
+The JS host can request one page of bytes at a time through an
+optional runtime export. It still accepts whole snapshots or
+individual bytes from older modules. The range check uses the
+visible length before adding a slice offset. The host gives each
+projected Bytes field a fresh JS array and copies ordinary host
+views at the data boundary as before. Wasmtime keeps using its
+bulk slice copy. Both loaders distinguish a public entry with the
+old unreserved name. A module defining that exact entry returned
+42 on both hosts from both compiler stages. A 190,077-byte echo
+matched on JS, and nested slices, bounds checks, mutations,
+duplicate fields and partial pages passed the focused suites.
+
+Two 600-edit runs on the merged input with direct Bytes projection
+but whole snapshots peaked at 848 and 878 MiB. The bounded version
+peaked at 467 and 425 MiB. Medians improved from 3.85–3.91 ms
+to 3.43 ms. The p95 rose from 4.23–5.16 ms to 6.07–6.14 ms
+in those runs, with more frequent collections. Keeping a page
+between calls did little. Three alternating full and edit
+processes had similar full times and peaks. Median edits went
+from 4.26 to 3.85 ms on the frozen graph and from 5.34 to
+4.92 ms on the merged graph. The optional function increases
+many output modules by about 80 bytes. The 538 diagnostics
+comparisons and the public contracts of 84 binaries matched.

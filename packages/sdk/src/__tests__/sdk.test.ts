@@ -448,6 +448,7 @@ pub use self::inner::answer as first
 pub use self::inner::answer as second
 pub use std::path::basename as base_name
 pub fn '$status'() -> i32 = 42
+pub fn '$byteCopy'() -> i32 = 42
 pub fn '$entry.0'() -> i32 = 7
 pub fn '$metric.liveFrames'() -> i32 = 42`,
       }),
@@ -466,13 +467,17 @@ pub fn '$metric.liveFrames'() -> i32 = 42`,
       "first",
       "second",
       "$status",
+      "$byteCopy",
       "$metric.liveFrames",
     ]) {
       await expect(result.run({ entryName })).resolves.toBe(42);
     }
+    // Returning a large slice uses the bulk accessor if this module
+    // provides one. A legacy namesake must remain a public entry.
+    const file = "a".repeat(65_533) + "é🍏.voyd";
     await expect(
-      result.run({ entryName: "base_name", args: ["a/file.voyd"] }),
-    ).resolves.toBe("file.voyd");
+      result.run({ entryName: "base_name", args: ["a/" + file] }),
+    ).resolves.toBe(file);
   },
 );
 

@@ -78,6 +78,9 @@ export const valueExports = {
   // Like $bytes, the result is an owned, mutable WasmGC i8 array. It
   // includes only this view's bytes and can never alias a program value.
   $byteSnapshot: ["eqref", "eqref"],
+  // Optional on older modules. Copy a range of the visible view into
+  // the beginning of an array allocated by the caller with $bytes.
+  $byteCopy: ["eqref", "eqref", "i32", "i32", "void"],
   $storeByte: ["eqref", "i32", "i32", "void"],
   $text: ["i32", "eqref", "i32", "i32", "eqref"],
   $opaque: ["i32", "externref", "eqref"],
@@ -125,8 +128,8 @@ export type RuntimeExports = {
 };
 export type ValueExports = Pick<
   RuntimeExports,
-  | keyof typeof valueExports
+  | Exclude<keyof typeof valueExports, "$byteCopy">
   | keyof typeof panicExports
   | keyof typeof unsignedExports
 > &
-  Partial<Pick<RuntimeExports, keyof typeof adapterExports>>;
+  Partial<Pick<RuntimeExports, "$byteCopy" | keyof typeof adapterExports>>;

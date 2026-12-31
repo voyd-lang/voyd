@@ -256,6 +256,28 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(() => w.$storeByte(snapshot, 2, 0)).toThrow(
       WebAssembly.RuntimeError,
     );
+    const page = w.$bytes(2);
+    w.$byteCopy(part, page, 0, 2);
+    const copied = w.$text(w.$type(part), page, 0, 2);
+    expect(decode(w, copied)).toBe("é");
+    w.$byteCopy(part, page, 1, 1);
+    expect(w.$byte(copied, 0)).toBe(0xa9);
+    expect(decode(w, part)).toBe("é");
+    w.$byteCopy(part, page, 2, 0);
+    for (const [from, count] of [
+      [-1, 1],
+      [3, 0],
+      [1, 2],
+      [1, -1],
+      [2, 1],
+    ]) {
+      expect(() => w.$byteCopy(part, page, from, count)).toThrow(
+        WebAssembly.RuntimeError,
+      );
+    }
+    expect(() => w.$byteCopy(part, w.$bytes(1), 0, 2)).toThrow(
+      WebAssembly.RuntimeError,
+    );
     // Changing the second byte of é in the raw input distinguishes a view
     // from a copied buffer, without exporting a backing array from Voyd.
     w.$storeByte(bytes, 6, 0xa8);

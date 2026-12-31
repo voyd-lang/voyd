@@ -45,7 +45,14 @@ export class Bridge {
     readonly artifact: Artifact,
     exports: WebAssembly.Exports,
   ) {
-    this.#wasm = exports as unknown as ValueExports;
+    const api = exports as unknown as ValueExports;
+    // A compiler predating this accessor could use its name for a
+    // quoted application entry. Newer compilers alias that entry.
+    const entry = artifact.exports.$byteCopy;
+    this.#wasm =
+      entry && (entry.wasmName ?? "$byteCopy") === "$byteCopy"
+        ? { ...api, $byteCopy: undefined }
+        : api;
   }
 
   // Only an exclusively leased compiler instance can reuse its uploads.
@@ -120,6 +127,10 @@ export class Bridge {
     return projectOutput(ctx, type, {
       root: value,
       unpack: this.#unpacker(),
+      bytes: (ref) => {
+        if (ref == null || w.$kind(ref) !== Kind.Text) return;
+        if (this.#name(w.$type(ref)) === "Bytes") return readBytes(w, ref);
+      },
       array: (ref) => {
         if (ref == null || w.$kind(ref) !== Kind.Array) return;
         const n = w.$size(ref);

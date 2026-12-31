@@ -8,6 +8,19 @@ use src::runtime::declarations::all
 use src::runtime_schema::all
 
 pub fn define_text(~m: Module) -> void
+  // array.copy checks the physical arrays. A nested view can end before
+  // the backing array does, so check its relative range before adding start.
+  define(~m, "byteCopy",
+    params: [slot("value", "eqref"), slot("buffer", "eqref"), slot("from", "i32"), slot("count", "i32")],
+    locals: [slot("length", "i32")],
+    body: [
+      assign("length", call(rt_byte_len(), [local("value")])),
+      when_true(i32_gt_u(local("from"), local("length")), [trap()]),
+      when_true(i32_gt_u(local("count"), i32_sub(local("length"), local("from"))), [trap()]),
+      call("copyBytes", [local("buffer"), num(0), local("value"), local("from"), local("count")])
+    ]
+  )
+
   define(~m, "byteSnapshot",
     params: [slot("x", "eqref")],
     results: ["eqref"],

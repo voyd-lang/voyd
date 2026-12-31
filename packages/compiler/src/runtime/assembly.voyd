@@ -134,7 +134,7 @@ fn symbol(name: String) -> String
     "box.bool", "box.i32", "box.i64", "box.f32", "box.f64",
     "unbox.bool", "unbox.i32", "unbox.i64", "unbox.f32", "unbox.f64",
     "vec", "len", "put", "at", "array", "size", "item", "tuple", "record", "keys", "values",
-    "bytes", "byteSnapshot", "storeByte", "text", "opaque", "host", "target", "captures",
+    "bytes", "byteSnapshot", "byteCopy", "storeByte", "text", "opaque", "host", "target", "captures",
     "closure", "cell", "read", "write", "copy"
   ], name):
     return "$" + name + ":values"
