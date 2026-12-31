@@ -52,7 +52,7 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
     if decl.kind is DeclKind::Constant:
       if w.trace.active:
         resolved_call(~w, e, index: index)
-      visibility(~w.types, decl, module: b.module, span: e.span)
+      visibility(~w, decl, module: b.module, span: e.span)
       let target = register(~w, declaration, bindings: Dict<String, String>())
       let result = result_type(~w, target)
       return operation("constant", e.span, ty: result, target: target.index)
@@ -127,8 +127,8 @@ pub fn function_value(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
   let chosen = graph.declarations.at(id)
   if w.trace.active:
     resolved_call(~w, e, index: id)
-  visibility(~w.types, chosen, module: b.module, span: e.span)
-  check_bounds(~w.types, chosen, span: e.span, bindings: selected)
+  visibility(~w, chosen, module: b.module, span: e.span)
+  check_bounds(~w, chosen, span: e.span, bindings: selected)
   if w.types.diagnostics.len() > 0:
     return dead(e.span)
   let target = register(~w, declaration_id(id), bindings: selected)

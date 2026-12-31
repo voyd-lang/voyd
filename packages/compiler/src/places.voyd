@@ -58,11 +58,12 @@ pub fn check_field_store(~w: World, value: IR) -> void
 // Parameters are read-only unless explicitly lent. An argument can use
 // the original value when subsequent evaluation cannot mutate its storage
 // and no handler or overlapping loan can reach it while the call runs.
-pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, staged: bool = false }) -> void
+pub fn protect_arguments(inputs: Array<IR>, b: Body, { loans: Array<Place>, staged: bool = false }) -> Array<IR>
   // A staged call evaluates supplied operands into slots in source order.
   // Defaults can refer to those slots, including any writable parameters.
   // Keep snapshots at the original evaluation sites when a write is possible.
   var hazard = b.boundary.borrowed or (staged and not loans.is_empty())
+  var result = inputs
   var i = inputs.len()
   while i > 0:
     i -= 1
@@ -70,8 +71,10 @@ pub fn protect_arguments(~inputs: Array<IR>, b: Body, { loans: Array<Place>, sta
     let input = if staged: item.args.at(0) else: item
     if input.ty != "$place" and (hazard or not independent(input, loans)):
       let saved = snapshot(input)
-      inputs[i] = if staged: set_slot(local_slot(item.slot), saved) else: saved
-    hazard = hazard or not read_only(input)
+      result[i] = if staged: set_slot(local_slot(item.slot), saved) else: saved
+    if i > 0:
+      hazard = hazard or not read_only(input)
+  result
 
 let read_operations = [
   "read", "field", "lens", "range", "record", "copy", "concat", "array_len", "array_at",

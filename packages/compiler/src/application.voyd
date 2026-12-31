@@ -61,7 +61,7 @@ pub fn apply(~w: World, ~b: Body, {
         let number = number_parts(item.name)
         let fallback = if number.whole: "i32" else: "f64"
         bindings[param.ty] = if number.ty == "": fallback else: number.ty
-  visibility(~w.types, d, module: b.module, span: span)
+  visibility(~w, d, module: b.module, span: span)
   if w.types.diagnostics.len() > 0:
     return dead(span)
   // Reuse checked parameter types for direct, non-generic calls. Optional
@@ -244,17 +244,17 @@ pub fn apply(~w: World, ~b: Body, {
     setup.extend(inputs)
     return sequence(setup, span)
   if probe:
-    check_bounds(~w.types, d, span: span, bindings: bindings)
+    check_bounds(~w, d, span: span, bindings: bindings)
     return unit(span)
   for loan in loans:
     live_place(~w.types, b, path: loan)
-  check_bounds(~w.types, d, span: span, bindings: bindings)
+  check_bounds(~w, d, span: span, bindings: bindings)
   if w.types.diagnostics.len() > 0:
     return dead(span)
   if reorder:
-    protect_arguments(~setup, b, loans: loans, staged: true)
+    setup = protect_arguments(setup, b, loans: loans, staged: true)
   else:
-    protect_arguments(~inputs, b, loans: loans)
+    inputs = protect_arguments(inputs, b, loans: loans)
   var args = inputs
   if reorder or request:
     args = Array<IR>(capacity: params.len())
@@ -292,29 +292,29 @@ pub fn apply(~w: World, ~b: Body, {
     return dead(span)
   if d.module == "std::json" and is_codec(d.name) and not check_data(~w, data, op: d.name, span: span):
     return dead(span)
-  if
+  let call = if
     signature is Some:
       // A named function value can supply declaration defaults. It still
       // calls through its value signature, including its callback rows.
       var invocation = [first]
       invocation.extend(args)
       let parts = type_args(first.ty)
-      setup.push(operation("invoke", span, ty: parts.at(parts.len() - 1), args: invocation))
+      operation("invoke", span, ty: parts.at(parts.len() - 1), args: invocation)
     request:
-      setup.push(perform(~w, ~b, index: chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
+      perform(~w, ~b, index: chosen.index, trait_id: chosen.trait_id, bindings: bindings, span: span, args: args)
     d.kind is DeclKind::Requirement and (bindings["$self"] ?? "") == chosen.trait_id:
-      setup.push(dispatch(~w, declaration_id(chosen.index), trait_id: chosen.trait_id, bindings: bindings, span: span, args: args))
+      dispatch(~w, declaration_id(chosen.index), trait_id: chosen.trait_id, bindings: bindings, span: span, args: args)
     (intrinsic == "shape_of" or intrinsic == "try_shape_of" or is_codec(intrinsic)) and has_parameter(w.types, data):
       // The concrete call supplies the representation and codec graph.
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
-      setup.push(operation("abstract", span, ty: ty, args: args))
+      operation("abstract", span, ty: ty, args: args)
     intrinsic == "shape_of" or intrinsic == "try_shape_of":
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
       let built = shape(~w, ~b, ty: data, span: span, probe: intrinsic == "try_shape_of")
-      setup.push(ir(InstructionKind::Block {}, span, ty: ty, args: [built]))
+      ir(InstructionKind::Block {}, span, ty: ty, args: [built])
     is_codec(intrinsic):
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
-      setup.push(codec(~w, intrinsic, ty: data, result: ty, span: span, args: args))
+      codec(~w, intrinsic, ty: data, result: ty, span: span, args: args)
     intrinsic != "":
       let ty = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
       var op = builtin(intrinsic, span, ty: ty, args: args)
@@ -324,14 +324,18 @@ pub fn apply(~w: World, ~b: Body, {
         op.labels = [d.params.at(1).label]
       if d.explicit_row:
         op.row = type_args(resolve_row(~w.types, d.row, explicit: true, module: d.module, span: span, bindings: bindings))
-      setup.push(op)
+      op
     else:
       let id = if target >= 0: function_id(target) else: register(~w, declaration_id(chosen.index), bindings: bindings)
       let result = result_type(~w, id)
-      setup.push(ir(InstructionKind::Call {}, span, ty: result, slot: id.index, args: args))
+      ir(InstructionKind::Call {}, span, ty: result, slot: id.index, args: args)
   if not b.flow.handlers.is_empty() and w.types.diagnostics.is_empty():
-    track_requests(~w, ~b, value: setup.at(setup.len() - 1))
-  if not request and d.result == "~self" and args.len() > 0:
+    track_requests(~w, ~b, value: call)
+  let chained = not request and d.result == "~self" and not args.is_empty()
+  if setup.is_empty() and not chained:
+    return call
+  setup.push(call)
+  if chained:
     setup.push(args.at(0))
     return read_place(sequence(setup, span), first.ty)
   sequence(setup, span)

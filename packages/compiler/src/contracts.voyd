@@ -258,20 +258,22 @@ pub fn requirement_scope(g: Graph, target: Target, { req: Decl }) -> Bindings
     k -= 1
   scope
 
-pub fn visibility(~types: Types, d: Decl, { module: String, span: Span }) -> void
-  if not method_visible(types.graph, d, module: module):
+// The call checks borrow the world directly. Only the diagnostic
+// path needs a writable projection of its type environment.
+pub fn visibility(~w: World, d: Decl, { module: String, span: Span }) -> void
+  if not method_visible(w.types.graph, d, module: module):
     let owner = if d.trait_name == "": d.owner else: d.trait_name
-    fail(~types, span, code: DiagnosticCode::Access {}, message: "Method " + d.name + " on " + type_text(owner) + " is private")
+    fail(~w.types, span, code: DiagnosticCode::Access {}, message: "Method " + d.name + " on " + type_text(owner) + " is private")
 
 pub fn method_visible(g: Graph, d: Decl, { module: String }) -> bool
-  if home(g, d.module) == home(g, module) or d.owner == "" or d.visible or g.trusted.contains(d.module):
+  if d.owner == "" or d.visible or home(g, d.module) == home(g, module) or g.trusted.contains(d.module):
     return true
   let owner = if d.trait_name == "": d.owner else: d.trait_name
   let origin = type_index(g, resolve(g, ModuleId { path: d.module }, name: base_name(owner)))
   not d.hidden and (origin < 0 or g.declarations.at(origin).visible)
 
-pub fn check_bounds(~types: Types, d: Decl, { span: Span, bindings: Bindings }) -> void
-  if types.graph.trusted.contains(d.module):
+pub fn check_bounds(~w: World, d: Decl, { span: Span, bindings: Bindings }) -> void
+  if d.generics.bounds.is_empty() or w.types.graph.trusted.contains(d.module):
     return
   var i = 0
   for raw in d.generics.bounds:
@@ -279,9 +281,9 @@ pub fn check_bounds(~types: Types, d: Decl, { span: Span, bindings: Bindings }) 
     i += 1
     if raw == "" or actual == "":
       continue
-    let bound = substitute(pattern(types.graph, d, raw: raw), bindings)
-    if not supported(types, actual, required: bound):
-      fail(~types, span, code: DiagnosticCode::Trait {}, message: type_text(actual) + " does not implement " + type_text(bound))
+    let bound = substitute(pattern(w.types.graph, d, raw: raw), bindings)
+    if not supported(w.types, actual, required: bound):
+      fail(~w.types, span, code: DiagnosticCode::Trait {}, message: type_text(actual) + " does not implement " + type_text(bound))
       return
 
 pub fn ambiguous_impl(~types: Types, index: i32, { receiver: String }) -> void

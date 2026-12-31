@@ -316,8 +316,12 @@ pub fn candidates(types: Types, body: Body, {
   choices: Array<i32>, receiver: String, static: bool, qualifier: String,
   hints: Array<String>, labels: Array<String>, written: Array<Expr>, explicit: Array<String>, request: bool = false
 }) -> Array<Candidate>
+  if choices.is_empty():
+    return []
   let graph = types.graph
-  var result = Array<Candidate>()
+  // One declaration can yield several witnesses, but most calls
+  // finish with just one candidate, even in a large method group.
+  var result = Array<Candidate>(capacity: 1)
   for index in choices:
     let decl = graph.declarations.at(index)
     if not (decl.kind is DeclKind::Requirement) and (request or not (decl.kind is DeclKind::Function)):

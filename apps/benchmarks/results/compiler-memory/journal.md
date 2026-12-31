@@ -2331,3 +2331,33 @@ operations V8 took 2.51 vs 2.39 ms with a stable parent but 2.98 vs
 3.30 when the parent changed. Wasmtime measured 12.41 vs 11.77 and
 13.95 vs 14.17. Merged compiler times were 280.47 vs 283.36 ms on V8
 and 1,432 vs 1,429 on Wasmtime. Neither strategy ships.
+
+## Avoid constructing setup for ordinary calls
+
+Keep the final call separate from argument setup. Direct calls can
+return the instruction without appending it to a list and immediately
+taking it back out. Staged arguments, chained receivers and defaults
+keep their existing order. Track requests before either return.
+Protect arguments from right to left as before, using a value result.
+The first argument cannot invalidate an earlier argument. Visibility
+and bound checks take a projected mutable location only on failure.
+Use small initial buffers for candidate matches and type arguments.
+
+This removed 31,297 field projections at the call checks. In total
+the merged project fell from 6,651,516 to 6,586,278 constructions
+and the estimated payload fell from 259.19 to 255.72 MB. Keeping a
+copy of the type environment instead added 19 large table copies.
+
+In three rotations of five builds per workload, the
+prototype before the empty-choices guard measured 176.04 vs 174.79 ms
+on frozen and 274.34 vs 271.43 ms on merged. Pre-link peaks were
+484,096 vs 498,192 KiB and 585,280 vs 581,440 KiB. Wasmtime measured
+1,383.91 vs 1,375.24 ms, then 1,384.26 vs 1,376.91. Generating a
+separate tagged result for a single decision saved another 36,694
+constructions, but cost more on some overloaded inputs and complicated
+merging grouped arguments with imported operations. Left that out.
+
+The stages and runtimes reproduced. Passed 1,320 compiler and
+conformance tests and 78 SDK, host and self-host tests. Matched 538
+diagnostics, 84 binaries, 311 inspections, 720 editor requests, 438
+scoring and argument cases, 312 method cases and 864 aggregate builds.
