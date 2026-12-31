@@ -2737,3 +2737,24 @@ fields and handlers against the prior compiler. The 240 successful
 programs ran and their exact binaries agreed. The existing SDK test
 now edits the first write in a nested else arm, checking detection
 of an unhandled effect and recovery to both handled and pure code.
+
+## Deduplicate effect events in their original order
+
+Checking 870 branches that each invoke one of two callback arguments
+took 375.88 ms. Every new effect event scanned all preceding events
+for a duplicate. Keep a separate membership set keyed by the complete
+event. Preserve the ordered array used by both convergence and
+diagnostics. Reset both access and event membership when rebuilding
+the inputs to a call-site query.
+
+Four rotated warm SDK checks measured 22.03 ms with a fresh set per
+frame and 22.28 ms sharing empty access and event sets until a write.
+At 430 branches the corresponding times were 97.28, 13.03 and
+12.81 ms. A separate trial that stayed linear for the first eight
+elements at 770 branches took 22.65 vs 22.73 for a set throughout.
+Sharing empty initial values saved 2,823 constructions over fresh sets,
+1,163 compared with the previous compiler. Checked 360 programs using
+repeated effects, nested calls, callback masks, recursion and mutable
+loans. All 224 runnable programs and 136 expected failures agreed
+with the previous compiler. Comparisons also covered 495 template
+and effect combinations, 132 successful.

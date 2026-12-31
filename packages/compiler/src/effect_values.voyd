@@ -38,7 +38,8 @@ pub obj Summary {
 }
 pub obj Frame {
   slots: Array<Value>, result: Summary, pending: bool, checking: bool, prepared: Array<Place>,
-  inputs: i32, seen: Set<Access>, joining: bool, saved: Optional<Array<Value>>, changed: Array<i32>
+  inputs: i32, seen_accesses: Set<Access>, seen_events: Set<Event>,
+  joining: bool, saved: Optional<Array<Value>>, changed: Array<i32>
 }
 
 pub fn empty_summary() -> Summary
@@ -318,7 +319,7 @@ pub fn observe(~frame: Frame, place: Place, { write: bool }) -> void
   if place.slot < 0 or place.slot >= frame.inputs:
     return
   let access = Access { place, write, pending: frame.pending }
-  if frame.seen.insert(access):
+  if frame.seen_accesses.insert(access):
     frame.result.accesses.push(access)
 
 pub fn demand(~frame: Frame, effect: Origin, {
@@ -329,7 +330,9 @@ pub fn demand(~frame: Frame, effect: Origin, {
   for place in frame.prepared:
     add_place(~held, place)
   let event = Event { effect, span, loans: held, sent, pending: frame.pending and pending }
-  if not frame.result.events.contains(event):
+  // Coalesce identical events while preserving the first occurrence
+  // for row diagnostics and the ordered fixed point comparison.
+  if frame.seen_events.insert(event):
     frame.result.events.push(event)
 
 pub fn pack(inputs: Array<Value>) -> Array<Origin>
