@@ -274,6 +274,7 @@ it.each([false, true])(
     expect(seedData).not.toContain(marker);
     expect(seedData).not.toMatch(/draft|following|listeners/);
     const { container, win, edit } = host();
+    win.history.replaceState(null, "", media);
     container.innerHTML = html;
     const input = () => container.querySelector("input")!;
     const original = input();
@@ -293,7 +294,11 @@ it.each([false, true])(
       container.querySelector<HTMLElement>(selector)!.click();
       await app.idle();
     };
-    const visit = (path: string) => click(`a[href="${path}"]`);
+    const visit = async (path: string) => {
+      await click(`a[href="${path}"]`);
+      await vi.waitFor(() => expect(win.location.pathname).toBe(path));
+      await app.idle();
+    };
     await app.idle();
     expect(mismatch).not.toHaveBeenCalled();
     expect(input()).toBe(original);
@@ -305,7 +310,9 @@ it.each([false, true])(
     edit(input(), "draft");
     await vi.waitFor(() => expect(clock.waits).toHaveLength(1));
     await click("#refresh");
-    expect(container.textContent).toContain("edition 2");
+    await vi.waitFor(() =>
+      expect(container.textContent).toContain("edition 2"),
+    );
     expect(input().value).toBe("draft");
     expect(clock.waits[0].signal?.aborted).toBe(false);
     clock.waits[0].finish();
@@ -336,6 +343,252 @@ it.each([false, true])(
   },
   30000,
 );
+
+// One real starter build for the controlled network tests. Deliberately let
+// aborted transports answer late so these also cover stale delivery.
+let starterBuild: Promise<CompileSuccessResult<unknown>> | undefined;
+async function starter() {
+  if (!starterBuild) {
+    starterBuild = sdk
+      .compile({
+        entryPath: join(
+          import.meta.dirname,
+          "../../../apps/cli/templates/vx-ssr/src/browser.voyd",
+        ),
+        sourcePolicy: publicSources,
+      })
+      .then((result) => {
+        if (!result.success)
+          throw new Error(JSON.stringify(result.diagnostics));
+        return result;
+      });
+  }
+  return starterBuild;
+}
+
+const home = { $variant: "Home", data: { headline: "Home", intro: "Tips" } };
+const profile = (bio: string) => ({
+  $variant: "Profile",
+  data: { user: "ada", bio },
+});
+
+it("keeps the starter editable during loads, ignores stale answers and retries history without pushes", async () => {
+  const { win, container, edit } = host();
+  const ada = "/people/ada";
+  win.history.replaceState(null, "", ada);
+  const push = vi.spyOn(win.history, "pushState");
+  const loads: Array<{
+    path: string;
+    signal: AbortSignal;
+    succeed(seed: ReturnType<typeof profile> | typeof home): void;
+    fail(error: string): void;
+  }> = [];
+  const app = mountVxProgram({
+    container,
+    program: await starter(),
+    entryName: "restore",
+    args: [profile("Original")],
+    services: ["routing"],
+    grants: [
+      grant.handler("app.pages.fetch", async (control, path: string) => {
+        const { promise, resolve } = Promise.withResolvers<unknown>();
+        loads.push({
+          path,
+          signal: control.signal,
+          succeed: (value) => resolve({ $variant: "Ok", value }),
+          fail: (error) => resolve({ $variant: "Err", error }),
+        });
+        return control.resume(await promise);
+      }),
+    ],
+  });
+  const input = () => container.querySelector("input")!;
+  const click = (selector: string) =>
+    container.querySelector<HTMLElement>(selector)!.click();
+  const pop = (path: string) => {
+    win.history.replaceState(null, "", path);
+    win.dispatchEvent(new win.PopStateEvent("popstate"));
+  };
+  const expectLoad = async (count: number, path: string) => {
+    await vi.waitFor(() => expect(loads).toHaveLength(count));
+    expect(loads[count - 1].path).toBe(path);
+    expect(container.textContent).toContain("Loading " + path);
+  };
+  const visible = (text: string) =>
+    vi.waitFor(() => expect(container.textContent).toContain(text));
+  await app.idle();
+  expect(loads).toHaveLength(0);
+  click("button");
+  await expectLoad(1, ada);
+  const field = input();
+  edit(field, "while refreshing");
+  await app.idle();
+  expect(field.getAttribute("value")).toBe("while refreshing");
+  click("button");
+  await expectLoad(2, ada);
+  expect(loads[0].signal.aborted).toBe(true);
+  loads[1].succeed(profile("New bio"));
+  await visible("New bio");
+  loads[0].fail("Obsolete failure");
+  await app.idle();
+  expect(input()).toBe(field);
+  expect(input().value).toBe("while refreshing");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  expect(push).not.toHaveBeenCalled();
+
+  click('a[href="/"]');
+  await expectLoad(3, "/");
+  edit(input(), "while navigating");
+  await app.idle();
+  expect(win.location.pathname).toBe(ada);
+  loads[2].fail("Offline");
+  await visible("Offline");
+  expect(input().value).toBe("while navigating");
+  expect(push).not.toHaveBeenCalled();
+  click('[role="alert"] a');
+  await expectLoad(4, "/");
+  loads[3].succeed(home);
+  await visible("Get a tip");
+  await app.idle();
+  expect(win.location.pathname).toBe("/");
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(loads).toHaveLength(4);
+
+  pop(ada);
+  await expectLoad(5, ada);
+  pop("/");
+  await app.idle();
+  expect(loads[4].signal.aborted).toBe(true);
+  loads[4].succeed(profile("Obsolete success"));
+  await app.idle();
+  expect(container.textContent).toContain("Get a tip");
+  expect(container.textContent).not.toContain("Loading");
+  pop(ada);
+  await expectLoad(6, ada);
+  loads[5].fail("History failed");
+  await visible("History failed");
+  click("button");
+  await expectLoad(7, ada);
+  loads[6].succeed(profile("Recovered"));
+  await visible("Recovered");
+  expect(input().value).toBe("");
+  expect(push).toHaveBeenCalledTimes(1);
+  await shutdown(app);
+}, 15000);
+
+async function tipStarter(write: boolean) {
+  const { win, container } = host();
+  const requests: Array<(body: string, status?: number) => void> = [];
+  const fetch = vi.spyOn(win, "fetch").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        requests.push((body, status = 200) =>
+          resolve(new win.Response(body, { status })),
+        );
+      }),
+  );
+  const app = mountVxProgram({
+    container,
+    program: await starter(),
+    entryName: "restore",
+    args: [home],
+    services: write
+      ? ["routing", "api.read", "api.write"]
+      : ["routing", "api.read"],
+    grants: [
+      grant.handler("app.pages.fetch", (control, path: string) =>
+        control.resume({
+          $variant: "Ok",
+          value: path === "/" ? home : profile("Profile"),
+        }),
+      ),
+    ],
+  });
+  await app.idle();
+  const save = () => container.querySelector<HTMLButtonElement>("#save")!;
+  const ask = () =>
+    container.querySelector<HTMLButtonElement>("section button")!.click();
+  const next = async (count: number) => {
+    await vi.waitFor(() => expect(requests).toHaveLength(count));
+    return requests[count - 1];
+  };
+  ask();
+  (await next(1))(JSON.stringify({ text: "First", saved: false }));
+  await vi.waitFor(() => expect(save().textContent).toBe("Save tip"));
+  return { container, app, ask, save, next, fetch };
+}
+
+it("confirms an optimistic save, rejects stale reads and rolls back HTTP and decoding errors", async () => {
+  const { container, app, ask, save, next, fetch } = await tipStarter(true);
+  ask();
+  const stale = await next(2);
+  save().click();
+  const confirm = await next(3);
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  expect(fetch.mock.calls[2]).toMatchObject([
+    "https://vx.test/api/tips/1",
+    {
+      method: "POST",
+      mode: "same-origin",
+      redirect: "error",
+      body: '{"saved":true}',
+      headers: { "Content-Type": "application/json" },
+    },
+  ]);
+  expect(save().getAttribute("aria-pressed")).toBe("true");
+  expect(save().disabled).toBe(true);
+  expect(container.textContent).toContain("Saving…");
+  confirm(JSON.stringify({ text: "Confirmed", saved: true }));
+  await vi.waitFor(() => expect(save().disabled).toBe(false));
+  stale(JSON.stringify({ text: "Stale", saved: false }));
+  await app.idle();
+  expect(container.textContent).toContain("Confirmed");
+  expect(save().textContent).toBe("Saved");
+  for (const [count, status, problem] of [
+    [4, 403, "403"],
+    [5, 200, "Unexpected API response"],
+  ] as const) {
+    save().click();
+    const fail = await next(count);
+    expect(save().getAttribute("aria-pressed")).toBe("false");
+    fail("{}", status);
+    await vi.waitFor(() => expect(container.textContent).toContain(problem));
+    expect(save().textContent).toBe("Saved");
+    expect(save().disabled).toBe(false);
+  }
+  ask();
+  const recheck = await next(6);
+  expect(fetch.mock.calls[5][1]?.method).toBe("GET");
+  recheck(JSON.stringify({ text: "Revalidated", saved: false }));
+  await vi.waitFor(() =>
+    expect(container.textContent).toContain("Revalidated"),
+  );
+  expect(save().textContent).toBe("Save tip");
+  expect(container.querySelector('[role="alert"]')).toBeNull();
+  await shutdown(app);
+});
+
+it("denies tip writes when only api.read was granted", async () => {
+  const { app, save, fetch } = await tipStarter(false);
+  save().click();
+  await expect(app.outcome).rejects.toThrow(/ApiWrite|api_write/);
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it("retires a pending save when its page leaves, even if the same page reopens", async () => {
+  const { container, app, save, next, fetch } = await tipStarter(true);
+  save().click();
+  const late = await next(2);
+  container.querySelector<HTMLElement>('a[href="/people/ada"]')!.click();
+  await vi.waitFor(() => expect(container.querySelector("input")).toBeTruthy());
+  expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  container.querySelector<HTMLElement>('a[href="/"]')!.click();
+  await vi.waitFor(() => expect(container.textContent).toContain("Get a tip"));
+  late(JSON.stringify({ text: "Retired", saved: true }));
+  await app.idle();
+  expect(container.querySelector("#save")).toBeNull();
+  await shutdown(app);
+});
 
 it("keeps keyed children through reorder and gives a reopened editor a fresh lifetime", async () => {
   const program = await example("editors");

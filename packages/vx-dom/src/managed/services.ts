@@ -6,6 +6,7 @@ import {
 } from "@voyd-lang/js-host";
 import {
   ApiRead,
+  ApiWrite,
   Channels,
   ClipboardRead,
   ClipboardWrite,
@@ -29,6 +30,7 @@ import { canvasDrawGrant, canvasMeasureGrant } from "./canvas.js";
 
 type IndividualService =
   | "api.read"
+  | "api.write"
   | "time.clock"
   | "time.sleep"
   | "timers"
@@ -87,30 +89,29 @@ export function browserGrants({
   const element = (target: { id: string }) =>
     resolveElement(container, target.id);
   if (services.has("api.read"))
-    grants.push(
-      grant.capability(ApiRead, {
-        async get(path) {
-          try {
-            const url = address(win, path);
-            if (
-              url.origin !== win.location.origin ||
-              !url.pathname.startsWith("/api/")
-            )
-              throw new Error("Expected a same-origin /api/ path");
-            const response = await win.fetch(url.href, {
-              mode: "same-origin",
-              redirect: "error",
-              headers: { Accept: "application/json" },
-            });
-            if (!response.ok)
-              throw new Error("API request failed (" + response.status + ")");
-            return { $variant: "Ok" as const, value: await response.text() };
-          } catch (error) {
-            return failure(error);
-          }
-        },
-      }),
-    );
+    grants.push({
+      kind: "capability",
+      id: ApiRead.id,
+      operations: [
+        grant.handler(ApiRead.get, async (control, path) =>
+          control.resume(
+            await apiRequest(win, path, { signal: control.signal }),
+          ),
+        ),
+      ],
+    });
+  if (services.has("api.write"))
+    grants.push({
+      kind: "capability",
+      id: ApiWrite.id,
+      operations: [
+        grant.handler(ApiWrite.post, async (control, path, body) =>
+          control.resume(
+            await apiRequest(win, path, { signal: control.signal, body }),
+          ),
+        ),
+      ],
+    });
   if (services.has("time.clock"))
     grants.push(grant.clock(clock ?? systemClock));
   if (services.has("time.sleep"))
@@ -269,6 +270,34 @@ export function browserGrants({
   if (services.has("canvas.draw")) grants.push(canvasDrawGrant(container));
   if (services.has("canvas.measure")) grants.push(canvasMeasureGrant(doc));
   return grants;
+}
+
+async function apiRequest(
+  win: BrowserWindow,
+  path: string,
+  { signal, body }: { signal: AbortSignal; body?: string },
+) {
+  try {
+    const url = address(win, path);
+    if (url.origin !== win.location.origin || !url.pathname.startsWith("/api/"))
+      throw new Error("Expected a same-origin /api/ path");
+    const response = await win.fetch(url.href, {
+      method: body === undefined ? "GET" : "POST",
+      mode: "same-origin",
+      redirect: "error",
+      signal,
+      headers: {
+        Accept: "application/json",
+        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+      },
+      body,
+    });
+    if (!response.ok)
+      throw new Error("API request failed (" + response.status + ")");
+    return { $variant: "Ok" as const, value: await response.text() };
+  } catch (error) {
+    return failure(error);
+  }
 }
 
 function checkScroll(left: number, top: number) {

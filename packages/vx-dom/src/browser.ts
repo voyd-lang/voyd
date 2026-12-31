@@ -142,13 +142,14 @@ export type {
 export type { Service as VxService } from "./managed/services.js";
 
 /** Read a subsequent page with the same value codec as the initial seed. */
-export async function fetchVxSeed(path: string) {
+export async function fetchVxSeed(path: string, signal?: AbortSignal) {
   try {
     const response = await fetch(
       "/__vx/seed?path=" + encodeURIComponent(path),
       {
         mode: "same-origin",
         redirect: "error",
+        signal,
       },
     );
     if (!response.ok)

@@ -120,7 +120,9 @@ A portable version 1 tree carries data in each event. For example, the Save mess
 
 ## Rendering the same view on a server and in a browser
 
-Start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages) for a complete mount. Bind the generated `Pages.fetch(fetchVxSeed)` to request a new public seed from `/__vx/seed?path=…`. The separate `api.read` service implements `browser::ApiRead`. It permits same-origin GET requests under `/api/` and refuses redirects. Use `ssr::get<T>` to decode the JSON into a Voyd value.
+Start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages) for a complete mount. The [client](../../apps/cli/templates/vx-ssr/client/main.js) binds `Pages.fetch` with `grant.handler` and passes `control.signal` to `fetchVxSeed(path, signal)`. Superseding a navigation aborts the seed request. The displayed page remains interactive until the replacement is ready.
+
+Grant `api.read` for `ssr::get<T>` or `ssr::revalidate<T, M>` and `api.write` for `ssr::post<B, T>`. These independent services permit same-origin GET and JSON POST respectively under `/api/` and refuse redirects. The [starter walkthrough](../reference/docs/language.md#call-an-api-from-a-page) shows optimistic rendering and rollback. A cancelled POST may already have taken effect.
 
 A [web route](../web/README.md) can return `portable::Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
 

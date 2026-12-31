@@ -3887,6 +3887,7 @@ Choose services separately for reading, changing and observing data. For example
 | Mount service | Voyd effect or subscription |
 | --- | --- |
 | `api.read` | `ApiRead` for same-origin GET requests under `/api/` |
+| `api.write` | `ApiWrite` for same-origin JSON POST requests under `/api/` |
 | `time.sleep`, `time.clock` | `time::Sleep` for delays, `time::Clock` for clock readings |
 | `timers` | `sub::every` and `sub::animation_frames` |
 | `time` | `time.sleep` and `time.clock`. Request `timers` separately for subscriptions. |
@@ -4184,13 +4185,14 @@ Return only fields the visitor may see. The **seed** is the public value used to
 
 #### Compose the screen
 
-In `src/site.voyd`, `ssr::Site<Seed>` combines three functions.
+In `src/site.voyd`, `ssr::Site<Seed>` combines three required functions and optional navigation feedback.
 
 | Function | Responsibility |
 | --- | --- |
 | `path(seed)` | Return the URL for this screen. |
 | `pages(next)` | Match `next.seed` and call `next.activate(page, route, data)` once per visible child. The last argument selects the child's data from the current seed. |
 | `layout(seed, children)` | Place the child views in order alongside shared navigation. |
+| `status(state)` | Optionally render `LoadState` alongside the layout. Match `Idle`, `Pending { path }` and `Failed { path, error }`. The default shows an alert on failure. |
 
 Give each active child a distinct path. For a profile with a media tab, activate the profile at `/people/ada` and the tab at `/people/ada/media`. Keep the profile active across both screens so its draft survives. A retained child uses its original data selector on each new seed. Make sure that selector works for every screen where the child stays active.
 
@@ -4209,7 +4211,13 @@ pub fn restore(seed: Seed): (ssr::Runtime, Pages) -> void
   site().hydrate(seed, (path) => Pages::fetch(path))
 ```
 
-The generated `Pages` binding connects `fetch` to `fetchVxSeed` in `client/main.js`. Hydration uses the embedded seed without an extra request. `ssr::link(label, path)` produces a real link. After hydration an ordinary click requests data, pushes history on success and updates the screen. Back and Forward load the corresponding path. `ssr::SiteMsg::refresh()` reloads the current data without adding a history entry. Failed fetches leave the current view visible with an alert.
+Hydration uses the embedded seed without an extra request. In `client/main.js`, `grant.handler` connects the generated `Pages.fetch` operation to `fetchVxSeed(path, control.signal)`. Each visit runs as a task. You can keep typing while the request is pending. A newer visit cancels the previous task and VX ignores late answers. When data arrives, retained children keep their latest edits. Children leaving the screen lose their tasks and state.
+
+- `ssr::link(label, path)` produces a real link. After hydration an ordinary click loads the seed and pushes a changed path only on success.
+- Back and Forward change the address first. Returning to the still visible page cancels the pending visit.
+- `ssr::SiteMsg::refresh()` reloads the address without pushing history. If Back fails, the old page stays usable and refresh retries the address. The starter also offers a **Retry** link for the failed path.
+
+In tests, wait for the expected content after a visit. `app.idle()` can resolve while a task is waiting for the network.
 
 #### Call an API from a page
 
@@ -4218,21 +4226,34 @@ Choose **Get a tip** on Home. This interaction needs a small response without re
 <!-- example: vx-ssr/server/api.voyd -->
 ```voyd
 use pkg::web::all
-use src::pages::home::Tip
+use src::pages::home::{ Tip, Save }
 
 type TipRequest = { params: { id: i32 } }
 
 pub fn routes(): Routes -> void
+  // A single shared demo record. Restarting the server resets it.
+  let tip = Ref(Tip { text: "Open the profile, type a draft, then refresh the data.", saved: false })
   get("/api/status") do:
     json({ ready: true })
   get("/api/tips/:id") do(req: TipRequest):
     if req.params.id == 1:
-      json(Tip { text: "Open the profile, type a draft, then refresh the data." })
+      json(tip.get())
     else:
-      json(Tip { text: "Unknown tip" }, status: 404)
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)
+  post("/api/tips/:id") do(req: { params: { id: i32 }, body: Save }):
+    if req.params.id == 1:
+      tip.update() do(~item):
+        item.saved = req.body.saved
+      json(tip.get())
+    else:
+      json(Tip { text: "Unknown tip", saved: false }, status: 404)
 ```
 
-Follow `Ask` in `src/pages/home.voyd`. Inside `perform_latest`, `ssr::get<Tip>("/api/tips/1")` returns `Result<Tip, String>`. A response that fails to load, returns an unsuccessful status or fails JSON decoding gives an `Err`. The task sends an answer to the page update. The `api.read` browser service allows same-origin GETs under `/api/` and refuses redirects. The server supplies API handlers with their own `api` grants, independent of loader grants.
+Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1", key: "tip", reply: (result) => Msg::Answer { result })` schedules a scoped `ssr::get<Tip>`. **Recheck tip** runs the same read again. Only the tip changes. Use `ssr::SiteMsg::refresh()` when the whole page seed needs updating.
+
+**Save tip** shows the proposed value immediately and runs `ssr::post<Save, Tip>("/api/tips/1", Save { saved })` inside `perform_latest`. Reusing the key `"tip"` supersedes an older read. The page allows one save at a time. A successful response replaces the tip with the server's value. A network error, unsuccessful HTTP status or invalid response gives an `Err` and the page shows the last confirmed value again. Cancelling a task cannot undo a server write. Recheck the tip if the outcome is uncertain.
+
+Grant `api.read` and `api.write` independently at mount. Both services restrict requests to the same origin under `/api/` and refuse redirects. Server handlers have their own `api` grants, independent of loader grants. The demo shares a single in-memory tip. For real data, authorize each operation on the server and implement CSRF protection for writes.
 
 To add a page, start with a new route variant. Copy the profile page and its loader, add a public seed case, then follow the compiler's matches through `request`, `location` and `pages`. Add a link in `layout`. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
 

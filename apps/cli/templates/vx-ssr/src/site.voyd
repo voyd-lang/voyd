@@ -1,4 +1,5 @@
 use std::vx::all
+use std::vx::ssr::LoadState
 use src::routes::{ Route, path }
 use src::pages::{ home, profile }
 
@@ -8,7 +9,7 @@ pub union Seed
   Profile { data: profile::Data }
 
 pub fn site() -> ssr::Site<Seed>
-  ssr::Site { path: location, pages, layout }
+  ssr::Site { path: location, pages, layout, status }
 
 fn location(seed: Seed) -> String
   match seed
@@ -40,3 +41,10 @@ fn layout(seed: Seed, children: Array<Html>) -> Html
     </nav>
     {children}
   </main>
+
+fn status(state: LoadState) -> Html
+  match state
+    Idle: fragment([])
+    Pending { path }: <p class="fixed bottom-6 left-6" role="status">Loading {path}…</p>
+    Failed { path, error }:
+      <p class="fixed bottom-6 left-6" role="alert">{error} {ssr::link("Retry", path)}</p>

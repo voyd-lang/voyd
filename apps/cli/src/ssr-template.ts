@@ -42,9 +42,11 @@ works with JavaScript disabled.
 - Start with src/pages/home.voyd and its adjacent server/load.voyd.
 - Declare paths in src/routes.voyd. Pair a route with its loader in
   src/server.voyd. Add public data and compose active pages in src/site.voyd.
-- See src/server/api.voyd for GET /api/status and /api/tips/1. The home
-  button calls the latter through a typed, scoped task. Edit a profile draft
-  and try Refresh data to see which state survives.
+- Choose Get a tip, Save tip and Recheck tip. The page updates immediately
+  and confirms the change with POST /api/tips/1. The demo record in
+  src/server/api.voyd is shared and resets on restart. For real writes,
+  implement authorization and CSRF protection on the server.
+- Try Refresh data while editing a profile draft. Keep typing as it loads.
 - Keep private modules under server/. Keep secrets out of the public seed.
   Use npm run build to check the browser import boundary. The dev server
   rebuilds on Voyd changes. Tailwind scans src/**/*.voyd and client/index.html.

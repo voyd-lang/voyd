@@ -20,6 +20,14 @@ pub type Status = Result<Unit, String>
 pub trait ApiRead
   fn get(self, path: String) -> Result<String, String>
 
+/// Send JSON POST requests under /api/ on the same origin. No redirect access.
+@capability(id: "voyd.std.vx.api_write")
+pub trait ApiWrite
+  fn post(self, path: String, body: String) -> Result<String, String>
+
+/// Page updates can combine reads and writes. Each needs its own browser grant.
+pub type Api = ApiRead & ApiWrite
+
 /// Read and change the current route. Leaving the application is a separate effect.
 pub type Routing = LocationRead & Navigation
 

@@ -262,15 +262,43 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
         .locator("#tip")
         .filter({ hasText: "Open the profile" })
         .waitFor();
+      const tipResponse = (method: string) =>
+        page.waitForResponse(
+          (response) =>
+            response.url().endsWith("/api/tips/1") &&
+            response.request().method() === method,
+        );
+      const posted = tipResponse("POST");
+      await page.getByRole("button", { name: "Save tip" }).click();
+      expect(await (await posted).json()).toMatchObject({ saved: true });
+      const read = tipResponse("GET");
+      await page.getByRole("button", { name: "Recheck tip" }).click();
+      expect(await (await read).json()).toMatchObject({ saved: true });
+      await page.getByRole("button", { name: "Saved" }).waitFor();
+      expect(paths).toEqual([]);
       await page.locator('a[href="/people/ada"]').click();
       const input = page.locator("input");
       await input.fill("draft");
+      const release = Promise.withResolvers<void>();
+      await page.route(
+        "**/__vx/seed?*",
+        async (route) => {
+          await release.promise;
+          await route.continue();
+        },
+        { times: 1 },
+      );
       const response = page.waitForResponse((r) =>
         r.url().includes("/__vx/seed"),
       );
       await page.getByRole("button", { name: "Refresh data" }).click();
+      const pending = page.getByRole("status");
+      await pending.waitFor();
+      await input.fill("edited while waiting");
+      release.resolve();
       await response;
-      expect(await input.inputValue()).toBe("draft");
+      await pending.waitFor({ state: "hidden" });
+      expect(await input.inputValue()).toBe("edited while waiting");
       await page.goBack();
       await page.locator("#tip").waitFor();
       await page.goForward();

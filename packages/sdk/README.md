@@ -217,7 +217,7 @@ The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxS
 | `GET /__vx/seed?path=…` | `request(path)` only | `loaders` |
 | `/api/*` | `main()` registers routes with the SDK web host | `api` for request handlers |
 
-Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. Keep authorization in server code. Any client can call a page or API URL directly.
+Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. The browser services `api.read` and `api.write` are independent of both lists. Any client can call a page or API URL directly. Enforce authorization and CSRF protection in server code.
 
 `compileVxSite({ root, optimize })` applies the exported `publicVxSources` policy to `src/browser.voyd`. It rejects transitive imports through a `server/` directory or `server.voyd`. It writes `client/generated/app.wasm` and `pages.ts`, returns the compiled server module and, when optimized, writes `dist/server.wasm`. The browser transport uses a generated `Pages` binding with the same seed shape as the server. Keep the exact `<div id="app"></div>` mount in the HTML shell.
 

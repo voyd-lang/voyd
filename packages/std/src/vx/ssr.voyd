@@ -2,14 +2,14 @@
 //! Only the application knows the route union and its public data.
 use std::time
 use std::vx::all
-use std::vx::browser::ApiRead
+use std::vx::browser::{ Api, ApiRead, ApiWrite }
 use std::json
 
 /// Shared page behavior. The path identifies a live child across refreshes.
 pub obj Page<R, D, M, E> {
   path: fn(R): () -> String,
   init: fn(D): () -> M,
-  update: fn(M, E): (schedule::Task<E>, time::Sleep, ApiRead) -> M,
+  update: fn(M, E): (schedule::Task<E>, time::Sleep, Api) -> M,
   view: fn(D, M): () -> Html
 }
 
@@ -22,7 +22,7 @@ pub union SiteMsg
   Navigate { path: String }
   History { path: String }
   Refresh
-  Deliver { apply: fn(): (schedule::Task<SiteMsg>, time::Sleep, ApiRead) -> void }
+  Deliver { apply: fn(): (schedule::Task<SiteMsg>, time::Sleep, Api) -> void }
 
 /// Preserve the native link for modified clicks and before hydration.
 pub fn link(label: String, path: String) -> Html
@@ -67,31 +67,65 @@ fn delivery<R, D, M, E>(page: Page<R, D, M, E>, state: Ref<M>, { key: String, me
 
 /// Decode the successful response of a same-origin GET as the requested type.
 pub fn get<T>(path: String): ApiRead -> Result<T, String>
-  let body = ApiRead::get(path)?
+  response<T>(ApiRead::get(path)?)
+
+/// Encode the request and validate the JSON response. A cancelled task may
+/// already have committed a write on the server.
+pub fn post<B, T>(path: String, body: B): ApiWrite -> Result<T, String>
+  match json::encode<B>(body)
+    Err: Err { error: "Could not encode API request" }
+    Ok { value }: response<T>(ApiWrite::post(path, value)?)
+
+fn response<T>(body: String) -> Result<T, String>
   match json::decode<T>(body)
     Ok { value }: Ok { value }
     Err: Err { error: "Unexpected API response" }
+
+/// Re-read just one resource into a page message. Share a key with the
+/// resource's mutation to supersede an older read in this child only.
+pub fn revalidate<T, M>(path: String, {
+  key: String, reply: fn(Result<T, String>): () -> M
+}): (schedule::Task<M>, ApiRead) -> void
+  perform_latest<M>(key) do:
+    reply(get<T>(path))
+
+/// Navigation feedback lives alongside the displayed page, outside its seed.
+pub union LoadState
+  Idle
+  Pending { path: String }
+  Failed { path: String, error: String }
 
 /// A layout receives the current public data and the visible child views.
 pub obj Site<S> {
   path: fn(S): () -> String,
   pages: fn(Transition<S>): () -> Array<Active<S>>,
-  layout: fn(S, Array<Html>): () -> Html
+  layout: fn(S, Array<Html>): () -> Html,
+  status?: fn(LoadState): () -> Html
 }
 
-obj Model<S> { seed: S, children: Array<Active<S>>, problem?: String }
+// The address changes immediately on Back/Forward, but only after a successful
+// link visit. Keep it separate from the seed still visible during a request.
+obj Model<S> { seed: S, children: Array<Active<S>>, address: String, state: LoadState }
+
+// Keep the application's seed type out of public link and child messages.
+union Event<S>
+  Action { msg: SiteMsg }
+  Loaded { path: String, result: Result<S, String> }
 
 impl<S> Site<S>
   priv fn compose(self, seed: S, previous: Array<Active<S>>) -> Model<S>
     let children = self.pages(Transition { seed, previous })
-    Model<S> { seed, children }
+    Model<S> { seed, children, address: self.path(seed), state: LoadState::Idle {} }
 
   priv fn view(self, model: Model<S>) -> Html
     let children = model.children.map<Html>((child) => child.view(model.seed))
     let body = self.layout(model.seed, children)
-    match model.problem
-      None: body
-      Some { value }: fragment([body, <p role="alert">{value}</p>])
+    match self.status
+      Some { value }: fragment([body, value(model.state)])
+      None:
+        match model.state
+          Failed { error }: fragment([body, <p role="alert">{error}</p>])
+          else: body
 
   /// Produce public, listener-free markup with the same layout as the first frame.
   fn snapshot(self, seed: S) -> portable::Html<void>
@@ -99,34 +133,54 @@ impl<S> Site<S>
 
   /// The initial frame uses the embedded seed. Later visits fetch data only.
   fn hydrate(self, seed: S, fetch: fn(String): (open) -> Result<S, String>): (Runtime, open) -> void
-    run<Model<S>, SiteMsg>(
+    run<Model<S>, Event<S>>(
       init: () => self.compose(seed, []),
-      update: (model, msg) => change(self, model, msg: msg, fetch: fetch),
-      view: (model) => self.view(model),
-      subscriptions: (model) => sub::location_changes<SiteMsg>("vx-location", (where) => SiteMsg::History { path: where.path })
+      update: (model, event) => change(self, model, event: event, fetch: fetch),
+      view: (model) => map_view<SiteMsg, Event<S>>(self.view(model),
+        (msg) => Event<S>::Action { msg }, scope: "site"),
+      subscriptions: (model) => sub::location_changes<Event<S>>("vx-location",
+        (where) => Event<S>::Action { msg: SiteMsg::History { path: where.path } })
     )
 
-pub type Runtime = AppRuntime & time::Sleep & ApiRead & browser::Navigation
+pub type Runtime = AppRuntime & time::Sleep & Api & browser::Navigation
 
 fn change<S>(site: Site<S>, model: Model<S>, {
-  msg: SiteMsg, fetch: fn(String): (open) -> Result<S, String>
-}): (schedule::Task<SiteMsg>, time::Sleep, ApiRead, browser::Navigation, open) -> Model<S>
-  let current = site.path(model.seed)
-  let path = match msg
+  event: Event<S>, fetch: fn(String): (open) -> Result<S, String>
+}): (schedule::Task<Event<S>>, time::Sleep, Api, browser::Navigation, open) -> Model<S>
+  let action = match event
+    Loaded { path, result }: return finish(site, model, path: path, result: result)
+    Action { msg }: msg
+  let path = match action
     Deliver { apply }:
-      apply()
+      scoped<SiteMsg, Event<S>, void>("site", (msg) => Event<S>::Action { msg }, apply)
       let children = model.children.map<Active<S>>((child) => child.snapshot())
       return Model<S> { ...model, children }
     History { path }:
-      if current == path:
+      // Ignore the notification from our own push. Returning to the visible
+      // page while a history load is in flight invalidates even a queued answer.
+      if model.address == path:
         return model
+      if site.path(model.seed) == path:
+        cancel_latest("vx-page")
+        return Model<S> { ...model, address: path, state: LoadState::Idle {} }
       path
-    Refresh: current
+    Refresh: model.address
     Navigate { path }: path
-  match fetch(path)
-    Err { error }: Model<S> { ...model, problem: error }
+  // The runner retires the previous token before releasing this frame.
+  // Only a live token can deliver Loaded, including for same-path retries.
+  perform_latest<Event<S>>("vx-page") do:
+    Event<S>::Loaded { path, result: fetch(path) }
+  let address = if action is SiteMsg::History: path else: model.address
+  Model<S> { ...model, address, state: LoadState::Pending { path } }
+
+fn finish<S>(site: Site<S>, model: Model<S>, {
+  path: String, result: Result<S, String>
+}): browser::Navigation -> Model<S>
+  match result
+    Err { error }: Model<S> { ...model, state: LoadState::Failed { path, error } }
     Ok { value }:
-      if msg is SiteMsg::Navigate and current != path:
-        if browser::Navigation::push(path) is Err:
-          return Model<S> { ...model, problem: "Could not update the address" }
+      if site.path(value) != path:
+        return Model<S> { ...model, state: LoadState::Failed { path, error: "Unexpected page response" } }
+      if path != model.address and browser::Navigation::push(path) is Err:
+        return Model<S> { ...model, state: LoadState::Failed { path, error: "Could not update the address" } }
       site.compose(value, model.children)

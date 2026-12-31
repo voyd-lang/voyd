@@ -49,6 +49,47 @@ function frame(listener = click, sources: Source[] = [source]): Frame {
 
 afterEach(() => vi.restoreAllMocks());
 
+it("rejects off-origin and normalized non-API writes before fetch", async () => {
+  const fetch = vi.spyOn(window, "fetch");
+  const [write] = browserGrants({
+    container: document.body,
+    services: expandServices(["api.write"]),
+    changed: vi.fn(),
+  });
+  const [post] = write.operations;
+  for (const path of [
+    "https://elsewhere.test/api/tips",
+    "/api/%2e%2e/private",
+    "/api-other",
+  ]) {
+    const result = await post.handler(
+      {
+        operation: {
+          id: post.id,
+          label: "post",
+          effect: write.id,
+          mode: "resume",
+          params: [],
+          result: "",
+        },
+        span: { file: "", start: 0, end: 0 },
+        signal: new AbortController().signal,
+        resume: (value) => value,
+        tail: vi.fn(),
+        end: vi.fn(),
+        exit: vi.fn(),
+      },
+      path,
+      "{}",
+    );
+    expect(result).toMatchObject({
+      $variant: "Err",
+      error: "Expected a same-origin /api/ path",
+    });
+  }
+  expect(fetch).not.toHaveBeenCalled();
+});
+
 it("grants exactly the requested browser operations", () => {
   function operations(...services: Service[]) {
     return browserGrants({
@@ -60,6 +101,8 @@ it("grants exactly the requested browser operations", () => {
       .sort();
   }
   const cases: [Service, string[]][] = [
+    ["api.read", ["api_read.get"]],
+    ["api.write", ["api_write.post"]],
     ["storage.read", ["storage.read"]],
     ["storage.write", ["storage.write", "storage.remove", "storage.clear"]],
     ["clipboard.read", ["clipboard.read"]],
