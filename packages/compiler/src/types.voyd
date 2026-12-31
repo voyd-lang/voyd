@@ -231,8 +231,9 @@ pub fn qualified_variant(~types: Types, raw: String, {
   // alias can forward those names, but cannot create them for a bare sum.
   if info.origin < 0 or not (types.graph.declarations.at(info.origin).kind is DeclKind::Union):
     return ""
+  // Each instantiated variant retains its declaration's unqualified name.
   for ty in info.variants:
-    if leaf(base_name(ty)) == member:
+    if describe(types, ty).name == member:
       return ty
   ""
 

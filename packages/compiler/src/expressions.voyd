@@ -7,7 +7,7 @@ use src::cursor::{
 use src::diagnostics::DiagnosticCode
 use src::identifiers::uppercase
 use src::kinds::ExprKind
-use src::lexer::{ Token, TokenKind }
+use src::lexer::{ Token, TokenKind, matches_spelling }
 use src::markup::element
 use src::names::{ base_name, leaf, parent }
 use src::source::{ Span, through }
@@ -74,10 +74,13 @@ fn infix(~p: Cursor, { minimum: i32, callbacks: bool, indent: i32 = -1 }) -> Exp
   let layout = if indent < 0: first.indent else: indent
   if not enter(~p):
     return node(ExprKind::Missing {}, first.span)
-  let base = primary(~p, callbacks: callbacks, indent: layout)
+  let base = primary(~p, first, callbacks: callbacks, indent: layout)
   var left = postfix(~p, base, callbacks: callbacks, indent: layout)
-  while not done(p) and not newline(p) and not (current(p).kind is TokenKind::Quoted):
-    let op = current(p).text
+  while not done(p) and not newline(p):
+    let token = current(p)
+    if token.kind is TokenKind::Quoted:
+      break
+    let op = token.text
     let level = precedence(op)
     if level < minimum:
       break
@@ -107,60 +110,73 @@ fn range_expression(~p: Cursor, operator: Token, { start: Expr, indent: i32, cal
     end = infix(~p, minimum: 8, callbacks: callbacks, indent: indent)
   node(ExprKind::Binary {}, extent(p, start.span), name: operator.text, items: [start, end])
 
-fn primary(~p: Cursor, { callbacks: bool, indent: i32 }) -> Expr
-  let first = current(p)
+fn primary(~p: Cursor, first: Token, { callbacks: bool, indent: i32 }) -> Expr
   let start = first.span
   if first.kind is TokenKind::Number:
     advance(~p)
     return node(ExprKind::Number {}, start, name: first.text)
-  if at(p, "\""):
+  // enter checked for EOF. Quoted names and literal pieces never match keywords.
+  let spelling = if matches_spelling(first.kind): first.text else: ""
+  if spelling == "\"":
     return string_literal(~p)
-  if at(p, "<"):
+  if spelling == "<":
     return element(~p)
-  if eat(~p, "true") or eat(~p, "false"):
+  if spelling == "true" or spelling == "false":
+    advance(~p)
     return node(ExprKind::Boolean {}, start, name: first.text)
-  if eat(~p, "void"):
+  if spelling == "void":
+    advance(~p)
     return node(ExprKind::Void {}, start)
-  if eat(~p, "break"):
+  if spelling == "break":
+    advance(~p)
     return node(ExprKind::Break {}, start)
-  if eat(~p, "continue"):
+  if spelling == "continue":
+    advance(~p)
     return node(ExprKind::Continue {}, start)
-  if eat(~p, "return"):
+  if spelling == "return":
+    advance(~p)
     if done(p) or newline(p) or at(p, "else") or at(p, ")") or at(p, "}") or at(p, ","):
       return node(ExprKind::Return {}, start, items: [node(ExprKind::Void {}, start)])
     let value = expression(~p)
     return node(ExprKind::Return {}, extent(p, start), items: [value])
-  if take_head(~p, "let") or take_head(~p, "var"):
+  if spelling == "let" or spelling == "var":
+    take_head(~p, spelling)
     let binding = pattern(~p, matching: false)
     let ty = annotation(~p)
     expect_inline(~p, "=")
     let value = line_or_block(~p, first)
     let kind = if first.text == "var": ExprKind::Var {} else: ExprKind::Let {}
     return node(kind, extent(p, start), items: [binding, value], annotation: ty)
-  if eat(~p, "if"):
+  if spelling == "if":
+    advance(~p)
     return conditional(~p, first)
-  if at(p, "else"):
+  if spelling == "else":
     unexpected(~p, "Align 'else' with the corresponding 'if' or other clauses")
     return node(ExprKind::Missing {}, start)
-  if take_head(~p, "match"):
+  if spelling == "match":
+    take_head(~p, spelling)
     if at(p, "(") and start.end == current(p).span.start:
       report(~p, start, message: "Write 'match value' without call parentheses")
     let value = infix(~p, minimum: 1, callbacks: false)
     return cases(~p, first, value: value)
-  if take_head(~p, "while"):
+  if spelling == "while":
+    take_head(~p, spelling)
     let condition = expression(~p)
     let body = clause(~p, first)
     return node(ExprKind::While {}, extent(p, start), items: [condition, body])
-  if take_head(~p, "for"):
+  if spelling == "for":
+    take_head(~p, spelling)
     let binding = pattern(~p, matching: false)
     expect_inline(~p, "in")
     same_line(~p)
     let seq = expression(~p)
     let body = clause(~p, first)
     return node(ExprKind::For {}, extent(p, start), items: [binding, seq, body])
-  if eat(~p, "try"):
+  if spelling == "try":
+    advance(~p)
     return handled(~p, first)
-  if take_head(~p, "with"):
+  if spelling == "with":
+    take_head(~p, spelling)
     let ty = parse_type(~p)
     expect_inline(~p, "=")
     let sign = look(p, -1)
@@ -168,29 +184,31 @@ fn primary(~p: Cursor, { callbacks: bool, indent: i32 }) -> Expr
     let value = infix(~p, minimum: 1, callbacks: false)
     let body = block(~p, first)
     return node(ExprKind::With {}, extent(p, start), name: ty, items: [value, body])
-  if at(p, "("):
+  if spelling == "(":
     return grouped(~p, first)
-  if eat(~p, "["):
+  if spelling == "[":
+    advance(~p)
     let items = expressions(~p, "]")
     return node(ExprKind::ArrayLiteral {}, extent(p, start), items: items)
-  if at(p, "{"):
+  if spelling == "{":
     return record(~p, start, ty: "")
-  if eat(~p, "-") or eat(~p, "+") or eat(~p, "not"):
+  if spelling == "-" or spelling == "+" or spelling == "not":
+    advance(~p)
     continuation(~p, first, indent: indent)
     let operand = infix(~p, minimum: 10, callbacks: callbacks, indent: indent)
     return node(ExprKind::Unary {}, extent(p, start), name: first.text, items: [operand])
-  if at(p, "..") or at(p, "..=") or at(p, "..<"):
+  if spelling == ".." or spelling == "..=" or spelling == "..<":
     advance(~p)
     return range_expression(~p, first, start: node(ExprKind::Missing {}, start), indent: indent, callbacks: callbacks)
-  if p.template and at(p, "$") and look(p, 2).text == "." and
+  if p.template and spelling == "$" and look(p, 2).text == "." and
     (look(p, 3).text == "has" or look(p, 3).text == "attr"):
     return projection(~p)
-  if p.template and at(p, "$") and look(p, 1).text == "args":
+  if p.template and spelling == "$" and look(p, 1).text == "args":
     advance(~p)
     advance(~p)
     let query = field_list(~p)
     return node(ExprKind::Name {}, extent(p, start), name: "$args:" + query)
-  if not (first.kind is TokenKind::Word) and not (first.kind is TokenKind::Quoted) and not (p.template and at(p, "$")):
+  if not (first.kind is TokenKind::Word) and not (first.kind is TokenKind::Quoted) and not (p.template and spelling == "$"):
     unexpected(~p, "Expected an expression, found '" + first.text + "'")
     return node(ExprKind::Missing {}, start)
   let name = path(~p, value: true)
@@ -264,10 +282,14 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
   while not done(p):
     // Only a member operator can start a continuation. Keep its column
     // relative to the expression even after a call with a nested body.
-    let access = at(p, ".") or at(p, "?.")
-    if newline(p) and (not access or current(p).indent != indent + 2):
+    let token = current(p)
+    if not matches_spelling(token.kind):
       break
-    if at(p, "(") or at(p, "do"):
+    let op = token.text
+    let access = op == "." or op == "?."
+    if newline(p) and (not access or token.indent != indent + 2):
+      break
+    if op == "(" or op == "do":
       left = call(~p, left, callbacks: callbacks)
       continue
     if access:
@@ -287,8 +309,8 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
       let kind = if dot.text == ".": ExprKind::Field {} else: ExprKind::OptionalAccess {}
       left = node(kind, extent(p, left.span), name: name, items: [left])
       continue
-    if eat(~p, "["):
-      let opening = look(p, -1)
+    if op == "[":
+      let opening = advance(~p)
       if done(p):
         report(~p, opening.span, message: "Unclosed '['. Expected an index and ']'")
         return left
@@ -296,7 +318,8 @@ fn postfix(~p: Cursor, base: Expr, { callbacks: bool, indent: i32 }) -> Expr
       end_list(~p, opening, close: "]")
       left = node(ExprKind::Index {}, extent(p, left.span), items: [left, index])
       continue
-    if eat(~p, "?"):
+    if op == "?":
+      advance(~p)
       left = node(ExprKind::Propagate {}, extent(p, left.span), items: [left])
       continue
     break

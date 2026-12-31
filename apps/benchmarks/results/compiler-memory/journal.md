@@ -1803,3 +1803,33 @@ took 0.40 ms at the median and 1.03 ms at p95 over 730 repetitions.
 Alternating edits still took 2.06 ms. All 78 focused tests and
 284 additional fresh comparisons passed, including switching
 optimization modes and modifying returned bytes.
+
+## Read an expression token once
+
+Cursor tests for a single spelling accounted for 2.55 million comparisons
+in the full main build. Load the head once after entering the expression.
+Use the lexer's spelling predicate so quoted identifiers and literal
+pieces keep their meaning. Use the same guard before postfix checks,
+and keep the existing new-line and continuation rules. Grouping
+precedence by operator length as well lost the gain on the frozen input
+(188.94 vs 178.46 ms). Keep the original precedence table.
+
+Qualified union member lookup already has a resolved family. Read
+the member descriptor's unqualified declaration name. This avoided
+21,661 allocations on main. Rebuilding a qualified key saved fewer,
+and threading the base name through four functions had little benefit.
+
+The combined change took 179.62 vs 186.86 ms on the frozen workload
+(509,072 vs 516,128 KiB) and 283.86 vs 298.44 ms on main (624,208 vs
+609,504 KiB), medians of three rotated runs. Edit times were 2.27
+vs 2.31 and 2.90 vs 2.82 ms. The parser change alone took 1,549
+vs 1,582 ms on native main. Checked 12,174 parse results, 378
+variant probes, 268 fresh comparisons during edits, conformance,
+and the host and compiler suites.
+
+Also tried skipping temporary single-element arrays for simple
+types and names, sharing source spans and caching layout widths.
+Four combinations saved 128,000–203,000 constructions and at most
+4.5 ms on main. Frozen peak rose from 512,368 to 677,312–690,512
+KiB in all four, reproducing an earlier rise on the same input.
+Discarded those changes.
