@@ -4080,3 +4080,18 @@ with Unicode, offsets up to 530,000 and both instrumentation modes
 matched all fresh bytes and 120 inspections. Rebuilt and checked 1,418
 tests, 538 diagnostics, 84 exact binaries, 311 inspections and 720
 editor queries. All edit and relink stress comparisons passed.
+
+## Verify the position archive against both gates
+
+At `652b3eae` all 32 checks passed on the first round. Frozen builds
+measured 162.22 ms full, 2.05 ms edit and 1,265.13 ms for post-link.
+Peaks were 490,288 and 734,656 KiB. Repeated the 21 compiler checks in
+three more processes. Peak pairs were 463,472 / 690,112, 496,544 /
+742,928 and 491,040 / 732,960 KiB. Each passed independently.
+
+Group the helpers with the other span operations. This keeps the
+comparison in `before` at the end of the file as described by
+`compiler-edit.mjs` when measuring the working tree too. It has no
+effect on the three frozen inputs. Both bootstrap stages reproduced,
+the construction count remained 5,869,662 and all the same checks
+and incremental stress cases passed again.
