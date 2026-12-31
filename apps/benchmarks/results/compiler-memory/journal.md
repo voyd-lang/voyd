@@ -3035,3 +3035,45 @@ values. A smaller-fragment trial agreed on 1,968 accepted and
 1,368 rejected inputs. Added host coverage for repeated and different
 maps, freezing, session edits and corrupt data. All 82 host and SDK
 checks and the inventory passed.
+
+## Reuse read-only array literals
+
+The compiler builds arrays of operation names and small lookup tables
+at many of their uses. Inside the existing snapshot walk, consider
+nonempty literals composed solely of primitive and String constants.
+Borrow a pooled value where the destination is read-only, or when a
+function consists entirely of the literal. The existing write barriers
+detach the shared value for mutable callers. Each such site costs a
+pool slot and a null check. Its first evaluation retains the array for
+the life of that instance. Keep instrumented builds on the ordinary
+allocation path. Older runtime objects need no changes.
+
+The unconditional prototype cut constructions on the merged compiler
+from 6,307,518 to 6,173,328. It also forced a detach when initializing
+and immediately updating an array, raising 262,144 integer updates
+on V8 from 0.94 to 2.10 ms and String updates from 1.88 to 4.71 ms.
+Limiting sites by their consumers yielded 6,174,144 constructions
+and reduced estimated payload from 247.22 to 243.32 MB. Linked size
+rose 1,447 bytes. Repeated reads from an eight-string array returned
+by a function took 0.36 vs 1.31 ms on V8 and 1.96 vs 7.60 ms on
+Wasmtime. The direct integer write loop took 0.96 vs 0.98 ms, String
+writes 2.03 vs 2.01 ms on V8. The native self-compile was within 0.2%.
+
+The fixed point, 1,320 compiler and conformance cases, SDK, host and
+editor checks passed. The old and new compiler emitted identical
+binaries with four prior runtimes on three input trees. Ran 208
+fresh vs cached comparisons mixing both compiler and runtime versions,
+including arrays of 10,001 and 20,011 elements and repeated moves
+over slot-width boundaries. Checked 720 calls involving literal arrays
+and 1,770 more mutation and alias calls per configuration across
+three levels on both engines. The suite exercises writes through
+aliases, values returned by repeated calls and edits shifting a later
+slot. Fresh and cached compilation also agreed for 576 generated
+programs.
+
+The three-round frozen regression measured 165.35 ms full and
+2.20 ms edit. Process peaks of 699,488 and 897,600 KiB failed both
+memory checks. In five separate V8 collection traces, peak varied
+from 474 to 493 MiB. Collections during builds four and eight went
+from 276–280 to 61–63 MiB. The memory difference between diagnostic
+and regular runs remains a reason to pursue structural savings.

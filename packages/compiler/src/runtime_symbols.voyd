@@ -17,6 +17,8 @@ pub fn rt_apply() -> String = "apply"
 pub fn rt_array() -> String = "array"
 pub fn rt_constant_read() -> String = "constant.read"
 pub fn rt_empty_variant() -> String = "variant.empty"
+pub fn rt_literal_get() -> String = "literal.get"
+pub fn rt_literal_keep() -> String = "literal.keep"
 pub fn rt_empty_array() -> String = "array.empty"
 pub fn rt_array_at_ref() -> String = "array.at.ref"
 pub fn rt_array_append(lane: String) -> String = rt_array_lane("append", if lane == "eqref": "ref" else: lane)

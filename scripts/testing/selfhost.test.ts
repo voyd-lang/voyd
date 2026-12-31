@@ -1783,6 +1783,19 @@ pub fn main() -> i32 = add(1) + base`,
     expect(await actual.run({ entryName: "main" })).toBe(n * 2 + 1);
   }
 
+  // Turning a dynamic element into a literal reserves a slot before
+  // the unedited array and string. Their embedded indices must follow.
+  for (const item of ["n", "1", "n"]) {
+    const { actual } = await compare({
+      source: `fn first(n: i32) -> Array<i32> = [${item}, 2]
+fn later() -> Array<String> = ["a", "🍐"]
+pub fn main() -> i32 = first(3).at(0) + later().at(1).byte_len()`,
+      optimizationLevel: "voyd",
+    });
+    if (!actual.success) throw new Error("Expected valid array literals");
+    expect(await actual.run({ entryName: "main" })).toBe(item === "n" ? 7 : 5);
+  }
+
   // Inferred results, generated targets and the first unvisited body
   // on failure must be the same as a new queue, including shifted spans.
   const inferred = (body: string) => ({

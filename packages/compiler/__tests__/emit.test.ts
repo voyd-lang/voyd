@@ -47,10 +47,33 @@ for (const level of levels) {
             entryPath: "src/main.voyd",
             level,
             emitWasmText: true,
-            source: `pub fn text() -> String = "${text}"`,
+            source: `pub fn text() -> String = "${text}"
+pub fn items() -> Array<String> = ["one", "🍐"]
+pub fn counts() -> Array<i32> = [3, 5, 7]
+pub fn dynamic(n: i32) -> Array<i32> = [n, 5, 7]
+pub fn change(n: i32) -> i32
+  var values = counts()
+  let before = values
+  values[0] = n
+  values.push(8)
+  before.at(0) * 100 + counts().at(0) * 10 + values.at(0)
+pub fn change_text() -> String
+  var values = items()
+  values[1] = "changed"
+  items().at(1)`,
           });
           expect(result.wasmText).toContain("(array.new_data $" + array + " ");
           const w = instantiate(result.module);
+          const items = w.items();
+          const counts = w.counts();
+          for (const n of [2, 8]) {
+            expect(w.change(n)).toBe(330 + n);
+            expect(decode(w, w.change_text())).toBe("🍐");
+            expect(w.items()).toBe(items);
+            expect(w.counts()).toBe(counts);
+            expect(w.dynamic(n)).not.toBe(w.dynamic(n));
+          }
+          expect(decode(w, w.$item(items, 0))).toBe("one");
           const literal = w.text();
           expect(w.text()).toBe(literal);
           expect(w.$byteLen(literal)).toBe(Buffer.byteLength(text));

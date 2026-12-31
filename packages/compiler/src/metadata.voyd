@@ -20,14 +20,14 @@ pub obj Metadata {
   strings: Array<String>, offsets: Array<i32>, indices: Dict<String, i32>, sites: Array<Site>, site_base: i32,
   functions: Array<String>, first_function: i32, rows: ByteBuffer, addresses: Dict<Array<i32>, i32>,
   direct_targets: bool, tables: Array<DispatchTable>, operations: Array<Operation>,
-  header: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packing: ArrayLanes
+  header: i32, pool_size: i32, literals: Dict<i32, i32>, packed: Dict<String, String>, optimize: bool, packing: ArrayLanes
 }
 
 pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) -> Metadata
   var m = Metadata {
     direct_targets: false,
     strings: [], offsets: [0], indices: Dict<String, i32>(), sites: [], site_base: 0, functions: [], first_function: 0, rows: ByteBuffer(),
-    header: header_size(), literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
+    header: header_size(), pool_size: 0, literals: Dict<i32, i32>(), packed: Dict<String, String>(), optimize,
     packing: ArrayLanes {
       bools: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "bool")),
       unsigned: optimize and runtime.symbols.contains(rt_array_lane(rt_item(), "u32")) and
@@ -55,13 +55,17 @@ pub fn metadata(runtime: Runtime, view: ProgramCodegenView, { optimize: bool }) 
     m.functions.push(f.id)
   m
 
-// The literal pool only needs a slot for each used string and empty
-// array type. Both have nonnegative tokens, in separate namespaces.
+// Nonempty arrays get a slot per site. Strings and empty arrays can
+// share one per token in their respective namespaces.
+pub fn reserve_literal(~m: Metadata) -> i32
+  let next = m.pool_size
+  m.pool_size += 1
+  next
+
 pub fn literal_slot(~m: Metadata, token: i32, { array: bool = false }) -> i32
   let key = if array: -1 - token else: token
-  let next = m.literals.len()
-  if m.literals.try_insert(key, next):
-    return next
+  if m.literals.try_insert(key, m.pool_size):
+    return reserve_literal(~m)
   m.literals[key] ?? panic("Missing literal slot")
 
 pub fn intern(~m: Metadata, text: String) -> i32
@@ -308,7 +312,7 @@ pub fn image(~m: Metadata, view: Headers) -> Image
   let indices = row(~m, positions)
   let strings = row(~m, m.offsets)
   let header = roots<i32>(empty: 0, strings: strings, sites: sites, types: types, functions: functions,
-    positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.literals.len())
+    positions: indices, words: m.header + m.rows.len() / 4, bytes: data.len(), literals: m.pool_size)
   var table = ByteBuffer()
   for value in header:
     word(~table, value)

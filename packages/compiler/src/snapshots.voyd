@@ -5,7 +5,7 @@
 use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, empty_seeds, reachable_callers, synthetic }
 use src::definitions::definitions
 use src::kinds::InstructionKind
-use src::names::primitive
+use src::names::{ primitive, scalar }
 use src::source::has_name
 use src::program::{ FunctionView, IR, ProgramCodegenView, borrowed_read }
 
@@ -31,7 +31,12 @@ pub fn elide_snapshots(~view: ProgramCodegenView) -> void
       bases, base: bases.at(index), params: f.params.len(),
       body: f.body, definitions: None {}, stable: Dict<i32, bool>()
     }
-    visit(~graph, ~sinks, ~scope, node: f.body, sink: 0)
+    // A function returning just a literal can lend the same snapshot
+    // on every call. Writes by its callers still detach on demand.
+    if array_literal(f.body):
+      sinks.push(-1)
+    else:
+      visit(~graph, ~sinks, ~scope, node: f.body, sink: 0)
     ends.push(sinks.len())
     index += 1
   // This is a pure dataflow graph. Even the retention root is synthetic.
@@ -59,6 +64,17 @@ fn connect(~graph: Adjacency, input: i32, { sink: i32 }) -> void
   if sink >= 0:
     add_caller(~graph, synthetic(input, functions: 0), target: synthetic(sink, functions: 0))
 
+fn array_literal(node: IR) -> bool
+  if not (node.kind is InstructionKind::Runtime) or node.name != "array":
+    return false
+  let items = node.args
+  if items.is_empty():
+    return false
+  for arg in items:
+    if not (arg.kind is InstructionKind::Literal) or (arg.ty != "String" and not scalar(arg.ty)):
+      return false
+  true
+
 fn candidate(node: IR) -> bool
   node.kind is InstructionKind::Runtime and node.name == "copy" and node.ty == node.args.at(0).ty
 
@@ -73,6 +89,11 @@ fn visit(~graph: Adjacency, ~sinks: Array<i32>, ~scope: Scope, { node: IR, sink:
     connect(~graph, scope.base + node.slot, sink: sink)
     return
   if node.args.is_empty():
+    return
+  if array_literal(node):
+    // Reuse the snapshot analysis to leave writable temporaries fresh.
+    // Literal elements have no side effects or dependencies to visit.
+    sinks.push(sink)
     return
   var receiver = 0
   if candidate(node):
@@ -171,7 +192,7 @@ fn rewrite(~copies: Copies, node: IR) -> IR
     return node
   let before = copies.removed
   var read = false
-  if candidate(node) or checked_read(node):
+  if candidate(node) or checked_read(node) or array_literal(node):
     let keep_copy = retains(copies, copies.id)
     copies.id += 1
     if not keep_copy:

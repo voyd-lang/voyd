@@ -15,6 +15,7 @@ pub obj IR {
 
 // Share one immutable default across ordinary instructions. A borrowed
 // element still needs its bounds check, but no snapshot on extraction.
+// A borrowed array literal may reuse a shared snapshot from the pool.
 pub obj InstructionData { limit: String, bits: i64, borrowed: bool }
 let empty_data = InstructionData { limit: "", bits: 0i64, borrowed: false }
 

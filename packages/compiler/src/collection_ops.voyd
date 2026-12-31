@@ -5,7 +5,8 @@ use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
   rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_field, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
-  rt_bytes_extend_range, rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size,
+  rt_bytes_extend_range, rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_literal_get, rt_literal_keep,
+  rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size,
   rt_table_index, rt_table_index_i32, rt_table_index_string, rt_table_insert,
   rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_text_checked_range, rt_vector_item
 }
@@ -13,7 +14,7 @@ use src::runtime_schema::{ packed_type, bytes_type, kind_array, vector_type }
 use src::byte_views::{ byte_storage, span_owner }
 use src::binary::{ signed, unsigned }
 use src::emit::emit
-use src::metadata::{ intern, literal_slot, site }
+use src::metadata::{ intern, literal_slot, reserve_literal, site }
 use src::names::scalar
 use src::source::has_name
 use src::source_map::{ WasmOffset, mark }
@@ -80,9 +81,23 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     else:
       if rt.instrument:
         site(~em.meta, value)
+    let pooled = value.data.borrowed and not rt.instrument and
+      rt.symbols.contains(rt_literal_get()) and rt.symbols.contains(rt_literal_keep())
+    let slot = if pooled: reserve_literal(~em.meta) else: -1
+    if pooled:
+      // block (result eqref). On a hit, skip even the element loads.
+      out.push(2)
+      out.push(109)
+      constant(~out, slot)
+      helper(~out, rt, name: rt_literal_get())
+      opcode(~out, 214, operand: 0) // br_on_non_null
     constant(~out, intern(~em.meta, ty))
     fixed(~em, ~out, args: args, depth: depth, heap: heap)
     helper(~out, rt, name: rt_array_wrap())
+    if pooled:
+      constant(~out, slot)
+      helper(~out, rt, name: rt_literal_keep())
+      out.push(11)
     return true
   if op == "array_len" or op == "deque_len" or op == "array_nonempty":
     emit(~em, ~out, value: args.at(0), depth: depth)

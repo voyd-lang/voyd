@@ -306,7 +306,7 @@ fn encode(f: FunctionView, runtime: Runtime, { index: i32, image: Image, base: i
   em.meta.site_base = base
   let strings = em.meta.strings.len()
   let bytes = function_body(~em, promoted, index: index, self_call: true)
-  let valid = em.diagnostics.is_empty() and em.meta.strings.len() == strings and em.meta.literals.is_empty() and
+  let valid = em.diagnostics.is_empty() and em.meta.strings.len() == strings and em.meta.pool_size == 0 and
     em.storage.accessors.is_empty() and em.storage.layouts.is_empty()
   Body { bytes, valid, sites: em.meta.sites, locations: em.locations, locals: em.locals }
 

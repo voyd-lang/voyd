@@ -344,7 +344,7 @@ pub fn assemble(result: Emission) -> Compilation
 // message of a failed arithmetic check. The literal helper initializes
 // the passive image on that path alone.
 fn scalar_only(m: Metadata, functions: Array<FunctionView>) -> bool
-  if not m.literals.is_empty():
+  if m.pool_size > 0:
     return false
   for site in m.sites:
     if site.op != "panic":
