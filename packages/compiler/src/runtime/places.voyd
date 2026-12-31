@@ -156,10 +156,11 @@ pub fn define_places(~m: Module) -> void
     params: [slot("v", "eqref")],
     results: ["eqref"],
     body: [
-      when_true(test_ref(record_parent(), local("v")), [
-        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [give(local("v"))])
-      ]),
-      null_ref("eq")
+      when_true(
+        field(record_parent(), "shared", of: cast_or(record_parent(), local("v"), otherwise: give(null_ref("eq")))),
+        [give(null_ref("eq"))]
+      ),
+      local("v")
     ]
   )
 
@@ -226,11 +227,10 @@ pub fn define_places(~m: Module) -> void
     results: ["eqref"],
     locals: [slot("src", "eqref"), slot("dst", "eqref")],
     body: [
-      when_true(
-        test_ref(record_parent(), local("old")),
+      block("payload",
         [
           dispatch(update_table(), update_signature(),
-            args: [local("old"), local("key"), local("v"), call("record.layout", [local("old")])]
+            args: [local("old"), local("key"), local("v"), layout_or_jump("payload", local("old"))]
           )
         ]
       ),

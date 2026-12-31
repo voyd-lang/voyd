@@ -82,3 +82,8 @@ fn columns(~m: Module, table: String, { names: Array<String> }) -> void
   for name in names:
     define(~m, name, params: params, results: ["i32"], body: [call("meta.get", [row, num(index)])])
     index += 1
+
+// The failure branch discards the arguments already pushed for the
+// indirect call. A successful check leaves a typed receiver on the stack.
+pub fn layout_or_jump(label: String, value: Inst) -> Inst
+  field(record_parent(), "layout", of: cast_or(record_parent(), value, otherwise: jump(label)))

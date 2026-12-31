@@ -65,8 +65,17 @@ pub fn copy_items(heap: String, target: Inst, { to: Inst, source: Inst, start: I
 pub fn test_ref(heap: String, value: Inst) -> Inst = node(276, name: heap, args: [value])
 pub fn cast_nullable(heap: String, value: Inst) -> Inst = node(279, name: heap, args: [value])
 pub fn cast(heap: String, value: Inst) -> Inst = node(278, name: heap, args: [value])
-pub fn jump_on_cast(label: String, value: Inst, { source: String, target: String }) -> Inst
-  node(280, name: label, member: source, target: target, args: [value])
+pub fn jump_on_cast(label: String, value: Inst, { source: String, target: String, nullable: bool = false }) -> Inst
+  node(280, name: label, member: source, target: target, value: if nullable: 1i64 else: 0i64, args: [value])
+
+// Keep the successful cast as the result of the block. The fallback
+// must leave the block, either by returning or by branching out.
+pub fn cast_or(heap: String, value: Inst, { otherwise: Inst }) -> Inst
+  block("cast",
+    [discard(jump_on_cast("cast", value, source: "eq", target: heap, nullable: true)), otherwise],
+    result: heap
+  )
+
 pub fn drop_data(name: String) -> Inst = node(521, name: name)
 pub fn table_size(name: String) -> Inst = node(528, name: name)
 

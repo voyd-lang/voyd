@@ -84,7 +84,8 @@ pub fn encode(~out: ByteBuffer, ~pool: Pool, { ins: Inst, context: Scope }) -> v
     encode(~out, ~pool, ins: ins.args.at(0), context: context)
     out.push(251)
     out.push(24)
-    out.push(0)
+    // Bit zero marks a nullable source. The target is always non-null.
+    out.push(if ins.value == 1i64: 1 else: 0)
     unsigned(~out, depth(context.labels, name))
     heap(~out, ins.member, index: index)
     heap(~out, ins.target, index: index)

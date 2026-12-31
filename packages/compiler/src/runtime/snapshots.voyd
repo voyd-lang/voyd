@@ -11,11 +11,10 @@ pub fn define_snapshots(~m: Module) -> void
     params: [slot("v", "eqref")],
     results: ["eqref"],
     body: [
-      when_true(
-        test_ref(record_parent(), local("v")),
+      block("payload",
         [
           dispatch(project_table(), project_signature(),
-            args: [local("v"), num(project_references), call("record.layout", [local("v")])]
+            args: [local("v"), num(project_references), layout_or_jump("payload", local("v"))]
           )
         ]
       ),
@@ -30,8 +29,7 @@ pub fn define_snapshots(~m: Module) -> void
     body: [
       // Most fields of a snapshot are scalars or already shared. Check
       // the common header once before visiting the payload or its children.
-      when_true(i32_eqz(test_ref("Obj", local("v"))), [give(local("pending"))]),
-      assign("object", cast("Obj", local("v"))),
+      assign("object", cast_or("Obj", local("v"), otherwise: give(local("pending")))),
       when_true(field("Obj", "shared", of: local("object")), [give(local("pending"))]),
       assign("kind", field("Obj", "kind", of: local("object"))),
       when_true(
@@ -76,23 +74,20 @@ pub fn define_snapshots(~m: Module) -> void
   define(~m, rt_copy(),
     params: [slot("v", "eqref")],
     results: ["eqref"],
+    locals: [slot("pending", "eqref")],
     body: [
-      // A second snapshot of the same value is constant time. Keep
-      // the iterative traversal out of the common, inlinable path.
-      when_true(test_ref("Obj", local("v")), [
-        when_true(i32_eqz(field("Obj", "shared", of: cast("Obj", local("v")))), [
-          call("record.walk", [local("v")])
-        ])
-      ]),
+      // Only siblings require the iterative walk. A leaf or a chain
+      // of single fields finishes in record.share itself.
+      assign("pending", call("record.share", [local("v"), null_ref("eq")])),
+      when_true(i32_eqz(is_null(local("pending"))), [call("record.walk", [local("pending")])]),
       local("v")
     ]
   )
 
   define(~m, "record.walk",
-    params: [slot("v", "eqref")],
-    locals: [slot("pending", "eqref"), slot("items", "eqref"), slot("i", "i32")],
+    params: [slot("pending", "eqref")],
+    locals: [slot("items", "eqref"), slot("i", "i32")],
     body: [
-      assign("pending", call("record.share", [local("v"), null_ref("eq")])),
       block("done",
         [
           repeat("walk",

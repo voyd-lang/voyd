@@ -3505,3 +3505,58 @@ protected. Keep the destination lookup, growth and detach order.
   changes at all three levels on V8 and Wasmtime. The two bootstrap
   stages and runtime objects reproduced. Passed 1,408 tests, public
   inspections, editor replay and the prior runtime checks.
+
+## Reuse successful subtype checks in the runtime
+
+Removing a snapshot from the call to `declaration_row` in the parser
+changed warm Wasmtime 51.0.0 compilation of the merged input from
+1,035.06 to 1,155.18 ms. Restoring it reversed the change. A diagnostic
+mutable global selected between these paths with identical instructions.
+Both produced the same output. Guest call counts scarcely moved. The
+extra time accumulated during checking and emission, well after parsing.
+
+The engine's store uses a subtype cache keyed by the pair of actual
+and expected type indices. In this version of the engine the low bits
+come from the expected index and the hasher passes them through. Many
+concrete records have the same few parents. The order of first use can
+affect the lookup cost for the rest of a compile. In a disposable build
+of the same engine, mixing both indices before cache lookup gave
+652.46 and 653.51 ms on the two paths. This diagnostic involved no change
+to the repository's dependencies or to its benchmark configuration.
+
+Use `br_on_cast` to retain the successful typed receiver for the
+layout read, ownership check or traversal. A failed projection discards
+the pending call arguments and follows the existing path for host
+values. Keep the cast object in a local when marking a known collection.
+Visit the root once, entering the iterative walk only for pending
+siblings. Keep the shared state of consumed buffer tails intact.
+
+Warm compile medians in ms on stock Wasmtime with the same copying
+collector, 256 MiB initial heap and a fresh instance per call. Each
+result matched the V8 bytes for the same compiler and runtime.
+
+| Input | Before | After | Samples per compiler |
+| --- | ---: | ---: | ---: |
+| Merged compiler | 1,041.46 | 814.45 | 4 |
+| Migrated frozen input | 764.04 | 540.54 | 3 |
+
+The diagnostic switch still showed about 40 ms of sensitivity on the
+merged input. With the mixed cache keys the corresponding spread was
+under 1 ms. The same diagnostic engine measured 650.43 vs 585.76 ms
+before and after this change. These figures are separate from the
+standard V8 memory runs.
+
+For 262,144 stores and reads of a nested record the V8 loop took 5.70
+vs 4.87 ms and Wasmtime took 43.95 vs 23.21 ms. After release post-link
+the respective pairs were 6.65 vs 6.04 and 35.35 vs 20.11 ms. In a
+short two-pair V8 run the merged full compile measured 260.69 vs
+258.41 ms and the frozen full compile 167.56 vs 166.84 ms.
+
+The two runtime objects bootstrapped. All 538 diagnostic results
+matched. With a common runtime the old and new compilers emitted
+identical binaries for three compiler inputs, including with the first
+version 4 object. Compiler, conformance, SDK and host suites passed.
+All nine pairings of the three private formats accepted matching
+versions and rejected mismatches. The array, append and return probes
+passed 1,185, 1,344 and 1,152 cases per optimization level on both
+engines.

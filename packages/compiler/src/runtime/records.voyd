@@ -11,19 +11,6 @@ use src::runtime::layout::all
 pub fn define_records(~m: Module) -> void
   structure(~m, "Record", fields: [slot("keys", "eqref"), slot("values", "eqref")])
   structure(~m, record_parent(), fields: typed_fields(), open: true, parent: "Obj")
-  define(~m, "record.layout",
-    params: [slot("v", "eqref")],
-    results: ["i32"],
-    body: [
-      when_true(
-        test_ref(record_parent(), local("v")),
-        [field(record_parent(), "layout", of: cast(record_parent(), local("v")))],
-        otherwise: [num(-1)],
-        result: "i32"
-      )
-    ]
-  )
-
   signature(~m, project_signature(), inputs: ["eqref", "i32"], results: ["eqref"])
   signature(~m, update_signature(), inputs: ["eqref", "i32", "eqref"], results: ["eqref"])
   define(~m, rt_record(),
@@ -78,11 +65,10 @@ pub fn define_records(~m: Module) -> void
     params: [slot("v", "eqref")],
     results: ["eqref"],
     body: [
-      when_true(
-        test_ref(record_parent(), local("v")),
+      block("payload",
         [
           dispatch(project_table(), project_signature(),
-            args: [local("v"), num(project_keys), call("record.layout", [local("v")])]
+            args: [local("v"), num(project_keys), layout_or_jump("payload", local("v"))]
           )
         ]
       ),
@@ -95,11 +81,10 @@ pub fn define_records(~m: Module) -> void
     results: ["eqref"],
     body: [
       when_true(i32_eq(call("kind", [local("v")]), num(kind_tuple)), [give(call("data", [local("v")]))]),
-      when_true(
-        test_ref(record_parent(), local("v")),
+      block("payload",
         [
           dispatch(project_table(), project_signature(),
-            args: [local("v"), num(project_values), call("record.layout", [local("v")])]
+            args: [local("v"), num(project_values), layout_or_jump("payload", local("v"))]
           )
         ]
       ),
