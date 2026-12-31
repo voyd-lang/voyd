@@ -279,12 +279,13 @@ fn child_value(~w: World, ~b: Body, { e: Expr, want: String, choices: Array<i32>
 
 fn builder(~types: Types, index: i32, { labels: Array<String>, span: Span }) -> Candidate
   let d = types.graph.declarations.at(index)
-  let positions = bind_arguments(d, labels)
-  let valid = (positions[0] ?? 0) != -2
-  if not valid:
-    fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
+  let positions = match bind_arguments(d, labels)
+    Some { value }: value
+    None:
+      fail(~types, span, code: DiagnosticCode::Overload {}, message: "Missing or unexpected argument to " + d.name)
+      return missing_candidate()
   Candidate {
-    index: if valid: index else: -1, score: 0, trait_id: "", ambiguous: false,
+    index, score: 0, trait_id: "", ambiguous: false,
     positions, bindings: Dict<String, String>()
   }
 
@@ -362,7 +363,7 @@ fn constructor(~types: Types, module: String, { provider: String, e: Expr, attrs
       else:
         if e.items.len() > e.labels.len():
           continue
-      if (bind_arguments(d, labels)[0] ?? 0) == -2:
+      if bind_arguments(d, labels) is None:
         continue
       if size < 0 or d.params.len() < size:
         best = index

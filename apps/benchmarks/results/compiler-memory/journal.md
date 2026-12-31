@@ -1494,3 +1494,45 @@ optimization on dependent initializers. Across a further 216 changes
 to two constants with up to 310 preceding functions, all warm and
 fresh bytes and executions agreed. Those initializer changes took the
 full invalidation path.
+
+## Avoid rebuilding common call inputs
+
+Reuse ordinary source labels and allocate argument and hint arrays at
+their final lengths. Keep the saved callee with the indirect invocation
+that needs it. Reject incompatible groups before truncating the vectors,
+and return an explicit unchanged result. Keep mutable storage for a
+receiver retry, preference adjustment, narrowed read or row restriction
+inside that branch. Avoid constructing instructions solely to overwrite
+them later.
+
+Argument binding now returns an optional complete position vector.
+A missing default still has position -1. Share the immutable identity
+orders for zero through eight parameters and retain the general search
+for reordered or wider signatures. Testing six and twenty as the bound
+saved no further allocations. A separate identity representation in
+each candidate saved only about 10,000 objects compared with almost
+96,000 for the shared vectors.
+
+On the merged compiler input this takes 7,590,506 constructions to
+7,198,385 and the estimated allocation volume from 290.2 to 278.0 MB.
+This includes 138,520 fewer temporary locations and 30,280 fewer IR
+nodes. Five alternating process pairs measured the following medians.
+
+| Input | Peak KiB before / after | Full ms | Edit ms |
+| --- | ---: | ---: | ---: |
+| Frozen | 511,824 / 503,840 | 193.56 / 191.95 | 2.75 / 2.76 |
+| Merged | 607,904 / 596,912 | 309.67 / 307.59 | 3.66 / 3.75 |
+
+Peak is still sensitive to collection placement. Two merged controls
+and one candidate exceeded 840,000 KiB. An intermediate version without
+the location changes had a merged median of 756,736 KiB. A separate
+collection trace of the combined prototype measured 586–594 MiB for
+both versions. Treat the small timing changes as inconclusive.
+
+Rebuilt to a fixed point. The 1,312 compiler and conformance checks,
+77 SDK and host tests, diagnostic and binary comparisons and inspection
+round trips passed. A separate argument matrix exercised 18 arities up
+to 115, including the cache boundary, complete and reversed orders,
+omitted defaults and empty calls. All 108 valid combinations produced
+identical binaries and ran on V8 at all three levels with and without
+instrumentation. The 54 invalid inputs preserved diagnostics.

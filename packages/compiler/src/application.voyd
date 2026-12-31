@@ -81,7 +81,7 @@ pub fn apply(~w: World, ~b: Body, {
       reorder = true
     i += 1
   i = 0
-  var group_value = unit(span)
+  var group_value: Optional<IR> = None {}
   while i < written.len() or i == group_index:
     if i == group_index:
       let source = pack ?? panic("Expected a grouped argument")
@@ -92,7 +92,7 @@ pub fn apply(~w: World, ~b: Body, {
         inputs.push(record)
         stopped = true
         break
-      group_value = save(~b, ~setup, value: record)
+      group_value = Some { value: save(~b, ~setup, value: record) }
       if i == written.len():
         break
     var pos = i
@@ -118,7 +118,8 @@ pub fn apply(~w: World, ~b: Body, {
       else:
         type_for(~w.types, param.ty, module: d.module, span: param.span, bindings: bindings)
     if group_index >= 0 and i >= group_index:
-      value = checked_field(~w.types, group_value, name: param.label, span: item.span, module: b.module)
+      let group = group_value ?? panic("Missing argument group")
+      value = checked_field(~w.types, group, name: param.label, span: item.span, module: b.module)
     if (group_index < 0 or i < group_index) and (not (dot or checked_first) or i != 0):
       let arg = if item.kind is ExprKind::Loan: item.items.at(0) else: item
       let partial = expected == "" and base_name(param.ty) == "#fn"
@@ -265,18 +266,17 @@ pub fn apply(~w: World, ~b: Body, {
       while i < params.len():
         let pos = chosen.positions.at(i)
         let param = params.at(i)
-        var value = unit(span)
-        if pos >= 0:
-          value = inputs.at(pos)
+        let value = if pos >= 0:
+          inputs.at(pos)
         else:
-          if param.optional:
-            value = none_value(~w.types, span)
+          let initial = if param.optional:
+            none_value(~w.types, span)
           else:
             let ty = parameter_type(~w.types, param, decl: d, bindings: bindings)
             b.module = d.module
             b.bindings = bindings
-            value = snapshot(check(~w, ~b, e: param.initial, want: ty))
-          value = save(~b, ~setup, value: value)
+            snapshot(check(~w, ~b, e: param.initial, want: ty))
+          save(~b, ~setup, value: initial)
         if reorder:
           let ty = if param.mutable: parameter_type(~w.types, param, decl: d, bindings: bindings) else: value.ty
           b.vars.push(Local { name: param.name, slot: value.slot, ty, mutable: param.mutable, span: param.span })
@@ -349,12 +349,13 @@ fn convert_argument(~w: World, ~b: Body, {
   if param.optional and has_name(["Some", "None", "Optional"], base_name(value.ty)):
     let optional = library_type(~w.types, "Optional", args: [expected], span: span)
     return convert_value(~w, ~b, value: value, expected: optional)
-  var converted = convert_value(~w, ~b, value: value, expected: expected)
-  if param.optional:
-    converted = wrap_some(~w.types, converted, ty: expected)
+  let argument = convert_value(~w, ~b, value: value, expected: expected)
+  let converted = if param.optional: wrap_some(~w.types, argument, ty: expected) else: argument
   let unbounded = has_base(expected, "#fn") and row_spec(expected) == "" and has_name(decl.generics.names, param.ty)
   if unbounded and has_name(["Array", "FixedArray", "Dict", "Ref"], base_name(decl.owner)):
-    converted.limit = "#row"
+    var limited = converted
+    limited.limit = "#row"
+    return limited
   converted
 
 pub fn builtin(op: String, span: Span, { ty: String, args: Array<IR> }) -> IR

@@ -141,10 +141,11 @@ fn applications(~check: Check, g: Graph, {
     if id < 0:
       return
     let d = g.declarations.at(id)
-    let positions = bind_arguments(d, e.labels)
-    if (positions[0] ?? -1) == -2:
-      reject(~check, e.span, message: "Missing, extra or unknown arguments for @" + e.name)
-      return
+    let positions = match bind_arguments(d, e.labels)
+      Some { value }: value
+      None:
+        reject(~check, e.span, message: "Missing, extra or unknown arguments for @" + e.name)
+        return
     let key = Attachment { site, attribute: id }
     if not check.data.applications.try_insert(key, Bound { syntax: e, positions }):
       reject(~check, e.span, message: "Duplicate attribute @" + e.name)

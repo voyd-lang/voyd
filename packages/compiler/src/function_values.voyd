@@ -1,7 +1,7 @@
 //! Taking a function value preserves its concrete signature and effects.
 //! Calls through a value share argument checking with direct calls.
 use src::application::apply
-use src::arguments::{ Arguments, as_record, group }
+use src::arguments::{ Arguments, Grouping, as_record, group }
 use src::closures::parameter
 use src::context::{ Body, World, callable, register, save, truncate_bindings }
 use src::contracts::{ check_bounds, visibility }
@@ -183,10 +183,10 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       id = target.origin
       decl = target.decl
       bindings = target.bindings
-  var args = Arguments { written: as_record(e).items, labels: e.labels, hints: [], first: callee, setup: [], pack: None {} }
   // Even a known mutable binding can be reassigned by an argument.
-  if not (callee.kind is InstructionKind::Load):
-    args.first = save(~b, ~args.setup, value: callee)
+  var setup = Array<IR>()
+  let first = if callee.kind is InstructionKind::Load: callee else: save(~b, ~setup, value: callee)
+  var args = Arguments { written: as_record(e).items, labels: e.labels, hints: [], first, pack: None {} }
   if id < 0:
     // Reuse the named call path for grouping, labels, optionals and loans.
     decl.kind = DeclKind::Function {}
@@ -203,23 +203,27 @@ pub fn indirect(~w: World, ~b: Body, { e: Expr, want: String }) -> IR
       bindings[key] = if p.mutable or p.optional: after(formal, 1) else: formal
       decl.params.push(p)
       pos += 1
-  var positions = bind_arguments(decl, e.labels)
-  if positions.len() > 0 and positions.at(0) == -2:
+  var order = bind_arguments(decl, e.labels)
+  if order is None:
     match group(w, b, args: args, decl: decl, dot: false)
-      Ok { value }: args = value
-      Err { error }:
+      Unchanged: void
+      Expanded { value }:
+        args = value
+        order = bind_arguments(decl, args.labels)
+      Invalid { error }:
         if w.types.diagnostics.is_empty():
           w.types.diagnostics = error
         return dead(e.span)
-    positions = bind_arguments(decl, args.labels)
-  if positions.len() > 0 and positions.at(0) == -2:
-    fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
-    return dead(e.span)
+  let positions = match order
+    Some { value }: value
+    None:
+      fail(~w.types, e.span, code: DiagnosticCode::Overload {}, message: "Invalid callback argument count or labels")
+      return dead(e.span)
   let choice = Candidate { index: id, positions, bindings, score: 0, ambiguous: false, trait_id: "" }
   let start = b.vars.len()
   try
-    args.setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
+    setup.push(apply(~w, ~b, chosen: choice, written: args.written, first: args.first, dot: false,
       span: e.span, want: want, signature: decl, pack: args.pack))
   finally:
     truncate_bindings(~b, start)
-  sequence(args.setup, e.span)
+  sequence(setup, e.span)

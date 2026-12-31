@@ -19,22 +19,27 @@ pub obj Pack { index: i32, item: Expr }
 
 pub obj Arguments {
   written: Array<Expr>, labels: Array<String>, hints: Array<String>,
-  setup: Array<IR>, first: IR, pack: Optional<Pack>
+  first: IR, pack: Optional<Pack>
 }
+
+pub union Grouping
+  Unchanged
+  Expanded { value: Arguments }
+  Invalid { error: Array<Issue> }
 
 // Reject incompatible labels before speculating on the expression's
 // type. Only an actual type probe needs a private copy of the world.
-pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Result<Arguments, Array<Issue>>
+pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> Grouping
   let pos = args.written.len() - 1
   if pos < (if dot: 1 else: 0) or args.labels.at(pos) != "":
-    return Ok { value: args }
+    return Grouping::Unchanged {}
   let item = args.written.at(pos)
   if item.kind is ExprKind::Loan or item.kind is ExprKind::Lambda:
-    return Ok { value: args }
+    return Grouping::Unchanged {}
+  if not accepts_pack(decl, args.labels):
+    return Grouping::Unchanged {}
   var labels = args.labels
   labels.truncate(to: pos)
-  if not accepts_pack(decl, labels):
-    return Ok { value: args }
   var expanded = args
   expanded.labels = labels
   expanded.written.truncate(to: pos)
@@ -53,27 +58,27 @@ pub fn group(w: World, b: Body, { args: Arguments, decl: Decl, dot: bool }) -> R
     var scope = b
     let value = check(~trial, ~scope, e: item)
     if not trial.types.diagnostics.is_empty():
-      return Err { error: trial.types.diagnostics }
+      return Grouping::Invalid { error: trial.types.diagnostics }
     let info = describe(trial.types, value.ty)
     if not (info.kind is TypeKind::Object) and not (info.kind is TypeKind::Record) and info.name != "#intersection":
-      return Err { error: [error(item.span, code: DiagnosticCode::Overload {},
+      return Grouping::Invalid { error: [error(item.span, code: DiagnosticCode::Overload {},
         message: "A group of labeled arguments requires a record or object")] }
     for field in info.fields:
       if accepts_field(decl, field.name, used: labels):
         expanded.labels.push(field.name)
         expanded.written.push(node(ExprKind::GroupField {}, item.span, name: field.name))
         expanded.hints.push(field.ty)
-  let positions = bind_arguments(decl, expanded.labels)
-  if positions.len() > 0 and positions.at(0) == -2:
+  if bind_arguments(decl, expanded.labels) is None:
     var missing = ""
     for param in decl.params:
       if param.label != "" and not param.optional and param.initial.kind is ExprKind::Missing and not has_name(expanded.labels, param.label):
         missing = param.label
     if missing != "":
-      return Err { error: [error(item.span, code: DiagnosticCode::Overload {}, message: "Missing argument label " + missing)] }
-    return Ok { value: args }
+      let issue = error(item.span, code: DiagnosticCode::Overload {}, message: "Missing argument label " + missing)
+      return Grouping::Invalid { error: [issue] }
+    return Grouping::Unchanged {}
   expanded.pack = Some { value: Pack { index: pos, item } }
-  Ok { value: expanded }
+  Grouping::Expanded { value: expanded }
 
 fn accepts_pack(d: Decl, labels: Array<String>) -> bool
   var positional = 0
@@ -84,7 +89,9 @@ fn accepts_pack(d: Decl, labels: Array<String>) -> bool
     else:
       if not has_name(labels, param.label):
         remaining = true
-  for label in labels:
+  // The last unlabelled argument is the prospective group.
+  for i in 0..<(labels.len() - 1):
+    let label = labels.at(i)
     if label == "":
       positional -= 1
     else:

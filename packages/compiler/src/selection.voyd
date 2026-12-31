@@ -91,24 +91,37 @@ pub fn argument_hint(types: Types, body: Body, { value: Expr }) -> String
         return pattern(types.graph, types.graph.declarations.at(ids.at(0)), raw: result)
   hint(body, value)
 
-pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
+// Preserve a complete position vector for every candidate. The common
+// identity mappings are immutable and independent of the declaration.
+let direct_orders = argument_orders(8)
+
+fn argument_orders(limit: i32) -> Array<Optional<Array<i32>>>
+  var orders = Array<Optional<Array<i32>>>(capacity: limit + 1)
+  var order = Array<i32>()
+  orders.push(Some { value: order })
+  for i in 0..<limit:
+    order.push(i)
+    orders.push(Some { value: order })
+  orders
+
+// Map each parameter to its source argument. A missing optional or
+// defaulted parameter has position -1. None rejects the whole call.
+pub fn bind_arguments(d: Decl, labels: Array<String>) -> Optional<Array<i32>>
   if labels.len() > d.params.len():
-    return [-2]
-  if d.params.is_empty():
-    return []
-  var positions = Array<i32>(capacity: d.params.len())
+    return None {}
   var i = 0
   // Start with the longest prefix already in declaration order. No
   // search or defaults are needed when it covers the whole signature.
   while i < labels.len() and d.params.at(i).label == labels.at(i):
-    positions.push(i)
     i += 1
   if i == d.params.len():
-    return positions
+    let orders = direct_orders
+    if i < orders.len():
+      return orders.at(i)
   let prefix_count = i
-  while i < d.params.len():
-    positions.push(-1)
-    i += 1
+  var positions = Array<i32>(capacity: d.params.len())
+  for j in 0..<d.params.len():
+    positions.push(if j < prefix_count: j else: -1)
   var written = prefix_count
   while written < labels.len():
     let label = labels.at(written)
@@ -121,15 +134,15 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Array<i32>
         break
       j += 1
     if not found:
-      return [-2]
+      return None {}
     written += 1
   i = prefix_count
   while i < positions.len():
     let param = d.params.at(i)
     if positions.at(i) < 0 and not param.optional and param.initial.kind is ExprKind::Missing:
-      return [-2]
+      return None {}
     i += 1
-  positions
+  Some { value: positions }
 
 pub obj Receiver { bindings: Bindings, rank: i32, trait_id: String }
 
@@ -304,34 +317,34 @@ pub fn candidates(types: Types, body: Body, {
     let decl = graph.declarations.at(index)
     if not (decl.kind is DeclKind::Requirement) and (request or not (decl.kind is DeclKind::Function)):
       continue
-    let positions = bind_arguments(decl, labels)
-    if positions.len() > 0 and positions.at(0) == -2:
-      continue
+    let positions = match bind_arguments(decl, labels)
+      None: continue
+      Some { value }: value
     let declaration = declaration_id(index)
     let options = potential(types, declaration, receiver: receiver, static: static, module: body.module,
       qualifier: qualifier, positions: positions, hints: hints, written: written)
     for option in options:
-      var receiver_option = option
-      if request:
-        // The synthetic receiver of a request has no overload priority.
-        receiver_option.rank = 1
-      var trial = score(types, decl, index: index, option: receiver_option, hints: hints, positions: positions,
-        written: written, explicit: explicit, receiver: receiver, static: static)
+      let trial = score(types, decl, index: index, option: option, hints: hints, positions: positions,
+        written: written, explicit: explicit, receiver: receiver, static: static, request: request)
       if trial.index < 0:
         continue
       if trial.trait_id != "":
         let bound = body.bindings["$bound:" + receiver] ?? ""
         if bound != "" and has_name(parents(types, bound), trial.trait_id):
-          trial.score += 100
+          var preferred = trial
+          preferred.score += 100
+          result.push(preferred)
+          continue
       result.push(trial)
   result
 
 fn score(types: Types, decl: Decl, {
-  index: i32, option: Receiver, receiver: String, static: bool,
+  index: i32, option: Receiver, receiver: String, static: bool, request: bool,
   hints: Array<String>, positions: Array<i32>, written: Array<Expr>, explicit: Array<String>
 }) -> Candidate
   let generics = decl.generics.names
-  var rank = option.rank
+  // A synthetic request receiver has no overload priority.
+  var rank = if request: 1 else: option.rank
   var bindings = option.bindings
   let method = decl.owner != ""
   if explicit.len() > 0:

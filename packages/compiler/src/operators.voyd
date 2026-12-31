@@ -60,9 +60,8 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
   let index = if left.kind is ExprKind::Name and e.name == "=": binding(b, left.name) else: -1
   if index >= 0:
     expected = declared(b, b.vars.at(index))
-  var value = unit(e.span)
-  if e.name == "=":
-    value = check(~w, ~b, e: right, want: expected)
+  let value = if e.name == "=":
+    check(~w, ~b, e: right, want: expected)
   else:
     // A compound assignment evaluates its place exactly once, before
     // evaluating the right operand. Keep the same operator lookup as x + y.
@@ -75,7 +74,7 @@ pub fn assign(~w: World, ~b: Body, { e: Expr }) -> IR
       place = save(~b, ~steps, value: place)
       lhs = read_place(place, current.ty)
     let result = apply_operator(~w, ~b, e: e, op: op, left: lhs, want: expected)
-    value = convert_value(~w, ~b, value: result, expected: expected)
+    convert_value(~w, ~b, value: result, expected: expected)
   forget(~b, w.types, index: index)
   live_place(~w.types, b, path: path)
   steps.push(operation("write", e.span, ty: "void", args: [place, snapshot(value)]))

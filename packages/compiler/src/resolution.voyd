@@ -2,7 +2,7 @@
 //! grouped argument can supply different fields to different signatures.
 //! The expected result type is a hint for the winner, never a tie breaker.
 use src::application::apply
-use src::arguments::{ Arguments, group, refine }
+use src::arguments::{ Arguments, Grouping, group, refine }
 use src::context::{ Body, World }
 use src::diagnostics::{ DiagnosticCode, Issue }
 use src::ids::{ SymbolId, declaration_id }
@@ -74,7 +74,7 @@ fn request_arguments(args: Arguments, query: Query) -> Arguments
   labels.extend(args.labels)
   hints.extend(args.hints)
   let first = ir(InstructionKind::Receiver {}, query.span, ty: query.receiver)
-  Arguments { written, labels, hints, first, pack: None {}, setup: [] }
+  Arguments { written, labels, hints, first, pack: None {} }
 
 fn collect(w: World, b: Body, ~errors: Array<Issue>, {
   query: Query, args: Arguments
@@ -97,16 +97,16 @@ fn collect(w: World, b: Body, ~errors: Array<Issue>, {
       if not (decl.kind is DeclKind::Requirement) and (query.request or not (decl.kind is DeclKind::Function)):
         continue
       match group(w, b, args: args, decl: decl, dot: query.dot)
-        Err { error }:
+        Unchanged: continue
+        Invalid { error }:
           // The method index is shared by every owner. A failed group
           // bypasses direct(), so check its receiver before keeping the error.
           let declaration = declaration_id(id)
           if errors.is_empty() and not potential(w.types, declaration, receiver: query.receiver,
             static: query.static, module: b.module, qualifier: query.qualifier).is_empty():
             errors = error
-        Ok { value }:
-          if value.pack is Some:
-            options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
+        Expanded { value }:
+          options.extend(direct(w.types, b, query: query, args: value, ids: [id]))
   options
 
 fn direct(types: Types, b: Body, {

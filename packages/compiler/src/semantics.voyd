@@ -51,7 +51,7 @@ use src::types::{
   types_for, value_row
 }
 use src::variants::type_test
-use src::program::{ FunctionView, IR, Operation, ProgramCodegenView, Replacement, dead, get_slot, ir, operation, project, sequence, unit }
+use src::program::{ FunctionView, IR, Operation, ProgramCodegenView, Replacement, dead, get_slot, ir, operation, project, sequence, unit, with_args }
 use src::view::{ DispatchTable, TestInfo }
 use src::work_queue::work_queue
 
@@ -540,11 +540,13 @@ fn lower(~w: World, ~b: Body, { e: Expr, want: String, discard: bool, defer: boo
         let local = b.vars.at(index)
         if w.trace.active:
           reference(~w.trace, span, name: e.name, target: local.span)
-        var value = local_value(local, span)
-        if local.mutable and declared(b, local) != local.ty:
-          var storage = value.args.at(0)
-          storage.types = [declared(b, local)]
-          value.args[0] = storage
+        let value = local_value(local, span)
+        if local.mutable:
+          let storage_type = declared(b, local)
+          if storage_type != local.ty:
+            var storage = value.args.at(0)
+            storage.types = [storage_type]
+            return with_args(value, [storage])
         return value
       function_value(~w, ~b, e: e, want: want)
     Block: check_block(~w, ~b, e: e, want: want, discard: discard)
