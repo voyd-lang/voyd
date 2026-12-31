@@ -820,3 +820,41 @@ All 1,294 compiler and conformance tests passed. The comparison of the
 factored loop against the prior compiler matched all 538 diagnostic
 results and 84 binaries. All 311 repeated inspection programs matched,
 including 42 complete links.
+
+## Traverse concrete arrays without a dynamic cursor
+
+The same iterator cost also affects ordinary code. Override the existing
+`Sequence<T>` methods on arrays. Use the compiler's snapshot loop for
+each, any, all, position and filter_map. Collecting an array can return
+the current value with the usual copy-on-write semantics. Leave general
+sequences and consuming iterators unchanged.
+
+In a separate optimized program, create an array with capacity 50,000,
+fill it with the integers 0 through 49,999, run the operation and check
+its result. Time the whole call, including filling the array. Alternate
+the producers, discard three warmups and use seven samples per guest.
+V8 uses the public SDK and Wasmtime the native runner. Times are ms.
+
+| Operation | V8 before | V8 after | Wasmtime before | Wasmtime after |
+| --- | ---: | ---: | ---: | ---: |
+| Last item matches any | 2.151 | 0.684 | 8.189 | 1.678 |
+| All items match | 1.928 | 0.669 | 7.539 | 1.577 |
+| Position of last item | 2.053 | 0.687 | 8.204 | 1.654 |
+| Keep odd numbers with filter_map | 2.277 | 0.794 | 8.932 | 2.701 |
+| Find last item, unchanged implementation | 0.473 | 0.478 | 1.623 | 1.635 |
+| First item matches any | 0.068 | 0.084 | 0.166 | 0.166 |
+| Collect and read size | 1.475 | 0.056 | 6.342 | 0.166 |
+
+The constant cost dominates the first-item case. A second V8 trial
+comparing three implementations measured 0.252 ms for each. On the
+merged compiler workload this still saves 16,329 constructions after
+the graph change. The compiler, analyzer and runtime objects reproduced.
+The standard library passed 46 tests in both modes including new
+short-circuit, empty and snapshot checks. All 1,294 compiler and
+conformance tests passed. Compared 538 diagnostic results and 84
+binaries. Fourteen binaries changed with standard library method
+selection and locations. Their public exports, requirements, tests and
+instrumentation flags matched. The repeated inspection probe passed
+311 cases. A separate callback probe checked order across resumptions
+through arrays and erased sequences, with and without instrumentation
+in all three optimization modes.

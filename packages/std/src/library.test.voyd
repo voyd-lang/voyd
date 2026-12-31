@@ -86,6 +86,22 @@ test "Iterator queries consume through the match and sequences restart"
   let letters = ["a", "b"]
   assert([1, 3, 0].filter_map((i) => letters[i]) == ["b", "a"])
 
+test "Array sequence queries short-circuit and collect preserves value semantics"
+  let empty = Array<i32>()
+  assert(empty.all((n) => false) and not empty.any((n) => true))
+  assert(empty.position((n) => true) == None {})
+  var values = [1, 2, 3]
+  let second = (n: i32) =>
+    assert(n < 3)
+    n == 2
+  assert(values.any(second))
+  assert(not values.all((n) => not second(n)))
+  assert(values.position(second) == Some { value: 1 })
+  var copy = values.collect()
+  values[0] = 4
+  copy[1] = 5
+  assert(values == [4, 2, 3] and copy == [1, 5, 3])
+
 test "each visits the remaining items once and sequences restart"
   let digits = Ref(0)
   let append = (n: i32) => digits.update do(~value):
