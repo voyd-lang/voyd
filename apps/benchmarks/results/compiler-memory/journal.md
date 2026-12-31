@@ -1590,3 +1590,42 @@ and 400 V8 calls. Cases included multiple embedded copies, exports,
 pruned and cross-module uses, generic targets, function values, overloads
 and callers with mutable state. The ordinary bootstrap, compiler,
 conformance, SDK, host and binary comparisons also passed.
+
+## Move source positions in closed primitive bodies
+
+A growing literal used to force checking and linking almost all of the
+compiler. Keep the header and replay checks. Allow source positions to
+move only for closed primitive bodies. Verify both the old and new
+positions of each changed token against its checked instruction.
+Preserve the live call targets while taking the new spans. Editor
+observation frames continue to use their own movement rules.
+
+For cached links the artifact writer now records packed offsets into
+the public JSON for sites, function signatures and each exported alias.
+Only the offsets and alias owners survive. Reuse the existing site
+numbers and private runtime tables when every non-position field
+matches. Compare each old serialized span before rewriting it. Adjust
+the remaining offsets for changes in decimal widths and replace the
+section length, source marks and final source map. If only line starts
+change, rebuild the map without emitting any bodies. An added or
+removed site, changed call target or failed byte comparison still
+forces a fresh link.
+
+On the merged input plus a small chain of functions the edit changed
+from 99 to 100 and back. Checking the affected function alone reduced
+the median from 231.74 to 107.68 ms in a trial with a full link.
+With the new relinker, thirteen warm alternations measured 228.78
+to 11.90 ms, reusing 1,487 of 1,488 bodies and matching fresh bytes.
+Four pairs on the unmodified benchmarks measured 191.52 to 191.46 ms
+full, 2.81 to 2.89 edit and 511,192 to 514,544 KiB frozen. On main
+the same medians were 307.33 to 306.77 ms, 3.65 to 3.52 ms and
+612,592 to 603,048 KiB. Each version still had an outlying peak.
+
+The SDK regression covers line changes at fixed offsets, moved calls
+and panic sites, multiple export names, pending checks and a site-count
+fallback. Disposable comparisons matched 2,160 builds, 720 queued
+checks and 120 inspections across source widths, line endings, UTF-16
+text, multiple files and both instrumentation settings. Also repeated
+the direct call and folded literal matrices (720 and 760 builds), code
+section boundary cases, bootstrap, compiler, SDK, host, conformance,
+inspection and binary checks.

@@ -1,6 +1,6 @@
 //! Write the voyd.2 contract directly into its section buffer. Only
 //! fixed JSON punctuation and member names are copied as raw bytes.
-use src::binary::blob
+use src::binary::{ blob, leb, section }
 use src::callbacks::Binding
 use src::json::{ write_names, write_number, write_quoted }
 use src::kinds::{ TypeKind, mode_name, type_category }
@@ -10,9 +10,19 @@ use src::types::TypeDescriptor
 use src::program::{ FunctionHeader, Operation, Headers }
 use src::view::Requirements
 
+// Offsets point at the JSON span fields within the custom section
+// payload. Sites come first, then functions, then repeated signatures
+// for exports. Keep only the owning function index for each alias.
+pub obj SpanIndex { offsets: Array<i32>, first_signature: i32, owners: Array<i32> }
+pub obj Artifact { bytes: Bytes, positions: SpanIndex }
+pub obj Movement { prior: Span, current: Span }
+
 pub fn artifact(m: Metadata, view: Headers, {
-  instrument: bool, aliases: Dict<String, String>, bindings: Dict<String, Binding>
-}) -> Bytes
+  instrument: bool, record: bool, aliases: Dict<String, String>, bindings: Dict<String, Binding>
+}) -> Artifact
+  // Allow an export per function before growing for extra aliases.
+  var offsets = if record: Array<i32>(capacity: m.sites.len() + view.functions.len() * 2) else: []
+  var owners = Array<i32>()
   var out = ByteBuffer()
   blob(~out, "voyd.2".to_bytes())
   out.extend("{\"instrument\":".to_bytes())
@@ -24,7 +34,9 @@ pub fn artifact(m: Metadata, view: Headers, {
   for s in m.sites:
     if not first:
       out.push(44)
-    site_json(~out, s, operations: view.operations)
+    let offset = site_json(~out, s, operations: view.operations)
+    if record:
+      offsets.push(offset)
     first = false
   out.extend("],\"types\":{".to_bytes())
   first = true
@@ -42,18 +54,25 @@ pub fn artifact(m: Metadata, view: Headers, {
       out.push(44)
     write_quoted(~out, f.id)
     out.push(58)
-    signature(~out, f, binding: bindings[f.id])
+    let offset = signature(~out, f, binding: bindings[f.id])
+    if record:
+      offsets.push(offset)
     first = false
   out.extend("},\"exports\":{".to_bytes())
   first = true
+  var index = 0
   for f in view.functions:
     for entry in f.exports:
       if not first:
         out.push(44)
       write_quoted(~out, entry)
       out.push(58)
-      signature(~out, f, wire: aliases[entry] ?? "")
+      let offset = signature(~out, f, wire: aliases[entry] ?? "")
+      if record:
+        offsets.push(offset)
+        owners.push(index)
       first = false
+    index += 1
   out.extend("},\"requirements\":{".to_bytes())
   first = true
   for row in view.requirements:
@@ -77,7 +96,45 @@ pub fn artifact(m: Metadata, view: Headers, {
     out.push(125)
     first = false
   out.extend("]}".to_bytes())
-  out.as_bytes()
+  Artifact { bytes: out.as_bytes(), positions: SpanIndex { offsets, first_signature: m.sites.len(), owners } }
+
+// Change only positions written by location(). Verify each old field
+// and update subsequent offsets if the number of decimal digits changed.
+pub fn move_spans(~out: ByteBuffer, ~index: SpanIndex, {
+  wasm: Bytes, start: i32, changes: Dict<i32, Movement>
+}) -> Optional<i32>
+  var pos = start + 1
+  let size = leb(wasm, ~pos)
+  let data = wasm.slice(from: pos, len: size)
+  var payload = ByteBuffer()
+  var offsets = index.offsets
+  let first_export = offsets.len() - index.owners.len()
+  var cursor = 0
+  var found = 0
+  for i in 0..<offsets.len():
+    let offset = offsets.at(i)
+    if payload.len() != cursor:
+      offsets[i] = offset + (payload.len() - cursor)
+    let owner = if i < first_export: i else: index.first_signature + index.owners.at(i - first_export)
+    let edit = match changes[owner]
+      None: continue
+      Some { value }: value
+    if i < first_export:
+      found += 1
+    var expected = ByteBuffer()
+    location(~expected, edit.prior)
+    if offset < cursor or offset + expected.len() > size or
+      data.slice(from: offset, len: expected.len()) != expected.as_bytes():
+      return None {}
+    payload.extend(data.slice(from: cursor, len: offset - cursor))
+    location(~payload, edit.current)
+    cursor = offset + expected.len()
+  if found != changes.len():
+    return None {}
+  payload.extend(data.slice(from: cursor, len: size - cursor))
+  section(~out, id: 0, payload: payload.as_bytes())
+  index.offsets = offsets
+  Some { value: pos + size }
 
 fn location(~out: ByteBuffer, span: Span) -> void
   out.extend(",\"span\":{\"file\":".to_bytes())
@@ -119,11 +176,12 @@ fn operation_json(~out: ByteBuffer, op: Operation) -> void
     out.push(93)
   out.push(125)
 
-fn site_json(~out: ByteBuffer, s: Site, { operations: Array<Operation> }) -> void
+fn site_json(~out: ByteBuffer, s: Site, { operations: Array<Operation> }) -> i32
   out.extend("{\"op\":".to_bytes())
   write_quoted(~out, s.op)
   out.extend(",\"type\":".to_bytes())
   write_quoted(~out, s.ty)
+  let offset = out.len()
   location(~out, s.span)
   out.extend(",\"inputs\":".to_bytes())
   write_names(~out, s.inputs)
@@ -151,6 +209,7 @@ fn site_json(~out: ByteBuffer, s: Site, { operations: Array<Operation> }) -> voi
       pos += 2
     out.push(125)
   out.push(125)
+  offset
 
 fn description(~out: ByteBuffer, info: TypeDescriptor, { functions: Array<FunctionHeader> }) -> void
   out.extend("{\"name\":".to_bytes())
@@ -239,13 +298,14 @@ fn prepared(~out: ByteBuffer, binding: Binding) -> void
       write_names(~out, binding.writers)
     out.push(125)
 
-fn signature(~out: ByteBuffer, f: FunctionHeader, { wire: String = "", binding?: Binding }) -> void
+fn signature(~out: ByteBuffer, f: FunctionHeader, { wire: String = "", binding?: Binding }) -> i32
   out.extend("{\"params\":".to_bytes())
   write_names(~out, f.params)
   out.extend(",\"result\":".to_bytes())
   write_quoted(~out, f.result)
   out.extend(",\"effects\":".to_bytes())
   write_names(~out, f.effects)
+  let offset = out.len()
   location(~out, f.span)
   if f.suspending:
     out.extend(",\"suspending\":true".to_bytes())
@@ -256,3 +316,4 @@ fn signature(~out: ByteBuffer, f: FunctionHeader, { wire: String = "", binding?:
     out.extend(",\"wasmName\":".to_bytes())
     write_quoted(~out, wire)
   out.push(125)
+  offset

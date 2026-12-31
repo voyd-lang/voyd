@@ -2,6 +2,7 @@
 //! Keep one layout from the last successful link. Even for a proven local
 //! edit we require exact agreement with the old relocated bytes and all
 //! their side tables. On any mismatch the caller runs the ordinary linker.
+use src::artifact::{ Movement, SpanIndex, move_spans }
 use src::binary::{ Runtime, leb, section, unsigned }
 use src::emit::function_body
 use src::kinds::InstructionKind
@@ -19,6 +20,7 @@ use src::wasm::Emitter
 pub obj Image {
   wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
   base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>,
+  artifact_start: i32, positions: SpanIndex,
   size_offset: i32, map_start: i32, marks: Mappings
 }
 
@@ -44,14 +46,24 @@ pub fn queue_edits(image: Image, edits: Array<Replacement>) -> Image
 pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
   runtime: Runtime, optimize: bool, sources: Array<SourceFile>
 }) -> Optional<Image>
-  if image.optimize != optimize or not same_lines(image.sources, sources):
+  if image.optimize != optimize or image.sources.len() != sources.len():
     return None {}
-  if image.pending.is_empty():
+  // Even a whitespace edit with unchanged offsets can move a source
+  // position to another line. A new map can reuse the whole code section.
+  var remap = false
+  for i in 0..<sources.len():
+    let old = image.sources.at(i)
+    let file = sources.at(i)
+    if file.file != old.file:
+      return None {}
+    if not remap and file.source != old.source and line_starts(file.source) != line_starts(old.source):
+      remap = true
+  if image.pending.is_empty() and not remap:
     var next = image
     next.sources = sources
     return Some { value: next }
   var patches = Array<Patch>()
-  var remap = false
+  var changes = Dict<i32, Movement>()
   var delta = 0
   var pos = 0
   for edit in image.pending:
@@ -62,10 +74,15 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
       return None {}
     let base = image.sites.at(index)
     let old = encode(edit.previous, runtime, index: index, image: image, base: base)
-    let new = encode(current(index), runtime, index: index, image: image, base: base)
+    let f = current(index)
+    let new = encode(f, runtime, index: index, image: image, base: base)
     if not old.valid or not new.valid or old.locations.has_call != new.locations.has_call or
-      old.sites != new.sites or old.locals != new.locals:
+      old.sites.len() != new.sites.len() or old.locals != new.locals:
       return None {}
+    if not match_sites(~changes, base, before: old.sites, after: new.sites):
+      return None {}
+    if f.span != edit.previous.span:
+      changes[image.positions.first_signature + index] = Movement { prior: edit.previous.span, current: f.span }
     let calls = references(old.bytes, program: false)
     let replacements = references(new.bytes, program: false)
     if not same_calls(old.bytes, new.bytes, image: image, before: calls, after: replacements):
@@ -79,7 +96,22 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     delta += bytes.len() - previous.len()
     patches.push(Patch { index, bytes, before: old.locations, after: new.locations })
     pos = end
-  splice(image, patches, sources: sources, remap: remap, delta: delta)
+  splice(image, patches, sources: sources, remap: remap or not changes.is_empty(), delta: delta, changes: changes)
+
+// The private runtime table omits source positions. Its remaining
+// fields, order and site numbers must all survive unchanged.
+fn match_sites(~changes: Dict<i32, Movement>, base: i32, { before: Array<Site>, after: Array<Site> }) -> bool
+  for i in 0..<before.len():
+    let prior = before.at(i)
+    let actual = after.at(i)
+    if prior == actual:
+      continue
+    var expected = prior
+    expected.span = actual.span
+    if expected != actual:
+      return false
+    changes[base + i] = Movement { prior: prior.span, current: actual.span }
+  true
 
 // An edit may move calls, but each target and operand width must
 // match. The linker prunes runtime functions individually and shifts
@@ -102,7 +134,7 @@ fn same_calls(old: Bytes, new: Bytes, { image: Image, before: References, after:
 obj Patch { index: i32, bytes: Bytes, before: Locations, after: Locations }
 
 fn splice(image: Image, patches: Array<Patch>, {
-  sources: Array<SourceFile>, remap: bool, delta: i32
+  sources: Array<SourceFile>, remap: bool, delta: i32, changes: Dict<i32, Movement>
 }) -> Optional<Image>
   var next = image
   next.pending = []
@@ -124,6 +156,12 @@ fn splice(image: Image, patches: Array<Patch>, {
     out.extend(image.wasm.slice(from: pos, len: start - pos))
     out.extend(patch.bytes)
     pos = image.base + image.starts.at(patch.index + 1)
+  next.artifact_start += next.base - image.base + delta
+  if not changes.is_empty():
+    out.extend(image.wasm.slice(from: pos, len: image.artifact_start - pos))
+    pos = match move_spans(~out, ~next.positions, wasm: image.wasm, start: image.artifact_start, changes: changes)
+      Some { value }: value
+      None: return None {}
   let end = if remap: image.map_start else: image.wasm.len()
   out.extend(image.wasm.slice(from: pos, len: end - pos))
   if remap:
@@ -140,6 +178,7 @@ fn splice(image: Image, patches: Array<Patch>, {
 fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
   let marks = image.marks
   var shifted = marks.offsets
+  var spans = marks.spans
   var cursor = 0
   var slot = 0
   var delta = 0
@@ -160,9 +199,11 @@ fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
     for i in 0..<patch.before.body.len():
       let old = patch.before.body.at(i)
       let new = patch.after.body.at(i)
-      if old.span != new.span or cursor >= marks.offsets.len() or marks.spans.at(cursor) != old.span or
+      if cursor >= marks.offsets.len() or marks.spans.at(cursor) != old.span or
         marks.offsets.at(cursor) != end - patch.before.size + old.offset:
         return false
+      if old.span != new.span:
+        spans[cursor] = new.span
       shifted[cursor] = end + delta - patch.after.size + new.offset
       cursor += 1
     if cursor < marks.offsets.len() and marks.offsets.at(cursor) < end:
@@ -175,22 +216,11 @@ fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
       shifted[cursor] = marks.offsets.at(cursor) + delta
       cursor += 1
   image.marks.offsets = shifted
-  true
-
-// Source maps contain UTF-16 positions, not the source text itself.
-fn same_lines(previous: Array<SourceFile>, current: Array<SourceFile>) -> bool
-  if previous.len() != current.len():
-    return false
-  var i = 0
-  for file in current:
-    let old = previous.at(i)
-    if file.file != old.file or (file.source != old.source and line_starts(file.source) != line_starts(old.source)):
-      return false
-    i += 1
+  image.marks.spans = spans
   true
 
 // Local edits exclude closures, nominal instructions, changes to
-// spans or effects and any new call target. Exclude aggregate signatures
+// effects and any new call target. Exclude aggregate signatures
 // and observer wrappers too. Both can change code in the caller.
 fn isolated(f: FunctionView) -> bool
   if f.body.kind is InstructionKind::Runtime or not primitive(f.result):

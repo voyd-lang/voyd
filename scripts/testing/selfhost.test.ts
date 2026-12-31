@@ -1330,12 +1330,45 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await warm.check(width(62));
   await warm.check({ source: "pub fn main() -> i32 = missing" });
   expect((await compare(width(62))).stats?.reusedEmission).toBe(0);
-  await compare({ source: "//x\n" + width(64).source });
-  // The byte offsets match but line numbers change. Rebuild the image.
-  expect(
-    (await compare({ source: "//\n\n" + width(64).source })).stats
-      ?.reusedEmission,
-  ).toBe(0);
+  // Source offsets match, but line numbers change. Replace only the map.
+  const oneLine = await compare({ source: "//x\n" + width(64).source });
+  const twoLines = await compare({ source: "//\n\n" + width(64).source });
+  expect(twoLines.stats).toMatchObject({ emitted: 0, reusedEmission: 2 });
+  if (!oneLine.actual.success || !twoLines.actual.success)
+    throw new Error("Expected mapped functions");
+  expect(Buffer.from(oneLine.actual.wasm).equals(twoLines.actual.wasm)).toBe(
+    false,
+  );
+
+  // Shift a following function, its panic site and the repeated
+  // signatures of a re-export. Alternate code and source widths so
+  // the next edit uses the index from the most recent successful link.
+  const shiftedSource = (n: number) => ({
+    entryPath: "main.voyd",
+    files: {
+      "main.voyd": `pub use src::lib::adjust as first
+pub use src::lib::adjust as second
+pub use src::lib::later
+pub fn main(x: i32) -> i32 = first(x) + later(x)`,
+      "lib.voyd": `// 🍋
+pub fn adjust(x: i32) -> i32 = x + ${n}
+pub fn later(x: i32) -> i32 = adjust(x) + 1`,
+    },
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(shiftedSource(9));
+  for (const n of [100, 99, 9]) {
+    const { stats } = await compare(shiftedSource(n));
+    expect(stats).toMatchObject({
+      checkedBodies: 2,
+      emitted: 2,
+      reusedEmission: 1,
+    });
+  }
+  await warm.check(shiftedSource(999));
+  expect((await compare(shiftedSource(1000))).stats?.reusedEmission).toBe(1);
+  // Removing a checked addition changes the number of panic sites.
+  expect((await compare(shiftedSource(0))).stats?.reusedEmission).toBe(0);
 
   // Move a call inside an otherwise equal-size function, then grow the
   // body across a length-prefix boundary while shrinking its neighbour.

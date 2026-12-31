@@ -299,8 +299,10 @@ pub fn assemble(result: Emission) -> Compilation
   let code_start = out.len() - input.code.len()
   if linked.segments > 0:
     section(~out, id: 11, payload: data_segments(linked.data, previous: sections.at(11), count: linked.segments))
-  section(~out, id: 0, payload: artifact(meta, input.headers, instrument: runtime.instrument,
-    aliases: input.aliases, bindings: input.bindings))
+  let artifact_start = out.len()
+  let contract = artifact(meta, input.headers, instrument: runtime.instrument,
+    aliases: input.aliases, bindings: input.bindings, record: input.cache is Some)
+  section(~out, id: 0, payload: contract.bytes)
   var debug = ByteBuffer()
   blob(~debug, "name".to_bytes())
   var symbols = Array<NamedFunction>()
@@ -324,6 +326,7 @@ pub fn assemble(result: Emission) -> Compilation
       value.update() do(~slot):
         slot = Some { value: Image {
           wasm, sources, optimize: input.optimize, layout: linked.layout, tokens: meta.indices,
+          artifact_start, positions: contract.positions,
           base: code_start, starts: input.starts, sites: input.sites, pending: [], size_offset, map_start, marks
         } }
     None: void

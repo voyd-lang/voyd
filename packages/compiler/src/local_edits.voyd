@@ -8,16 +8,18 @@ use src::program::{ FunctionView, IR }
 use src::source::{ Span, has_name }
 use src::tree::Expr
 
-pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, direct: bool }) -> bool
+pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, closed: bool }) -> bool
   var signature = old
   signature.body = next.body
+  if closed:
+    signature.span = next.span
   if signature != next or not old.effects.is_empty() or old.suspending:
     return false
   var edits = Array<Edit>()
-  if not differences(~edits, before, after: after):
+  if not differences(~edits, before, after: after, closed: closed):
     return false
   var cursor = 0
-  equivalent(~cursor, old.body, next: next.body, edits: edits, direct: direct) and cursor == edits.len()
+  equivalent(~cursor, old.body, next: next.body, edits: edits, closed: closed) and cursor == edits.len()
 
 // Reachability may have renumbered calls or folded nullary calls to
 // literals. Keep live targets and apply all changes from the original
@@ -28,26 +30,30 @@ pub fn project_edit(live: IR, checked: IR, { literals: Dict<i32, IR> }) -> IR
     var literal = literals[checked.slot] ?? live
     literal.span = checked.span
     return literal
-  if checked.args.is_empty():
-    return if call: live else: checked
-  var result = if call: live else: checked
+  if checked.args.is_empty() and not call:
+    return checked
+  var result = checked
+  if call:
+    result.slot = live.slot
   for i in 0..<checked.args.len():
     result.args[i] = project_edit(live.args.at(i), checked.args.at(i), literals: literals)
   result
 
-obj Edit { span: Span, kind: ExprKind, before: String, after: String }
+obj Edit { prior: Span, current: Span, kind: ExprKind, before: String, after: String }
 
-fn differences(~edits: Array<Edit>, old: Expr, { after: Expr }) -> bool
-  if old.kind != after.kind or old.span != after.span or old.annotation != after.annotation or
-    old.labels != after.labels or old.label_spans != after.label_spans or old.items.len() != after.items.len():
+fn differences(~edits: Array<Edit>, old: Expr, { after: Expr, closed: bool }) -> bool
+  if old.kind != after.kind or old.span.file != after.span.file or old.annotation != after.annotation or
+    old.labels != after.labels or old.items.len() != after.items.len():
+    return false
+  if not closed and (old.span != after.span or old.label_spans != after.label_spans):
     return false
   if old.name != after.name:
     if not (old.kind is ExprKind::Name | ExprKind::Binary | ExprKind::Boolean | ExprKind::Number):
       return false
-    edits.push(Edit { span: old.span, kind: old.kind, before: old.name, after: after.name })
+    edits.push(Edit { prior: old.span, current: after.span, kind: old.kind, before: old.name, after: after.name })
   var i = 0
   for child in old.items:
-    if not differences(~edits, child, after: after.items.at(i)):
+    if not differences(~edits, child, after: after.items.at(i), closed: closed):
       return false
     i += 1
   true
@@ -79,18 +85,18 @@ fn supported(old: IR) -> bool
     InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
     InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable
 
-fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, direct: bool }) -> bool
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: bool }) -> bool
   let kind = old.kind
-  if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
+  if kind != next.kind or (not closed and old.span != next.span) or old.ty != next.ty or old.args.len() != next.args.len() or
     old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
     return false
-  if not supported(old) and not (direct and kind is InstructionKind::Call):
+  if not supported(old) and not (closed and kind is InstructionKind::Call):
     return false
   if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
     if cursor >= edits.len():
       return false
     let edit = edits.at(cursor)
-    if edit.span != old.span:
+    if edit.prior != old.span or edit.current != next.span:
       return false
     if kind is InstructionKind::Load:
       if not (edit.kind is ExprKind::Name) or old.ty == "$place":
@@ -110,7 +116,7 @@ fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, direct: boo
     cursor += 1
   var i = 0
   for child in old.args:
-    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, direct: direct):
+    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, closed: closed):
       return false
     i += 1
   true

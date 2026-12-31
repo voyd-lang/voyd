@@ -213,10 +213,11 @@ fn commit(~stats: Stats, w: World, {
     stats.checked_bodies = complete - stats.reused_bodies
   Update { analysis: checked(analysis), local: false, edits: [] }
 
-// Only the closed primitive replay proof licenses direct calls. The
-// editor can also replay nominal readers and has no pruned program.
-fn closed_calls(saved: Snapshot, slot: i32) -> bool
-  not saved.initial.trace.enabled and saved.deps.reusable.at(slot) and not saved.deps.independent.at(slot)
+// Only the closed primitive replay proof licenses direct calls and
+// moving spans. Editor replay includes nominal readers and has its own
+// rules for replacing a frame when source positions move.
+fn closed_primitive(saved: Snapshot, slot: i32) -> bool
+  not saved.initial.trace.enabled and saved.deps.reusable.at(slot)
 
 fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision }) -> Optional<Update>
   var current = saved
@@ -237,7 +238,8 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let prior = saved.initial.targets.at(slot).decl
     let moved = prior.span != d.span or prior.params != d.params
     let reusable = initial.trace.enabled and initial.trace.member.file == "" and saved.deps.reusable.at(slot)
-    if moved and not reusable:
+    let closed = closed_primitive(saved, slot)
+    if moved and not reusable and not closed:
       return None {}
     let before = prior.expression()
     let after = d.expression()
@@ -253,7 +255,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if moved or not local_edit(old, next, before: before, after: after, direct: closed_calls(saved, slot)) or
+    if (moved and not closed) or not local_edit(old, next, before: before, after: after, closed: closed) or
       (initial.trace.enabled and not same_names(before, after)):
       if not reusable or not isolated(w, slot, prior: prior) or
         not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
@@ -273,7 +275,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let previous = editable_function(saved.analysis, live)
     edits.push(Replacement { index: live, previous })
     var body = retained_body(current.deps, slot)
-    if closed_calls(saved, slot):
+    if closed_primitive(saved, slot) and not saved.deps.independent.at(slot):
       body.body = project_edit(previous.body, body.body, literals: literals)
     replace_live(~current.analysis, live, body: body)
   stats.checked_bodies = checked
