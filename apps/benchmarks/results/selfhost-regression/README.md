@@ -13,6 +13,45 @@ npm run bench:regression -- --compiler-only --out apps/benchmarks/out/compiler-o
 
 The [measurement workflow](../../../../.github/workflows/measure.yml) retains the JSON report even on a failed comparison. Each report includes raw observations, the hashes of both runtime objects, compiler and source fingerprints, engine versions, cache policies and individual decisions. The original reference has a dirty marker because the runner and unrelated CLI and example edits were present. Its compiler input digest equals the digest of the Git archive. The compiler emitted byte-identical stage 3 from this input.
 
+## Clause syntax migration
+
+The archived compiler accepts two spellings of a conditional. After #790
+only the colon form parses. For the exact revision above, the runner
+removes the obsolete keyword in 403 places when reading the archive. It
+records both digests. The three application files in this checkout contain
+the corresponding syntax change. No source is rewritten in the checkout.
+
+The [matched control](clauses.json) supplies the four corrected input
+hashes. The runner verifies the producer, runtime, settings, machine and
+workload against the historical report. **All default limits, including
+dispersion, still come from the original reference.** To compare two
+measurements on exactly the same corrected source, pass
+`--baseline apps/benchmarks/results/selfhost-regression/clauses.json`.
+The [unchanged rerun](clauses-unchanged.json) and
+[disabled-cache run](clauses-no-reuse.json) use that option.
+
+The corrected input took 235.26 ms for a full build and 175.18 ms for
+an edit. It peaked at 525,760 KiB before post-link. The unchanged control
+passed 31 of 32 comparisons. Its V8 module compilation phase took 1.20 ms
+against 1.01 ms. Disabling reuse raised edit time to 235.56 ms (+34.5%)
+and also exceeded the resolution phase limit. Against the older budgets,
+the reference producer on corrected inputs exceeded the Wasmtime HTTP
+batch limit and both HTTP p95 limits. Treat these network timings with
+care when attributing a slowdown.
+
+To reproduce the control, use a separate checkout of `88c32a00`, the
+first revision including the runner. Build and bootstrap there. Its
+compiler and runtime hashes must match the historical report. Copy just
+the three application inputs from #790. In that runner, after
+`const request = project(sourceRevision)`, apply the same replacement
+as in the [current runner](../../../../scripts/selfhost/regression.mjs)
+to each file in that request. Leave the producer sources intact. Run
+`--record --source e8e93759533730c284f1cf320c78a5ace759c45c`, then use the
+new report as the baseline for the two controls. The older lockfile
+omits optional platform packages, so this run used `npm install --no-save`
+after `npm ci` rejected the lockfile. The producer, both runtime objects
+and their input digests matched exactly.
+
 ## Results
 
 The initial three processes ran on an Apple M5 Ultra, macOS 27.3, Node 26.15.1 and Wasmtime 51.0.0. A [separate unchanged run](unchanged.json) passed all 32 comparisons. Lower is better in this table.

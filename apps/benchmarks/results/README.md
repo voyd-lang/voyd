@@ -25,6 +25,7 @@ lockfile from the report’s revision. Use `ff80f8c4` for the earlier optimizer
 experiments, `d96a14db` for parity, `9ad0f9f3` for the runtime, and
 `a08803db` for incremental compilation. The last SDK with the TypeScript
 compiler as its default is `e5bca588`. The current regression check keeps
-the [original frozen input and thresholds](selfhost-regression/README.md).
+the [original revision and thresholds](selfhost-regression/README.md)
+with a verified update to conditional syntax.
 
 Run `python3 apps/benchmarks/adapters/report.py` from the repository root to validate the [adapter samples](adapters) and reproduce their summary. See the [adapter workload](../adapters/README.md) to repeat the measurements.

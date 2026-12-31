@@ -1,5 +1,6 @@
+import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
-import { decisions } from "../selfhost/regression-policy.mjs";
+import { compare, decisions } from "../selfhost/regression-policy.mjs";
 
 const time = (value, mad = 0) => ({ value, mad, kind: "ms" });
 const count = (value) => ({ value, kind: "count" });
@@ -50,4 +51,36 @@ it("rejects missing or invalid observations", () => {
   );
   for (const value of [NaN, -1, Infinity])
     expect(() => check(time(50), time(value))).toThrow();
+});
+
+it("pins the migrated compiler and application inputs to the original producer and limits", () => {
+  const read = (name) =>
+    JSON.parse(
+      readFileSync(
+        new URL(
+          `../../apps/benchmarks/results/selfhost-regression/${name}.json`,
+          import.meta.url,
+        ),
+      ),
+    );
+  const reference = read("baseline");
+  const control = read("clauses");
+  const candidate = {
+    ...structuredClone(control),
+    originalSource: reference.source,
+  };
+  const check = () => compare(reference, candidate, { control });
+  const limits = (rows) =>
+    rows.map(({ name, base, margin }) => ({ name, base, margin }));
+  expect(limits(check())).toEqual(limits(compare(reference, reference)));
+  expect(() => compare(reference, candidate)).toThrow(
+    /Different compiler input/,
+  );
+  candidate.source = "changed";
+  expect(check).toThrow(/Different compiler input/);
+  candidate.source = control.source;
+  candidate.rounds[0].apps.artifacts.ray.source = "changed";
+  expect(check).toThrow(/ray/);
+  control.producer.compiler = "different";
+  expect(check).toThrow(/compiler/);
 });

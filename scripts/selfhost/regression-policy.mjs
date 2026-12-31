@@ -59,16 +59,31 @@ export function summarize(report) {
   return metrics;
 }
 
-export function compare(reference, candidate) {
+export function compare(reference, candidate, { control = reference } = {}) {
   assert.equal(reference.format, candidate.format);
-  assert.equal(reference.source, candidate.source, "Different compiler input");
+  if (control !== reference) {
+    // Only the syntax of the workload can differ. Do not take thresholds
+    // or dispersion estimates from a rerun of the reference producer.
+    assert.equal(reference.source, candidate.originalSource);
+    assert.equal(reference.format, control.format);
+    assert.equal(reference.sourceRevision, control.sourceRevision);
+    assert.equal(reference.sourceRevision, candidate.sourceRevision);
+    assert.deepEqual(reference.producer, control.producer);
+    assert.deepEqual(reference.protocol, control.protocol);
+    assert.deepEqual(reference.environment, control.environment);
+    assert.deepEqual(
+      reference.rounds[0].apps.workload,
+      control.rounds[0].apps.workload,
+    );
+  }
+  assert.equal(control.source, candidate.source, "Different compiler input");
   assert.deepEqual(
     reference.protocol,
     candidate.protocol,
     "Different measurement settings",
   );
   if (!candidate.compilerOnly) {
-    const [base, head] = [reference, candidate].map((r) => r.rounds[0].apps);
+    const [base, head] = [control, candidate].map((r) => r.rounds[0].apps);
     assert.deepEqual(
       base.workload,
       head.workload,

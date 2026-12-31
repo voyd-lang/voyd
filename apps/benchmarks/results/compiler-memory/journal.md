@@ -93,3 +93,21 @@ Removing only the checked snapshot left 62,921,432 bytes. Dropping the
 parse cache before the workspace after removing the image and checked
 snapshot left 56,511,064 bytes. The workspace and parse cache share most
 of the syntax. A smaller parse cache alone will not release that graph.
+
+## Restore the archived conditional syntax workload
+
+Rebuilt the reference producer from `88c32a00` in an isolated checkout.
+Its compiler, runtime objects and input hashes match V-524. Migrated
+403 conditionals in the archived request at `e8e93759` and verified that
+the same substitution on the three historical applications exactly
+reproduces the current sources. Kept the original limits and checked every
+one against a policy test. The historical [control and raw runs](../selfhost-regression/README.md#clause-syntax-migration)
+pin the corrected hashes. The only remaining Voyd file using the old form
+is the required syntax rejection case.
+
+The original producer on the corrected source used 9,186,092 constructions,
+1,227 fewer than on the earlier spelling. Median full compilation was
+235.26 ms, peak 525,760 KiB before post-link. A first run overlapped
+builds of other compiler variants. Separated the recorded control from
+those builds. Even with identical producer hashes, V8 compilation and HTTP
+timings can exceed limits. Keep these outcomes visible.

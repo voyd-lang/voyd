@@ -48,10 +48,31 @@ if (values.record && values["no-reuse"])
 const sourceRevision =
   values.source ?? frozen?.sourceRevision ?? git("rev-parse", "HEAD").trim();
 assert.match(sourceRevision, /^[a-f0-9]{40}$/);
+// The compiler at this pin accepted both spellings of an if clause.
+// Current compilers require the colon directly after the condition.
+const clauseRevision = "e8e93759533730c284f1cf320c78a5ace759c45c";
 const input = join(out, "request.json");
 const request = project(sourceRevision);
+const original = fingerprint(JSON.stringify(request));
+if (sourceRevision === clauseRevision) {
+  for (const file of request.files)
+    file.source = file.source.replaceAll(" then:", ":");
+}
 writeFileSync(input, JSON.stringify(request));
 const source = fingerprint(JSON.stringify(request));
+// Keep the original budgets. The same producer, remeasured on the
+// corrected syntax, pins all four inputs including the three applications.
+let control = frozen;
+if (original !== source && frozen?.source === original) {
+  control = JSON.parse(
+    readFileSync("apps/benchmarks/results/selfhost-regression/clauses.json"),
+  );
+  console.log(
+    "Using the clause migration at",
+    source,
+    "with the original limits",
+  );
+}
 const stage = join(buildRoot, "stage3.wasm");
 const build = readBuild(stage);
 assert(
@@ -89,6 +110,7 @@ const report = {
   environment,
   sourceRevision,
   source,
+  ...(original === source ? {} : { originalSource: original }),
   producer: { name: "Voyd", ...build },
   protocol: {
     compiler: "voyd",
@@ -112,7 +134,7 @@ const child = (name, ...args) =>
       { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
     ),
   );
-if (frozen) assert.equal(source, frozen.source, "Pinned workload changed");
+if (control) assert.equal(source, control.source, "Pinned workload changed");
 report.allocations = child("allocations", "--request", input);
 assert.equal(report.allocations.source, source);
 assert.equal(report.allocations.compiler, build.compiler);
@@ -141,7 +163,7 @@ for (let i = 0; i < 3; i++) {
   report.metrics = summarize(report);
   save();
   if (!frozen) continue;
-  const result = compare(frozen, report);
+  const result = compare(frozen, report, { control });
   report.comparison = result;
   save();
   if (i === 0 && !result.some((row) => row.verdict === "repeat")) break;
