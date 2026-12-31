@@ -1069,3 +1069,50 @@ the row destination brought the median of two further frozen
 pairs to 549,128 then 531,608 KiB. The combined input on main now
 uses 9,064,772 constructions. The two versions of declaration
 publication produced identical bytes in all 84 program builds.
+
+## Specialize dictionary and set probes
+
+For integer and string lookups, pass the key in its original Wasm
+lane. Check the actual key type in the table before taking the fast
+path. The emitter keeps the dynamic path for other keys and older
+runtime objects. Hash normalization, collision handling and probing
+order agree with insertion, including a zero hash. Hoist the hashes
+array and mask out of the loop. The merged input now constructs
+8,954,542 objects. All 538 diagnostics and 84 program interfaces
+matched, with 28 changed binaries. Both bootstrap runtimes, 311
+inspection checks and the collection tests passed.
+
+A loop of 262,144 queries over 256 keys including misses took the
+following median times in ms. V8 integer lookups went from 1.773
+to 0.900, string lookups from 6.577 to 5.305 and empty lookups from
+2.521 to 0.344. Wasmtime measured 4.880 to 2.423, 16.010 to 14.579
+and 7.525 to 1.663 respectively. Release integer lookups fell from
+1.619 to 1.037 on V8 and 3.172 to 1.898 on Wasmtime. The native
+build of the compiler input changed little at 1,538 to 1,532 ms.
+
+Across three alternating runs frozen full builds moved from 200.61 to
+197.25 ms and edits from 3.03 to 2.99 ms. Peak RSS moved from 538,624
+to 533,984 KiB. On the merged input the timings moved from 332.75
+to 318.77 ms and 4.06 to 3.80 ms. The peak rose from 641,872 to
+801,616 KiB. Two further runs of the same candidate peaked at
+655,840 and 649,664 KiB. In three traces the 780 MiB process kept
+131 MiB after the fourth measured edit while the 639 and 641 MiB
+processes kept 87 and 88 MiB at the corresponding collection.
+The timing of that collection changed the subsequent interval.
+
+### Other measurements
+
+- Leaving headroom on oversized buffer appends saved one copy of
+  a 2.37 MB section during final assembly. With a 256 KiB prefix,
+  1 MiB append, snapshot and 80 KiB suffix, V8 improved from 1.59 to
+  0.92 ms and Wasmtime from 0.137 to 0.102 ms. Over two pairs on
+  the merged compiler input peak RSS increased by 19,000 to 29,000
+  KiB and the frozen timing changed by less than 1 ms. Kept the
+  existing growth rule pending a way to bound the extra space.
+- Three changes to generated record getters took 1,922 ms for a
+  block result, 1,858 ms for a branch on failed cast and 1,869 ms
+  for a test and cast, against 1,865 ms for release post-link.
+  The test and cast increased repeated field reads from 11.11 to
+  15.86 ms on V8 and 27.81 to 36.05 ms on Wasmtime. The failed-cast
+  form saved 22 KB in the release module but slowed the two V8 field
+  loops. Kept the current getters.

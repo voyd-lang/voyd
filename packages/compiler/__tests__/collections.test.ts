@@ -40,6 +40,28 @@ pub fn combined(key: i32) -> i32
     Some { value }: value
   price + (extras[key] ?? 3)
 
+pub fn lookup_keys() -> i32
+  var ids = Set<i32>()
+  var labels = Dict<String, i32>()
+  assert(not ids.contains(0) and not labels.contains("é"))
+  var text = "é"
+  for i in 0..<64:
+    ids.insert(-i)
+    labels[text] = i
+    text = text + "."
+  let old = ids
+  var key = "é"
+  var sum = 0
+  for i in 0..<64:
+    assert(ids.contains(-i))
+    ids.remove(-i)
+    assert(not ids.contains(-i) and old.contains(-i))
+    sum += labels[key] ?? -1
+    labels.remove(key)
+    assert(not labels.contains(key))
+    key = key + "."
+  sum
+
 pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
   items.get(i)
 
@@ -331,6 +353,17 @@ describe.each(levels)("collection storage (%s)", (level) => {
     }
     expect(w.combined(0)).toBe(42);
     expect(w.combined(1)).toBe(13);
+  });
+
+  it("finds integer and string keys across growth, snapshots and deletion", () => {
+    expect(w.lookup_keys()).toBe(2016);
+    if (level === "voyd") {
+      const lookup = wasmText
+        .split("\n (func ")
+        .find((s) => s.split("\n", 1)[0]!.includes("::lookup_keys "));
+      expect(lookup).toContain("(call $table.index.i32");
+      expect(lookup).toContain("(call $table.index.String");
+    }
   });
 
   it("protects a slice receiver only when an endpoint can mutate it", () => {

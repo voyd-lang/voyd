@@ -1,7 +1,7 @@
 //! Open addressing with cached hashes, separate key and value columns and linear probing.
 use src::runtime_symbols::{
   rt_at, rt_box, rt_key_same_text, rt_len, rt_operation, rt_put, rt_read, rt_type, rt_unbox,
-  rt_vec, rt_write
+  rt_table_index_i32, rt_table_index_string, rt_vec, rt_write
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
@@ -227,25 +227,11 @@ pub fn define_tables(~m: Module) -> void
   define(~m, "table.probe",
     params: [slot("t", "?Table"), slot("hash", "i32"), slot("key", "eqref"), slot("rehash", "i32")],
     results: ["i32"],
-    locals: [slot("mask", "i32"), slot("i", "i32"), slot("h", "i32")],
-    body: [
-      assign("mask", i32_sub(call("table.capacity", [local("t")]), num(1))),
-      assign("i", i32_and(local("hash"), local("mask"))),
-      repeat("probe",
-        [
-          assign("h", call("table.hashAt", [local("t"), local("i")])),
-          when_true(i32_eqz(local("h")), [give(i32_xor(local("i"), num(-1)))]),
-          when_true(
-            i32_and(i32_eq(local("h"), local("hash")), i32_eqz(local("rehash"))),
-            [when_true(call("table.matches", [local("t"), local("i"), local("key")]), [give(local("i"))])]
-          ),
-          assign("i", i32_and(i32_add(local("i"), num(1)), local("mask"))),
-          jump("probe")
-        ]
-      ),
-      trap()
-    ]
+    locals: probe_locals(),
+    body: probe(call("table.matches", [local("t"), local("i"), local("key")]), rehash: true)
   )
+  define_lookup(~m, "i32")
+  define_lookup(~m, "String")
 
   define(~m, "table.rehash",
     params: [slot("dst", "?Table"), slot("src", "?Table")],
@@ -446,4 +432,53 @@ pub fn define_tables(~m: Module) -> void
         value: i32_sub(field("Table", "count", of: local("t")), num(1))
       )
     ]
+  )
+
+// Lookup and insertion use the same slots. Rehashing moves distinct
+// entries and must never run an equality witness.
+fn probe_locals() -> Array<Slot>
+  [slot("hashes", "Ints"), slot("mask", "i32"), slot("i", "i32"), slot("h", "i32")]
+
+fn probe(equal: Inst, { rehash: bool = false }) -> Array<Inst>
+  let same = i32_eq(local("h"), local("hash"))
+  let test = if rehash: i32_and(same, i32_eqz(local("rehash"))) else: same
+  [
+    assign("hashes", field("Table", "hashes", of: local("t"))),
+    assign("mask", i32_sub(length(local("hashes")), num(1))),
+    assign("i", i32_and(local("hash"), local("mask"))),
+    repeat("probe", [
+      assign("h", item("Ints", local("hashes"), index: local("i"))),
+      when_true(i32_eqz(local("h")), [give(i32_xor(local("i"), num(-1)))]),
+      when_true(test, [when_true(equal, [give(local("i"))])]),
+      assign("i", i32_and(i32_add(local("i"), num(1)), local("mask"))),
+      jump("probe")
+    ]),
+    trap()
+  ]
+
+// The expression can have a more specific type than the table key.
+// Check the table before bypassing dynamic hash and equality dispatch.
+fn define_lookup(~m: Module, ty: String) -> void
+  let integer = ty == "i32"
+  let key = local("key")
+  let boxed = if integer: call(rt_box("i32"), [key]) else: key
+  let keys = field("Table", "keys", of: local("t"))
+  let equal = if integer:
+    i32_eq(item("Ints", cast("Ints", keys), index: local("i")), key)
+  else:
+    call(rt_key_same_text(), [call(rt_at(), [keys, local("i")]), key])
+  var body = [
+    assign("t", call("table", [local("source")])),
+    when_true(i32_ne(field("Table", "keyType", of: local("t")), token(ty)),
+      [give(call("table.find", [local("t"), boxed]))]),
+    when_true(i32_eqz(field("Table", "count", of: local("t"))), [give(num(-1))]),
+    assign("hash", call(if integer: "key.integer" else: "key.hashText", [key])),
+    when_true(i32_eqz(local("hash")), [assign("hash", num(1))])
+  ]
+  body.extend(probe(equal))
+  var locals = [slot("t", "Table"), slot("hash", "i32")]
+  locals.extend(probe_locals())
+  define(~m, if integer: rt_table_index_i32() else: rt_table_index_string(),
+    params: [slot("source", "eqref"), slot("key", if integer: "i32" else: "eqref")],
+    results: ["i32"], locals: locals, body: body
   )
