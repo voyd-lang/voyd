@@ -1312,6 +1312,32 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     reusedEmission: 3,
   });
 
+  // A check leaves a packed program and no linked image. Inspect it
+  // twice, change just the editable function, then force a complete
+  // emission. Preserve effect metadata, field order and literal bits.
+  const report = (n: number) => ({
+    source: `pub trait Clock
+  fn now(self) -> i32
+obj Report { values: Array<u64>, scale: f64, time: i32 }
+pub fn stamp(n: i32) -> i32 = n + ${n}
+pub fn report(): Clock -> Report
+  Report { time: stamp(Clock::now()), values: [9223372036854775808u64], scale: -0.5 }`,
+    optimizationLevel: "none" as const,
+    instrument: true,
+  });
+  await warm.check(report(1));
+  for (const n of [1, 1, 2]) {
+    expect(await warm.analyze(report(n))).toEqual(
+      await clean.analyze(report(n)),
+    );
+    expect((await warm.semanticCacheStats())?.checkedBodies).toBe(n - 1);
+  }
+  expect((await compare(report(2))).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 0,
+  });
+
   // A literal read can be folded into every caller. Editing its
   // initializer must replace the earlier embedded values as well.
   for (const n of [40, 41]) {

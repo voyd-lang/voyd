@@ -2,6 +2,7 @@
 //! Syntax has a separate lifetime. Never keep a source reader, task or
 //! grant in this record, and never promote an unsuccessful check.
 use src::source::Span
+use src::checked_cache::{ Checked, checked, replace_live, retain_program }
 use src::context::World
 use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated, retained_body }
 use src::diagnostics::is_error
@@ -16,7 +17,7 @@ use src::revisions::{ Revision, changes, matching_functions }
 use src::semantics::{ Analysis, check_target, checked_analysis, signatures, world_for }
 
 pub obj Update {
-  analysis: Analysis, local: bool, edits: Array<Replacement>,
+  analysis: Checked, local: bool, edits: Array<Replacement>,
   replayed?: Replay
 }
 
@@ -37,7 +38,7 @@ pub fn empty_stats() -> Stats
   }
 
 obj Snapshot {
-  settings: Settings, initial: World, deps: Dependencies, analysis: Analysis
+  settings: Settings, initial: World, deps: Dependencies, analysis: Checked
 }
 
 let previous = Ref<Optional<Snapshot>>(None {})
@@ -199,7 +200,7 @@ fn commit(~stats: Stats, w: World, {
     stats.reused_bodies = replay.len()
     stats.checked_bodies = w.targets.len() - stats.reused_bodies
     let deps = dependencies(w, analysis.view, fixed: stats.signatures)
-    retain(Snapshot { settings, initial, deps, analysis })
+    retain(Snapshot { settings, initial, deps, analysis: retain_program(analysis, deps) })
   else:
     var complete = 0
     for target in w.targets:
@@ -209,7 +210,7 @@ fn commit(~stats: Stats, w: World, {
       if w.targets.at(entry.index).state == 2:
         stats.reused_bodies += 1
     stats.checked_bodies = complete - stats.reused_bodies
-  Update { analysis, local: false, edits: [] }
+  Update { analysis: checked(analysis), local: false, edits: [] }
 
 fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision }) -> Optional<Update>
   var current = saved
@@ -257,7 +258,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let live = saved.deps.live.at(slot)
     if live >= 0:
       edits.push(Replacement { index: live, previous: old })
-      current.analysis.view.functions[live] = next
+      replace_live(~current.analysis, live, body: next)
   stats.checked_bodies = checked
   stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
   stats.invalidated_bodies = stats.checked_bodies

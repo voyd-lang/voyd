@@ -539,3 +539,37 @@ label containing the one-letter selector for dropping syntax. Reran
 with the unmodified producers and retained the extra syntax-only
 sample as a separate row. Timings and process peaks use a separate
 harness with neither selectors nor forced collections.
+
+## Retain directly editable bodies and pack the rest
+
+Revisited the compact checked snapshot after the working set changes
+and the linker work. The editor returns an empty pruned program. Leave
+it alone. The first check or compile uses the original complete view.
+The retained copy keeps editable functions directly available. Other
+reachable bodies use preorder columns and one extra entry for each
+instruction with additional metadata. Keep these placeholders private.
+The ordinary linker and public inspection always get a complete view.
+
+After 200 edits the merged input retained 84.66 MB versus 102.58 MB
+before packing and 107.48 MB on main. Three short alternating trials
+with the prototype gave peaks of 1,043 vs 976 MiB on main and 757 vs
+696 MiB on the frozen input. Main builds measured 351.39 vs 354.86 ms,
+edits 6.94 vs 7.23 ms. The denser layout that packed every optional
+field individually also lowered the peaks in this run.
+
+A fresh SDK check followed by a compile made the cost more visible.
+After a warmup, four rotating samples gave 249 vs 261 ms to check
+and 130 vs 143 ms to compile from the checked snapshot. The denser
+layout took 255 and 157 ms. Prefer the simpler code. Three versions
+of packing and the original all took about 6 ms to reinspect a
+250-function program. A project with an earlier executable image still
+takes the fast relink path.
+
+Checked 311 projects twice against fresh inspections, including the
+storage and ABI fixtures with and without instrumentation. All 42
+successful programs reused checked bodies and emitted identical bytes.
+The independent two-mode comparison matched 538 diagnostic results
+and 84 binaries. Bootstrap, 1,294 tests and the SDK session test passed.
+The latter now checks repeated inspection after a check, a local edit
+and full emission with a packed body containing effects, named fields,
+a wide unsigned literal and a floating point value.

@@ -118,6 +118,8 @@ The [effect solver](src/effects.voyd) indexes callers of each target, including 
 
 A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph. The compiler checks the edited function and compares both syntax and typed instructions. Only matching spans, types and dependencies with restricted literal, operator or local read changes qualify. Folded literal functions with potential users take the ordinary dependency path.
 
+The snapshot retains original bodies that may participate in replay or a local edit. It [packs the other reachable bodies](src/checked_cache.voyd) in preorder, sharing strings and spans and recording child counts. The first build uses the original checked program. A later full link or inspection restores the packed bodies before exposing the view. A local relink reads only the directly editable functions. The editor already omits this program and pays no packing cost.
+
 #### Executable reuse
 
 The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, source marks, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions and verifies the old relocated bytes against the module. Runtime references, marked spans, sites, locals and source line starts must still agree.

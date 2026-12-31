@@ -41,7 +41,7 @@ pub fn queue_edits(image: Image, edits: Array<Replacement>) -> Image
   next.pending = next.pending.sorted(by: (a, b) => a.index < b.index)
   next
 
-pub fn relink(image: Image, view: ProgramCodegenView, {
+pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
   runtime: Runtime, optimize: bool, sources: Array<SourceFile>
 }) -> Optional<Image>
   if image.optimize != optimize or not same_lines(image.sources, sources):
@@ -62,7 +62,7 @@ pub fn relink(image: Image, view: ProgramCodegenView, {
       return None {}
     let base = image.sites.at(index)
     let old = encode(edit.previous, runtime, index: index, image: image, base: base)
-    let new = encode(view.functions.at(index), runtime, index: index, image: image, base: base)
+    let new = encode(current(index), runtime, index: index, image: image, base: base)
     if not old.valid or not new.valid or old.locations.has_call != new.locations.has_call or
       old.sites != new.sites or old.locals != new.locals:
       return None {}

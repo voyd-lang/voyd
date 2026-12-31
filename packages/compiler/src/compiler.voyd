@@ -2,6 +2,7 @@
 //! Compilation owns parsing, resolution, checking, lowering and Wasm emission.
 //! The caller supplies source text and a trusted, source-independent runtime.
 use src::binary::{ Runtime, read_runtime }
+use src::checked_cache::{ checked, complete, editable_function, live_count }
 use src::costs::Cost
 use src::diagnostics::{ is_error, public_diagnostics }
 use src::expanded_syntax::expansions
@@ -200,7 +201,7 @@ fn prepare(request: Request, rt: Runtime, {
   else:
     discard()
     let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
-    Update { analysis, local: false, edits: [] }
+    Update { analysis: checked(analysis), local: false, edits: [] }
   Prepared {
     update, image: pending_image(image, update), derived: not graph.applications.is_empty(),
     sources: graph.sources, index, unchanged, edits
@@ -220,7 +221,7 @@ fn produce(request: Request, rt: Runtime, {
     if cache:
       cached_build(request, rt, update: update, image: ready.image, sources: ready.sources)
     else:
-      build(request, rt, analysis: analysis, sources: ready.sources, report: report)
+      build(request, rt, analysis: complete(analysis), sources: ready.sources, report: report)
   let project = Project {
     derived: ready.derived, output, api: analysis.api, declarations: ready.index, sources: ready.sources
   }
@@ -234,19 +235,19 @@ fn cached_build(request: Request, rt: Runtime, {
   if update.local:
     match image
       Some { value }:
-        match relink(value, analysis.view, runtime: rt, optimize: request.optimize, sources: sources)
+        match relink(value, (index) => editable_function(analysis, index), runtime: rt, optimize: request.optimize, sources: sources)
           Some { value: next }:
             emitted.update() do(~slot):
               slot = Some { value: next }
             stats.emitted = value.pending.len()
-            stats.reused_emission = analysis.view.functions.len() - stats.emitted
+            stats.reused_emission = live_count(analysis) - stats.emitted
             publish_stats(stats)
             return Compilation { success: true, wasm: next.wasm, diagnostics: public_diagnostics(analysis.diagnostics) }
           None: void
       None: void
-  let output = build(request, rt, analysis: analysis, sources: sources, cache: emitted)
+  let output = build(request, rt, analysis: complete(analysis), sources: sources, cache: emitted)
   if output.success:
-    stats.emitted = analysis.view.functions.len()
+    stats.emitted = live_count(analysis)
   else:
     discard()
   publish_stats(stats)
@@ -262,7 +263,7 @@ pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions
     let update = update_analysis(graph, settings, revision: loaded.revision)
     emitted.update() do(~slot):
       slot = pending_image(image, update)
-    update.analysis
+    complete(update.analysis)
   else:
     discard()
     analyze(graph, include_tests: request.include_tests, all_tests: options.all_tests)

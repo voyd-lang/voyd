@@ -1,0 +1,132 @@
+//! Compact checked bodies between SDK requests. Leave functions eligible
+//! for replay or local edits directly accessible. Only a full link or a
+//! program inspection needs to expand the remaining bodies.
+use src::dependencies::Dependencies
+use src::diagnostics::Issue
+use src::interfaces::Interfaces
+use src::kinds::InstructionKind
+use src::observations::Trace
+use src::program::{ FunctionView, IR, ProgramCodegenView, unit, with_args }
+use src::semantics::Analysis
+use src::source::Span
+
+// Only complete() exposes a program. Never allow a placeholder body
+// to reach code generation, an inspection or an incremental rewrite.
+pub obj Checked {
+  api: Interfaces, diagnostics: Array<Issue>, trace: Trace,
+  priv view: ProgramCodegenView, priv archive?: Archive
+}
+
+pub fn checked(analysis: Analysis) -> Checked
+  Checked { api: analysis.api, diagnostics: analysis.diagnostics, trace: analysis.trace, view: analysis.view }
+
+pub fn live_count(result: Checked) -> i32 = result.view.functions.len()
+
+pub fn editable_function(result: Checked, index: i32) -> FunctionView
+  match result.archive
+    Some { value }: assert(not value.packed.at(index))
+    None: void
+  result.view.functions.at(index)
+
+pub fn replace_live(~result: Checked, index: i32, { body: FunctionView }) -> void
+  assert(editable_function(result, index).id == body.id)
+  result.view.functions[index] = body
+
+pub fn retain_program(analysis: Analysis, deps: Dependencies) -> Checked
+  var result = checked(analysis)
+  let functions = analysis.view.functions
+  // Editor sessions already omit the pruned program.
+  if functions.is_empty():
+    return result
+  var packed = Array<bool>(capacity: functions.len())
+  var count = 0
+  for i in 0..<deps.live.len():
+    let index = deps.live.at(i)
+    if index < 0:
+      continue
+    assert(index == packed.len())
+    let cold = i >= deps.body_slots.len() or deps.body_slots.at(i) < 0
+    packed.push(cold)
+    if cold:
+      count += size(functions.at(index).body)
+  assert(packed.len() == functions.len())
+  if count == 0:
+    return result
+  var archive = Archive {
+    packed, kinds: Array<InstructionKind>(capacity: count), spans: Array<Span>(capacity: count),
+    names: Array<String>(capacity: count), types: Array<String>(capacity: count),
+    slots: Array<i32>(capacity: count), arities: Array<i32>(capacity: count), extra: []
+  }
+  for i in 0..<functions.len():
+    if packed.at(i):
+      var f = functions.at(i)
+      write(~archive, f.body)
+      f.body = unit(f.span)
+      result.view.functions[i] = f
+  result.archive = Some { value: archive }
+  result
+
+pub fn complete(result: Checked) -> Analysis
+  var view = result.view
+  match result.archive
+    None: void
+    Some { value }:
+      var r = Cursor { node: 0, detail: 0 }
+      for i in 0..<value.packed.len():
+        if value.packed.at(i):
+          var f = view.functions.at(i)
+          f.body = read(~r, value)
+          view.functions[i] = f
+      assert(r.node == value.arities.len() and r.detail == value.extra.len())
+  Analysis { view, diagnostics: result.diagnostics, api: result.api, trace: result.trace }
+
+// Preorder columns share immutable spans and strings. An ordinary
+// instruction needs only its arity to delimit the child trees. A negative
+// arity encodes -(count + 1), including leaves, and consumes one entry
+// in extra. Keep that instruction's metadata without retaining its children.
+obj Archive {
+  packed: Array<bool>, kinds: Array<InstructionKind>, spans: Array<Span>,
+  names: Array<String>, types: Array<String>, slots: Array<i32>, arities: Array<i32>, extra: Array<IR>
+}
+
+fn size(v: IR) -> i32
+  var count = 1
+  for child in v.args:
+    count += size(child)
+  count
+
+fn write(~a: Archive, v: IR) -> void
+  a.kinds.push(v.kind)
+  a.spans.push(v.span)
+  a.types.push(v.ty)
+  a.names.push(v.name)
+  a.slots.push(v.slot)
+  if v.labels.is_empty() and v.types.is_empty() and v.row.is_empty() and v.limit == "" and v.bits == 0i64:
+    a.arities.push(v.args.len())
+  else:
+    a.arities.push(-1 - v.args.len())
+    a.extra.push(if v.args.is_empty(): v else: with_args(v, []))
+  for child in v.args:
+    write(~a, child)
+
+obj Cursor { node: i32, detail: i32 }
+
+fn read(~r: Cursor, a: Archive) -> IR
+  let i = r.node
+  r.node += 1
+  let n = a.arities.at(i)
+  let detail = r.detail
+  if n < 0:
+    r.detail += 1
+  let count = if n < 0: -1 - n else: n
+  var args = if count == 0: [] else: Array<IR>(capacity: count)
+  for _ in 0..<count:
+    args.push(read(~r, a))
+  if n < 0:
+    let original = a.extra.at(detail)
+    if count == 0: original else: with_args(original, args)
+  else:
+    IR {
+      kind: a.kinds.at(i), ty: a.types.at(i), span: a.spans.at(i), name: a.names.at(i), slot: a.slots.at(i),
+      args, labels: [], types: [], bits: 0i64, row: [], limit: ""
+    }
