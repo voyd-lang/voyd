@@ -3,7 +3,7 @@
 //! grant in this record, and never promote an unsuccessful check.
 use src::source::Span
 use src::context::World
-use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated }
+use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated, retained_body }
 use src::diagnostics::is_error
 use src::ids::function_id
 use src::kinds::{ DeclKind, InstructionKind }
@@ -116,7 +116,7 @@ fn start(~stats: Stats, graph: Graph, { settings: Settings, prior?: Snapshot }) 
             continue
           let id = value.initial.monomorphic[matches.at(target.origin)] ?? -1
           if id >= 0 and value.deps.independent.at(id):
-            replay.push(Replacement { index: i, previous: value.deps.functions.at(id) })
+            replay.push(Replacement { index: i, previous: retained_body(value.deps, id) })
             if initial.trace.enabled:
               count_replay(~counts, target.decl)
             stats.invalidated_bodies -= 1
@@ -177,7 +177,7 @@ fn refresh(~stats: Stats, saved: Snapshot, { graph: Graph, revision: Revision, s
     let span = initial.targets.at(i).decl.span
     let requested = query.file == span.file and query.start >= span.start and query.start < span.end
     if not changed.at(i) and not requested:
-      replay.push(Replacement { index: i, previous: saved.deps.functions.at(i) })
+      replay.push(Replacement { index: i, previous: retained_body(saved.deps, i) })
     else:
       if initial.trace.enabled:
         count_replay(~counts, initial.targets.at(i).decl, amount: -1)
@@ -234,7 +234,10 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let before = prior.body
     if not moved and before == d.body:
       continue
-    let old = saved.deps.functions.at(slot)
+    let stored = saved.deps.body_slots.at(slot)
+    if stored < 0:
+      return None {}
+    let old = saved.deps.bodies.at(stored)
     // A folded constant also changes every direct user. Let normal
     // reachability rewrite those users from the original bodies.
     if saved.settings.fold_literals and old.params.is_empty() and old.body.kind is InstructionKind::Literal:
@@ -250,7 +253,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       if not reusable or not isolated(w, slot, prior: prior) or
         not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
         return None {}
-    current.deps.functions[slot] = next
+    current.deps.bodies[stored] = next
     let live = saved.deps.live.at(slot)
     if live >= 0:
       edits.push(Replacement { index: live, previous: old })

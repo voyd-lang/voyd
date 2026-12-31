@@ -36,24 +36,41 @@ fn differences(~edits: Array<Edit>, old: Expr, { after: Expr }) -> bool
     i += 1
   true
 
-fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
-  let kind = old.kind
-  if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
-    old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
+// Only retain an original body for edit comparison if every instruction
+// could pass the local proof. Reuse the predicate on replayable bodies too.
+pub fn comparable(f: FunctionView) -> bool
+  f.effects.is_empty() and not f.suspending and local_tree(f.body)
+
+fn local_tree(value: IR) -> bool
+  if not supported(value):
     return false
+  for child in value.args:
+    if not local_tree(child):
+      return false
+  true
+
+let local_ops = ["cell", "read", "write", "copy", "string_to_bytes", "bytes_at", "bytes_len", "string_byte_len"]
+
+fn supported(old: IR) -> bool
+  let kind = old.kind
   // The complete body must be independent of the function queue and of
   // nominal layouts. A call to a literal function can disappear in the
   // reachable view, so this comparison uses the original checked body.
   if not primitive(old.ty) and old.ty != "Bytes" and old.ty != "$place":
     return false
   if kind is InstructionKind::Runtime:
-    if not has_name(["cell", "read", "write", "copy", "string_to_bytes", "bytes_at", "bytes_len", "string_byte_len"], old.name):
-      return false
-  else:
-    if not (kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::Binary |
-      InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
-      InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable):
-      return false
+    return has_name(local_ops, old.name)
+  kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Store | InstructionKind::Binary |
+    InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
+    InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable
+
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit> }) -> bool
+  let kind = old.kind
+  if kind != next.kind or old.span != next.span or old.ty != next.ty or old.args.len() != next.args.len() or
+    old.labels != next.labels or old.types != next.types or old.row != next.row or old.limit != next.limit:
+    return false
+  if not supported(old):
+    return false
   if old.slot != next.slot or old.bits != next.bits or old.name != next.name:
     if cursor >= edits.len():
       return false

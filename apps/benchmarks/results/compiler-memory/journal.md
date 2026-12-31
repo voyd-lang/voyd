@@ -353,3 +353,20 @@ all 1,501 functions. The width change still forced a full link. Verified
 multiple successive edits, reverse order, changed width, errors, debug
 inspection, a further edit at compile time and byte parity in the shared
 SDK integration fixture. Checks themselves emit nothing.
+
+## Limit the original function queue
+
+The dependency graph still includes every declaration origin, live
+mapping and call edge. Store an original checked body only for a fixed
+target eligible for replay or comparison by the local edit proof.
+Use the same instruction predicate as the proof. An absent original
+body falls back to normal dependency invalidation. Keep the separate
+reachable program intact for a complete link or inspection.
+
+After four edits retained heap dropped from 107.20 to 101.80 MB. After
+200 it measured 102.12 MB and still checked and emitted one body. The
+1,101-module editor graph deliberately uses many replayable functions.
+Heap there was 499.75 MB after 15 edits, close to main's 499.21 MB.
+Allow about 0.4 MB for the extra slot buffer at 99,000 bodies. The
+large width-change probe matched fresh output with one body checked.
+Bootstrap and 18 focused cache and analysis tests passed.

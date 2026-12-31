@@ -5,6 +5,7 @@ use src::call_graph::{ Edge, activate, body, call_edge, empty_seeds, solve }
 use src::context::{ Target, World }
 use src::ids::{ FunctionId, ModuleId, function_id }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
+use src::local_edits::comparable
 use src::modules::{ declarations, resolve, type_index }
 use src::names::primitive
 use src::program::{ FunctionView, IR, ProgramCodegenView }
@@ -13,7 +14,7 @@ use src::types::describe
 
 pub obj Dependencies {
   origins: Array<i32>, edges: Array<Edge>, live: Array<i32>,
-  reusable: Array<bool>, functions: Array<FunctionView>, independent: Array<bool>,
+  reusable: Array<bool>, body_slots: Array<i32>, bodies: Array<FunctionView>, independent: Array<bool>,
   sheets: Dict<String, i32>
 }
 
@@ -21,6 +22,8 @@ pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Depen
   var origins = Array<i32>(capacity: w.targets.len())
   var edges = Array<Edge>()
   var live = Array<i32>(capacity: w.targets.len())
+  var body_slots = Array<i32>(capacity: fixed)
+  var bodies = Array<FunctionView>(capacity: fixed)
   var reusable = Array<bool>(capacity: fixed)
   var independent = Array<bool>(capacity: fixed)
   var sheets = Dict<String, i32>()
@@ -44,12 +47,22 @@ pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Depen
       let plain = clean and simple(target)
       let eligible = (plain or (clean and w.trace.enabled and reader(w, target))) and
         closed_body(~edges, target.decl.body, caller: caller, owner: target.decl, w: w)
+      // Derived targets are always checked again. Among fixed targets,
+      // keep the original IR only for replay or a possible local edit.
+      if eligible or comparable(f):
+        body_slots.push(bodies.len())
+        bodies.push(f)
+      else:
+        body_slots.push(-1)
       reusable.push(eligible)
       independent.push(eligible and plain and no_calls(target.decl.body))
       if eligible and w.trace.enabled:
         count_replay(~sheets, target.decl)
   assert(visible == view.functions.len())
-  Dependencies { origins, edges, live, reusable, functions: w.functions, independent, sheets }
+  Dependencies { origins, edges, live, reusable, body_slots, bodies, independent, sheets }
+
+pub fn retained_body(deps: Dependencies, target: i32) -> FunctionView
+  deps.bodies.at(deps.body_slots.at(target))
 
 // A named argument in another file can point at a parameter token in
 // this one. Keep those declarations in the editor's token pass.
