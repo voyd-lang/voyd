@@ -123,20 +123,26 @@ export function projectOutput(
         const result: Record<string, unknown> = member
           ? { $variant: member.tag, ...template }
           : { ...template };
-        for (const { name, type, optional, get, suffix } of fields) {
+        for (const { name, type, optional, get, suffix, append } of fields) {
           const at = path + suffix;
           let item = get(ref);
           if (optional) {
             const kind = records.type(item)?.split("<", 1)[0];
-            if (kind === "None") {
-              delete result[name];
-              continue;
-            }
+            if (kind === "None") continue;
             if (kind !== "Some")
               mismatch(at, "Some or None", guest.unpack(item));
             item = records.someValue(item);
           }
-          result[name] = read(type, item, { path: at, depth: depth + 1 });
+          const value = read(type, item, { path: at, depth: depth + 1 });
+          // A later key may shadow an inherited setter such as __proto__.
+          if (append && name in result) {
+            Object.defineProperty(result, name, {
+              value,
+              enumerable: true,
+              configurable: true,
+              writable: true,
+            });
+          } else result[name] = value;
         }
         return result;
       }
@@ -155,17 +161,20 @@ export function projectOutput(
   });
 }
 
-/** Bind field access and the diagnostic path once per record layout.
- * Spreading the template defines own keys in declaration order, even for
- * a field named "__proto__". */
+/** Bind accessors and predeclare the required prefix. Append the remaining
+ * fields in order as we read them. Deleting absent optionals from a full
+ * template can put every record into dictionary mode on V8. */
 export function prepareFields(
   plan: RecordPlan,
   bind: (name: string) => (ref: unknown) => unknown,
 ) {
+  const first = plan.fields.findIndex((field) => field.optional);
+  const prefix = first < 0 ? plan.fields : plan.fields.slice(0, first);
   const template = Object.fromEntries(
-    plan.fields.map(({ name }) => [name, undefined]),
+    prefix.map(({ name }) => [name, undefined]),
   );
-  const fields = plan.fields.map(({ name, type, optional }) => ({
+  const fields = plan.fields.map(({ name, type, optional }, index) => ({
+    append: index >= prefix.length,
     name,
     type,
     optional,

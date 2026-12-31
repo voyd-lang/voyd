@@ -4281,3 +4281,33 @@ functions in the same file or across import edges and another 2,560
 edits involving fields and parameter types against fresh analysis.
 They included 994 requests with diagnostics, overlapping offsets,
 aliases, cursor queries, changing readers and recovery after errors.
+
+## Omit absent fields while building JS records
+
+The host used to spread a template for all keys and delete any missing
+optional. On V8 that can move a compact object into dictionary storage.
+In a separate diagnostic experiment, simply spreading every inferred
+effect row into a new object released about 49 MB after collection.
+
+Instead, cache the required prefix, then append present fields in
+declaration order. Define a property explicitly if the name shadows
+an inherited property such as `__proto__`. This keeps the prototype,
+field order and descriptor flags and avoids constructing a second copy.
+Using a dictionary and copying again took 22.63 ms vs 11.09 ms to
+project 32,768 seven-field values with an absent trailing optional.
+Using the prefix took 7.22 ms. Mixed optional presence took 15.48 →
+12.52 ms. A trailing optional always present took 7.78 → 8.23 ms.
+Required fields remained near 6.5 ms.
+
+On the same 99,001-body module, three runs alternating host order
+took 1,074 / 1,001 / 975 vs 867 / 869 / 868 ms for initial analysis.
+With a session and the last of 23 edits held, heap after collection
+was 428 / 428 / 430 vs 383 / 380 / 380 MB. Edit medians stayed near
+4 ms. The field-heavy session used 177 vs 167 MB. These are heap
+diagnostics and exclude the process peak during full SDK builds.
+
+Verified 13,608 record and union projections with overlapping property
+names and all optional masks. Compared values, ordered keys, prototype
+and descriptors. Added optional, inherited and trailing property cases
+to the host boundary test. Passed type checking, 84 host, SDK and
+bootstrap tests, inventory and 680 paired SDK operations.
