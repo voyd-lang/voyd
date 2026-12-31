@@ -395,7 +395,7 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
   if target.origin >= 0 and not w.types.graph.trusted.contains(d.module):
     check_defaults(~w, target)
   var value = unit(d.span)
-  if d.body.kind is ExprKind::Missing:
+  if d.missing_body():
     var args = Array<IR>()
     let params = w.functions.at(index).params
     for ty in params:
@@ -416,10 +416,11 @@ fn check_function(~w: World, index: i32, { input: Target }) -> String
         fail(~w.types, d.span, message: "Missing body for " + d.name)
   else:
     let chain = d.result == "~self"
-    value = check(~w, ~body, e: d.body, want: target.result, discard: target.result == "void",
+    let syntax = d.expression()
+    value = check(~w, ~body, e: syntax, want: target.result, discard: target.result == "void",
       hint_only: chain, defer_literals: target.result == "" and not target.boundary.active)
     if chain and value.ty != "void" and value.ty != "never":
-      if not (d.body.kind is ExprKind::Name) or d.body.name != "self":
+      if not (syntax.kind is ExprKind::Name) or syntax.name != "self":
         fail(~w.types, value.span, code: DiagnosticCode::Access {},
           message: "A chain must finish like a void method and cannot return a different receiver")
       value = sequence([value, unit(value.span)], value.span)

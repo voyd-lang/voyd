@@ -25,7 +25,7 @@ pub fn expansions(g: Graph) -> String
         else:
           let method = readable(d)
           lines.push("  " + header(method))
-          lines.push(body(method.body, "    "))
+          lines.push(body(method.expression(), "    "))
   lines.join(separator: "\n")
 
 // Private parameter identities have no source spelling. Pick a fresh
@@ -42,7 +42,7 @@ fn readable(d: Decl) -> Decl
     return d
   reserved.insert("self")
   reserved.insert("_")
-  reserve(~reserved, d.body)
+  reserve(~reserved, d.expression())
   var aliases = Dict<String, String>()
   var method = d
   var id = 0
@@ -57,7 +57,7 @@ fn readable(d: Decl) -> Decl
       aliases[p.name] = name
       p.name = name
       method.params[i] = p
-  method.body = rename(d.body, aliases)
+  method.body = rename(d.expression(), aliases)
   method
 
 fn reserve(~names: Set<String>, e: Expr) -> void

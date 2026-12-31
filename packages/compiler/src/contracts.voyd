@@ -62,7 +62,7 @@ pub fn validate(~w: World) -> void
     if d.result == "~self" and (d.owner == "" or d.params.len() == 0 or d.params.at(0).name != "self" or not d.params.at(0).mutable):
       fail(~w.types, d.span, code: DiagnosticCode::Access {}, message: "A chaining method requires a mutable self receiver")
       return
-    if d.body.kind is ExprKind::Missing and d.result == "":
+    if d.missing_body() and d.result == "":
       fail(~w.types, d.span, message: "A bodyless function needs a result type")
       return
     var names = Array<String>()
@@ -212,7 +212,7 @@ fn implementation(~types: Types, index: i32, { previous: Array<i32> }) -> void
       types.requirements[j - 1] = cursor - 1
       found = true
       break
-    if not found and req.body.kind is ExprKind::Missing:
+    if not found and req.missing_body():
       fail(~types, impl.span, code: DiagnosticCode::Trait {}, message: "Missing requirement " + req.name + " of " + type_text(impl.trait_name))
       return
 

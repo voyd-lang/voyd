@@ -41,7 +41,7 @@ pub fn needs_tokens(declarations: Array<Decl>) -> bool
   for d in declarations:
     if not (d.kind is DeclKind::Function | DeclKind::Constant) or d.owner != "" or
       not d.generics.names.is_empty() or not d.row.is_empty() or not d.params.is_empty() or
-      (d.result != "" and not primitive(d.result)) or has_names(d.body):
+      (d.result != "" and not primitive(d.result)) or has_names(d.expression()):
       return true
   false
 

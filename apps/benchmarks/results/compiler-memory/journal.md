@@ -685,7 +685,7 @@ producer.
 
 ## Reuse common scanner spellings
 
-After the aggregate change, tested a file-local dictionary, a bounded
+In disposable syntax prototypes, tested a file-local dictionary, a bounded
 array indexed by endpoints and length, and an array with the earlier
 ASCII table. Prototypes with a compact syntax cache measured 64.4,
 64.9 and 64.6 MB of retained heap, down from 69.2 MB. The dictionary
@@ -703,3 +703,42 @@ constructions on main, now 9,930,382. Both bootstrap stages and both
 runtime objects reproduced. The 538 diagnostic results and 84 binaries
 matched. The scanner test checked repeated, colliding ASCII and Unicode
 spellings in both modes and the optimized local representation.
+
+## Store large function bodies in preorder
+
+Keep declarations and their headers in place. Represent a large
+function body either as a tree or as preorder columns with a separate
+row for annotations, labels and label spans. Never install a dummy
+expression. Consumers must explicitly obtain an expression. A missing
+body can be tested without expanding it. The editor frequently visits
+syntax, so it keeps direct trees. This is an internal representation.
+The public parser still projects the complete typed tree.
+
+A first prototype used a sizing walk per function and packed before
+discovering paths. Moving packing after path discovery lets that same
+walk estimate the capacity. The estimate deliberately ignores children
+of metadata, and the archive grows as needed. Packing only retained
+workspaces reduced live memory between builds. Extending it to closed
+builds reduced diagnostic live heap before checking from 60.9 to 47.4
+MB on main. Preorder storage adds allocations when a body is expanded.
+The minimum sizes 6, 16 and 40 measured 64.93, 65.08 and 65.74 MB
+retained in a 21-call diagnostic. Use 16 to avoid overhead on small
+bodies with little loss in memory savings.
+
+After integrating the scanner and aggregate improvements, four
+alternating processes on main measured medians of 338.60 vs 340.16 ms
+full and 6.24 vs 6.33 ms edit, with 960,784 vs 849,384 KiB peaks.
+On frozen sources the same comparison gave 210.12 vs 210.77 ms and
+4.89 vs 4.81 ms, with 574,648 vs 608,160 KiB peaks. The change is
+primarily for retained and simultaneously live data. Main construction
+counts increased from 9,930,382 to 10,694,877. The 200-edit diagnostic
+ended at 64.10 MB and 7.16 MB after release.
+
+Rebuilt the compiler and analyzer and reproduced the runtime objects.
+All 1,294 compiler and conformance tests and 93 language-server and
+self-host tests passed. The checker fixture now compares the expanded
+body to the direct parse before consuming it a second time. The parity
+probe matched 538 diagnostics and 84 binaries. All 311 repeated
+inspection cases including 42 successful links matched fresh sessions.
+Width-changing edits still reproduced fresh code on both sides of a
+two-byte section length boundary.

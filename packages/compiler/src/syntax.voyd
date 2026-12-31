@@ -48,7 +48,7 @@ fn declaration(d: TreeDecl) -> Decl
     header: d.header, module: d.module, doc: d.doc, visible: d.visible, hidden: d.hidden,
     owner: d.owner, trait_name: d.trait_name, generics: d.generics, params, result: d.result,
     row: d.row, explicit_row: d.explicit_row, resume: d.mode is ContinuationMode::Resume,
-    body: expression(d.body), metadata: expressions(d.metadata), attributes
+    body: expression(d.expression()), metadata: expressions(d.metadata), attributes
   }
 
 fn parameter(p: TreeParameter) -> Parameter

@@ -7,7 +7,7 @@ use src::data::custom
 use src::diagnostics::DiagnosticCode
 use src::ids::{ DeclarationId, FunctionId, declaration_id, type_id }
 use src::keys::key_method
-use src::kinds::{ DeclKind, ExprKind, TypeKind }
+use src::kinds::{ DeclKind, TypeKind }
 use src::method_symbols::method
 use src::names::{ base_name, row_spec, substitute, type_args }
 use src::relations::{ Bindings, bounded, parents, pattern, receivers, supported }
@@ -81,7 +81,7 @@ pub fn dispatch(~w: World, requirement: DeclarationId, {
     return dead(span)
   var result = type_for(~w.types, d.result, module: d.module, span: span, bindings: bindings)
   if result == "":
-    if d.body.kind is ExprKind::Missing:
+    if d.missing_body():
       fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Missing result type for " + d.name)
       return dead(span)
     let target = register(~w, requirement, bindings: bindings)
@@ -175,7 +175,7 @@ fn add_witness(~w: World, ~site: Dispatch, { receiver: String }) -> void
         let target = register(~w, declaration, bindings: resolved)
         attach(~site, receiver, target: target)
         return
-  if not (req.body.kind is ExprKind::Missing) or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
+  if not req.missing_body() or base_name(site.trait_id) == "Eq" or base_name(site.trait_id) == "Hash":
     var bindings = site.bindings
     bindings["$self"] = receiver
     let target = register(~w, declaration_id(site.requirement_index), bindings: bindings)

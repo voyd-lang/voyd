@@ -434,7 +434,7 @@ fn declaration(~p: Cursor, ~out: Array<Decl>, { module: String }) -> void
     let pos = p.pos
     decl.body = line_or_block(~p, first)
     if p.pos - pos > 256:
-      check_depth(~p, decl.body)
+      check_depth(~p, decl.expression())
   else:
     decl.generics = generics(~p)
     decl.header = extent(p, first.span)
@@ -588,7 +588,7 @@ fn function_decl(~p: Cursor, info: Decl, { requirement: bool }) -> Decl
       decl.body = block(~p, first)
   decl.span = extent(p, info.span)
   if p.template or p.pos - pos > 256:
-    check_depth(~p, decl.body)
+    check_depth(~p, decl.expression())
     for param in decl.params:
       check_depth(~p, param.initial)
   decl

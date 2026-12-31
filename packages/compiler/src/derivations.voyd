@@ -105,7 +105,7 @@ fn application(~s: Expansion, g: Graph, { target: Decl, template: Decl, module: 
   let head = template.template ?? panic("Missing template header")
   let variable = head.variable
   var variants = Array<Decl>()
-  for name in target.body.labels:
+  for name in target.expression().labels:
     if not spend(~s, 1 + name.byte_len() + target.name.byte_len() + target.module.byte_len()):
       return
     let key = target.module + "::" + target.name + "::" + name
@@ -377,7 +377,7 @@ fn methods(~s: Expansion, env: Environment, { impl: Decl, members: Array<Decl> }
     if not spend(~s, 1, nodes: 1):
       return
     if member.kind is DeclKind::Repetition:
-      let loop = member.body
+      let loop = member.expression()
       for item in sequence(~s, env, loop: loop):
         if not spend(~s, 1):
           return
@@ -458,7 +458,7 @@ fn methods(~s: Expansion, env: Environment, { impl: Decl, members: Array<Decl> }
         param.ty = rewrite(~s, p.ty, types: env.types)
         param.initial = expression(~s, env, e: p.initial)
         d.params.push(param)
-    d.body = expression(~s, body, e: member.body)
+    d.body = expression(~s, body, e: member.expression())
     s.output.push(d)
 
 fn argument(owner: String, name: String) -> String = "::arg::" + owner + "::" + name

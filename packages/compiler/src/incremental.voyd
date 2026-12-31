@@ -232,8 +232,9 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let reusable = initial.trace.enabled and initial.trace.member.file == "" and saved.deps.reusable.at(slot)
     if moved and not reusable:
       return None {}
-    let before = prior.body
-    if not moved and before == d.body:
+    let before = prior.expression()
+    let after = d.expression()
+    if not moved and before == after:
       continue
     let stored = saved.deps.body_slots.at(slot)
     if stored < 0:
@@ -249,8 +250,8 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if moved or not local_edit(old, next, before: before, after: d.body) or
-      (initial.trace.enabled and not same_names(before, d.body)):
+    if moved or not local_edit(old, next, before: before, after: after) or
+      (initial.trace.enabled and not same_names(before, after)):
       if not reusable or not isolated(w, slot, prior: prior) or
         not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
         return None {}

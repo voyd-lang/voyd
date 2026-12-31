@@ -4,7 +4,7 @@ use src::attributes::{ label_key, stable_id }
 use src::context::{ Body, RequestSpec, World, parameter_type, register }
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
-use src::kinds::{ Directive, ExprKind }
+use src::kinds::Directive
 use src::modules::Graph
 use src::names::{ applied, row_members, substitute, type_args }
 use src::relations::{ Bindings, pattern }
@@ -54,7 +54,7 @@ pub fn describe_operation(~w: World, index: i32, {
   if result == "~self":
     result = "void"
   if result == "":
-    if d.body.kind is ExprKind::Missing:
+    if d.missing_body():
       fail(~w.types, span, code: DiagnosticCode::Trait {}, message: "Operation " + d.name + " needs a result type")
     else:
       let target = register(~w, declaration_id(index), bindings: bindings)

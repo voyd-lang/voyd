@@ -404,8 +404,10 @@ it("restores the checker after a partial pattern, propagation and abandonment", 
 use src::diagnostics::DiagnosticCode
 use src::ids::declaration_id
 use src::modules::{ Request, link }
+use src::parser::parse
 use src::semantics::{ check, world_for }
 use src::source::SourceFile
+use src::tree::PackedBody
 
 trait Stop
   resume fn stop(self) -> i32
@@ -441,7 +443,12 @@ pub fn main() -> i32
   assert(w.types.diagnostics.is_empty())
   let id = register(~w, declaration_id(0), bindings: Dict<String, String>())
   let target = w.targets.at(id.index)
-  let items = target.decl.body.items
+  // Check the same body the parser returned, including nested patterns
+  // and source locations. Two readers must start at the same root.
+  let parsed = parse(request.files.at(0), module: "src::sample").parsed
+  assert(target.decl.body is PackedBody)
+  assert(target.decl.expression() == parsed.declarations.at(0).expression())
+  let items = target.decl.expression().items
   var b = body_for(target)
   check(~w, ~b, e: items.at(0))
   assert(w.types.diagnostics.len() == 1)

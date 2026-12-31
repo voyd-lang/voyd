@@ -3,7 +3,7 @@
 use src::diagnostics::DiagnosticCode
 use src::ids::SymbolId
 use src::json::quoted
-use src::kinds::{ Directive, DeclKind, ExprKind, directive_name }
+use src::kinds::{ Directive, DeclKind, directive_name }
 use src::markup_provider::validate_provider
 use src::modules::{ Graph, declarations, type_index }
 use src::source::{ Span, has_name, prefix }
@@ -100,7 +100,7 @@ fn host_id(~types: Types, span: Span, { id: String, trusted: bool }) -> void
       message: "Host identities cannot contain compiler-generated path or signature delimiters")
 
 fn external(~types: Types, d: Decl, { attr: Attribute, id: String }) -> void
-  if not (d.kind is DeclKind::Function) or d.owner != "" or not (d.body.kind is ExprKind::Missing):
+  if not (d.kind is DeclKind::Function) or d.owner != "" or not d.missing_body():
     fail(~types, attr.span, message: "An external must be a function declaration without a body")
   for p in d.params:
     if p.mutable:

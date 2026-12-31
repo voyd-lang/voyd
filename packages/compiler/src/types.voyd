@@ -464,7 +464,7 @@ pub fn instantiate(~types: Types, declaration: DeclarationId, { args: Array<Stri
         let member = type_for(~types, variant, module: d.module, span: d.span, bindings: bindings)
         info.variants.push(member)
     else:
-      for name in d.body.labels:
+      for name in d.expression().labels:
         let child = type_index(types.graph, SymbolId { key: d.module + "::" + d.name + "::" + name })
         if child >= 0:
           let member = instantiate(~types, declaration_id(child), args: args, span: span)

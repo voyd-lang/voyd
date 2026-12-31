@@ -174,7 +174,7 @@ pub fn potential(types: Types, declaration: DeclarationId, {
         choices.push(Receiver { bindings, rank: 20, trait_id })
     // A concrete conformer can inherit a default body. Preserve the
     // concrete self type while specializing the trait's type parameters.
-    if choices.len() == 0 and not (decl.body.kind is ExprKind::Missing):
+    if choices.len() == 0 and not decl.missing_body():
       for impl_id in types.methods.by_trait[id] ?? Array<i32>():
         let implementation = graph.declarations.at(impl_id)
         let impl_decl = declaration_id(impl_id)

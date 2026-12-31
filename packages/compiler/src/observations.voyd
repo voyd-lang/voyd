@@ -166,7 +166,7 @@ pub fn inferred_effects(~w: World, index: i32, { summaries: Array<Summary> }) ->
   let target = w.targets.at(index)
   let d = target.decl
   if target.origin < 0 or not (d.kind is DeclKind::Function) or
-    d.body.kind is ExprKind::Missing or bundled_body(w.types.graph, d) or w.types.graph.scopes.contains(d.module):
+    d.missing_body() or bundled_body(w.types.graph, d) or w.types.graph.scopes.contains(d.module):
     return
   var effects = Array<String>()
   if not summaries.is_empty():

@@ -57,7 +57,83 @@ pub obj Decl {
   visible: bool, hidden: bool, owner: String, trait_name: String,
   generics: Generics, params: Array<Parameter>, result: String, result_names: Array<String>,
   params_end: i32, row: Array<String>, row_site?: RowSite, explicit_row: bool, mode: ContinuationMode,
-  body: Expr, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
+  body: SyntaxBody, metadata: Array<Expr>, attributes: Array<Attribute>, members: Array<Decl>, template?: TemplateHead
 }
 
 pub obj Parsed { doc: String, declarations: Array<Decl>, diagnostics: Array<Issue>, no_prelude: bool }
+
+// A module must retain the exact syntax for rechecking. Large function
+// bodies can release their child arrays between visits. The parser and
+// editor work with ordinary expressions, as do all semantic consumers.
+pub type SyntaxBody = Expr | PackedBody
+
+pub obj PackedBody {
+  priv kinds: Array<ExprKind>, priv spans: Array<Span>, priv names: Array<String>,
+  priv arities: Array<i32>, priv extra: Array<Detail>
+}
+
+impl Decl
+  pub fn expression(self) -> Expr
+    let root = self.body
+    match root
+      Expr: root
+      PackedBody:
+        var position = BodyCursor { index: 0, extra: 0 }
+        let result = expand(~position, root)
+        assert(position.index == root.arities.len() and position.extra == root.extra.len())
+        result
+
+  pub fn missing_body(self) -> bool
+    match self.body
+      Expr { kind }: kind is ExprKind::Missing
+      PackedBody: false
+
+  pub fn archived(self, capacity: i32) -> Decl
+    let body = self.body
+    let root = match body
+      Expr: body
+      PackedBody: return self
+    assert(not (root.kind is ExprKind::Missing))
+    var data = PackedBody {
+      kinds: Array<ExprKind>(capacity: capacity), spans: Array<Span>(capacity: capacity),
+      names: Array<String>(capacity: capacity), arities: Array<i32>(capacity: capacity), extra: []
+    }
+    store(~data, root)
+    var result = self
+    result.body = data
+    result
+
+// Store nodes in preorder. The same arity convention as the checked
+// cache lets a leaf with extra metadata use -1 and an ordinary leaf 0.
+obj Detail { annotation: String, labels: Array<String>, spans: Array<Span> }
+
+fn store(~data: PackedBody, e: Expr) -> void
+  data.kinds.push(e.kind)
+  data.names.push(e.name)
+  data.spans.push(e.span)
+  if e.annotation == "" and e.labels.is_empty() and e.label_spans.is_empty():
+    data.arities.push(e.items.len())
+  else:
+    data.arities.push(-1 - e.items.len())
+    data.extra.push(Detail { annotation: e.annotation, labels: e.labels, spans: e.label_spans })
+  for child in e.items:
+    store(~data, child)
+
+obj BodyCursor { index: i32, extra: i32 }
+
+fn expand(~position: BodyCursor, data: PackedBody) -> Expr
+  let i = position.index
+  position.index += 1
+  let size = data.arities.at(i)
+  let extra = position.extra
+  if size < 0:
+    position.extra += 1
+  let n = if size < 0: -1 - size else: size
+  var items = if n == 0: [] else: Array<Expr>(capacity: n)
+  for _ in 0..<n:
+    items.push(expand(~position, data))
+  if size < 0:
+    let fields = data.extra.at(extra)
+    return node(data.kinds.at(i), data.spans.at(i), name: data.names.at(i), items: items,
+      annotation: fields.annotation, labels: fields.labels, label_spans: fields.spans)
+  node(data.kinds.at(i), data.spans.at(i), name: data.names.at(i), items: items)
