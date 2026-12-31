@@ -39,7 +39,7 @@ To perform the same check with a second engine and no JavaScript, run the [Wasmt
 cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
 ```
 
-For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Full builds keep the entire syntax and semantic graph live. Starting near its working size avoids repeated collections during heap growth. Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
+For a closed rebuild this example starts Wasmtime's copying collector with a 256 MiB heap. Starting near the compiler's working size avoids repeated collections during heap growth. The compiler can release syntax and instruction trees before [final assembly](../../docs/architecture/codegen-semantics-boundary.md#from-checked-program-to-wasm). Pass `-- --heap-mib 0` to measure Wasmtime's default instead. Ordinary projects use the engine default unless you pass `--heap-mib`.
 
 The same example can compile a project directly, with no JavaScript process. The installed Rust binary needs a compiler stage and its companion `runtime.wasm`. This builds and runs [example.voyd](../../example.voyd) using the default stage.
 

@@ -6,7 +6,7 @@ use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, blob, leb, read_blob, signed, unsigned }
 use src::metadata::{ Image, Metadata, image, intern }
 use src::relocations::{ References, references }
-use src::program::ProgramCodegenView
+use src::program::Headers
 
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }
@@ -15,7 +15,7 @@ pub obj Linked {
 }
 
 pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
-  view: ProgramCodegenView, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool, cleanup: bool
+  view: Headers, program: Bytes, exports: Array<NamedFunction>, external: bool, lazy: bool, cleanup: bool
 }) -> Linked
   let code = rt.sections.at(10)
   let declarations = rt.sections.at(3)

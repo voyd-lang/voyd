@@ -77,3 +77,24 @@ pub obj ProgramCodegenView {
   functions: Array<FunctionView>, types: Array<TypeDescriptor>, tests: Array<TestInfo>, tables: Array<DispatchTable>, operations: Array<Operation>,
   requirements: Array<EntryRequirements>
 }
+
+// After body emission the remaining sections need only the signatures
+// and public program data. Neither locals nor instructions cross this boundary.
+pub obj FunctionHeader {
+  id: String, span: Span, exports: Array<String>, params: Array<String>,
+  result: String, effects: Array<String>, suspending: bool
+}
+
+pub obj Headers {
+  functions: Array<FunctionHeader>, types: Array<TypeDescriptor>, operations: Array<Operation>,
+  tests: Array<TestInfo>, requirements: Array<EntryRequirements>
+}
+
+pub fn headers(view: ProgramCodegenView) -> Headers
+  var functions = Array<FunctionHeader>(capacity: view.functions.len())
+  for f in view.functions:
+    functions.push(FunctionHeader {
+      id: f.id, span: f.span, exports: f.exports, params: f.params,
+      result: f.result, effects: f.effects, suspending: f.suspending
+    })
+  Headers { functions, types: view.types, operations: view.operations, tests: view.tests, requirements: view.requirements }

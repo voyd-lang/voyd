@@ -25,6 +25,14 @@ With optimization enabled, [checked-view rewrites](../../packages/compiler/src/o
 
 [Instruction selection](../../packages/compiler/src/emit.voyd) writes Wasm binary instructions directly. [Suspension analysis](../../packages/compiler/src/suspension.voyd) chooses which functions need a [control-flow graph](../../packages/compiler/src/segments.voyd) and a [resumer](../../packages/compiler/src/resumable.voyd). Both paths call the same runtime operations. The [runtime linker](../../packages/compiler/src/runtime_link.voyd) removes unused helpers and adjusts calls, exports, start and element indices. The final binary includes its own [source map](../../packages/compiler/src/source_map.voyd) and [artifact metadata](../../packages/compiler/src/artifact.voyd).
 
+Once the body and adapter code is ready, `generate` returns an `Assembly`
+with encoded instructions, relocation inputs, source marks and function
+headers. This lets the compiler release the checked and lowered trees
+before `assemble` links the runtime and serializes the module. The SDK
+session separately retains the [checked snapshot](../../packages/compiler/src/checked_cache.voyd)
+needed for future edits. A successful incremental relink already has a
+complete module and skips assembly.
+
 The guest returns a complete, executable module. For [release builds](../../packages/sdk/README.md#self-hosted-compiler), the SDK loads [Binaryen](../../packages/sdk/src/selfhost/post-link.ts) after linking and before compiling the returned module for the host. It preserves custom sections such as `voyd.2` and rebuilds the [source map](../../packages/sdk/src/selfhost/link-map.ts) at the new byte offsets. The CLI selects the level through the SDK. Bootstrap uses the guest's linked output so the same compiler can reproduce itself on Wasmtime.
 
 ## Optimized values

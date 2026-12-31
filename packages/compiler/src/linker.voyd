@@ -7,7 +7,7 @@ use src::runtime_schema::{ external_stub, project_signature, update_signature, d
 use src::aggregates::native_functions
 use src::artifact::artifact
 use src::binary::{ Runtime, blob, leb, section, unsigned }
-use src::callbacks::prepare_callbacks
+use src::callbacks::{ Binding, prepare_callbacks }
 use src::callback_lanes::plan_callbacks
 use src::costs::{ Cost, explain }
 use src::embedding::{ embedding, export_names }
@@ -22,12 +22,27 @@ use src::source::{ Compilation, SourceFile, decimal }
 use src::source_map::{ Mappings, WasmOffset, locations, relocate, source_map }
 use src::storage::storage
 use src::suspension::analyze_suspension
-use src::program::{ FunctionView, ProgramCodegenView }
+use src::program::{ FunctionView, Headers, ProgramCodegenView, headers }
 use src::wasm::{ Emitter, boxed, constant, has_value, helper, local, opcode, unbox, wasm_type }
 
-pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
+// A failed emission, check-only result or incremental relink already has
+// its final output. Only a complete link needs to serialize new sections.
+pub type Emission = Compilation | Assembly
+
+pub obj Assembly {
+  priv runtime: Runtime, priv meta: Metadata, priv headers: Headers,
+  priv types: ByteBuffer, priv groups: i32, priv indices: ByteBuffer, priv total: i32,
+  priv code: Bytes, priv names: Array<NamedFunction>, priv exports: Array<NamedFunction>,
+  priv tables: Dict<String, Table>, priv table_start: i32, priv elements: bool,
+  priv external: bool, priv lazy: bool, priv cleanup: bool, priv record_names: Bytes,
+  priv aliases: Dict<String, String>, priv bindings: Dict<String, Binding>,
+  priv marks: Mappings, priv sources: Array<SourceFile>, priv optimize: bool,
+  priv starts: Array<i32>, priv sites: Array<i32>, priv cache?: Ref<Optional<Image>>
+}
+
+pub fn generate(program: ProgramCodegenView, runtime: Runtime, {
   optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>>, cache?: Ref<Optional<Image>>
-}) -> Compilation
+}) -> Emission
   var view = program
   var diagnostics = Array<Issue>()
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
@@ -194,37 +209,56 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
       unsigned(~indices, runtime.gc[update_signature()] ?? panic("Missing lens signature"))
       blob(~code, update_body(~em, layout))
       total += 1
-  let sections = runtime.sections
   let external = surface.groups.contains("adapters")
   let lazy = surface.indirect.is_empty() and not (surface.groups["values"] ?? false) and scalar_only(em.meta, native.functions)
-  let linked = link_runtime(runtime, ~em.meta, view: view, program: code.as_bytes(), exports: exports, external: external, lazy: lazy, cleanup: surface.groups.contains("cleanup"))
-  var out = ByteBuffer()
-  out.extend("\0asm\x01\0\0\0".to_bytes())
   // The type section counts recursive groups. Type indices still count
   // every member of the group emitted by record_code::definitions.
   let groups = if records.layouts.is_empty(): type_count else: type_count - records.layouts.len() + 1
-  section(~out, id: 1, payload: extend_vector(sections.at(1), types, count: groups))
-  if external:
-    assert((runtime.symbols[external_stub()] ?? -1) == 0)
-    section(~out, id: 2, payload: external_import(sections.at(3)))
-  section(~out, id: 3, payload: extend_vector(linked.functions, indices, count: total))
   var tables = Dict<String, Table>()
   tables[target_table()] = Table { slots: surface.indirect, first: first_adapter }
   tables[resume_table()] = Table { slots: resumed, first: first_resume }
   tables[project_table()] = Table { slots: projects, first: first_project }
   tables[update_table()] = Table { slots: updates, first: first_update }
-  section(~out, id: 4, payload: table_section(tables, table_start))
+  var debug = ByteBuffer()
+  record_names(~debug, runtime, plan: records)
+  Assembly {
+    runtime, meta: em.meta, headers: headers(view), types, groups, indices, total, code: code.as_bytes(),
+    names, exports, tables, table_start, elements: not surface.indirect.is_empty() or not projects.is_empty(),
+    external, lazy, cleanup: surface.groups.contains("cleanup"), record_names: debug.as_bytes(),
+    aliases, bindings: prepared.bindings, marks, sources, optimize, starts, sites, cache
+  }
+
+pub fn assemble(result: Emission) -> Compilation
+  let input = match result
+    Compilation: return result
+    Assembly: result
+  let runtime = input.runtime
+  let sections = runtime.sections
+  let marks = input.marks
+  let sources = input.sources
+  var meta = input.meta
+  let linked = link_runtime(runtime, ~meta, view: input.headers, program: input.code,
+    exports: input.exports, external: input.external, lazy: input.lazy, cleanup: input.cleanup)
+  var out = ByteBuffer()
+  out.extend("\0asm\x01\0\0\0".to_bytes())
+  section(~out, id: 1, payload: extend_vector(sections.at(1), input.types, count: input.groups))
+  if input.external:
+    assert((runtime.symbols[external_stub()] ?? -1) == 0)
+    section(~out, id: 2, payload: external_import(sections.at(3)))
+  section(~out, id: 3, payload: extend_vector(linked.functions, input.indices, count: input.total))
+  section(~out, id: 4, payload: table_section(input.tables, input.table_start))
   section(~out, id: 6, payload: sections.at(6))
-  section(~out, id: 7, payload: named_functions(exports, linked.layout, public: true))
-  if not lazy:
+  section(~out, id: 7, payload: named_functions(input.exports, linked.layout, public: true))
+  if not input.lazy:
     section(~out, id: 8, payload: linked.start)
-  if not surface.indirect.is_empty() or not projects.is_empty():
+  if input.elements:
     var elements = ByteBuffer()
     var runs = 0
     var index = 0
     for name in dispatch_tables():
-      let t = tables[name] ?? panic("Undefined runtime table " + name)
-      runs += install(~elements, t.slots, table: index, offset: table_offset(name, table_start), first: mapped(linked.layout, t.first))
+      let t = input.tables[name] ?? panic("Undefined runtime table " + name)
+      runs += install(~elements, t.slots, table: index, offset: table_offset(name, input.table_start),
+        first: mapped(linked.layout, t.first))
       index += 1
     section(~out, id: 9, payload: counted(elements, runs))
   var segments = ByteBuffer()
@@ -232,11 +266,12 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   if linked.segments > 0:
     section(~out, id: 12, payload: segments.as_bytes())
   let size_offset = out.len() + 1
-  section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: total))
-  let code_start = out.len() - code.len()
+  section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: input.total))
+  let code_start = out.len() - input.code.len()
   if linked.segments > 0:
     section(~out, id: 11, payload: data_segments(linked.data, previous: sections.at(11), count: linked.segments))
-  section(~out, id: 0, payload: artifact(em.meta, view, instrument: runtime.instrument, aliases: aliases, bindings: prepared.bindings))
+  section(~out, id: 0, payload: artifact(meta, input.headers, instrument: runtime.instrument,
+    aliases: input.aliases, bindings: input.bindings))
   var debug = ByteBuffer()
   blob(~debug, "name".to_bytes())
   var symbols = Array<NamedFunction>()
@@ -245,9 +280,9 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
     if linked.layout.indices.at(symbol_id) >= 0 and name != "":
       symbols.push(NamedFunction { name, index: symbol_id })
     symbol_id += 1
-  symbols.extend(names)
+  symbols.extend(input.names)
   section(~debug, id: 1, payload: named_functions(symbols, linked.layout, public: false))
-  record_names(~debug, runtime, plan: records)
+  debug.extend(input.record_names)
   section(~out, id: 0, payload: debug.as_bytes())
   // Keep this section last. A resized incremental link replaces it
   // from this byte through the end of the module.
@@ -255,12 +290,12 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   if not marks.offsets.is_empty():
     section(~out, id: 0, payload: source_map(marks, sources, base: WasmOffset { index: code_start }))
   let wasm = out.as_bytes()
-  match cache
+  match input.cache
     Some { value }:
       value.update() do(~slot):
         slot = Some { value: Image {
-          wasm, sources, optimize, layout: linked.layout, tokens: em.meta.indices,
-          base: code_start, starts, sites, pending: [], size_offset, map_start, marks
+          wasm, sources, optimize: input.optimize, layout: linked.layout, tokens: meta.indices,
+          base: code_start, starts: input.starts, sites: input.sites, pending: [], size_offset, map_start, marks
         } }
     None: void
   Compilation { success: true, wasm, diagnostics: [] }

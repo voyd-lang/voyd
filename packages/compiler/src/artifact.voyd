@@ -7,10 +7,10 @@ use src::kinds::{ TypeKind, mode_name, type_category }
 use src::metadata::{ Metadata, Site }
 use src::source::Span
 use src::types::TypeDescriptor
-use src::program::{ FunctionView, Operation, ProgramCodegenView }
+use src::program::{ FunctionHeader, Operation, Headers }
 use src::view::Requirements
 
-pub fn artifact(m: Metadata, view: ProgramCodegenView, {
+pub fn artifact(m: Metadata, view: Headers, {
   instrument: bool, aliases: Dict<String, String>, bindings: Dict<String, Binding>
 }) -> Bytes
   var out = ByteBuffer()
@@ -152,7 +152,7 @@ fn site_json(~out: ByteBuffer, s: Site, { operations: Array<Operation> }) -> voi
     out.push(125)
   out.push(125)
 
-fn description(~out: ByteBuffer, info: TypeDescriptor, { functions: Array<FunctionView> }) -> void
+fn description(~out: ByteBuffer, info: TypeDescriptor, { functions: Array<FunctionHeader> }) -> void
   out.extend("{\"name\":".to_bytes())
   write_quoted(~out, info.name)
   out.extend(",\"kind\":".to_bytes())
@@ -239,7 +239,7 @@ fn prepared(~out: ByteBuffer, binding: Binding) -> void
       write_names(~out, binding.writers)
     out.push(125)
 
-fn signature(~out: ByteBuffer, f: FunctionView, { wire: String = "", binding?: Binding }) -> void
+fn signature(~out: ByteBuffer, f: FunctionHeader, { wire: String = "", binding?: Binding }) -> void
   out.extend("{\"params\":".to_bytes())
   write_names(~out, f.params)
   out.extend(",\"result\":".to_bytes())

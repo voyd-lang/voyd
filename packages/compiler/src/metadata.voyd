@@ -7,7 +7,7 @@ use src::names::{ after, base_name, packed_number, scalar }
 use src::numbers::integer
 use src::source::{ Span, prefix }
 use src::types::TypeDescriptor
-use src::program::{ FunctionView, IR, Operation, ProgramCodegenView }
+use src::program::{ FunctionHeader, Headers, IR, Operation, ProgramCodegenView }
 use src::view::DispatchTable
 
 pub obj Site {
@@ -225,7 +225,7 @@ fn type_table(~m: Metadata, types: Array<TypeDescriptor>) -> i32
     indexed(~entries, key: key, value: sparse(~m, values))
   row(~m, entries)
 
-fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
+fn function_table(~m: Metadata, functions: Array<FunctionHeader>) -> i32
   var entries = Array<i32>()
   for f in functions:
     let id = intern(~m, f.id)
@@ -235,7 +235,7 @@ fn function_table(~m: Metadata, functions: Array<FunctionView>) -> i32
 
 pub obj Image { rows: Bytes, data: Bytes, compact: bool }
 
-pub fn image(~m: Metadata, view: ProgramCodegenView) -> Image
+pub fn image(~m: Metadata, view: Headers) -> Image
   let sites = site_table(~m)
   let types = type_table(~m, view.types)
   let functions = function_table(~m, view.functions)

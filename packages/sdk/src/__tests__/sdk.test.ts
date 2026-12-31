@@ -390,6 +390,17 @@ pub fn main() -> i32
     },
   ]);
   await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+  // A NUL in a quoted export name fails at emission, after checking.
+  // Preserve the warning once, behind the error, even across a check.
+  const invalid = { source: source.replace("main()", "'bad\0name'()") };
+  const check = await sdk.check(invalid);
+  expect(check.diagnostics).toMatchObject([{ code: "constant-hash" }]);
+  const failed = await sdk.compile(invalid);
+  expect(failed.success).toBe(false);
+  expect(failed.diagnostics).toEqual([
+    expect.objectContaining({ severity: "error", code: "emit.export" }),
+    ...check.diagnostics,
+  ]);
   const withHash =
     source +
     `

@@ -858,3 +858,37 @@ instrumentation flags matched. The repeated inspection probe passed
 311 cases. A separate callback probe checked order across resumptions
 through arrays and erased sequences, with and without instrumentation
 in all three optimization modes.
+
+## End emission before linking and serialization
+
+The complete analyzed program and both lowered programs remained on
+the caller stack until source map construction. Returning a delayed
+link operation from emission alone reduced live heap at runtime linking
+from 68.8 to 58.1 MB. Also ending the frame with the original program
+reduced it to 22.8 MB. A prototype with this latter change measured
+815,248 vs 674,672 KiB on main with 345.35 vs 344.59 ms full builds.
+
+Make this an explicit phase boundary. The link inputs contain serialized
+instructions, public signatures, table information and locations.
+Functions have no body or local slots at that point. The public
+projection still uses the complete checked program. Checks, diagnostics
+and successful incremental relinks can return their existing results.
+Attach the semantic diagnostics to the final result once.
+
+Compared the call graph version with the combined standard library
+and two-stage linker in ordinary SDK calls. In the separate collection
+diagnostic, live heap on entry to runtime linking fell from 68.8 to
+21.5 MB on main with no cache and from 101.7 to 63.8 MB with a cache.
+At the source map it fell from 76.4 to 29.3 MB and 109.3 to 71.6 MB.
+In three alternating processes, the frozen peak was 619,056 vs
+540,096 KiB, main 825,184 vs 809,216 KiB. Full builds were 205.22 vs
+208.95 ms frozen and 335.03 vs 329.80 ms main. The final grouped index
+and headers cost 1,491 additional constructions on main.
+
+Bootstrap, 1,294 compiler and conformance tests, and 70 self-host and
+SDK tests passed. Extended the SDK warning check to follow a check-only
+call with an invalid export and verify that the emission error still
+appears first. Matched all 538 diagnostics, 84 binaries and 311 repeated
+inspections with the previous stage. The split also passed 54 suspending
+callback runs. All 864 local edit results and the section boundary
+cases matched the outputs from fresh builds.
