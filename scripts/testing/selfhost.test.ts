@@ -383,6 +383,21 @@ fn constraints(types: Types) -> void
   var first = search
   first.limit = 1
   assert(solutions(types, first, equations: [alternatives], bindings: empty).len() == 1)
+  // A nested match can bind U before a different term determines W.
+  // Check the dependent bound and the argument evidence independently.
+  let nested = Equation {
+    formal: "#union<Box<#union<T,U>>,Other<W,X>,Y>",
+    actual: "#union<i64,Other<bool,i32>,Box<#union<bool,i32>>>"
+  }
+  var wide = Search {
+    generics: ["T", "U", "W", "X", "Y"], keys: [], limit: 0, depth: 0,
+    bounds: [Equation { formal: "T", actual: "i32" }, Equation { formal: "U", actual: "W" }],
+    evidence: [Equation { formal: "Y", actual: "i64" }]
+  }
+  let rows = solutions(types, wide, equations: [nested], bindings: empty)
+  assert(rows.len() == 1 and rows.at(0)["U"] == Some { value: "bool" })
+  wide.evidence.push(Equation { formal: "X", actual: "bool" })
+  assert(solutions(types, wide, equations: [nested], bindings: empty).is_empty())
   assert(empty.is_empty())
 
 fn shared_prefix() -> void

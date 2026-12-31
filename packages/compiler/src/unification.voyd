@@ -22,7 +22,7 @@ pub fn solutions(types: Types, search: Search, {
 }) -> Array<Bindings>
   // Read the caller's terms in stack order without detaching its
   // vector. Only equations introduced by a match need a work list.
-  var state = State { bindings, equations: [], groups: [] }
+  var state = State { bindings, equations: [], groups: [], variables: None {} }
   var i = equations.len()
   while i > 0:
     i -= 1
@@ -31,16 +31,44 @@ pub fn solutions(types: Types, search: Search, {
   // Positional matching has at most one solution. Only alternatives
   // need an accumulator and a count of witnesses for each method key.
   if state.groups.is_empty():
-    if allowed(types, search, bindings: state.bindings):
+    if allowed(types, search, state: state):
       return [state.bindings]
     return []
+  // The same constraints are tested for every candidate pairing.
+  // Small generic lists are cheaper to scan directly.
+  if search.generics.len() > 4:
+    state.variables = Some { value: index_variables(search) }
   var result = Solutions { rows: [], counts: Dict<String, i32>() }
   solve(~result, types, search: search, state: state)
   result.rows
 
 obj Solutions { rows: Array<Bindings>, counts: Dict<String, i32> }
 
-obj State { bindings: Bindings, equations: Array<Equation>, groups: Array<Group> }
+obj Variables { names: Set<String>, needs: Array<Array<String>> }
+
+fn index_variables(search: Search) -> Variables
+  var names = Set<String>()
+  for name in search.generics:
+    names.insert(name)
+  // Keep the order used by allowed. Restriction probes share both
+  // lists with the search, changing only the result limit and keys.
+  var needs = Array<Array<String>>(capacity: search.bounds.len() + search.evidence.len())
+  for bound in search.bounds:
+    needs.push(dependencies(search.generics, bound.actual))
+  for pair in search.evidence:
+    needs.push(dependencies(search.generics, pair.formal))
+  Variables { names, needs }
+
+fn dependencies(generics: Array<String>, term: String) -> Array<String>
+  var names = Array<String>()
+  for name in generics:
+    if includes_type(term, name):
+      names.push(name)
+  names
+
+obj State {
+  bindings: Bindings, equations: Array<Equation>, groups: Array<Group>, variables: Optional<Variables>
+}
 
 fn constrain(~state: State, types: Types, { pair: Equation, search: Search }) -> bool
   if not settle(~state, types, pair: pair, search: search):
@@ -54,7 +82,7 @@ fn constrain(~state: State, types: Types, { pair: Equation, search: Search }) ->
 fn solve(~result: Solutions, types: Types, { search: Search, state: State }) -> void
   var current = state
   let key = if search.limit > 0: group_key(search, current.bindings) else: ""
-  if full(result, search, key: key) or not allowed(types, search, bindings: current.bindings):
+  if full(result, search, key: key) or not allowed(types, search, state: current):
     return
   if current.groups.is_empty():
     result.rows.push(current.bindings)
@@ -62,7 +90,7 @@ fn solve(~result: Solutions, types: Types, { search: Search, state: State }) -> 
       result.counts[key] = (result.counts[key] ?? 0) + 1
     return
   var group = current.groups.pop() ?? panic("Expected a group")
-  if group.index == 0 and not restrict(~group, types, search: search, bindings: current.bindings):
+  if group.index == 0 and not restrict(~group, types, search: search, state: current):
     return
   let choice = group.terms.at(group.index)
   for index in choice.possible:
@@ -96,7 +124,10 @@ fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> 
   var a = pair.formal
   var b = pair.actual
   while true:
-    if has_name(search.generics, a):
+    let variable = match current.variables
+      Some { value }: value.names.contains(a)
+      None: has_name(search.generics, a)
+    if variable:
       if current.bindings.contains(a):
         return (current.bindings[a] ?? "") == b
       current.bindings[a] = b
@@ -176,15 +207,28 @@ pub fn settled(term: String, generics: Array<String>, { bindings: Bindings }) ->
       return false
   true
 
-fn allowed(types: Types, search: Search, { bindings: Bindings }) -> bool
+fn ready(state: State, search: Search, { term: String, index: i32 }) -> bool
+  match state.variables
+    None: settled(term, search.generics, bindings: state.bindings)
+    Some { value }:
+      for name in value.needs.at(index):
+        if not state.bindings.contains(name):
+          return false
+      true
+
+fn allowed(types: Types, search: Search, { state: State }) -> bool
+  let bindings = state.bindings
+  var i = -1
   for bound in search.bounds:
-    if bindings.contains(bound.formal) and settled(bound.actual, search.generics, bindings: bindings):
+    i += 1
+    if bindings.contains(bound.formal) and ready(state, search, term: bound.actual, index: i):
       let ty = bindings[bound.formal] ?? ""
       let required = substitute(bound.actual, bindings)
       if not supported(types, ty, required: required, depth: search.depth + 1):
         return false
   for pair in search.evidence:
-    if not settled(pair.formal, search.generics, bindings: bindings):
+    i += 1
+    if not ready(state, search, term: pair.formal, index: i):
       continue
     let expected = substitute(pair.formal, bindings)
     if assignable(types, pair.actual, expected: expected) or base_name(expected) == "#fn":
@@ -199,7 +243,7 @@ fn allowed(types: Types, search: Search, { bindings: Bindings }) -> bool
 
 // Narrow each term independently, then try the most constrained choices
 // first. Numeric literals with a contextual type supply no early evidence.
-fn restrict(~group: Group, types: Types, { search: Search, bindings: Bindings }) -> bool
+fn restrict(~group: Group, types: Types, { search: Search, state: State }) -> bool
   var probe = search
   probe.limit = 1
   probe.keys = []
@@ -209,7 +253,7 @@ fn restrict(~group: Group, types: Types, { search: Search, bindings: Bindings })
     var index = 0
     for value in group.values:
       let pair = Equation { formal: choice.formal, actual: value }
-      if not solutions(types, probe, equations: [pair], bindings: bindings).is_empty():
+      if possible(types, probe, pair: pair, state: state):
         choice.possible.push(index)
       index += 1
     if choice.possible.is_empty():
@@ -220,3 +264,17 @@ fn restrict(~group: Group, types: Types, { search: Search, bindings: Bindings })
     insert_choice(~terms, choice)
   group.terms = terms
   can_cover(terms, group.values.len())
+
+fn possible(types: Types, probe: Search, { pair: Equation, state: State }) -> bool
+  var trial = State {
+    bindings: state.bindings, variables: state.variables, equations: [], groups: []
+  }
+  if not constrain(~trial, types, pair: pair, search: probe):
+    return false
+  // A positional match needs neither a witness vector nor a count
+  // table. A nested set still has to establish one full solution.
+  if trial.groups.is_empty():
+    return allowed(types, probe, state: trial)
+  var result = Solutions { rows: [], counts: Dict<String, i32>() }
+  solve(~result, types, search: probe, state: trial)
+  not result.rows.is_empty()

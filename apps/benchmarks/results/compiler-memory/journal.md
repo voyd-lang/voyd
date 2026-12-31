@@ -2660,3 +2660,41 @@ incremental inspection, diagnostics and emitted binaries agreed
 including 257 overlaps. The reused compiler test exercises a
 required displacement, missing support, extra terms and independent
 branches.
+
+## Index generic requirements during alternative search
+
+A wide union repeatedly scanned the entire generic list at every
+positional step. Testing argument evidence also walked each nested
+type for every unbound variable, once per possible pairing. Keep a
+name set and the exact variable dependencies of each bound and item
+of evidence for the duration of a search. Build this index only after
+a set constraint survives, and only above four variables. Solving a
+positional probe now returns feasibility directly. A nested alternative
+still needs a complete solution under the same constraints.
+
+Four rotated warm SDK checks per case on the previous coverage change
+and the version with indexed requirements gave these medians in ms.
+
+| Case | Before | Indexed |
+| --- | ---: | ---: |
+| 330 ambiguous terms | 198.39 | 61.33 |
+| 75 variables with the same trait bound | 28.53 | 17.22 |
+| 76 argument types supplied as a tuple | 81.46 | 15.04 |
+| Same tuple with one contradictory type | 79.33 | 15.75 |
+| Each argument wrapped in another generic | 326.70 | 17.10 |
+| 150 calls with four wrapped arguments | 18.77 | 18.54 |
+| 150 calls with seven wrapped arguments | 31.30 | 24.59 |
+| 150 calls with sixteen wrapped arguments | 179.26 | 61.76 |
+
+A dictionary keyed by each constraint's spelling took 38.12 ms
+against 33.29 ms using the fixed order of the checks at 128 wrapped
+arguments. On the ordinary merged project the native medians were
+1,342.25 and 1,344.56 ms and the extra state field cost about 69 KB
+over the whole build, with no additional tracked constructions.
+Kept the ordinary positional path free of dependency collection.
+
+Covered a nested set with a bound on a variable determined by another
+term and a separate change in evidence. Compared 762 ordinary and
+nested cases plus 520 wide receiver cases through 34 terms with the
+prior fresh compiler. All diagnostics, inspection and successful
+binaries matched with and without reuse.
