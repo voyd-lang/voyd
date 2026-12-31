@@ -287,6 +287,33 @@ describe.each([false, true])("data through Wasm (optimize=%s)", (optimize) => {
     expect(contents[0]).toBe(7);
   });
 
+  it("round-trips byte slices across full pages and partial final chunks", async () => {
+    const page = 65_536;
+    const data = Uint8Array.from(
+      { length: page * 2 + 24 },
+      (_, i) => (i * 31 + Math.floor(i / page)) & 255,
+    );
+    for (const length of [
+      63,
+      64,
+      65,
+      page - 1,
+      page,
+      page * 2 + 15,
+      ...Array.from({ length: 8 }, (_, i) => page + 8 + i),
+    ]) {
+      const input = data.subarray(3, 3 + length);
+      const rows = await program.run<{ contents: Uint8Array }[]>({
+        entryName: "rows",
+        args: [input],
+      });
+      expect(
+        Buffer.from(input).equals(rows[0]!.contents),
+        `length ${length}`,
+      ).toBe(true);
+    }
+  });
+
   it("preserves an adapter contract when equivalent aliases appear in another order", async () => {
     // Forward and ReversedActions are declared earlier than the types in the
     // external signature. An adapter built from the published API must match.

@@ -639,3 +639,28 @@ serialization medians were both 8.00 ms on V-524 and both 8.31 ms on
 main. On the latest producer they measured 18.22 vs 5.64 ms. The SDK
 measured 6.38 vs 19.01 ms. The difference is still charged. Six policy
 tests passed. Recheck the SDK cost directly.
+
+## Reduce JS host overhead on large transfers
+
+The next three frozen runs at the packed object header passed all
+timing checks. The two memory checks still failed at 758,240 and
+961,376 KiB. Separate traces of the matching alternating loop saw
+547 and 752 MiB peaks. A major collection inside a full build retained
+122.5 MiB in one trace. A collection between builds retained 75.7 MiB
+in another. The next major collections started around 534 and 337 MiB
+respectively.
+
+On a 2,719,801-byte compiler, the private copy helper took 0.79 ms
+per direction. Eight byte accesses per loop took 0.50 ms to write
+and 0.49 ms to read. Sixteen and 32 had little further benefit.
+Kept the private page and the same snapshot boundary. Round-tripped
+nonzero-offset slices below and above 64 bytes, a full page, all
+eight tail lengths and a slice crossing two pages.
+
+Scanning the decoded metadata before freezing each container took
+3.58 ms including JSON parsing, vs 4.02 ms before. Explicit indexed
+loops took 3.57 ms. Key enumeration with own-property checks took
+3.80 ms. Kept the original iteration and moved the freeze. Both
+directions still copy byte values and all metadata containers are
+frozen before publication. All 66 selected integration and JS host
+tests passed.

@@ -69,10 +69,11 @@ function decodeArtifact(section: ArrayBuffer): Artifact {
     const pending: object[] = [data];
     while (pending.length) {
       const item = pending.pop()!;
-      Object.freeze(item);
       for (const child of Array.isArray(item) ? item : Object.values(item)) {
         if (typeof child === "object" && child !== null) pending.push(child);
       }
+      // Traverse ordinary arrays before switching to frozen elements.
+      Object.freeze(item);
     }
     return data;
   } catch (cause) {
