@@ -195,6 +195,24 @@ pub fn checked_product(index: i32) -> i32
   products.at(index).price
 
 obj Row { values: Array<i32> }
+obj Grid { rows: Array<Row> }
+
+fn replace_row(~row: Row) -> i32
+  row = Row { values: [4, 5] }
+  9
+
+pub fn write_fields(index: i32) -> i32
+  var row = Row { values: [1, 2] }
+  let before = row
+  row.values[index] = 3
+  assert(before.values.at(0) == 1 and row.values.at(0) == 3)
+  row.values[1] = replace_row(~row)
+  assert(row.values.at(0) == 4 and row.values.at(1) == 9)
+  var grid = Grid { rows: [before] }
+  let saved = grid
+  grid.rows[0] = row
+  row.values[0] = 7
+  saved.rows.at(0).values.at(0) * 100 + grid.rows.at(0).values.at(0) * 10 + row.values.at(0)
 
 pub fn checked_row() -> i32
   var rows = [Row { values: [1] }]
@@ -403,10 +421,22 @@ describe.each(levels)("collection storage (%s)", (level) => {
     expect(w.checked_row()).toBe(23);
   });
 
+  it("checks and detaches array fields after evaluating the operands", () => {
+    expect(w.write_fields(0)).toBe(147);
+    if (level === "voyd") {
+      const body = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::write_fields "));
+      expect(body).toContain("(call $array.setField.i32");
+      expect(body).toContain("(call $array.setField.eqref");
+    }
+  });
+
   it("retains source locations on failed array and byte operations", () => {
     for (const [run, line] of [
       [() => w.prices(-1), "Array<Product>(capacity: n)"],
       [() => w.checked(1), "values[index]"],
+      [() => w.write_fields(2), "row.values[index]"],
       [() => w.checked_read(-1), "values.at(index)"],
       [() => w.checked_read(1), "values.at(index)"],
       [() => w.checked_product(-1), "products.at(index)"],

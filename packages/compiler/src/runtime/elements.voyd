@@ -2,7 +2,7 @@
 use src::runtime_symbols::{ rt_array_append, rt_array_push_ref, rt_box, rt_put, rt_read, rt_unbox, rt_vector_item }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
-use src::runtime::rings::define_append
+use src::runtime::rings::define_array_writes
 use src::runtime_schema::all
 
 pub fn define_elements(~m: Module) -> void
@@ -249,6 +249,6 @@ pub fn define_elements(~m: Module) -> void
     ]
   )
 
-  define_append(~m, "eqref",
+  define_array_writes(~m, "eqref",
     store: call(rt_put(), [field("Ring", "items", of: local("ring")), local("i"), local("value")])
   )

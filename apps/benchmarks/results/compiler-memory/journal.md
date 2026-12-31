@@ -111,3 +111,16 @@ The original producer on the corrected source used 9,186,092 constructions,
 builds of other compiler variants. Separated the recorded control from
 those builds. Even with identical producer hashes, V8 compilation and HTTP
 timings can exceed limits. Keep these outcomes visible.
+
+## Avoid address allocation on indexed array field writes
+
+Reuse the typed field getter after evaluating both operands. A checked
+store needs an address only if the array is shared. Preserve the bounds
+check and snapshot nested values before testing the sharing flag. The
+helper is selected by runtime symbol so older runtimes still work.
+
+The fixed project dropped from 1,692,528 to 1,541,082 mutable locations
+and from 10,868,498 to 10,717,911 total constructions. Tested all three
+optimization levels including receiver replacement during evaluation,
+reference and packed storage, shared snapshots and the original panic
+span. All 30 collection tests and bootstrap passed.

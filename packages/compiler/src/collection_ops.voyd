@@ -3,7 +3,7 @@
 use src::kinds::InstructionKind
 use src::runtime_symbols::{
   rt_array_append, rt_array_append_field, rt_array_at_ref, rt_array_get,
-  rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_local,
+  rt_array_in_bounds, rt_array_lane, rt_array_op, rt_array_set_field, rt_array_set_local,
   rt_array_push_ref, rt_array_set, rt_array_set_ref, rt_array_wrap, rt_buffer_new, rt_byte_len, rt_bytes_at, rt_bytes_extend,
   rt_bytes_push, rt_copy, rt_empty_array, rt_item, rt_push, rt_read, rt_ring_new, rt_ring_take, rt_size, rt_table_index, rt_table_insert,
   rt_table_item, rt_table_item_i32, rt_table_new, rt_table_size, rt_text_byte_range, rt_text_cast, rt_vector_item
@@ -146,7 +146,7 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
   if op == "array_set" or op == "array_push" or op == "deque_push_back":
     let item = args.at(args.len() - 1)
     let native = op != "deque_push_back" and numeric(em, item.ty)
-    if op == "array_push" and em.meta.optimize and append_field(~em, ~out, value: value, depth: depth):
+    if op != "deque_push_back" and em.meta.optimize and write_array_field(~em, ~out, value: value, depth: depth):
       return true
     if op == "array_set":
       constant(~out, site(~em.meta, value))
@@ -255,28 +255,36 @@ pub fn collection(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> 
     return true
   false
 
-// For an immediate append only the slow path needs an addressable lens.
-// Keep the parent on the stack and read the field after evaluating the
-// item, which may replace the array or its enclosing record.
-fn append_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
+// Only growth or a shared array needs an addressable lens. Evaluate
+// the index and item before reading the field, since either expression
+// may replace the array or its parent.
+fn write_array_field(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> bool
   let place = value.args.at(0)
   if not (place.kind is InstructionKind::Runtime) or place.name != "lens" or place.types.is_empty():
     return false
-  let item = value.args.at(1)
-  if not has_value(item.ty) or item.ty == "bool":
+  let set = value.name == "array_set"
+  let item = value.args.at(value.args.len() - 1)
+  if not has_value(item.ty) or (scalar(item.ty) and not packed_number(item.ty)):
     return false
-  let name = rt_array_append_field(if scalar(item.ty): item.ty else: "eqref")
+  let lane = if scalar(item.ty): item.ty else: "eqref"
+  let name = if set: rt_array_set_field(lane) else: rt_array_append_field(lane)
   if not em.runtime.symbols.contains(name):
     return false
   let key = place.labels.at(0)
   let target = accessor(~em.storage, place.types.at(0), key: key, result: "$ref")
   if target < 0:
     return false
+  if set:
+    constant(~out, site(~em.meta, value))
   let parent = temporary(~em, "$ref")
   emit(~em, ~out, value: place.args.at(0), depth: depth)
   opcode(~out, 34, operand: parent)
   constant(~out, intern(~em.meta, key))
-  append_item(~em, ~out, item: item, depth: depth)
+  if set:
+    emit(~em, ~out, value: value.args.at(1), depth: depth)
+    emit(~em, ~out, value: item, depth: depth)
+  else:
+    append_item(~em, ~out, item: item, depth: depth)
   local(~out, parent)
   helper(~out, em.runtime, name: rt_read())
   opcode(~out, 16, operand: target)

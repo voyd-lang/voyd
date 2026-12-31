@@ -2,7 +2,7 @@
 use src::runtime_symbols::{ rt_array_lane, rt_array_set_local, rt_at, rt_box, rt_put, rt_unbox }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
-use src::runtime::rings::{ define_append, make_writable }
+use src::runtime::rings::{ define_array_writes, make_writable }
 use src::runtime_schema::all
 
 pub fn define_packed(~m: Module) -> void
@@ -115,4 +115,4 @@ fn numeric(~m: Module, width: String) -> void
       local("ring")
     ]
   )
-  define_append(~m, width, store: store)
+  define_array_writes(~m, width, store: store)
