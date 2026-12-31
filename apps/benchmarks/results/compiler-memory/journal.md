@@ -124,3 +124,12 @@ and from 10,868,498 to 10,717,911 total constructions. Tested all three
 optimization levels including receiver replacement during evaluation,
 reference and packed storage, shared snapshots and the original panic
 span. All 30 collection tests and bootstrap passed.
+
+## Keep unchanged instruction paths shared
+
+Four recursive optimization and reachability passes prepared a mutable
+record on every visit. Track rewritten children in an array local and
+create a replacement node only on changed paths. This removes 338,980
+locations and 339,653 total constructions. The exact project output hash,
+426 diagnostic cases and 78 fixture binaries were unchanged. Bootstrap
+including the analyzer and both runtime objects passed.

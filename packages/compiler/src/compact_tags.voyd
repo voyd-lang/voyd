@@ -105,7 +105,8 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
   let branch = kind == InstructionKind::If {} or kind == InstructionKind::Block {}
   let native = (kind == InstructionKind::Load {} and scope.locals.contains(node.slot)) or (branch and lane) or
     (direct and scope.tags.types.contains(scope.functions.at(node.slot).result))
-  var value = node
+  let start = changes
+  var items = args
   for i in 0..<args.len():
     let want = if
       direct: scope.tags.types.contains(scope.functions.at(node.slot).params.at(i))
@@ -117,13 +118,18 @@ fn rewrite(~changes: i32, node: IR, { scope: Scope, lane: bool }) -> IR
     let before = changes
     let child = rewrite(~changes, args.at(i), scope: scope, lane: want)
     if before != changes:
-      value.args[i] = child
+      items[i] = child
+  if start == changes and not (test or equal or native or lane):
+    return node
+  if equal:
+    changes += 1
+    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: items)
+  var value = node
+  if start != changes:
+    value.args = items
   if test:
     changes += 1
     value.name = "tag_is"
-  if equal:
-    changes += 1
-    return ir(InstructionKind::Binary {}, node.span, name: "==", ty: "bool", args: value.args)
   if node.ty == "never":
     return value
   if native:

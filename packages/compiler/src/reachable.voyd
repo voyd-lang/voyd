@@ -231,22 +231,24 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
         changes += 1
         return result
       None: void
+  let direct = kind == InstructionKind::Call {} or
+    kind == InstructionKind::Runtime {} and (value.name == "constant" or value.name == "closure")
+  let slot = if direct: map.at(value.slot) else: value.slot
+  let before = changes
+  var args = value.args
+  var i = 0
+  for child in value.args:
+    let mark = changes
+    let next = remap(child, ~changes, map: map, literals: literals)
+    if changes != mark:
+      args[i] = next
+    i += 1
+  if slot == value.slot and before == changes:
+    return value
   var node = value
-  if kind == InstructionKind::Call {} or kind == InstructionKind::Runtime {} and (value.name == "constant" or value.name == "closure"):
-    let slot = map.at(value.slot)
-    if slot != value.slot:
-      node.slot = slot
-      changes += 1
-  if not value.args.is_empty():
-    let before = changes
-    var args = value.args
-    var i = 0
-    for child in value.args:
-      let mark = changes
-      let next = remap(child, ~changes, map: map, literals: literals)
-      if changes != mark:
-        args[i] = next
-      i += 1
-    if changes != before:
-      node.args = args
+  if before != changes:
+    node.args = args
+  if slot != value.slot:
+    node.slot = slot
+    changes += 1
   node

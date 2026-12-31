@@ -19,6 +19,13 @@ pub fn ir(kind: InstructionKind, span: Span, {
 }) -> IR
   IR { kind, ty, span, name, slot, args, labels, types, bits, row: [], limit: "" }
 
+// Call only after a recursive rewrite changed at least one argument.
+// Leave untouched paths shared with the checked program.
+pub fn with_args(value: IR, args: Array<IR>) -> IR
+  var next = value
+  next.args = args
+  next
+
 pub fn unit(span: Span) -> IR = ir(InstructionKind::Literal {}, span)
 
 pub fn dead(span: Span) -> IR = ir(InstructionKind::Unreachable {}, span, ty: "never")

@@ -5,7 +5,7 @@ use src::ids::local_slot
 use src::kinds::InstructionKind
 use src::names::{ base_name, integer_type, type_args }
 use src::source::{ Span, has_name }
-use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot }
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, select, sequence, set_slot, with_args }
 
 obj Scope {
   params: i32, locals: Array<String>, reads: Array<i32>, writes: Array<i32>,
@@ -72,9 +72,7 @@ fn rewrite(~s: Scope, node: IR) -> IR
     if mark != s.changes:
       items[i] = next
     i += 1
-  var value = node
-  if before != s.changes:
-    value.args = items
+  let value = if before == s.changes: node else: with_args(node, items)
   if not (node.kind is InstructionKind::Block) or items.len() != 2 or not (items.at(0).kind is InstructionKind::Store):
     return value
   let branch = items.at(1)

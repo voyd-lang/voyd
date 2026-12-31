@@ -5,7 +5,7 @@ use src::kinds::InstructionKind
 use src::names::unsigned_type
 use src::collections::specialize_collections
 use src::snapshots::{ elide_snapshots, observer }
-use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot }
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, operation, set_slot, with_args }
 use src::wasm::{ has_value, wasm_type }
 use src::witnesses::specialize_traits
 
@@ -125,14 +125,17 @@ fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
         return set_slot(local_slot(slot.slot), operation("array_push_local", value.span, ty: ty, args: [input, array]))
       return set_slot(local_slot(slot.slot), input)
   let before = changes
-  var node = value
   // Forwarding an observer's loan is independent of inlining. Debug
   // builds keep the call and the source frame without retaining the table.
-  if value.kind is InstructionKind::Call and plan.wrappers.contains(value.slot):
+  let node = if value.kind is InstructionKind::Call and plan.wrappers.contains(value.slot):
     let body = plan.functions.at(value.slot).body
     if body.ty == value.ty and forwards(body, value):
       changes += 1
-      node = body
+      body
+    else:
+      value
+  else:
+    value
   var args = value.args
   var i = 0
   for item in value.args:
@@ -143,8 +146,7 @@ fn rewrite(value: IR, plan: Plan, ~changes: i32) -> IR
     i += 1
   if changes == before:
     return value
-  node.args = args
-  node
+  with_args(node, args)
 
 fn forwards(body: IR, call: IR) -> bool
   if body.args.len() != call.args.len():
