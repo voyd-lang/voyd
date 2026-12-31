@@ -573,3 +573,21 @@ and 84 binaries. Bootstrap, 1,294 tests and the SDK session test passed.
 The latter now checks repeated inspection after a check, a local edit
 and full emission with a packed body containing effects, named fields,
 a wide unsigned literal and a floating point value.
+
+## Keep the long edit diagnostic separate
+
+Added a runner for forced collections at known checkpoints. It releases
+each build result, compares its digest against independently compiled
+versions and keeps the session live through the last collection. A final
+measurement runs after returning from the session. On the merged input
+and the same SDK, main measured 106.38 MB after 200 edits and 7.14 MB
+after release. The compact cache measured 83.59 MB and 7.14 MB. Both
+used 1.1 MB less at edit 200 than in single-checkpoint runs. Keep the
+protocol fixed within each comparison.
+
+On the runtime side, mutating an unshared ring on growth saved only
+34,828 wrappers across the merged build. Most growth followed an empty
+shared literal. Halving the minimum initial capacity added 46,218
+constructions and increased the frozen median peak. Shortcuts for range
+identity during equality and missing string keys in empty tables also
+failed to help on both inputs.
