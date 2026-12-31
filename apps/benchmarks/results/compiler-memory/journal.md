@@ -4340,3 +4340,39 @@ Passed the 110 SDK and language-server project tests. Compared 680
 SDK operations and 5,100 generated projection revisions against the
 previous implementation. The revisions covered full lists, unchanged
 deltas, arbitrary retained ranges and 59,379 effect additions.
+
+## Keep the parser's visible token at the cursor
+
+On the merged compiler the parser read the current token 1.54 million
+times, checked for the end 1.41 million times and tested line breaks
+596 thousand times for 286 thousand tokens. Move the reads to advance
+and rewind, including speculative type arguments and error recovery.
+A diagnostic stops the cursor at its current position. Splitting
+`>=` updates the visible token while retaining the input for lookahead
+and a possible rewind. The editor uses the same initializer at nonzero
+positions.
+
+A parser-only harness read the 143 main files and counted all 5,235
+declarations after each round. Caching just the line break and stop
+position gave 35.43 vs 36.34 ms on V8 and 113.89 vs 116.40 ms on
+Wasmtime. Recording a separate spelling flag or replacing 197 reads
+with direct field access gave little additional benefit. The final
+version took 32.82 vs 36.06 ms on V8 and 106.42 vs 116.71 ms on
+Wasmtime. Five rotated full builds gave the following medians.
+
+| Input | Previous ms | Current ms | Previous KiB | Current KiB |
+| --- | ---: | ---: | ---: | ---: |
+| V8 frozen | 161.90 | 158.78 | 489,728 | 496,912 |
+| V8 main | 252.59 | 247.01 | 705,648 | 560,816 |
+| Wasmtime main | 646.57 | 639.36 | | |
+
+The main process peaks moved between roughly 550 and 777 thousand
+KiB. The allocation count stayed constant and estimated volume
+grew by 24,757 bytes. Treat this as a parsing improvement.
+
+The existing arithmetic case checks adjacent type arguments, comparisons
+and initializers. Compared 13,974 parses and 8,453 incremental editor
+requests around those boundaries, incomplete blocks, markup, nesting
+limits and truncated input. The latter included 8,126 requests with
+diagnostics. Bootstrap, 1,420 tests, 538 diagnostics, 84 identical
+binaries, 311 inspections and the separate 720 editor requests passed.

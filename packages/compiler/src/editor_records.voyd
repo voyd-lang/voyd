@@ -1,7 +1,7 @@
 //! A structural field belongs to a particular written type, even if a
 //! second parameter shares the same runtime layout. Keep origins separate
 //! from the interned descriptors used by type checking and code generation.
-use src::cursor::Cursor
+use src::cursor::cursor_at
 use src::editor_tokens::{ contains_span, position }
 use src::ids::ModuleId
 use src::kinds::DeclKind
@@ -39,7 +39,7 @@ pub fn record_types(~records: Records, tokens: Array<Token>, {
     i += 1
     if start.text != "{" or not (start.kind is TokenKind::Syntax):
       continue
-    var cursor = Cursor { tokens, pos: i - 1, split: -1, diagnostics: [], depth: 0, positional: [], template: false, all_fields: false, filtered: false, field_queries: false, recover: false }
+    var cursor = cursor_at(tokens, pos: i - 1)
     let list = parse_fields(~cursor, public: true, structural: true)
     if not cursor.diagnostics.is_empty() or cursor.pos <= i:
       continue
