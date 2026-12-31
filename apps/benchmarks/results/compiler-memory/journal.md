@@ -2873,3 +2873,21 @@ Both engines with and without post-link matched the 214,548 hits
 computed independently. Ordinary builds took 13.49 vs 12.87 ms on V8
 and 57.94 vs 55.59 on Wasmtime. Repeated the compiler, editor and
 older-runtime comparisons and the alias stress tests.
+
+## Decode unsigned lengths and positions with integer shifts
+
+The shared Wasm reader multiplied the payload of each byte by a power
+of two. The fifth-byte guard already rejects overflow. Shift the payload
+into place and convert the result back to unsigned after the final byte.
+On 1,000,008 values of mixed widths (2,689,623 bytes), 20 alternating
+samples took 11.02 and 5.29 ms per pass. Checked each result against
+the encoded number and tried all 256 final bytes after four continuation
+bytes. Two library tests cover consecutive values, high bits, padding,
+truncation and overflow.
+
+This also reduced retained memory in a trial moving declaration
+locations in bulk. Three independent analyses kept alive in one
+process added 2.93 MB each on the merged project before and 2.58 MB
+after. With 20,000 documented declarations the averages were 7.19
+and 5.87 MB. Those diagnostics use explicit collections outside
+the timed runs, and include V8 heap and array buffers.

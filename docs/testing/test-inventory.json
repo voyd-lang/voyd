@@ -132,6 +132,12 @@
     "rationale": "Filesystem resolution must preserve case, root precedence and validation of published source entries."
   },
   {
+    "file": "packages/lib/src/lib/__tests__/wasm-sections.test.ts",
+    "owner": "package-unit",
+    "disposition": "package-local",
+    "rationale": "The shared Wasm reader must preserve all 32 unsigned bits and distinguish valid padding from overflow and truncated LEB128 values."
+  },
+  {
     "file": "packages/markdown/host/node/adapter.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",

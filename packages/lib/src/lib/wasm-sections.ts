@@ -55,8 +55,10 @@ export class WasmReader {
     ) {
       const byte = this.bytes[this.offset++]!;
       if (shift === 28 && byte > 15) break;
-      result += (byte & 127) * 2 ** shift;
-      if (byte < 128) return result;
+      // The fifth byte was range-checked above. Keep all 32 bits,
+      // including the sign bit of the intermediate JS bitwise result.
+      result |= (byte & 127) << shift;
+      if (byte < 128) return result >>> 0;
     }
     throw new Error("Invalid Wasm u32");
   }
