@@ -664,3 +664,21 @@ loops took 3.57 ms. Key enumeration with own-property checks took
 directions still copy byte values and all metadata containers are
 frozen before publication. All 66 selected integration and JS host
 tests passed.
+
+## Share aggregate lowering paths
+
+The aggregate pass already knows which functions contain a change.
+It must still visit every expression in those functions to consume
+the region stream in order. Track changes within each child and only
+replace that argument when the subtree changed. Retain the slot
+remapping and explicitly handle projected fields, expanded stores,
+live values and constant reads. Append parameter and local types
+directly when allocating a slot.
+
+A shortcut for leaves alone *added* 10,506 constructions. The path
+counter saved 127,816. Three alternating main runs gave 349.30 vs
+345.59 ms and 937,440 vs 876,224 KiB. Directly allocating slots saved
+a further 21,551 constructions. The merged workload now executes
+10,152,104. All 1,294 compiler and conformance tests passed. The same
+538 diagnostic results and 84 compiled binaries matched the earlier
+producer.

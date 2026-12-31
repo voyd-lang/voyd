@@ -13,7 +13,9 @@ pub obj Native {
   functions: Array<FunctionView>, results: Array<Array<String>>, blocks: Array<Array<String>>
 }
 
-obj Cursor { next: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32> }
+obj Cursor {
+  next: i32, changes: i32, blocks: Array<Array<String>>, first: i32, indices: Dict<String, i32>
+}
 obj Scope { bindings: Bindings, slots: Array<i32>, params: Array<String>, locals: Array<String> }
 
 pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimize: bool, instrument: bool, first: i32 }) -> Native
@@ -29,7 +31,7 @@ pub fn native_functions(program: ProgramCodegenView, { opaque: Set<i32>, optimiz
   pack_arrays(~view, input, tags: tags.types)
   lower_tags(~view, tags, fixed: input.fixed)
   let flow = analyze(view, input)
-  var cursor = Cursor { next: flow.first, blocks: [], first, indices: Dict<String, i32>() }
+  var cursor = Cursor { next: flow.first, changes: 0, blocks: [], first, indices: Dict<String, i32>() }
   var index = 0
   for f in view.functions:
     let own = flow.bindings.at(index)
@@ -74,12 +76,18 @@ fn lanes(flow: Flow, ty: String) -> Array<String>
 
 fn allocate(~s: Scope, flow: Flow, { ty: String, param: bool }) -> void
   let part = s.bindings.slots.at(s.slots.len())
-  let values = if expanded(flow, part): lanes(flow, ty) else: [ty]
   s.slots.push(s.params.len() + s.locals.len())
-  if param:
-    s.params.extend(values)
+  if expanded(flow, part):
+    for field in shape(flow, ty).fields:
+      if param:
+        s.params.push(field.ty)
+      else:
+        s.locals.push(field.ty)
   else:
-    s.locals.extend(values)
+    if param:
+      s.params.push(ty)
+    else:
+      s.locals.push(ty)
 
 fn save(~s: Scope, ~steps: Array<IR>, { value: IR }) -> IR
   let slot = local_slot(s.params.len() + s.locals.len())
@@ -95,19 +103,34 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
     cursor.next += 1
   let projection = kind == InstructionKind::Runtime {} and node.name == "field" and
     flow.input.shapes.contains(node.args.at(0).ty) and expanded(flow, cursor.next)
+  // Consume every region even on an unchanged path. Only copy the
+  // argument vector when a descendant changes its representation.
+  let before = cursor.changes
+  var args = node.args
+  for i in 0..<node.args.len():
+    let checkpoint = cursor.changes
+    let child = rewrite(~cursor, ~s, flow: flow, node: node.args.at(i))
+    if cursor.changes != checkpoint:
+      args[i] = child
+  let local = kind is InstructionKind::Load | InstructionKind::Store
+  let slot = if local: s.slots.at(node.slot) else: node.slot
+  let store = kind is InstructionKind::Store and expanded(flow, s.bindings.slots.at(node.slot))
+  let constant = kind is InstructionKind::Runtime and node.name == "constant"
+  let changed = before != cursor.changes
+  if not changed and slot == node.slot and not live and not projection and not store and not constant:
+    return node
+  cursor.changes += 1
   var value = node
-  var args = Array<IR>()
-  for arg in node.args:
-    args.push(rewrite(~cursor, ~s, flow: flow, node: arg))
-  value.args = args
-  if kind == InstructionKind::Load {} or kind == InstructionKind::Store {}:
-    value.slot = s.slots.at(node.slot)
+  if changed:
+    value.args = args
+  if local:
+    value.slot = slot
     if kind == InstructionKind::Load {} and live:
       var fields = Array<IR>()
       for field in shape(flow, node.ty).fields:
         fields.push(get_slot(node.span, local_slot(value.slot + fields.len()), ty: field.ty))
       return ir(InstructionKind::Lanes {}, node.span, ty: node.ty, name: "local", args: fields)
-    if kind == InstructionKind::Store {} and expanded(flow, s.bindings.slots.at(node.slot)):
+    if store:
       value.kind = InstructionKind::StoreLanes {}
       value.types = lanes(flow, args.at(0).ty)
     return value
@@ -118,7 +141,7 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
     if owner.kind is InstructionKind::Lanes and owner.name == "local":
       return owner.args.at(index)
     return ir(InstructionKind::Extract {}, node.span, ty: node.ty, args: [owner], slot: index, types: lanes(flow, owner.ty))
-  if kind == InstructionKind::Runtime {} and node.name == "constant":
+  if constant:
     let init = source(flow.input, value)
     if init.kind is InstructionKind::Literal:
       return init
