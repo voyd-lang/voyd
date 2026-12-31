@@ -1,6 +1,6 @@
 import { ABI_SECTION, Kind } from "@voyd-lang/lib/abi.js";
 import { describe, expect, it } from "vitest";
-import { createArtifactReader } from "../artifact.js";
+import { cloneModule, createArtifactReader } from "../artifact.js";
 import {
   CancelledRunError,
   createDeterministicRuntime,
@@ -305,6 +305,10 @@ describe("host isolation", () => {
     const second = module(text);
     expect(read(second)).toBe(first);
     expect(readArtifact(second)).toBe(first);
+    const copy = cloneModule(second);
+    if (!copy) throw new Error("Expected a cloneable module");
+    expect(copy).not.toBe(second);
+    expect(readArtifact(copy)).toBe(first);
     expect(Object.isFrozen(first.strings)).toBe(true);
     expect(createArtifactReader()(module(text))).not.toBe(first);
     expect(() => read(module(text, text))).toThrow(WebAssembly.LinkError);

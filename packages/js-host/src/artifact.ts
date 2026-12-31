@@ -6,6 +6,21 @@ export function readArtifact(module: WebAssembly.Module): Artifact {
   return read(module);
 }
 
+/** Share compiled instructions and their validated, frozen metadata.
+ * Each SDK result still gets a new JS object. Hosts that cannot clone
+ * a module can compile the bytes again. */
+export function cloneModule(module: WebAssembly.Module) {
+  let copy: WebAssembly.Module;
+  try {
+    copy = structuredClone(module);
+  } catch {
+    return;
+  }
+  const artifact = artifacts.get(module);
+  if (artifact) artifacts.set(copy, artifact);
+  return copy;
+}
+
 /** Local edits can change the code without changing a single byte of the
  * ABI. Compare only inside one compiler session. Do not keep old compiled
  * code, its custom sections or a decoded object graph alive between edits. */

@@ -1784,3 +1784,22 @@ went from 2.18–2.19 to 2.07 ms. The integrated version took 2.06 ms
 over 730 edits and 0.98 ms on 201 workspace edits. The SDK and host
 suites, including lossless encoding, byte snapshots and per-instance
 reuse, passed along with 244 further fresh comparisons.
+
+## Reuse compiled instructions on an exact hit
+
+A zero-write response preserves the previous linked bytes. Give
+each changed image a fresh module slot, even when reusing its private
+byte array. The post-link slot belongs to the existing byte-checked
+release cache. Use weak module references, clone the compiled module
+and associate its frozen metadata with the clone. An unsupported
+clone or collected module goes through WebAssembly compilation again.
+Caller properties and byte mutations must stay local to one result.
+
+On two unchanged 460-repeat main runs, recompiling took 1.80 ms.
+Returning the same JS object took 0.40–0.41 ms but allowed clients
+to share properties. Cloning and rechecking the metadata took
+0.55 ms. The integrated version cloning with the validated artifact
+took 0.40 ms at the median and 1.03 ms at p95 over 730 repetitions.
+Alternating edits still took 2.06 ms. All 78 focused tests and
+284 additional fresh comparisons passed, including switching
+optimization modes and modifying returned bytes.

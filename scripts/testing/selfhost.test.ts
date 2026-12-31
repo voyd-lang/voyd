@@ -1743,7 +1743,14 @@ async function incrementalBuilds(stage: string) {
     parsed: count,
     reused: 0,
   });
+  Object.assign(first.module, { userProperty: 42 });
+  first.wasm.fill(0);
   const unchanged = await compare(options(1));
+  if (!unchanged.success)
+    throw new Error(JSON.stringify(unchanged.diagnostics));
+  expect(unchanged.module).not.toBe(first.module);
+  expect(unchanged.module).not.toHaveProperty("userProperty");
+  expect(await unchanged.run({ entryName: "main" })).toBe(41);
   for (const [path, module] of Object.entries(first.analysis.modules)) {
     expect(unchanged.analysis.modules[path]).toBe(module);
     expect(Object.isFrozen(module.declarations)).toBe(true);
@@ -1961,6 +1968,9 @@ async function incrementalBuilds(stage: string) {
   }
   const wat = await compare({ ...release, emitWasmText: true });
   expect(wat.success && wat.wasmText).toContain("::main ");
+  const raw = await compare({ ...release, optimizationLevel: "voyd" });
+  if (!raw.success) throw new Error(JSON.stringify(raw.diagnostics));
+  expect(await raw.run({ entryName: "main" })).toBe(42);
   const edited = await compare({ ...release, ...options(3) });
   if (!edited.success) throw new Error(JSON.stringify(edited.diagnostics));
   expect(await edited.run({ entryName: "main" })).toBe(43);

@@ -131,6 +131,8 @@ If instruction widths move a mark or change a body length, the linker verifies t
 
 Compatible session checks and inspections can advance the checked program without emitting code. For each locally edited live function the image keeps the first displaced body until the next compile. That compile compares the original body with the latest one in function order. A failed check or build, a nonlocal change or incompatible settings discard the image. Cost reports use the full pipeline.
 
+The SDK can reuse compiled instructions on a zero-write result. Release builds use a separate cache that checks the complete input to Binaryen. Both keep a weak reference to the corresponding module. The SDK clones it for each result and recompiles the bytes if the module is gone or the host cannot clone it.
+
 See the [edit measurements](../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
 
 ### Editor analysis

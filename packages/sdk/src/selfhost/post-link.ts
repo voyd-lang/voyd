@@ -13,7 +13,7 @@ export function postLink(
   // debug sections. Avoid retaining WAT and never expose cached bytes.
   const last = cache?.last;
   if (!emitWasmText && last && identical(wasm, last.input)) {
-    return { wasm: last.output.slice(), wasmText: undefined };
+    return { wasm: last.bytes.slice(), wasmText: undefined };
   }
   const debug = binaryen.getDebugInfo();
   try {
@@ -46,7 +46,7 @@ export function postLink(
         throw new Error("Invalid Wasm after Binaryen optimization");
       const output = emit();
       const wasmText = emitWasmText ? mod.emitText() : undefined;
-      if (cache) cache.last = { input: wasm, output: Uint8Array.from(output) };
+      if (cache) cache.last = { input: wasm, bytes: Uint8Array.from(output) };
       return { wasm: output, wasmText };
     } finally {
       mod.dispose();
@@ -56,9 +56,16 @@ export function postLink(
   }
 }
 
+/** One generation of private bytes. A new generation must get a fresh
+ * slot even if we can apply all its edits in place. */
+export type CachedImage = {
+  bytes: Uint8Array;
+  module?: WeakRef<WebAssembly.Module>;
+};
+
 /** Private to one compiler. The input is the guest's unexposed byte buffer. */
 export type PostLinkCache = {
-  last?: { input: Uint8Array; output: Uint8Array };
+  last?: CachedImage & { input: Uint8Array };
 };
 
 function identical(a: Uint8Array, b: Uint8Array) {

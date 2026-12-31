@@ -9,7 +9,10 @@ import {
   readArtifact,
   runWasm,
 } from "@voyd-lang/js-host";
-import { createArtifactReader } from "@voyd-lang/js-host/artifact.js";
+import {
+  cloneModule,
+  createArtifactReader,
+} from "@voyd-lang/js-host/artifact.js";
 import {
   bindCapabilities,
   selectExternals,
@@ -20,7 +23,7 @@ import {
   type Documentation,
 } from "./selfhost/documentation.js";
 import { host, program } from "./program.js";
-import type { PostLinkCache } from "./selfhost/post-link.js";
+import type { CachedImage, PostLinkCache } from "./selfhost/post-link.js";
 import type { CompileOptions, CreateSdkOptions } from "./shared.js";
 import type {
   PerformanceCost,
@@ -74,7 +77,7 @@ export function createSelfHostedCore(
     : ("compile_changes" as const);
   const postLinkCache: PostLinkCache | undefined = session ? {} : undefined;
   let lastIndex: SelfHostedAnalysis["modules"] | undefined;
-  let lastImage: Uint8Array | undefined;
+  let lastImage: CachedImage | undefined;
   let generation = 0;
   async function project({
     entryName,
@@ -220,19 +223,22 @@ export function createSelfHostedCore(
         : undefined);
     const project = explained?.project ?? changes?.project ?? (raw as Project);
     const { output, api } = project;
+    let linked: CachedImage | undefined;
     if (image && delta?.patched) {
-      for (const { offset, bytes } of delta.writes) image.set(bytes, offset);
+      for (const { offset, bytes } of delta.writes)
+        image.bytes.set(bytes, offset);
       // Clients may mutate or transfer the result. Post-link may retain its
       // input as the key for a cached output. Neither can share our buffer.
-      output.wasm = image.slice();
-    }
+      output.wasm = image.bytes.slice();
+      linked = delta.writes.length ? { bytes: image.bytes } : image;
+    } else if (canPatch && generation === current && output.success)
+      linked = { bytes: output.wasm.slice() };
     const analysis = analysisOf(
       project,
       output.diagnostics,
       previous && changes ? { previous, changes } : undefined,
     );
-    if (canPatch && generation === current && output.success)
-      lastImage = delta?.patched ? image : output.wasm.slice();
+    if (generation === current) lastImage = linked;
     if (
       incremental &&
       generation === current &&
@@ -243,7 +249,7 @@ export function createSelfHostedCore(
       Object.keys(analysis.modules).length === project.sources.length
     )
       lastIndex = analysis.modules;
-    return { output, api, analysis, costs: explained?.costs };
+    return { output, api, analysis, costs: explained?.costs, linked };
   }
   return {
     ...host(isolate),
@@ -358,6 +364,7 @@ export function createSelfHostedCore(
           api,
           analysis,
           costs,
+          linked,
         } = (await project({
           entryName: "compile_project",
           explainCosts: options.explainCosts,
@@ -366,26 +373,32 @@ export function createSelfHostedCore(
         })) as Pick<Project, "output" | "api"> & {
           analysis: SelfHostedAnalysis;
           costs?: PerformanceCost[];
+          linked?: CachedImage;
         };
         const { diagnostics } = result;
         if (!result.success) return { success: false, diagnostics, analysis };
-        const { wasm, wasmText } =
-          inputs.optimize && inputs.optimizeWasm !== false
-            ? (await import("./selfhost/post-link.js")).postLink(
-                result.wasm,
-                inputs.emitWasmText,
-                postLinkCache,
-              )
-            : {
-                wasm: result.wasm,
-                wasmText: inputs.emitWasmText
-                  ? await disassemble(result.wasm)
-                  : undefined,
-              };
-        const module = await WebAssembly.compile(
-          wasm as Uint8Array<ArrayBuffer>,
-        );
+        const release = inputs.optimize && inputs.optimizeWasm !== false;
+        const { wasm, wasmText } = release
+          ? (await import("./selfhost/post-link.js")).postLink(
+              result.wasm,
+              inputs.emitWasmText,
+              postLinkCache,
+            )
+          : {
+              wasm: result.wasm,
+              wasmText: inputs.emitWasmText
+                ? await disassemble(result.wasm)
+                : undefined,
+            };
+        // Post-link has its own cache keyed by all its input bytes. Only
+        // an exact hit in the corresponding stage can reuse compiled code.
+        const image = release ? postLinkCache?.last : linked;
+        const previous = image?.module?.deref();
+        const module =
+          (previous && cloneModule(previous)) ??
+          (await WebAssembly.compile(wasm as Uint8Array<ArrayBuffer>));
         const artifact = artifactFor(module);
+        if (image) image.module = new WeakRef(module);
         return {
           success: true,
           wasm,
