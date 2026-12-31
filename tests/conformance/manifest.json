@@ -4636,6 +4636,15 @@
           }
         },
         {
+          "id": "runtime.inference.overload-fallback",
+          "title": "an incompatible second argument rules out a more specific overload and leaves the generic call available",
+          "entryName": "overload_fallback",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "runtime.inference.callback-first",
           "title": "later argument types reach callbacks without replaying or reordering arguments",
           "entryName": "callback_first",

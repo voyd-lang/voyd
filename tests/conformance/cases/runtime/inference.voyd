@@ -283,6 +283,16 @@ pub fn variant_overload() -> i32
     Hit: 0
     Miss { reason }: reason
 
+fn pair_value<T, U>(left: T, right: U) -> i32 = 2
+fn pair_value(left: Box<i32>, right: Box<bool>) -> i32 = left.value
+
+pub fn overload_fallback() -> i32
+  let number = make(40)
+  let flag = make(true)
+  let fallback = pair_value(number, number)
+  assert(fallback == 2)
+  fallback + pair_value(number, flag)
+
 type Fields<T> = { ...T }
 type Notes = { second: String } & { count?: i32 }
 type Edited<T> = { first: bool, ...Reordered<bool, T>, ...Notes, second: i32 }

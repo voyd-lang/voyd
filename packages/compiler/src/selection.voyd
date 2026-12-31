@@ -118,6 +118,9 @@ pub fn bind_arguments(d: Decl, labels: Array<String>) -> Optional<Array<i32>>
     let orders = direct_orders
     if i < orders.len():
       return orders.at(i)
+  // The final parameter cannot exchange places with a bound prefix.
+  if i < labels.len() and i + 1 == d.params.len():
+    return None {}
   let prefix_count = i
   var positions = Array<i32>(capacity: d.params.len())
   for j in 0..<d.params.len():

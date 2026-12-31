@@ -49,17 +49,30 @@ pub fn resolve_call(~w: World, b: Body, { query: Query, args: Arguments }) -> De
   for arg in args.written:
     if arg.kind is ExprKind::Lambda:
       check_jumps(~w.types, arg, loop: false)
+  // Try the first highest score before checking lower-ranked candidates.
+  var first = 0
+  for i in 1..<options.len():
+    if options.at(i).chosen.score > options.at(first).chosen.score:
+      first = i
+  let fallback = options.at(first)
+  // For an invalid call the editor collects member choices from failed
+  // probes too. Keep those checks in declaration order at a cursor.
+  let completing = w.trace.enabled and w.trace.member.start >= 0
   var best = missing
-  var fallback = missing
-  for option in options:
-    if option.chosen.score > fallback.chosen.score:
-      fallback = option
+  if not completing and applicable(w, b, option: fallback, query: query):
+    best = fallback
+  for i in 0..<options.len():
+    if not completing and i == first:
+      continue
+    let option = options.at(i)
     if option.chosen.score < best.chosen.score:
       continue
     if not applicable(w, b, option: option, query: query):
       continue
     if option.chosen.score == best.chosen.score:
       best.chosen.ambiguous = true
+      if not completing and best.chosen.score == fallback.chosen.score:
+        break
     else:
       best = option
   // If none fit, checking the most specific signature in the real body

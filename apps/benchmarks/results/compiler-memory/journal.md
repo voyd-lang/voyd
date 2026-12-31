@@ -2146,3 +2146,42 @@ allocation estimate by about 2.5 MB, but added a dependent load in the
 parser. Frozen time moved from 178.76 to 180.36 ms, and the merged
 workload's median process peak moved from 640,136 to 870,976 KiB
 over four rounds. Kept the original representation.
+
+## Check the most specific overload first
+
+Keep the first highest score as the diagnostic fallback. Prove its
+applicability before trying lower scores. If the probe fails, continue
+in declaration order, skipping only the probe already performed. A tie
+between applicable top choices is ambiguous. At a member cursor keep
+the original traversal, because failed probes contribute to completion
+on invalid code. Also reject an unmatched final label when the entire
+preceding prefix already occupies its parameters.
+
+For 720 free functions of one name and one call per type, five checks
+after three warmups gave these V8 medians in ms.
+
+| Argument | Before | After |
+| --- | ---: | ---: |
+| Concrete object | 292.36 | 191.23 |
+| Object followed by generic argument | 444.36 | 250.04 |
+| Common label | 283.92 | 183.25 |
+| Distinct labels | 35.70 | 28.65 |
+
+Three rotations measured 177.21 vs 176.99 ms on the frozen input
+and 280.67 vs 280.92 on the merged input. Native main was 1,405.20
+vs 1,411.62 ms. Frozen process peaks were 500,864 vs 499,904 KiB.
+Main hit its higher peak in one of three control processes and two
+of three updated processes, moving the median from 597,984 to
+833,952 KiB. A later set with the same updated compiler gave
+628,816, 843,024 and 825,344. Keep evaluating both workloads.
+
+A different change shared the empty receiver set for free functions.
+It removed another 64,663 constructions but the second major collection
+in the measurement loop then left 108–109 MB live. The frozen median
+reached 667,184 KiB. That change was dropped.
+
+Both compilers passed the new portable generic fallback case. Compared
+438 calls with reordered concrete, generic, numeric, grouped
+and labeled arguments plus 312 method cases. Compared 720 editor
+requests including 546 with errors and 460 with receiver details.
+Bootstrap, host, inspections, diagnostics and 84 binaries matched.
