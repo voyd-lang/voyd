@@ -2267,3 +2267,23 @@ conformance, host, SDK, inspection and editor tests passed. All
 compared public surfaces and diagnostics matched. The changed
 runtime affected 81 of 84 binaries. Linking four older runtimes
 produced identical bytes on all three tested compiler inputs.
+
+## Compare large byte views with the Node primitive when available
+
+The shared byte checker runs on compiler inputs, ABI metadata and
+post-link hits. Use Node's native comparator on the original views
+when the runtime provides the built-in module. Keep the portable
+word and tail loop for browser workers. Both paths check every byte.
+
+A 1,209,624-byte equal input took 95.66 vs 20.52 microseconds.
+A manual eight-word unroll took 78.65. Three pairs of 650 edits on
+the merged input measured 2.055 vs 1.925 ms median and 6.114 vs
+5.159 ms p95 (median of the three percentiles). Four earlier pairs
+of 600 edits measured 2.078 vs 1.946 ms. Every edit matched its
+expected digest and reused the frozen artifact.
+
+Ran the comparator in a separate realm with and without Node, checking
+aligned and unaligned views, zero and partial words and mismatches
+near both ends. Replayed 332 compiler edits and 714 release and mixed
+mode builds including buffer transfers and overlapping requests.
+The SDK, host and self-host suites passed.

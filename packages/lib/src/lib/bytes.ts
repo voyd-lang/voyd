@@ -3,6 +3,7 @@
 export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   if (a === b) return true;
   if (a.length !== b.length) return false;
+  if (compare) return compare(a, b) === 0;
   let i = 0;
   if ((a.byteOffset | b.byteOffset) % 4 === 0) {
     const count = a.length >>> 2;
@@ -14,3 +15,8 @@ export function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
   for (; i < a.length; i++) if (a[i] !== b[i]) return false;
   return true;
 }
+
+// Node's native comparison accepts Uint8Array views directly. Keep the
+// word loop for workers and browsers without importing a Node module.
+const compare =
+  globalThis.process?.getBuiltinModule?.("node:buffer")?.Buffer.compare;
