@@ -5,6 +5,7 @@ use src::runtime_symbols::{
 }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
+use src::runtime::spans::shared_without_tail
 use src::runtime_schema::all
 
 pub fn define_text(~m: Module) -> void
@@ -65,7 +66,7 @@ pub fn define_text(~m: Module) -> void
           field("TextSpan", "bytes", of: local("v")),
           i32_add(field("TextSpan", "start", of: local("v")), local("start")),
           local("n"),
-          num(0)
+          num(shared_without_tail)
         ]
       )
     ]
@@ -224,8 +225,11 @@ pub fn define_text(~m: Module) -> void
     body: [
       assign("bytes", field("TextSpan", "bytes", of: local("v"))),
       when_true(
-        i32_and(field("TextSpan", "tail", of: local("v")), i32_le_u(local("n"), length(local("bytes")))),
-        [set_field("TextSpan", "tail", of: local("v"), value: num(0))],
+        i32_and(
+          i32_ne(field("TextSpan", "shared", of: local("v")), num(shared_without_tail)),
+          i32_le_u(local("n"), length(local("bytes")))
+        ),
+        [set_field("TextSpan", "shared", of: local("v"), value: num(shared_without_tail))],
         otherwise: [
           assign("used", field("TextSpan", "length", of: local("v"))),
           assign("cap", i32_mul(local("used"), num(2))),
@@ -235,7 +239,7 @@ pub fn define_text(~m: Module) -> void
           call("copyBytes", [local("bytes"), num(0), local("v"), num(0), local("used")])
         ]
       ),
-      call("text.new", [local("type"), local("bytes"), num(0), local("n"), num(1)])
+      call("text.new", [local("type"), local("bytes"), num(0), local("n"), num(0)])
     ]
   )
 
@@ -252,7 +256,7 @@ pub fn define_text(~m: Module) -> void
   define(~m, rt_buffer_new(),
     params: [slot("type", "i32")],
     results: ["eqref"],
-    body: [call("text.new", [local("type"), allocate(bytes_type(), num(16)), num(0), num(0), num(1)])]
+    body: [call("text.new", [local("type"), allocate(bytes_type(), num(16)), num(0), num(0), num(0)])]
   )
 
   define(~m, rt_operation("byte_buffer_new"),
@@ -335,10 +339,7 @@ fn resize_bytes() -> Inst
   when_true(
     i32_or(
       field("TextSpan", "shared", of: local("v")),
-      i32_or(
-        i32_eqz(field("TextSpan", "tail", of: local("v"))),
-        i32_gt_u(local("end"), length(field("TextSpan", "bytes", of: local("v"))))
-      )
+      i32_gt_u(local("end"), length(field("TextSpan", "bytes", of: local("v"))))
     ),
     [
       assign("v",
@@ -346,7 +347,12 @@ fn resize_bytes() -> Inst
       ),
       call(rt_write(), [local("place"), local("v")])
     ],
-    otherwise: [set_field("TextSpan", "length", of: local("v"), value: local("end"))]
+    // Fresh spans start uncached. Only an in-place append changes
+    // the visible byte range of a span that already exists.
+    otherwise: [
+      set_field("TextSpan", "length", of: local("v"), value: local("end")),
+      set_field("TextSpan", "hash", of: local("v"), value: num(0))
+    ]
   )
 
 // Extend the first string once, then copy each remaining span in order.

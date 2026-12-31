@@ -67,7 +67,11 @@ pub fn define_values(~m: Module) -> void
 
   define(~m, rt_share_leaf(),
     params: [slot("v", "eqref")],
-    body: [set_field("Obj", "shared", of: cast("Obj", local("v")), value: num(1))]
+    // Sharing a buffer again must preserve any consumed tail.
+    body: [
+      set_field("Obj", "shared", of: cast("Obj", local("v")),
+        value: i32_or(field("Obj", "shared", of: cast("Obj", local("v"))), num(1)))
+    ]
   )
 
   define(~m, "opaque",

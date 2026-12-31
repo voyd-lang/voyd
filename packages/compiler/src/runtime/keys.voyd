@@ -583,10 +583,21 @@ pub fn define_keys(~m: Module) -> void
     ]
   )
 
+  // Cache the hash of this precise byte range with the initial seed.
+  // Zero is a valid hash and deliberately recomputes. A user Hasher
+  // continues its own stream in key.mixBytes with an arbitrary seed.
   define(~m, "key.hashText",
     params: [slot("a", "eqref")],
     results: ["i32"],
-    body: [call("key.mixBytes", [num(-2128831035), local("a")])]
+    locals: [slot("text", "TextSpan"), slot("hash", "i32")],
+    body: [
+      assign("text", cast("TextSpan", local("a"))),
+      assign("hash", field("TextSpan", "hash", of: local("text"))),
+      when_true(local("hash"), [give(local("hash"))]),
+      assign("hash", call("key.mixBytes", [num(-2128831035), local("a")])),
+      set_field("TextSpan", "hash", of: local("text"), value: local("hash")),
+      local("hash")
+    ]
   )
 
   define(~m, "key.mixBytes",

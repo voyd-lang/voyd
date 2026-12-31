@@ -5,6 +5,12 @@ use src::runtime::declarations::all
 use src::runtime_schema::all
 use src::runtime::layout::all
 
+// A fresh buffer (0) can grow in place. A snapshot sets the shared
+// bit (1), but one successor can still append beyond the visible range.
+// Slices and spans whose successor consumed that space set both bits
+// (3). This leaves a full word for the hash without growing TextSpan.
+pub let shared_without_tail = 3
+
 pub fn define_spans(~m: Module) -> void
   structure(~m, "TextSpan",
     fields: object_fields(
@@ -12,7 +18,7 @@ pub fn define_spans(~m: Module) -> void
         slot("bytes", "Bytes"),
         slot("start", "i32"),
         slot("length", "i32", mutable: true),
-        slot("tail", "i32", mutable: true)
+        slot("hash", "i32", mutable: true)
       ]
     ),
     parent: "Obj"
@@ -23,12 +29,15 @@ pub fn define_spans(~m: Module) -> void
       slot("bytes", "Bytes"),
       slot("start", "i32"),
       slot("n", "i32"),
-      slot("tail", "i32")
+      slot("shared", "i32")
     ],
     results: ["TextSpan"],
     body: [
       construct("TextSpan",
-        [num(7), local("type"), num(0), local("bytes"), local("start"), local("n"), local("tail")]
+        [
+          num(kind_text), local("type"), local("shared"),
+          local("bytes"), local("start"), local("n"), num(0)
+        ]
       )
     ]
   )
@@ -38,7 +47,7 @@ pub fn define_spans(~m: Module) -> void
     results: ["eqref"],
     body: [
       call("text.new",
-        [local("type"), cast(bytes_type(), local("bytes")), local("start"), local("n"), num(0)]
+        [local("type"), cast(bytes_type(), local("bytes")), local("start"), local("n"), num(shared_without_tail)]
       )
     ]
   )

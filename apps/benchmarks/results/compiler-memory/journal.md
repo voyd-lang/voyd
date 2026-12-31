@@ -1629,3 +1629,27 @@ text, multiple files and both instrumentation settings. Also repeated
 the direct call and folded literal matrices (720 and 760 builds), code
 section boundary cases, bootstrap, compiler, SDK, host, conformance,
 inspection and binary checks.
+
+## Reuse hashes for exact byte ranges
+
+Memoize the initial-seed hash on each text span. Keep the arbitrary
+seed path for streaming custom hashers. A zero hash recomputes. Views
+start uncached and an in-place append clears the entry. A first trial
+with a separate byte for append eligibility grew each header. Reuse
+the existing shared bit field to distinguish a shared prefix with
+space for one successor from a slice or spent prefix. Sharing the
+latter again must preserve this distinction. Deliberately resetting
+the flag failed the expanded storage fixture at both optimization
+levels.
+
+Across four pairs, frozen full builds measured 191.91 to 186.97 ms
+and edits 2.80 to 2.86 ms. On merged main these were 307.08 to
+294.73 ms and 3.67 to 3.68 ms. Peaks were variable, including
+591,120 to 778,352 KiB before and 603,536 to 785,584 KiB after
+on main. Allocation counts were unchanged within four objects.
+The 262,144-lookup string loop fell from 5.52 to 2.64 ms on V8
+and 14.75 to 8.80 ms on Wasmtime before post-link. Release times
+fell from 6.67 to 3.00 and 12.16 to 7.12 ms. A native compiler
+run measured 1,610 to 1,601 ms. Bootstrap, storage, compiler,
+conformance, host, SDK, inspection, effect and public API checks
+passed. Recompiling the runtime changes the emitted runtime bytes.

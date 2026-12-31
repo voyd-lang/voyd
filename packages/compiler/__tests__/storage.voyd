@@ -146,6 +146,25 @@ pub fn text_keys() -> i32
   let absent = d["é🍎"] ?? [5, 6, 7]
   prior.len() * 100 + found.len() * 10 + absent.len()
 
+pub fn byte_keys() -> i32
+  let text = "aé🍏z"
+  let slice = text.slice(bytes: 1, len: 6)
+  var names = Dict<StringSlice, i32>()
+  names[slice] = 1
+  assert(names.contains("é🍏".slice(bytes: 0, len: 6)))
+  var data = ByteBuffer()
+  data.extend("é🍏".to_bytes())
+  let view = data.as_bytes()
+  var keys = Dict<Bytes, i32>()
+  keys[text.to_bytes().slice(from: 1, len: 6)] = 40
+  assert(keys.contains(view))
+  data.push(97)
+  assert(not keys.contains(data.as_bytes()))
+  keys[data.as_bytes()] = 2
+  data.extend(view)
+  assert(not keys.contains(data.as_bytes()))
+  (keys[view] ?? 0) + (keys["é🍏a".to_bytes()] ?? 0)
+
 // The first four keys hash to the final slot. The fifth probes from slot one.
 pub fn cluster() -> i32
   var m = Dict<i32, i32>()
@@ -351,8 +370,14 @@ pub fn fork() -> String
   let old = left.bytes.as_bytes()
   var right = left
   left.bytes.push(2)
+  // A new parent must preserve the fact that left consumed the tail
+  // beyond the shared prefix, even when sharing the same buffer again.
+  let wrapped = Builder { bytes: right.bytes }
+  var third = wrapped
+  third.bytes.push(4)
   right.bytes.push(3)
   assert(old.len() == 1 and old.at(0) == 1)
+  assert(wrapped.bytes.len() == 1 and third.bytes.as_bytes().at(1) == 4)
   assert(left.bytes.as_bytes().at(1) == 2 and right.bytes.as_bytes().at(1) == 3)
   "${prefix} ${a} ${b}"
 

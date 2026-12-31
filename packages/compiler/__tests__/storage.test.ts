@@ -167,6 +167,10 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(instance().text_keys()).toBe(123);
   });
 
+  it("keeps byte and slice keys stable across buffer growth", () => {
+    expect(instance().byte_keys()).toBe(42);
+  });
+
   it("preserves probes across the last slot and an empty custom hash stream", () => {
     const w = instance();
     expect(w.cluster()).toBe(4);
