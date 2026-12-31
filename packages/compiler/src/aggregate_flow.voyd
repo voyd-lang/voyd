@@ -1,7 +1,7 @@
 //! Connect each record expression to its producers and consumers.
 //! All members of a connected component must agree on one representation,
 //! including loop back edges, branch joins and mutually recursive calls.
-use src::aggregate_sources::{ Sources, constructor }
+use src::aggregate_sources::{ Sources, AggregateUses, constructor }
 use src::kinds::{ InstructionKind, TypeKind }
 use src::types::{ TypeDescriptor, field_index }
 use src::source::has_name
@@ -14,7 +14,7 @@ pub obj Flow {
   ends: Array<i32>, constants: Set<i32>
 }
 
-pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false }) -> Flow
+pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false, uses: AggregateUses }) -> Flow
   // Zero is the boxed boundary. A projection uses sink -1 because it
   // consumes just one scalar and never retains the record itself.
   let boxed = Region { ty: "", parent: 0, size: 0, boxed: true, fresh: false }
@@ -23,8 +23,15 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false 
     input, arrays, regions: [boxed], bindings: Array<Bindings>(capacity: count), first: 0,
     ends: Array<i32>(capacity: count), constants: Set<i32>()
   }
+  // An untouched function keeps its slot in the binding table. Its
+  // callers still need a zero sink for every argument.
+  let unchanged = Bindings { params: 0, slots: [], result: 0 }
   var index = 0
   for f in view.functions:
+    if not uses.needs_flow(index, arrays: arrays):
+      flow.bindings.push(unchanged)
+      index += 1
+      continue
     let fixed = input.fixed.contains(index)
     var arity = f.params.len()
     if not arrays:
@@ -45,7 +52,7 @@ pub fn analyze(view: ProgramCodegenView, input: Sources, { arrays: bool = false 
   flow.first = flow.regions.len()
   index = 0
   for f in view.functions:
-    if not f.suspending:
+    if not f.suspending and uses.needs_flow(index, arrays: arrays):
       let own = flow.bindings.at(index)
       visit(~flow, f.body, own: own, sink: own.result)
     flow.ends.push(flow.regions.len())
@@ -159,7 +166,7 @@ fn visit(~flow: Flow, node: IR, { own: Bindings, sink: i32 }) -> i32
     let target = flow.bindings.at(node.slot)
     var i = 0
     for arg in args:
-      let param = target.slots.at(i)
+      let param = if target.slots.is_empty(): 0 else: target.slots.at(i)
       if arg.ty == "never":
         mark(~flow, param)
       visit(~flow, arg, own: own, sink: param)

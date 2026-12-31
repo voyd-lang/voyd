@@ -2287,3 +2287,47 @@ aligned and unaligned views, zero and partial words and mismatches
 near both ends. Replayed 332 compiler edits and 714 release and mixed
 mode builds including buffer transfers and overlapping requests.
 The SDK, host and self-host suites passed.
+
+## Rule out irrelevant aggregate passes in one walk
+
+Classify function signatures, locals and bodies once using the
+existing tag, record and packed array candidates. Include direct
+callee signatures, equality operands and folded literals. Packed
+array accesses may introduce tags or scalar records. Keep a shared
+zero binding for unchanged functions so scalar targets are valid
+destinations even when their callers run both flow passes.
+
+On the merged input, aggregate flow visits fell from 344,916 to
+57,302 and tag rewrites from 171,921 to 100,876. The classification
+adds lookups, but total string table probes fell from 1,665,383 to
+1,433,737. Constructors fell from 6,666,467 to 6,651,516.
+
+* Three rotated Wasmtime samples measured 1,427.71 vs 1,384.73 ms,
+  consistent with a prior 1,436.55 vs 1,385.15. Folding classification
+  into the suspension check instead measured 1,429.31 ms.
+* V8 on the same input measured 280.94 vs 278.03 ms with peaks
+  of 580,432 vs 701,824 KiB. Frozen measured 177.14 vs 176.08 ms
+  and 487,552 vs 485,072 KiB. Too much variation for a memory claim.
+* Five generated 1,600-function inputs on V8 measured 51.56 vs
+  52.59 ms for scalars, 60.88 vs 59.34 for tags, 67.39 vs 66.31
+  for records, 106.06 vs 100.78 for arrays and 112.13 vs 109.97
+  for a mix. A scan still costs time in scalar-heavy programs.
+
+Extended the aggregate fixture with a packed caller feeding a
+scalar function. Checked 432 generated programs involving payload
+and empty unions, records, multiple array widths, constants, callbacks
+and cleanup. All 864 binary, surface and cost comparisons and 648
+executions passed. The bootstrap, compiler, conformance, host, SDK,
+inspection and editor checks passed with identical compared outputs.
+
+## Rejected caching projected locations
+
+Keeping the last field projection on the parent saved 238,884
+constructions but created a cycle. After 14 batches of 32,768
+operations, Wasmtime's deferred reference counter retained 128 MiB
+of guest GC heap vs 64 KiB. A separate loop-local cache preserved
+the 64 KiB result and saved 43,062 constructions. On 262,144 repeated
+operations V8 took 2.51 vs 2.39 ms with a stable parent but 2.98 vs
+3.30 when the parent changed. Wasmtime measured 12.41 vs 11.77 and
+13.95 vs 14.17. Merged compiler times were 280.47 vs 283.36 ms on V8
+and 1,432 vs 1,429 on Wasmtime. Neither strategy ships.

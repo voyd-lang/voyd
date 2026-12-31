@@ -56,6 +56,13 @@ pub fn capture(n: i32) -> i32
   let saved = () => p.x
   saved() + p.y
 
+obj Count { value: i32 }
+fn next_count(n: i32) -> i32 = n + 1
+
+pub fn packed_call(n: i32) -> i32
+  let values = [Count { value: n }]
+  next_count(values.at(0).value)
+
 trait Fetch
   resume fn read(self) -> i32
 
@@ -93,6 +100,9 @@ describe.each(levels)("record scalar replacement (%s)", (level) => {
     const w = instance();
     expect(w.run(0)).toBe(-4);
     expect(w.run(100_001)).toBe(-99_999);
+    // The caller runs both flow passes. The scalar callee has no
+    // aggregate slots, but its argument still needs a destination.
+    expect(w.packed_call(41)).toBe(42);
   });
 
   it("preserves mixed scalar widths, signed zero and guarded initialization", () => {

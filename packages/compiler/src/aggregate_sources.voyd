@@ -117,3 +117,69 @@ pub fn constructor(s: Sources, node: IR) -> bool
     if field.name == "" or i == record.labels.len() or record.args.at(i).ty != field.ty:
       return false
   true
+
+// One classification walk can rule out all three aggregate passes.
+// A direct call also uses its target's signature, even when the actual
+// argument is a subtype, erased, or never returns.
+pub obj AggregateUses { priv flags: Array<i32>, priv calls: Array<i32> }
+let tag_bit = 1
+let record_bit = 2
+let array_bit = 4
+let all_uses = 7
+
+impl AggregateUses
+  pub fn tag_call(self, index: i32) -> bool = bit_and(self.calls.at(index), tag_bit) != 0
+
+  pub fn tags(self, index: i32) -> bool = bit_and(self.flags.at(index), tag_bit) != 0
+
+  pub fn needs_flow(self, index: i32, { arrays: bool }) -> bool
+    bit_and(self.flags.at(index), if arrays: array_bit else: record_bit) != 0
+
+obj Scan { types: Dict<String, i32>, calls: Array<i32>, literals: Dict<i32, IR> }
+
+pub fn uses_for(view: ProgramCodegenView, input: Sources, {
+  tags: Dict<String, TypeDescriptor>, arrays: Dict<String, TypeDescriptor>
+}) -> AggregateUses
+  var types = Dict<String, i32>()
+  // Only fieldless objects and unions can be tags. Record shapes
+  // have at least one field, so their keys cannot overlap.
+  for info in tags:
+    types[info.key] = tag_bit
+  for info in input.shapes:
+    types[info.key] = record_bit
+  // A packed read or write can introduce a tag or a scalar record.
+  for info in arrays:
+    types[info.key] = all_uses
+  var calls = Array<i32>(capacity: view.functions.len())
+  for f in view.functions:
+    var signature = types[f.result] ?? 0
+    for ty in f.params:
+      signature = bit_or(signature, types[ty] ?? 0)
+    calls.push(signature)
+  let possible = Scan { types, calls, literals: input.literals }
+  var flags = Array<i32>(capacity: view.functions.len())
+  for f in view.functions:
+    var used = calls.at(flags.len())
+    if not f.suspending:
+      for ty in f.locals:
+        used = bit_or(used, types[ty] ?? 0)
+      if used != all_uses:
+        used = scan(possible, f.body, used: used)
+    flags.push(used)
+  AggregateUses { flags, calls }
+
+fn scan(p: Scan, node: IR, { used: i32 }) -> i32
+  var next = bit_or(used, p.types[node.ty] ?? 0)
+  if node.kind is InstructionKind::Call:
+    next = bit_or(next, p.calls.at(node.slot))
+  if node.kind is InstructionKind::Runtime:
+    // Constant folding also runs for primitives without a region.
+    if node.name == "constant" and p.literals.contains(node.slot):
+      next = bit_or(next, record_bit)
+    if node.name == "equal" and not node.types.is_empty():
+      next = bit_or(next, p.types[node.types.at(0)] ?? 0)
+  for child in node.args:
+    if next == all_uses:
+      break
+    next = scan(p, child, used: next)
+  next

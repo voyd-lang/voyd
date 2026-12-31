@@ -1,8 +1,8 @@
 //! Flatten proven record flows into native parameters, locals and Wasm
 //! multi-value results. Keep the original checked signatures in reflection.
 use src::aggregate_flow::{ Bindings, Flow, analyze, expanded, lowers }
-use src::aggregate_sources::{ source, sources }
-use src::compact_arrays::pack_arrays
+use src::aggregate_sources::{ source, sources, uses_for }
+use src::compact_arrays::{ array_shapes, pack_arrays }
 use src::compact_tags::{ lower_tags, tag_types }
 use src::ids::local_slot
 use src::kinds::InstructionKind
@@ -31,9 +31,11 @@ pub fn native_functions(program: ProgramCodegenView, {
     return native
   let input = sources(view, opaque: opaque, instrument: instrument)
   let tags = tag_types(view.types)
-  pack_arrays(~view, input, tags: tags.types, packing: packing)
-  lower_tags(~view, tags, fixed: input.fixed)
-  let flow = analyze(view, input)
+  let shapes = array_shapes(view, input, tags: tags.types, packing: packing)
+  let uses = uses_for(view, input, tags: tags.types, arrays: shapes)
+  pack_arrays(~view, input, shapes: shapes, uses: uses)
+  lower_tags(~view, tags, fixed: input.fixed, uses: uses)
+  let flow = analyze(view, input, uses: uses)
   var cursor = Cursor { next: flow.first, changes: 0, blocks: [], first, indices: Dict<String, i32>() }
   var index = 0
   for f in view.functions:
