@@ -1,6 +1,7 @@
 //! Solve the interprocedural effect and access equations before checking
 //! row promises. A recursive call can discover a request after its caller
 //! has finished type checking. The same summaries supply the public ABI.
+use src::callback_types::{ CallbackPrefix, Callbacks, callback_index }
 use src::call_graph::{
   Adjacency, Edge, Seeds, activate, body, call_edge, direct_callers, empty_seeds, has_seeds, incoming, reachable_callers
 }
@@ -13,7 +14,7 @@ use src::contracts::requirement_scope
 use src::effect_calls::Study
 use src::effect_flow::summarize
 use src::effect_scopes::unsafe_cleanup
-use src::effect_values::{ Summary, callback_types, empty_summary, recursive_paths }
+use src::effect_values::{ Summary, empty_summary }
 use src::handlers::expand_handlers
 use src::modules::{ home, Graph, resolve, type_index }
 use src::names::{ base_name, row_spec, type_args }
@@ -23,17 +24,31 @@ use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
 use src::types::{ Types, fail, type_at, type_count }
 
-// The pure prefix can skip the presence test, but still needs a separate
-// proof before reusing empty summaries. Share that proof only among probes
-// of the same checked program.
-pub obj PurePrefix { targets: i32, types: i32, inactive?: Ref<Optional<Array<Summary>>> }
+// Both memo cells belong to one batch of template probes. Even when
+// the concrete program is pure, its first effectful extension still
+// needs a separate proof before it can reuse empty summaries.
+pub obj EffectPrefix {
+  pure_targets: i32, pure_types: i32,
+  priv inactive?: Ref<Optional<Array<Summary>>>, priv callbacks?: Ref<Optional<CallbackPrefix>>
+}
+
+pub fn template_prefix(w: World, verified: Array<Summary>) -> EffectPrefix
+  let callbacks = Ref<Optional<CallbackPrefix>>(None {})
+  // A successful concrete check returns one summary per target unless
+  // the entire program passed the fast purity check.
+  if verified.is_empty() and w.targets.len() > 0:
+    return EffectPrefix {
+      pure_targets: w.targets.len(), pure_types: w.types.order.len(),
+      inactive: Ref<Optional<Array<Summary>>>(None {}), callbacks
+    }
+  EffectPrefix { pure_targets: 0, pure_types: 0, callbacks }
 
 pub fn verify_effects(~w: World, prior: Array<Summary>, {
-  pure: PurePrefix = PurePrefix { targets: 0, types: 0 }
+  prefix: EffectPrefix = EffectPrefix { pure_targets: 0, pure_types: 0 }
 }) -> Array<Summary>
-  if prior.is_empty() and not needs_analysis(w, pure):
+  if prior.is_empty() and not needs_analysis(w, prefix):
     return []
-  let callbacks = callback_types(w.types)
+  let callbacks = callback_index(w.types, shared: prefix.callbacks)
   // The caller supplies a verified prefix only while its dispatch tables
   // and handlers remain fixed. New callers can still specialize a symbolic
   // request in an existing handler (checked below).
@@ -41,10 +56,10 @@ pub fn verify_effects(~w: World, prior: Array<Summary>, {
   // contribute their own declared row and every possible target below.
   let scoped = w.prompts.len() > 0 or w.installations.len() > 0
   var verified = prior
-  if pure.targets > 0 and not scoped and w.dispatches.is_empty() and callbacks.is_empty() and
-    not w.trace.enabled and w.last_cleanup < 0 and w.functions.len() == pure.targets + 1 and
-    not w.targets.at(pure.targets).decl.row.is_empty():
-    verified = inactive_prefix(w, pure, callbacks: callbacks)
+  if prefix.pure_targets > 0 and not scoped and w.dispatches.is_empty() and callbacks.is_empty() and
+    not w.trace.enabled and w.last_cleanup < 0 and w.functions.len() == prefix.pure_targets + 1 and
+    not w.targets.at(prefix.pure_targets).decl.row.is_empty():
+    verified = inactive_prefix(w, prefix, callbacks: callbacks)
   var dependencies: Optional<Adjacency> = None {}
   var active = Array<bool>()
   if verified.is_empty():
@@ -127,18 +142,18 @@ obj Sources { edges: Array<Edge>, seeds: Seeds }
 // A single new function with a declared row is a seed. If the old
 // program had no seeds, all old summaries are empty. With no callbacks,
 // prompts or dispatch its graph is unchanged across probes.
-fn inactive_prefix(w: World, pure: PurePrefix, { callbacks: Set<String> }) -> Array<Summary>
-  let memo = match pure.inactive
+fn inactive_prefix(w: World, prefix: EffectPrefix, { callbacks: Callbacks }) -> Array<Summary>
+  let memo = match prefix.inactive
     Some { value }: value
     None: return []
   match memo.get()
     Some { value }: return value
     None: void
   var result = Array<Summary>()
-  if not has_seeds(contributors(w, callbacks, limit: pure.targets).seeds):
-    result = Array<Summary>(capacity: pure.targets)
+  if not has_seeds(contributors(w, callbacks, limit: prefix.pure_targets).seeds):
+    result = Array<Summary>(capacity: prefix.pure_targets)
     let empty = empty_summary()
-    for i in 0..<pure.targets:
+    for i in 0..<prefix.pure_targets:
       result.push(empty)
   // An empty array records a failed proof. Other probes must use the
   // complete solver too, without walking the prefix to ask again.
@@ -146,7 +161,7 @@ fn inactive_prefix(w: World, pure: PurePrefix, { callbacks: Set<String> }) -> Ar
     cell = Some { value: result }
   result
 
-fn contributors(w: World, callbacks: Set<String>, { limit: i32 = -1 }) -> Sources
+fn contributors(w: World, callbacks: Callbacks, { limit: i32 = -1 }) -> Sources
   let n = if limit < 0: w.functions.len() else: limit
   var graph = Sources { edges: [], seeds: empty_seeds() }
   for i in 0..<n:
@@ -186,10 +201,10 @@ fn visit(~graph: Sources, value: IR, { caller: FunctionId, w: World }) -> void
 // before the surrounding function is complete. Solve the same equations
 // over that callee's reachable targets, then over the full graph at the end.
 pub fn solve_reachable(w: World, ids: Array<i32>) -> Optional<Study>
-  infer(w, ids, callbacks: callback_types(w.types))
+  infer(w, ids, callbacks: callback_index(w.types))
 
 fn infer(w: World, ids: Array<i32>, {
-  callbacks: Set<String>, prior: Array<Summary> = [], dependencies?: Adjacency,
+  callbacks: Callbacks, prior: Array<Summary> = [], dependencies?: Adjacency,
   complete: bool = false, scoped: bool = true
 }) -> Optional<Study>
   let cleanup = complete and w.last_cleanup >= 0
@@ -200,7 +215,7 @@ fn infer(w: World, ids: Array<i32>, {
   let empty = empty_summary()
   for i in prior.len()..<w.functions.len():
     current.push(Ref(empty))
-  var study = Study { world: w, verified: prior, current, callbacks, paths: recursive_paths(w.types, callbacks), scoped, cleanup, resolved: [] }
+  var study = Study { world: w, verified: prior, current, callbacks, scoped, cleanup, resolved: [] }
   var pass = 0
   var pending = ids
   while true:
@@ -244,10 +259,10 @@ fn resolve_inputs(~study: Study) -> bool
         study.resolved.push(item)
   study.resolved.len() > before
 
-fn needs_analysis(w: World, pure: PurePrefix) -> bool
+fn needs_analysis(w: World, prefix: EffectPrefix) -> bool
   if w.requests.len() > 0 or w.prompts.len() > 0 or w.last_cleanup >= 0:
     return true
-  for slot in pure.targets..<w.targets.len():
+  for slot in prefix.pure_targets..<w.targets.len():
     let target = w.targets.at(slot)
     let row = target.decl.row
     if not row.is_empty() and row.at(0) != "#open":
@@ -255,7 +270,7 @@ fn needs_analysis(w: World, pure: PurePrefix) -> bool
   for site in w.dispatches:
     if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
-  for slot in pure.types..<type_count(w.types):
+  for slot in prefix.pure_types..<type_count(w.types):
     let info = type_at(w.types, type_id(slot))
     // Editors also need symbolic callback events in otherwise pure programs.
     if w.trace.enabled and info.kind is TypeKind::Function:

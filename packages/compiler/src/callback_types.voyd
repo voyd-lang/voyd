@@ -1,0 +1,170 @@
+//! Compute callback reachability and recursive paths for one study.
+//! Template checks can read the same concrete component without copying
+//! its sets when they introduce additional callable types.
+use src::ids::type_id
+use src::kinds::TypeKind
+use src::names::{ base_name, primitive }
+use src::source::has_name
+use src::types::{ TypeDescriptor, Types, describe, extends_concrete, type_at, type_count }
+
+obj CallbackGroup { active: Set<String>, paths: Dict<String, Array<String>> }
+pub obj CallbackPrefix { priv index: CallbackGroup, priv missing: Set<String> }
+pub obj Callbacks { priv concrete: CallbackGroup, priv extra?: CallbackGroup }
+
+impl Callbacks
+  pub fn contains(self, ty: String) -> bool
+    if self.concrete.active.contains(ty):
+      return true
+    match self.extra
+      Some { value }: value.active.contains(ty)
+      None: false
+
+  pub fn is_empty(self) -> bool
+    if not self.concrete.active.is_empty():
+      return false
+    match self.extra
+      Some { value }: value.active.is_empty()
+      None: true
+
+  pub fn paths(self, ty: String) -> Optional<Array<String>>
+    match self.extra
+      Some { value }:
+        if value.active.contains(ty):
+          return value.paths.get(ty)
+      None: void
+    self.concrete.paths.get(ty)
+
+// A template may point into the concrete types. Only reuse their result
+// if the concrete graph is intact and has no edge back into the suffix.
+pub fn callback_index(types: Types, { shared?: Ref<Optional<CallbackPrefix>> }) -> Callbacks
+  match shared
+    Some { value: cache }:
+      if extends_concrete(types):
+        let prefix = cache.get() ?? remember_callbacks(types, cache)
+        if independent(types, prefix):
+          let extra = find_callbacks(types, start: types.order.len(), end: type_count(types), known: prefix.index)
+          return Callbacks { concrete: prefix.index, extra }
+    None: void
+  Callbacks { concrete: find_callbacks(types, end: type_count(types)) }
+
+fn independent(types: Types, prefix: CallbackPrefix) -> bool
+  if prefix.missing.is_empty():
+    return true
+  for i in types.order.len()..<type_count(types):
+    if prefix.missing.contains(type_at(types, type_id(i)).id):
+      return false
+  true
+
+// Include callback results as well as the edges used for reachability.
+// A factory can close a recursive path through a type declared later.
+fn remember_callbacks(types: Types, cache: Ref<Optional<CallbackPrefix>>) -> CallbackPrefix
+  var missing = Set<String>()
+  for info in types.order:
+    if info.kind is TypeKind::Function and not info.args.is_empty():
+      let output = info.args.at(info.args.len() - 1)
+      if not types.table.contains(output):
+        missing.insert(output)
+    for field in info.fields:
+      if not types.table.contains(field.ty):
+        missing.insert(field.ty)
+    for variant in info.variants:
+      if not types.table.contains(variant):
+        missing.insert(variant)
+    if (array_type(info) or dictionary(info)) and not types.table.contains(element_type(info)):
+      missing.insert(element_type(info))
+  let result = CallbackPrefix { index: find_callbacks(types, end: types.order.len()), missing }
+  cache.update() do(~saved):
+    saved = Some { value: result }
+  result
+
+// Find every container that can carry a callback. Edges from a new type
+// into an active concrete type also seed the work list.
+fn find_callbacks(types: Types, { start: i32 = 0, end: i32, known?: CallbackGroup }) -> CallbackGroup
+  var parents = Dict<String, Array<String>>()
+  var work = Array<String>()
+  for slot in start..<end:
+    let info = type_at(types, type_id(slot))
+    let ty = info.id
+    if info.kind is TypeKind::Function or base_name(ty) == "#fn":
+      work.push(ty)
+      continue
+    for field in info.fields:
+      edge(~parents, ty, child: field.ty)
+    for variant in info.variants:
+      edge(~parents, ty, child: variant)
+    if array_type(info) or dictionary(info):
+      edge(~parents, ty, child: element_type(info))
+  var active = Set<String>()
+  var paths = Dict<String, Array<String>>()
+  match known
+    Some { value }:
+      for item in parents:
+        if value.active.contains(item.key):
+          work.extend(item.value)
+    None: void
+  var i = 0
+  while i < work.len():
+    let ty = work.at(i)
+    if active.insert(ty):
+      work.extend(parents[ty] ?? Array<String>())
+    i += 1
+  // A path returning to a new root cannot pass through a concrete type.
+  // Such a return would have required an edge back into the suffix.
+  recursive_paths(~paths, types, active: active, start: start, end: end)
+  CallbackGroup { active, paths }
+
+pub fn dictionary(info: TypeDescriptor) -> bool
+  info.kind is TypeKind::Builtin and info.name == "Dict"
+
+pub fn element_type(info: TypeDescriptor) -> String
+  info.args.at(if dictionary(info): 1 else: 0)
+
+pub fn array_type(info: TypeDescriptor) -> bool
+  info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
+
+fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
+  if not primitive(child):
+    parents.update_or_insert(child, default: () => Array<String>()) do(~items):
+      items.push(parent)
+
+// A recursive data type may store the same leaf at arbitrarily many depths.
+// Share its origin across those depths, just as array indices share .value.
+// Keep siblings distinct. A factory that returns the enclosing type
+// contributes a .() projection, so only invoking it unfolds its result.
+fn recursive_paths(~result: Dict<String, Array<String>>, types: Types, {
+  active: Set<String>, start: i32, end: i32
+}) -> void
+  for slot in start..<end:
+    let info = type_at(types, type_id(slot))
+    if not active.contains(info.id) or (info.fields.is_empty() and info.variants.is_empty()):
+      continue
+    var paths = Array<String>()
+    cycles(~paths, types, active: active, root: info.id, ty: info.id, path: "", seen: [])
+    if not paths.is_empty():
+      result.set(info.id, paths)
+
+fn cycles(~paths: Array<String>, types: Types, {
+  active: Set<String>, root: String, ty: String, path: String, seen: Array<String>
+}) -> void
+  if not active.contains(ty):
+    return
+  if ty == root and path != "":
+    if not has_name(paths, path):
+      paths.push(path)
+    return
+  if has_name(seen, ty):
+    return
+  var next = seen
+  next.push(ty)
+  let info = describe(types, ty)
+  if info.kind is TypeKind::Function:
+    let output = info.args.at(info.args.len() - 1)
+    cycles(~paths, types, active: active, root: root, ty: output, path: path + ".()", seen: next)
+    return
+  for variant in info.variants:
+    cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
+  for field in info.fields:
+    let suffix = if field.optional: ".value" else: ""
+    cycles(~paths, types, active: active, root: root, ty: field.ty, path: path + "." + field.name + suffix, seen: next)
+  if array_type(info) or dictionary(info):
+    cycles(~paths, types, active: active, root: root, ty: element_type(info), path: path + ".value", seen: next)

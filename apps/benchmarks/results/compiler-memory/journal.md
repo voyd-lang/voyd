@@ -2185,3 +2185,40 @@ Both compilers passed the new portable generic fallback case. Compared
 and labeled arguments plus 312 method cases. Compared 720 editor
 requests including 546 with errors and 460 with receiver details.
 Bootstrap, host, inspections, diagnostics and 84 binaries matched.
+
+## Reuse the concrete callback graph across template bodies
+
+Effect checking used to find every type that might contain a callback,
+including its recursive paths, for each template. Cache this graph on
+first use within one batch. Start a work list with the new function
+types and new parents of active concrete types. Keep the template set
+separate so adding one callback does not copy the concrete table.
+
+A probe replacing a concrete descriptor or defining a previously
+missing child falls back to the full walk. Missing children include
+factory results, which can close a recursive path even though every
+factory is already active. No cache crosses a concrete check.
+
+Three rotations of independent checks, median milliseconds
+
+| Body or concrete type | Templates | Previous | Shared |
+| --- | ---: | ---: | ---: |
+| Identity | 2,500 | 225.20 | 85.37 |
+| Array parameter | 2,500 | 229.78 | 97.10 |
+| Invoke a generic callback | 2,500 | 251.44 | 112.16 |
+| Keep a concrete callback | 2,500 | 238.69 | 95.47 |
+| One unique callback per concrete type | 1,800 | 304.19 | 75.05 |
+| Store each unique callback in a record | 1,800 | 1,175.05 | 92.06 |
+
+Only skipping probes without new callbacks left the third case
+quadratic. At 6,100 record cases separating the sets also improved
+on copying the concrete set, 370.37 to 308.86 ms. Merged compiler
+constructions fell from 7,002,867 to 6,791,891. Three process
+medians were 178.99 ms and 488,800 KiB frozen, 280.01 ms and
+653,056 KiB merged. Native merged was 1,429.61 ms.
+
+Added a direct check of factory cycles, sibling isolation and
+descriptor replacement to the existing type table test. Compared 672
+additional generated programs (462 valid), 54 effect executions, the
+editor and inspection corpus, diagnostics and all 84 binaries.
+Bootstrap and the compiler, SDK and host suites passed.

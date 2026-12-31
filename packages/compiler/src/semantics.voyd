@@ -21,7 +21,7 @@ use src::contracts::{ requirement_scope, validate }
 use src::declarations::{ abstract_scope, validate_types }
 use src::dependencies::reuse
 use src::dispatch::{ convert_value, finish_tables }
-use src::effects::{ PurePrefix, verify_effects }
+use src::effects::{ EffectPrefix, template_prefix, verify_effects }
 use src::effect_values::Summary
 use src::elements::{ markup_call, returns_markup }
 use src::element_inference::{ diagnose_element, element_signatures, local_element_hint }
@@ -233,7 +233,8 @@ fn remaining_bodies(~w: World, initial: World, {
         w.types.diagnostics.push(issue)
 
 fn check_program(~w: World, verified: Array<Summary>, {
-  replay: Array<Replacement> = [], previous?: Trace, pure: PurePrefix = PurePrefix { targets: 0, types: 0 }
+  replay: Array<Replacement> = [], previous?: Trace,
+  prefix: EffectPrefix = EffectPrefix { pure_targets: 0, pure_types: 0 }
 }) -> Array<Summary>
   let witnesses = w.witnesses.len()
   let requests = w.requests.len()
@@ -243,7 +244,7 @@ fn check_program(~w: World, verified: Array<Summary>, {
   var cursor = 0
   var result = Array<Summary>()
   var prior = verified
-  var i = verified.len() + pure.targets
+  var i = verified.len() + prefix.pure_targets
   var completed = Collected { locals: [], references: [] }
   if w.trace.enabled:
     collect(~completed, ~w.trace)
@@ -286,7 +287,7 @@ fn check_program(~w: World, verified: Array<Summary>, {
     if w.types.diagnostics.len() == 0:
       check_initializers(~w)
     if w.types.diagnostics.len() == 0:
-      result = verify_effects(~w, prior, pure: pure)
+      result = verify_effects(~w, prior, prefix: prefix)
     if i == w.targets.len():
       break
     // A newly materialized handler can change an existing prompt.
@@ -310,15 +311,7 @@ fn check_program(~w: World, verified: Array<Summary>, {
 fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [] }) -> void
   let g = w.types.graph
   let instances = for_templates(w.instances)
-  // A successful check with targets returns one summary per target unless
-  // the entire concrete program passed the fast purity check. A probe can
-  // still introduce the first effect and need summaries for both parts.
-  let pure = if verified.is_empty() and w.targets.len() > 0:
-    PurePrefix {
-      targets: w.targets.len(), types: w.types.order.len(), inactive: Ref<Optional<Array<Summary>>>(None {})
-    }
-  else:
-    PurePrefix { targets: 0, types: 0 }
+  let prefix = template_prefix(w, verified)
   var issues = Array<Issue>()
   var index = -1
   for d in g.declarations:
@@ -352,7 +345,7 @@ fn check_templates(~w: World, verified: Array<Summary>, { only: Array<Issue> = [
     let probe = register(~trial, declaration_id(index), bindings: scope)
     if trial.trace.enabled:
       trial.trace.template = index
-    let summaries = check_program(~trial, verified, pure: pure)
+    let summaries = check_program(~trial, verified, prefix: prefix)
     if trial.trace.enabled:
       if generic and (trial.types.diagnostics.is_empty() or not summaries.is_empty()):
         inferred_effects(~trial, probe.index, summaries: summaries)

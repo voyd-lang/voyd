@@ -44,14 +44,14 @@ pub fn type_info(info: TypeDescriptor) -> TypeInfo
 pub obj Types {
   graph: Graph, methods: MethodSymbols, order: Array<TypeDescriptor>, table: Dict<String, i32>,
   applications: Specializations<TypeId>,
-  priv probing: bool, priv probe_names: Dict<String, i32>, priv probe_order: Array<TypeDescriptor>,
+  priv probing: bool, priv revised: bool, priv probe_names: Dict<String, i32>, priv probe_order: Array<TypeDescriptor>,
   shapes: Array<String>, aliases: Dict<String, String>, requirements: Dict<i32, i32>, diagnostics: Array<Issue>, depth: i32
 }
 
 pub fn types_for(graph: Graph) -> Types
   var types = Types {
     graph, methods: method_symbols(graph), applications: specializations<TypeId>(), order: [], shapes: [], table: Dict<String, i32>(), aliases: Dict<String, String>(),
-    probing: false, probe_names: Dict<String, i32>(), probe_order: [],
+    probing: false, revised: false, probe_names: Dict<String, i32>(), probe_order: [],
     requirements: Dict<i32, i32>(), diagnostics: graph.diagnostics, depth: 0
   }
   for id in ["void", "bool", "i32", "i64", "u32", "u64", "f32", "f64", "String", "never"]:
@@ -92,7 +92,12 @@ pub fn put_type(~types: Types, info: TypeDescriptor) -> void
     if info.origin >= 0 and not info.args.is_empty():
       remember_type(~types.applications, declaration_id(info.origin), args: info.args, names: types.table, target: id)
   else:
+    if types.probing:
+      types.revised = true
     types.order[existing] = info
+
+pub fn extends_concrete(types: Types) -> bool
+  types.probing and not types.revised
 
 pub fn type_count(types: Types) -> i32 = types.order.len() + types.probe_order.len()
 

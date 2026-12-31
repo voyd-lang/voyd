@@ -1,13 +1,13 @@
 //! Each callable leaf keeps its provenance through projection, storage and
 //! returns. A symbolic leaf refers to one input path. Substitution at a
 //! call site replaces just that leaf and retains operation-level masks.
+use src::callback_types::{ Callbacks, array_type, dictionary, element_type }
 use src::diagnostics::{ DiagnosticCode, Issue, error }
-use src::ids::type_id
 use src::kinds::TypeKind
-use src::names::{ after, base_name, field_key, primitive, row_spec, type_args }
+use src::names::{ after, base_name, field_key, row_spec, type_args }
 use src::places::Place
 use src::source::{ Span, decimal, has_name, prefix }
-use src::types::{ TypeDescriptor, Types, describe, type_at, type_count }
+use src::types::{ Types, describe }
 
 pub obj Origin {
   field: String, input: i32, member: String, trait_id: String,
@@ -128,49 +128,8 @@ pub fn select_field(items: Array<Origin>, path: String) -> Array<Origin>
       result.push(selected)
   result
 
-// Find every container that can carry a callback, including through
-// recursive types. A tree of repeated plain fields can have exponentially
-// many paths but only a few types. Traverse those edges once per study.
-pub fn callback_types(types: Types) -> Set<String>
-  var parents = Dict<String, Array<String>>()
-  var work = Array<String>()
-  for slot in 0..<type_count(types):
-    let info = type_at(types, type_id(slot))
-    let ty = info.id
-    if info.kind is TypeKind::Function or base_name(ty) == "#fn":
-      work.push(ty)
-      continue
-    for field in info.fields:
-      edge(~parents, ty, child: field.ty)
-    for variant in info.variants:
-      edge(~parents, ty, child: variant)
-    if array_type(info) or dictionary(info):
-      edge(~parents, ty, child: element_type(info))
-  var active = Set<String>()
-  var i = 0
-  while i < work.len():
-    let ty = work.at(i)
-    if active.insert(ty):
-      work.extend(parents[ty] ?? Array<String>())
-    i += 1
-  active
-
-fn dictionary(info: TypeDescriptor) -> bool
-  info.kind is TypeKind::Builtin and info.name == "Dict"
-
-fn element_type(info: TypeDescriptor) -> String
-  info.args.at(if dictionary(info): 1 else: 0)
-
-pub fn array_type(info: TypeDescriptor) -> bool
-  info.kind is TypeKind::Builtin and (info.name == "Array" or info.name == "FixedArray")
-
-fn edge(~parents: Dict<String, Array<String>>, parent: String, { child: String }) -> void
-  if not primitive(child):
-    parents.update_or_insert(child, default: () => Array<String>()) do(~items):
-      items.push(parent)
-
 pub fn parameters(types: Types, ty: String, {
-  active: Set<String>, input: i32, path: String = "", seen: Array<String> = []
+  active: Callbacks, input: i32, path: String = "", seen: Array<String> = []
 }) -> Array<Origin>
   var result = Array<Origin>()
   if not active.contains(ty) or has_name(seen, ty):
@@ -234,48 +193,6 @@ pub fn parameters(types: Types, ty: String, {
   if array_type(info) or dictionary(info):
     result.extend(parameters(types, element_type(info), active: active, input: input, path: path + ".value", seen: ancestors))
   result
-
-// A recursive data type may store the same leaf at arbitrarily many depths.
-// Share its origin across those depths, just as array indices share .value.
-// Keep siblings distinct. A factory that returns the enclosing type
-// contributes a .() projection, so only invoking it unfolds its result.
-pub fn recursive_paths(types: Types, active: Set<String>) -> Dict<String, Array<String>>
-  var result = Dict<String, Array<String>>()
-  for slot in 0..<type_count(types):
-    let info = type_at(types, type_id(slot))
-    if not active.contains(info.id) or (info.fields.is_empty() and info.variants.is_empty()):
-      continue
-    var paths = Array<String>()
-    cycles(~paths, types, active: active, root: info.id, ty: info.id, path: "", seen: [])
-    if not paths.is_empty():
-      result.set(info.id, paths)
-  result
-
-fn cycles(~paths: Array<String>, types: Types, {
-  active: Set<String>, root: String, ty: String, path: String, seen: Array<String>
-}) -> void
-  if not active.contains(ty):
-    return
-  if ty == root and path != "":
-    if not has_name(paths, path):
-      paths.push(path)
-    return
-  if has_name(seen, ty):
-    return
-  var next = seen
-  next.push(ty)
-  let info = describe(types, ty)
-  if info.kind is TypeKind::Function:
-    let output = info.args.at(info.args.len() - 1)
-    cycles(~paths, types, active: active, root: root, ty: output, path: path + ".()", seen: next)
-    return
-  for variant in info.variants:
-    cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
-  for field in info.fields:
-    let suffix = if field.optional: ".value" else: ""
-    cycles(~paths, types, active: active, root: root, ty: field.ty, path: path + "." + field.name + suffix, seen: next)
-  if array_type(info) or dictionary(info):
-    cycles(~paths, types, active: active, root: root, ty: element_type(info), path: path + ".value", seen: next)
 
 pub fn fold_paths(sources: Array<Origin>, paths: Array<String>) -> Array<Origin>
   var result = Array<Origin>()

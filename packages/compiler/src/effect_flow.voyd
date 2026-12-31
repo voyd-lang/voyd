@@ -75,7 +75,7 @@ fn evaluate(~frame: Frame, study: Study, { value: IR, read: bool = true }) -> Va
   if evaluated.sources.is_empty():
     return evaluated
   var result = evaluated
-  match study.paths.get(value.ty)
+  match study.callbacks.paths(value.ty)
     Some { value: paths }: result.sources = fold_paths(result.sources, paths)
     None: void
   if value.limit != "":
@@ -170,7 +170,7 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
       // Unfold just the selected edge. The next recursive read will
       // project the same abstract leaves, without growing the summary.
       if not stored.is_empty():
-        for path in study.paths.get(value.args.at(0).ty) ?? Array<String>():
+        for path in study.callbacks.paths(value.args.at(0).ty) ?? Array<String>():
           if path == field or prefix(path, field + "."):
             include(~result.sources, stored, at: after(path, field.byte_len()))
     if op == "cell":

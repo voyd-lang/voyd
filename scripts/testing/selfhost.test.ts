@@ -342,14 +342,16 @@ function functionBody(wat: string, name: string) {
 
 it("interns recursive types and ordered specializations within one analysis", async () => {
   const compiler = await loadSelfHostedCompiler(stage.rebuilt);
-  const source = String.raw`use src::context::register
+  const source = String.raw`use src::callback_types::{ CallbackPrefix, callback_index }
+use src::context::register
 use src::ids::{ FunctionId, TypeId, declaration_id, function_id, type_id }
+use src::kinds::TypeKind
 use src::modules::{ Request, link }
 use src::semantics::world_for
 use src::source::{ SourceFile, decimal, origin }
 use src::specializations::{ for_templates, remember_function, remember_type, specializations, specialized }
 use src::type_identity::same_type
-use src::types::{ Types, describe, for_probe, type_at, type_count, type_for, type_present, types_for }
+use src::types::{ Field, Types, describe, descriptor, for_probe, put_type, type_at, type_count, type_for, type_present, types_for }
 
 fn shared_prefix() -> void
   let owner = declaration_id(0)
@@ -391,6 +393,34 @@ fn shared_prefix() -> void
 fn resolve(~types: Types, spelling: String) -> String
   type_for(~types, spelling, module: types.graph.entry, span: origin("/src/model.voyd"))
 
+fn callback_paths(initial: Types) -> void
+  var types = initial
+  let make = descriptor("#fn<Next>", kind: TypeKind::Function {}, name: "#fn", args: ["Next"])
+  put_type(~types, make)
+  var holder = descriptor("Holder", kind: TypeKind::Object {}, name: "Holder")
+  holder.fields.push(Field { name: "make", ty: make.id, visible: true, optional: false, doc: "" })
+  put_type(~types, holder)
+  let shared = Ref<Optional<CallbackPrefix>>(None {})
+  let base = callback_index(for_probe(types), shared: shared)
+  assert(base.contains("Holder") and base.paths("Holder") is None)
+  let owner = Field { name: "owner", ty: "Holder", visible: true, optional: false, doc: "" }
+  // A private type can inherit a callback. Only Next closes the
+  // factory's return path through an existing type.
+  for name in ["Other", "Next", "Other"]:
+    var trial = for_probe(types)
+    var child = descriptor(name, kind: TypeKind::Object {}, name: name)
+    child.fields.push(owner)
+    put_type(~trial, child)
+    let index = callback_index(trial, shared: shared)
+    assert(index.contains(name))
+    if name == "Next":
+      assert(index.paths("Holder") == Some { value: [".make.().owner"] })
+    else:
+      assert(index.paths("Holder") is None and not index.contains("Next"))
+  var replaced = for_probe(types)
+  put_type(~replaced, descriptor("Holder", kind: TypeKind::Object {}, name: "Holder"))
+  assert(not callback_index(replaced, shared: shared).contains("Holder"))
+
 pub fn main() -> i32
   shared_prefix()
   let file = "/src/model.voyd"
@@ -398,6 +428,7 @@ pub fn main() -> i32
   let graph = link(Request { entry: file, root: "/src", files: [SourceFile { file, source }],
     packages: [], include_tests: false, optimize: true }, [])
   var w = world_for(graph)
+  callback_paths(w.types)
   let node = resolve(~w.types, "Node<i32>")
   assert(describe(w.types, node).fields.at(0).ty == node)
   let pair = resolve(~w.types, "Pair<i32,bool>")
