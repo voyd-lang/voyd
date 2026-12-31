@@ -32,16 +32,34 @@ pub fn relocate(~map: Locations, ~code: Mappings, { end: WasmOffset }) -> void
 
 obj Lines { id: i32, starts: Array<i32> }
 
-pub fn source_map(map: Mappings, sources: Array<SourceFile>, { base: WasmOffset }) -> Bytes
-  var paths = Array<String>()
+// Offsets within the code section change independently of source
+// lines. Retain the original file order for subsequent local links.
+pub obj LineIndex { priv paths: Array<String>, priv files: Dict<String, Lines> }
+
+pub fn line_index(sources: Array<SourceFile>) -> LineIndex
+  var paths = Array<String>(capacity: sources.len())
   var files = Dict<String, Lines>()
   for source in sources:
     let id = paths.len()
     paths.push(source.file)
     files[source.file] = Lines { id, starts: line_starts(source.source) }
+  LineIndex { paths, files }
+
+pub fn update_lines(~index: LineIndex, source: SourceFile, { id: i32 }) -> Optional<bool>
+  let prior = index.files[source.file]?
+  if prior.id != id:
+    return None {}
+  let starts = line_starts(source.source)
+  if starts == prior.starts:
+    return Some { value: false }
+  index.files[source.file] = Lines { id, starts }
+  Some { value: true }
+
+pub fn source_map(map: Mappings, index: LineIndex, { base: WasmOffset }) -> Bytes
+  let files = index.files
   var json = ByteBuffer()
   json.extend("{\"version\":3,\"sources\":".to_bytes())
-  write_names(~json, paths)
+  write_names(~json, index.paths)
   json.extend(",\"names\":[],\"mappings\":\"".to_bytes())
   var last_offset = 0
   var last_file = 0

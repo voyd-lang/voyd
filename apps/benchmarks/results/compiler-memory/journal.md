@@ -2439,3 +2439,61 @@ repeated snapshots, overlapping appends, UTF-8 splits, escaped keys and
 all three optimization levels. Bootstrap, compiler, conformance, SDK,
 host, editor and inspection checks passed. Compared 538 diagnostics and
 84 public surfaces. Three binaries changed in the optimized mode.
+
+## Relink independent expressions when their shape changes
+
+A checked function consisting solely of closed scalar expressions and
+its parameters can replace a different such body with the same
+signature. Require the independent proof on both sides and a complete
+local check. Keep calls, literal folding transitions, nominal values,
+effects and cursor queries on their existing paths. Relink only when
+both the old encoded body and all its recorded source marks match the
+cached image. Private scalar scratch locals can move with the body.
+Changes in runtime requirements and panic site count still cause a
+complete emission. Recompute line starts only for changed files.
+
+Alternated the last exported calculation in the merged compiler plus
+four functions. Median of 11 edits after three warmups, in ms. Both
+compilers produced identical module hashes for both versions.
+
+| Change | Before | After |
+| --- | ---: | ---: |
+| Swap arguments of checked addition | 197.72 | 5.24 |
+| Rearrange multiplication and subtraction | 205.86 | 10.39 |
+| Insert a nested conditional | 206.39 | 10.27 |
+| Return a parameter or select one with a conditional | 205.41 | 9.43 |
+| Introduce an overflow site | 224.97 | 102.50 |
+
+The first four rechecked and emitted one function, reusing 1,486
+emissions. The last rechecked one and emitted all 1,487. In an
+intermediate comparison rebuilding the whole line index cost about
+2 ms per remap. Keeping it increased live heap after 81 edits from
+62.85 to 63.04 MB. A separate attempt to avoid an intermediate
+metadata buffer required sorting affected positions and retaining
+their encoded replacements. Total constructed payload was similar
+or higher on branch changes. Kept the direct walk of the span index.
+
+Extended the SDK cache regression. Bootstrap, compiler, conformance,
+host, SDK and editor checks passed. The 538 diagnostic, 84 binary and
+311 inspection comparisons matched. A generated mix of 2,976 cached
+builds (128 failures), 204 checks and 180 inspections compared with
+fresh results across all three optimization levels and both counter
+settings. Also repeated 864 resizing, 2,160 position, 720 direct call
+and 760 folded call comparisons, code length boundaries and repeated
+overwrites. A profile of the moved arithmetic case spent about 42%
+of time decoding metadata and 18% writing source maps.
+
+## Rejected parser sizing and shared labels
+
+Sharing the initial empty labels of short positional argument lists
+and reserving larger expression buffers saved 54,519 constructions
+and about 1.7 MB of estimated payload. The compiler matched 700
+generated cases. The frozen median moved from 172.42 to 171.99 ms,
+the merged input from 269.29 to 268.77 ms and Wasmtime from 1,355
+to 1,352 ms. Peak resident memory increased by about 96 MiB on
+both V8 inputs in one rotation. A repeat with the new linker raised
+the merged peak from 598,856 to 748,584 KiB and time from 280.02
+to 284.48 ms. Kept the smaller arrays. Passing an already resolved
+base name to variant lookup and a separate direct path for generic
+bodies each saved fewer than 6,000 constructions with little time
+difference and more calling conventions.

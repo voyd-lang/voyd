@@ -9,17 +9,39 @@ use src::source::{ Span, has_name }
 use src::tree::Expr
 
 pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, closed: bool }) -> bool
-  var signature = old
-  signature.body = next.body
-  if closed:
-    signature.span = next.span
-  if signature != next or not old.effects.is_empty() or old.suspending:
+  if not same_signature(old, next, moved: closed):
     return false
   var edits = Array<Edit>()
   if not differences(~edits, before, after: after, closed: closed):
     return false
   var cursor = 0
   equivalent(~cursor, old.body, next: next.body, edits: edits, closed: closed) and cursor == edits.len()
+
+fn same_signature(old: FunctionView, next: FunctionView, { moved: bool }) -> bool
+  var signature = old
+  signature.body = next.body
+  if moved:
+    signature.span = next.span
+  signature == next and old.effects.is_empty() and not old.suspending
+
+// An independent scalar expression can change shape after a complete
+// local check. Leave changes to or from a literal result on the path
+// that rebuilds folded uses. Calls and boxed values need a separate proof.
+pub fn scalar_replacement(old: FunctionView, next: FunctionView) -> bool
+  if old.body.kind is InstructionKind::Literal or next.body.kind is InstructionKind::Literal:
+    return false
+  same_signature(old, next, moved: true) and scalar_tree(old.body) and scalar_tree(next.body)
+
+fn scalar_tree(node: IR) -> bool
+  if not scalar(node.ty) and node.ty != "void" and node.ty != "never":
+    return false
+  if not (node.kind is InstructionKind::Literal | InstructionKind::Load | InstructionKind::Block |
+    InstructionKind::Unary | InstructionKind::Binary | InstructionKind::If | InstructionKind::Return):
+    return false
+  for child in node.args:
+    if not scalar_tree(child):
+      return false
+  true
 
 // Reachability may have renumbered calls or folded nullary calls to
 // literals. Keep live targets and apply all changes from the original

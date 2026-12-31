@@ -7,13 +7,13 @@ use src::binary::{ Runtime, leb, section, unsigned }
 use src::emit::function_body
 use src::kinds::InstructionKind
 use src::metadata::{ Site, metadata }
-use src::names::primitive
+use src::names::{ primitive, scalar }
 use src::optimize::promote_locals
 use src::program::{ FunctionView, ProgramCodegenView, Replacement }
 use src::relocations::{ References, references }
 use src::runtime_link::{ Layout, append_relocated }
-use src::source::SourceFile
-use src::source_map::{ Locations, Mappings, WasmOffset, line_starts, locations, source_map }
+use src::source::{ SourceFile, Span }
+use src::source_map::{ LineIndex, Locations, Mappings, WasmOffset, locations, source_map, update_lines }
 use src::storage::storage
 use src::wasm::Emitter
 
@@ -21,7 +21,7 @@ pub obj Overwrite { offset: i32, bytes: Bytes }
 pub obj Relink { image: Image, writes?: Array<Overwrite> }
 
 pub obj Image {
-  wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
+  wasm: Bytes, sources: Array<SourceFile>, lines: LineIndex, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
   base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>,
   // Only the latest fixed-length replacement for each changed body.
   // All offsets and marks still address the original byte sequence.
@@ -57,13 +57,15 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
   // Even a whitespace edit with unchanged offsets can move a source
   // position to another line. A new map can reuse the whole code section.
   var remap = false
+  var lines = image.lines
   for i in 0..<sources.len():
     let old = image.sources.at(i)
     let file = sources.at(i)
     if file.file != old.file:
       return None {}
-    if not remap and file.source != old.source and line_starts(file.source) != line_starts(old.source):
-      remap = true
+    if file.source != old.source:
+      let moved = update_lines(~lines, file, id: i)?
+      remap = remap or moved
   if image.pending.is_empty() and not remap and (send_writes or image.overlay.is_empty()):
     var next = image
     next.sources = sources
@@ -84,7 +86,11 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
     let f = current(index)
     let new = encode(f, runtime, index: index, image: image, base: base)
     if not old.valid or not new.valid or old.locations.has_call != new.locations.has_call or
-      old.sites.len() != new.sites.len() or old.locals != new.locals:
+      old.sites.len() != new.sites.len():
+      return None {}
+    // Scratch locals for checked arithmetic are private to the body.
+    // Their groups and all references are part of the replacement bytes.
+    if old.locals != new.locals and not (scalar_locals(old.locals) and scalar_locals(new.locals)):
       return None {}
     if not match_sites(~changes, base, before: old.sites, after: new.sites):
       return None {}
@@ -113,7 +119,7 @@ pub fn relink(image: Image, current: fn(i32) -> FunctionView, {
       writes.push(Overwrite { offset: image.base + image.starts.at(patch.index), bytes: patch.bytes })
       next.overlay[patch.index] = patch.bytes
     return Some { value: Relink { image: next, writes } }
-  let next = splice(image, patches, sources: sources, remap: remap, delta: delta, changes: changes)?
+  let next = splice(image, patches, sources: sources, lines: lines, remap: remap, delta: delta, changes: changes)?
   Some { value: Relink { image: next } }
 
 // The private runtime table omits source positions. Its remaining
@@ -152,11 +158,12 @@ fn same_calls(old: Bytes, new: Bytes, { image: Image, before: References, after:
 obj Patch { index: i32, bytes: Bytes, before: Locations, after: Locations }
 
 fn splice(image: Image, patches: Array<Patch>, {
-  sources: Array<SourceFile>, remap: bool, delta: i32, changes: Dict<i32, Movement>
+  sources: Array<SourceFile>, lines: LineIndex, remap: bool, delta: i32, changes: Dict<i32, Movement>
 }) -> Optional<Image>
   var next = image
   next.pending = []
   next.sources = sources
+  next.lines = lines
   var out = ByteBuffer()
   var pos = 0
   if remap:
@@ -191,7 +198,7 @@ fn splice(image: Image, patches: Array<Patch>, {
   if remap:
     next.map_start = out.len()
     if not next.marks.offsets.is_empty():
-      section(~out, id: 0, payload: source_map(next.marks, sources, base: WasmOffset { index: next.base }))
+      section(~out, id: 0, payload: source_map(next.marks, lines, base: WasmOffset { index: next.base }))
   next.wasm = out.as_bytes()
   Some { value: next }
 
@@ -200,45 +207,50 @@ fn splice(image: Image, patches: Array<Patch>, {
 // before substituting new instruction offsets. The size field excludes
 // local declarations and the prefix, as in source_map::relocate.
 fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
+  if patches.is_empty():
+    return true
   let marks = image.marks
-  var shifted = marks.offsets
-  var spans = marks.spans
+  var count = marks.offsets.len()
+  for patch in patches:
+    count += patch.after.body.len() - patch.before.body.len()
+  if count < 0:
+    return false
+  var shifted = Array<i32>(capacity: count)
+  var spans = Array<Span>(capacity: count)
   var cursor = 0
   var slot = 0
   var delta = 0
   for patch in patches:
     let start = image.starts.at(patch.index)
     let end = image.starts.at(patch.index + 1)
-    while slot <= patch.index:
-      if delta != 0:
-        image.starts[slot] = image.starts.at(slot) + delta
-      slot += 1
+    if delta != 0:
+      for i in slot..=patch.index:
+        image.starts[i] = image.starts.at(i) + delta
+    slot = patch.index + 1
     while cursor < marks.offsets.len() and marks.offsets.at(cursor) < start:
-      if delta != 0:
-        shifted[cursor] = marks.offsets.at(cursor) + delta
+      shifted.push(marks.offsets.at(cursor) + delta)
+      spans.push(marks.spans.at(cursor))
       cursor += 1
-    delta += patch.bytes.len() - (end - start)
-    if patch.before.body.len() != patch.after.body.len():
-      return false
-    for i in 0..<patch.before.body.len():
-      let old = patch.before.body.at(i)
-      let new = patch.after.body.at(i)
+    // First consume the exact old interval. A replacement may have
+    // more or fewer marks even with the same targets and panic sites.
+    for old in patch.before.body:
       if cursor >= marks.offsets.len() or marks.spans.at(cursor) != old.span or
         marks.offsets.at(cursor) != end - patch.before.size + old.offset:
         return false
-      if old.span != new.span:
-        spans[cursor] = new.span
-      shifted[cursor] = end + delta - patch.after.size + new.offset
       cursor += 1
     if cursor < marks.offsets.len() and marks.offsets.at(cursor) < end:
       return false
+    delta += patch.bytes.len() - (end - start)
+    for point in patch.after.body:
+      shifted.push(end + delta - patch.after.size + point.offset)
+      spans.push(point.span)
   if delta != 0:
-    while slot < image.starts.len():
-      image.starts[slot] = image.starts.at(slot) + delta
-      slot += 1
-    while cursor < marks.offsets.len():
-      shifted[cursor] = marks.offsets.at(cursor) + delta
-      cursor += 1
+    for i in slot..<image.starts.len():
+      image.starts[i] = image.starts.at(i) + delta
+  while cursor < marks.offsets.len():
+    shifted.push(marks.offsets.at(cursor) + delta)
+    spans.push(marks.spans.at(cursor))
+    cursor += 1
   image.marks.offsets = shifted
   image.marks.spans = spans
   true
@@ -254,6 +266,12 @@ fn isolated(f: FunctionView) -> bool
       return false
   for ty in f.locals:
     if not primitive(ty) and ty != "$place" and ty != "Bytes":
+      return false
+  true
+
+fn scalar_locals(locals: Array<String>) -> bool
+  for ty in locals:
+    if not scalar(ty):
       return false
   true
 

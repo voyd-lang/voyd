@@ -1559,6 +1559,51 @@ pub fn later(x: i32) -> i32 = adjust(x) + 1`,
   // Removing a checked addition changes the number of panic sites.
   expect((await compare(shiftedSource(0))).stats?.reusedEmission).toBe(0);
 
+  // Rebuild just the independent expression, including its scratch locals
+  // and any new or removed source marks. Keep the caller and its neighbour.
+  const calculation = (body: string, crlf = false) => ({
+    entryPath: "main.voyd",
+    files: {
+      "main.voyd": `use src::lib::calc
+pub fn main(x: i32, y: i32) -> i32 = calc(x, y)
+pub fn later(x: i32) -> i32 = 42 / x`,
+      "lib.voyd":
+        (crlf ? "// 🍋\r\n" : "// 🍋\n\n") +
+        `pub fn calc(x: i32, y: i32) -> i32 = ${body}`,
+    },
+    optimizationLevel: "voyd" as const,
+  });
+  const oneBody = {
+    checkedBodies: 1,
+    reusedBodies: 2,
+    emitted: 1,
+    reusedEmission: 2,
+  };
+  await compare(calculation("x + 2"));
+  for (const body of ["2 + x", "if x > y: x else: y + 2"]) {
+    expect((await compare(calculation(body))).stats).toMatchObject(oneBody);
+  }
+  // The panic site disappeared. Reuse checked bodies but rebuild metadata.
+  expect((await compare(calculation("x"))).stats).toMatchObject({
+    checkedBodies: 1,
+    reusedEmission: 0,
+  });
+  for (const body of [
+    "if x > y: x else: y",
+    "if x < 3: y else: if x > 9: x else: y",
+    "x",
+  ]) {
+    expect((await compare(calculation(body))).stats).toMatchObject(oneBody);
+  }
+  await compare(calculation("x + 1"));
+  expect((await compare(calculation("1 + x", true))).stats).toMatchObject(
+    oneBody,
+  );
+  expect((await compare(calculation("1 + x"))).stats).toMatchObject({
+    emitted: 0,
+    reusedEmission: 3,
+  });
+
   // Move a call inside an otherwise equal-size function, then grow the
   // body across a length-prefix boundary while shrinking its neighbour.
   const resize = (a: number, b: number, c: number) => ({

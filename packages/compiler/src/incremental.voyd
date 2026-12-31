@@ -8,7 +8,7 @@ use src::dependencies::{ Dependencies, count_replay, dependencies, include_liter
 use src::diagnostics::is_error
 use src::ids::function_id
 use src::kinds::DeclKind
-use src::local_edits::{ local_edit, project_edit }
+use src::local_edits::{ local_edit, project_edit, scalar_replacement }
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
 use src::observations::{ Trace, observations, replace_frame, same_names }
@@ -257,8 +257,12 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let next = w.functions.at(slot)
     if (moved and not closed) or not local_edit(old, next, before: before, after: after, closed: closed) or
       (initial.trace.enabled and not same_names(before, after)):
-      if not reusable or not isolated(w, slot, prior: prior) or
-        not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
+      // A different tree cannot be projected onto old calls. Require
+      // an independent body on both sides or a replaceable editor frame.
+      let scalar = closed and saved.deps.independent.at(slot) and scalar_replacement(old, next)
+      if not (scalar or reusable) or not isolated(w, slot, prior: prior):
+        return None {}
+      if reusable and not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
         return None {}
     current.deps.bodies[stored] = next
     if saved.settings.fold_literals and foldable(old):

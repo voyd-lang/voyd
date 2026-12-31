@@ -19,7 +19,7 @@ use src::relink::Image
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, append_relocated, link_runtime, mapped }
 use src::source::{ Compilation, SourceFile, decimal }
-use src::source_map::{ Mappings, WasmOffset, locations, relocate, source_map }
+use src::source_map::{ Mappings, WasmOffset, line_index, locations, relocate, source_map }
 use src::storage::{ AccessKind, storage }
 use src::suspension::analyze_suspension
 use src::program::{ FunctionView, Headers, ProgramCodegenView, headers }
@@ -324,14 +324,15 @@ pub fn assemble(result: Emission) -> Compilation
   // Keep this section last. A resized incremental link replaces it
   // from this byte through the end of the module.
   let map_start = out.len()
+  let lines = line_index(if input.cache is Some or not marks.offsets.is_empty(): sources else: [])
   if not marks.offsets.is_empty():
-    section(~out, id: 0, payload: source_map(marks, sources, base: WasmOffset { index: code_start }))
+    section(~out, id: 0, payload: source_map(marks, lines, base: WasmOffset { index: code_start }))
   let wasm = out.as_bytes()
   match input.cache
     Some { value }:
       value.update() do(~slot):
         slot = Some { value: Image {
-          wasm, sources, optimize: input.optimize, layout: linked.layout, tokens: meta.indices,
+          wasm, sources, lines, optimize: input.optimize, layout: linked.layout, tokens: meta.indices,
           artifact_start, positions: contract.positions,
           base: code_start, starts: input.starts, sites: input.sites, pending: [], overlay: Dict<i32, Bytes>(),
           size_offset, map_start, marks
