@@ -40,9 +40,19 @@ pub obj Assembly {
   priv starts: Array<i32>, priv sites: Array<i32>, priv cache?: Ref<Optional<Image>>
 }
 
-pub fn generate(program: ProgramCodegenView, runtime: Runtime, {
+// The original checked body graph is only needed by cost reports.
+// Return before planning suspension, representation and Wasm layout.
+pub type Generation = Compilation | Optimized
+
+obj Explanation { original: ProgramCodegenView, report: Ref<Array<Cost>> }
+obj Optimized {
+  view: ProgramCodegenView, runtime: Runtime, optimize: bool, sources: Array<SourceFile>,
+  aliases: Dict<String, String>, explanation?: Explanation, cache?: Ref<Optional<Image>>
+}
+
+pub fn plan(program: ProgramCodegenView, runtime: Runtime, {
   optimize: bool, sources: Array<SourceFile>, report?: Ref<Array<Cost>>, cache?: Ref<Optional<Image>>
-}) -> Emission
+}) -> Generation
   var view = program
   var diagnostics = Array<Issue>()
   let aliases = export_names(~diagnostics, runtime, functions: view.functions)
@@ -50,6 +60,21 @@ pub fn generate(program: ProgramCodegenView, runtime: Runtime, {
     return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(diagnostics) }
   let local_arrays = optimize and runtime.symbols.contains(rt_array_append("i32")) and runtime.symbols.contains(rt_array_set_local("i32"))
   optimize_functions(~view, optimize: optimize, local_arrays: local_arrays)
+  let explanation = match report
+    Some { value }: Some { value: Explanation { original: program, report: value } }
+    None: None {}
+  Optimized { view, runtime, optimize, sources, aliases, explanation, cache }
+
+pub fn generate(input: Generation) -> Emission
+  let task = match input
+    Compilation: return input
+    Optimized: input
+  var view = task.view
+  let runtime = task.runtime
+  let optimize = task.optimize
+  let aliases = task.aliases
+  let sources = task.sources
+  let cache = task.cache
   let graph = analyze_suspension(~view)
   let variants = plan_callbacks(view, targets: graph.host, optimize: optimize, instrument: runtime.instrument)
   var lowered = view
@@ -67,11 +92,11 @@ pub fn generate(program: ProgramCodegenView, runtime: Runtime, {
     runtime, meta: metadata(runtime, view, optimize: optimize), storage: storage(lowered, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }
-  match report
+  match task.explanation
     Some { value }:
-      let costs = explain(program, lowered, graph: graph, logical: view.functions, immutable: em.storage.immutable,
+      let costs = explain(value.original, lowered, graph: graph, logical: view.functions, immutable: em.storage.immutable,
         packed: em.meta.packed, optimize: optimize, direct_guards: runtime.symbols.contains(rt_guard_finally()))
-      value.update() do(~slot):
+      value.report.update() do(~slot):
         slot = costs
     None: void
   let functions = view.functions

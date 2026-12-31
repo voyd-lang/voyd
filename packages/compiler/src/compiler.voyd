@@ -9,7 +9,7 @@ use src::expanded_syntax::expansions
 use src::documentation::{ Documentation, document }
 use src::incremental::{ Settings, Stats, Update, discard, last_stats, publish_stats, update_analysis }
 use src::interfaces::{ Declaration, Interfaces, index_declarations }
-use src::linker::{ Assembly, Emission, assemble, generate }
+use src::linker::{ Assembly, Emission, Generation, assemble, generate, plan }
 use src::loader::{ LoadedGraph, Sources, load, load_workspace, parse_stats }
 use src::module_syntax::ParseStats
 use src::modules::{ Graph, Request, link }
@@ -42,13 +42,13 @@ pub fn parse_file(input: SourceFile) -> Parsed
   parsed_file(document.parsed)
 
 pub fn compile(request: Request, runtime: Bytes) -> Compilation
-  finish(build_source(request, runtime))
+  finish(emit_build(build_source(request, runtime)))
 
-fn build_source(request: Request, runtime: Bytes) -> Build
+fn build_source(request: Request, runtime: Bytes) -> Planned
   let rt = read_runtime(runtime)
   let graph = link(request, rt.library)
   let analysis = analyze(graph, include_tests: request.include_tests, fold_literals: request.optimize and not rt.instrument)
-  Build { output: build(request, rt, analysis: analysis, sources: graph.sources), diagnostics: analysis.diagnostics }
+  build(request, rt, analysis: analysis, sources: graph.sources)
 
 pub obj Project {
   derived: bool, output: Compilation, api: Interfaces, declarations: Array<Declaration>, sources: Array<SourceFile>
@@ -145,9 +145,14 @@ pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions
   let rt = project_runtime(runtime)
   publish(build_session(request, rt, options: options))
 
-fn build_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Pending
+// A suspending caller can keep its arguments in the continuation until
+// it returns. End each stage before consuming the next program graph.
+fn build_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Pending<Build>
+  emit_project(plan_session(request, rt, options: options))
+
+fn plan_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Pending<Planned>
   let ready = prepare_session(request, rt, options: options)
-  produce(request, rt, ready: ready, cache: options.cache, check_only: options.check_only)
+  plan_project(request, rt, ready: ready, cache: options.cache, check_only: options.check_only)
 
 // End the load frame before selecting reachable functions. Keep the
 // unpruned program out of the caller that will run the optimizer.
@@ -175,7 +180,8 @@ fn project(request: Request, rt: Runtime, {
 }) -> Changes
   let ready = select_project(prepare(request, rt, loaded: loaded, all_tests: all_tests,
     changes: changes, partial: partial, cache: false))
-  publish(produce(request, rt, ready: ready, report: report, cache: false, check_only: false))
+  let pending = plan_project(request, rt, ready: ready, report: report, cache: false, check_only: false)
+  publish(emit_project(pending))
 
 // Finish the declaration index before returning from the load and
 // check frames. A one-shot session can release syntax before lowering.
@@ -237,27 +243,32 @@ fn prepare(request: Request, rt: Runtime, {
 
 // Release the checking and lowering frames before relocating code and
 // serializing metadata. Preserve the public index and diagnostics.
+obj Planned { generation: Generation, diagnostics: Array<Issue>, cached_functions?: i32 }
 obj Build { output: Emission, diagnostics: Array<Issue> }
-obj Pending { build: Build, api: Interfaces, index: ProjectIndex }
+obj Pending<T> { build: T, api: Interfaces, index: ProjectIndex }
 
-fn produce(request: Request, rt: Runtime, {
+fn plan_project(request: Request, rt: Runtime, {
   ready: Prepared, report?: Ref<Array<Cost>>, cache: bool, check_only: bool
-}) -> Pending
+}) -> Pending<Planned>
   let update = ready.update
   let analysis = update.analysis
-  let output: Emission = if check_only:
+  let pending = if check_only:
     emitted.update() do(~slot):
       slot = ready.image
     let success = analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0))
-    Compilation { success, wasm: "".to_bytes(), diagnostics: [] }
+    let output = Compilation { success, wasm: "".to_bytes(), diagnostics: [] }
+    Planned { generation: output, diagnostics: analysis.diagnostics }
   else:
     if cache:
       cached_build(request, rt, update: update, image: ready.image, sources: ready.index.sources)
     else:
       build(request, rt, analysis: complete(analysis), sources: ready.index.sources, report: report)
-  Pending { build: Build { output, diagnostics: analysis.diagnostics }, api: analysis.api, index: ready.index }
+  Pending<Planned> { build: pending, api: analysis.api, index: ready.index }
 
-fn publish(ready: Pending) -> Changes
+fn emit_project(ready: Pending<Planned>) -> Pending<Build>
+  Pending<Build> { build: emit_build(ready.build), api: ready.api, index: ready.index }
+
+fn publish(ready: Pending<Build>) -> Changes
   let index = ready.index
   let project = Project {
     derived: index.derived, output: finish(ready.build), api: ready.api,
@@ -267,9 +278,8 @@ fn publish(ready: Pending) -> Changes
 
 fn cached_build(request: Request, rt: Runtime, {
   update: Update, image: Optional<Image>, sources: Array<SourceFile>
-}) -> Emission
+}) -> Planned
   let analysis = update.analysis
-  var stats = last_stats()
   if update.local:
     match image
       Some { value }:
@@ -277,19 +287,15 @@ fn cached_build(request: Request, rt: Runtime, {
           Some { value: next }:
             emitted.update() do(~slot):
               slot = Some { value: next }
+            var stats = last_stats()
             stats.emitted = value.pending.len()
             stats.reused_emission = live_count(analysis) - stats.emitted
             publish_stats(stats)
-            return Compilation { success: true, wasm: next.wasm, diagnostics: [] }
+            let output = Compilation { success: true, wasm: next.wasm, diagnostics: [] }
+            return Planned { generation: output, diagnostics: analysis.diagnostics }
           None: void
       None: void
-  let output = build(request, rt, analysis: complete(analysis), sources: sources, cache: emitted)
-  // A complete build returns immediately only on a diagnostic.
-  match output
-    Compilation: discard()
-    Assembly: stats.emitted = live_count(analysis)
-  publish_stats(stats)
-  output
+  build(request, rt, analysis: complete(analysis), sources: sources, cache: emitted)
 
 pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Inspection
   let rt = project_runtime(runtime)
@@ -333,10 +339,28 @@ pub fn document_project(request: Request, runtime: Bytes, namespace: String): So
 
 fn build(request: Request, rt: Runtime, {
   analysis: Analysis, sources: Array<SourceFile>, report?: Ref<Array<Cost>>, cache?: Ref<Optional<Image>>
-}) -> Emission
-  if analysis.diagnostics.len() > 0 and is_error(analysis.diagnostics.at(0)):
-    return Compilation { success: false, wasm: "".to_bytes(), diagnostics: [] }
-  generate(analysis.view, rt, optimize: request.optimize, sources: sources, report: report, cache: cache)
+}) -> Planned
+  let diagnostics = analysis.diagnostics
+  let cached_functions = if cache is Some: Some { value: analysis.view.functions.len() } else: None {}
+  let generation: Generation = if not diagnostics.is_empty() and is_error(diagnostics.at(0)):
+    Compilation { success: false, wasm: "".to_bytes(), diagnostics: [] }
+  else:
+    plan(analysis.view, rt, optimize: request.optimize, sources: sources, report: report, cache: cache)
+  Planned { generation, diagnostics, cached_functions }
+
+fn emit_build(ready: Planned) -> Build
+  let output = generate(ready.generation)
+  // Publish emission counts only on a full cached build. A failed
+  // emission must invalidate the snapshot and preserve the check counts.
+  match ready.cached_functions
+    Some { value }:
+      var stats = last_stats()
+      match output
+        Compilation: discard()
+        Assembly: stats.emitted = value
+      publish_stats(stats)
+    None: void
+  Build { output, diagnostics: ready.diagnostics }
 
 // Keep emission failures first and append any semantic warnings once.
 fn finish(value: Build) -> Compilation

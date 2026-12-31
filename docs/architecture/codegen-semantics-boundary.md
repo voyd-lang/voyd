@@ -25,6 +25,13 @@ With optimization enabled, [checked-view rewrites](../../packages/compiler/src/o
 
 [Instruction selection](../../packages/compiler/src/emit.voyd) writes Wasm binary instructions directly. [Suspension analysis](../../packages/compiler/src/suspension.voyd) chooses which functions need a [control-flow graph](../../packages/compiler/src/segments.voyd) and a [resumer](../../packages/compiler/src/resumable.voyd). Both paths call the same runtime operations. The [runtime linker](../../packages/compiler/src/runtime_link.voyd) removes unused helpers and adjusts calls, exports, start and element indices. The final binary includes its own [source map](../../packages/compiler/src/source_map.voyd) and [artifact metadata](../../packages/compiler/src/artifact.voyd).
 
+The [compiler session](../../packages/compiler/src/compiler.voyd) gives
+each large graph a separate lifetime. A one-shot build releases syntax
+after verification, then releases unreachable bodies before optimization.
+The linker's `plan` returns the optimized view. Only a cost report needs
+the original view alongside it. A one-shot check stops after verification
+and returns the same public interface and diagnostics.
+
 Once the body and adapter code is ready, `generate` returns an `Assembly`
 with encoded instructions, relocation inputs, source marks and function
 headers. This lets the compiler release the checked and lowered trees

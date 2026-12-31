@@ -1176,3 +1176,33 @@ analysis. Frozen checks measured 145.76 to 140.42 ms, main 214.99 to
 620 MiB. The 84 compiled modules were byte-identical. All 538
 diagnostic comparisons, 311 fresh and cached checks and inspections,
 1,303 compiler and conformance tests and 77 SDK and host tests passed.
+
+## End optimization before generating Wasm
+
+An SDK request can suspend to read a source. A caller that keeps the
+input in a local or as an intermediate argument may retain it until
+the continuation returns. Split optimization, emission and assembly
+into separate calls with distinct result types. Only cost reporting
+needs the original unoptimized program during emission. Capture the
+function count before optimization for full cached builds. Publish the
+count on successful emission, or discard the snapshot and preserve the
+check counts on a diagnostic. Keep the relink and check-only accounting
+on their original paths.
+
+Live heap on entry to suspension planning fell from 61.6 to 53.3 MB
+on main and from 47.8 to 41.6 MB on the frozen workload. At instruction
+emission the main figures were 65.8 and 57.7 MB. Holding the optimizer
+input as an argument in the same suspending frame eliminated these
+savings. On the full frozen run the median increased from 197.7 to
+203.8 ms over four pairs, with edits dropping from 3.17 to 3.01 ms
+and peak RSS from 572,240 to 527,416 KiB. In eleven alternating
+in-process full builds the three stages were within 2.1 ms of each
+other. On main, five pairs measured 316.89 to 313.79 ms full and
+3.88 to 3.76 ms edit. The median peaks were 783,552 and 636,464 KiB.
+An earlier three-pair sample had those peaks in the opposite order,
+645,616 and 894,800 KiB.
+
+Rebuilt from the seed. All 84 modules and 538 diagnostic sets matched
+the selection checkpoint. The 311 inspection and check comparisons,
+432 resized edits, 24 boundary checks, 54 resumption checks and
+compiler, conformance, SDK and host tests passed.
