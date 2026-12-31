@@ -26,7 +26,7 @@ export class Bridge {
   readonly #handles = new WeakMap<object, unknown>();
   #last?: WeakRef<object>[];
   #inputs?: WeakRef<object>[];
-  #originals?: WeakMap<object, string | Uint8Array>;
+  #compilerText?: WeakMap<object, string | Uint8Array>;
   readonly #components = new WeakMap<Operation, ComponentCall | null>();
   readonly #layouts = new WeakMap<
     RecordPlan,
@@ -392,11 +392,12 @@ export class Bridge {
   #text(value: string | Uint8Array) {
     // Source order is only a hint. Match the complete value after normal
     // file reads and validation, even when the caller reuses a mutable view.
-    const batch = value.length >= 64 ? this.#inputs : undefined;
+    // File paths and one-function sources are often the shortest inputs.
+    const batch = this.#inputs;
     const slot = batch && this.#last?.[batch.length];
     const previous = slot?.deref();
     if (batch && slot && previous) {
-      const old = this.#originals?.get(previous);
+      const old = this.#compilerText?.get(previous);
       if (
         typeof value === "string"
           ? old === value
@@ -424,7 +425,7 @@ export class Bridge {
       // Only recover original strings if encoding was lossless. Retain a
       // private byte snapshot for comparison and never return it directly.
       if (!string || !/[\ud800-\udfff]/u.test(value))
-        (this.#originals ??= new WeakMap()).set(ref, string ? value : bytes);
+        (this.#compilerText ??= new WeakMap()).set(ref, string ? value : bytes);
       batch.push(new WeakRef(ref));
     }
     return ref;
@@ -433,11 +434,22 @@ export class Bridge {
   #readText(value: unknown, type: string) {
     if (type !== "String" && type !== "Bytes") return this.raw(value);
     if (type === "String" && value && typeof value === "object") {
-      const original = this.#originals?.get(value);
+      const original = this.#compilerText?.get(value);
       if (typeof original === "string") return original;
     }
     const bytes = readBytes(this.#wasm, value);
-    return type === "String" ? decoder.decode(bytes) : bytes;
+    if (type === "Bytes") return bytes;
+    const text = decoder.decode(bytes);
+    // A session also returns immutable library sources loaded by the
+    // guest. Avoid caching every tiny identifier in an inspection.
+    if (
+      this.#inputs &&
+      bytes.length >= 64 &&
+      value &&
+      typeof value === "object"
+    )
+      (this.#compilerText ??= new WeakMap()).set(value, text);
+    return text;
   }
 
   #closure(value: unknown): Closure {

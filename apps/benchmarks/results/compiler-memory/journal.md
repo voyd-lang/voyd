@@ -1762,3 +1762,25 @@ requests, checks, failures, instrumentation and all three optimization
 levels. A further 1,152 comparisons varied code and source lengths.
 The direct session test applies individual writes, flushes them into
 a complete result and runs both exports after a width change.
+
+## Reuse short uploads and decoded compiler sources
+
+The previous threshold skipped most file paths and the complete
+one-function modules in the 500-file SDK workspace. Include short
+uploads in the same weak batch. Reuse a decoded library source
+while the compiler holds that exact Wasm string. Retain the threshold
+for guest output alone. Caching every identifier helped inspections
+but increased the heap after three main inspections and diagnostic
+collections from 58.94 to 62.27 MB. The selected changes left 59.08 MB
+and added 82 kB to one retained compile. Outside a compiler lease the
+ordinary host makes no new entries. Byte results always get fresh
+arrays.
+
+Across two runs with 101 edits per method, median compilation on the
+500-file workspace went from 1.86–1.92 to 1.03–1.06 ms. Checking went
+from 1.58–1.62 to 0.74–0.75 ms. The shorter inspection sample went
+from 8.41–8.54 to 7.58–7.63 ms. Two 530-edit runs on the main input
+went from 2.18–2.19 to 2.07 ms. The integrated version took 2.06 ms
+over 730 edits and 0.98 ms on 201 workspace edits. The SDK and host
+suites, including lossless encoding, byte snapshots and per-instance
+reuse, passed along with 244 further fresh comparisons.

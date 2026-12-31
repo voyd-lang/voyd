@@ -217,6 +217,7 @@ describe("host isolation", () => {
   });
 
   it("reuses immutable uploads only on the same compiler machine", async () => {
+    let reads = 0;
     const machine = () =>
       new Machine(
         { ...artifact, strings: ["", "String", "Bytes"] },
@@ -228,7 +229,10 @@ describe("host isolation", () => {
           $text: (type: number, bytes: Uint8Array) => ({ type, bytes }),
           $kind: () => Kind.Text,
           $type: (value: { type: number }) => value.type,
-          $byteLen: (value: { bytes: Uint8Array }) => value.bytes.length,
+          $byteLen: (value: { bytes: Uint8Array }) => {
+            reads++;
+            return value.bytes.length;
+          },
           $byte: (value: { bytes: Uint8Array }, i: number) => value.bytes[i],
         },
       ).bridge;
@@ -268,6 +272,17 @@ describe("host isolation", () => {
       );
     });
     expect(first.pack(source)).not.toBe(sent.string);
+    const path = (await upload(first, "🍏.voyd")).string;
+    expect((await upload(first, "🍏.voyd")).string).toBe(path);
+    expect((await upload(first, "🍎.voyd")).string).not.toBe(path);
+    // A source from the guest library never passed through the uploader.
+    const library = first.pack(source);
+    const before = reads;
+    for (let i = 0; i < 2; i++)
+      await first.withCompilerInputs(async () => {
+        expect(first.unpack(library)).toBe(source);
+      });
+    expect(reads - before).toBe(1);
   });
 
   it("reuses only byte-identical, validated metadata within a compiler session", () => {
