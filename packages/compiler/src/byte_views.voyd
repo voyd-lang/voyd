@@ -1,7 +1,8 @@
 //! Cache the backing array, start and length of an immutable Bytes
 //! parameter or local. Never cache the bytes themselves. The host
 //! may still write through a reference to that array.
-use src::ids::local_slot
+use src::call_graph::{ Adjacency, activate, add_caller, adjacency_list, body, empty_seeds, reachable_callers }
+use src::ids::{ function_id, local_slot }
 use src::kinds::InstructionKind
 use src::program::{ FunctionView, IR, get_slot, ir, sequence }
 use src::source::has_name
@@ -134,3 +135,57 @@ fn rewrite(offsets: Dict<i32, i32>, node: IR) -> IR
     args.push(rewrite(offsets, arg))
   value.args = args
   value
+
+// A direct call can pass the original text to a Bytes reader when all
+// its byte parameters and all forwarded uses observe only their ranges.
+// Propagate escapes backwards through forwarding calls, including cycles.
+// Use the lowered signature so a call with expanded lanes can opt out.
+pub fn byte_readers(functions: Array<FunctionView>) -> Dict<i32, Array<String>>
+  var callers = adjacency_list(functions.len(), links: 0)
+  var escapes = empty_seeds()
+  var readers = Dict<i32, Array<String>>()
+  for i in 0..<functions.len():
+    let f = functions.at(i)
+    if has_name(f.params, "Bytes"):
+      if f.suspending or not reads_bytes(~callers, f.body, caller: i, functions: functions):
+        activate(~escapes, body(function_id(i)))
+      else:
+        readers[i] = f.params
+  let blocked = reachable_callers(callers, escapes)
+  for i in 0..<functions.len():
+    if blocked.at(i):
+      readers.remove(i)
+  readers
+
+fn reads_bytes(~callers: Adjacency, node: IR, { caller: i32, functions: Array<FunctionView> }) -> bool
+  let inputs = functions.at(caller).params
+  if node.kind is InstructionKind::Load:
+    return node.slot >= inputs.len() or inputs.at(node.slot) != "Bytes"
+  if node.args.is_empty():
+    return true
+  let index = input_index(node)
+  for i in 0..<node.args.len():
+    let arg = node.args.at(i)
+    if arg.kind is InstructionKind::Load and arg.slot < inputs.len() and inputs.at(arg.slot) == "Bytes":
+      if arg.ty != "Bytes":
+        return false
+      if i == index:
+        continue
+      if not (node.kind is InstructionKind::Call):
+        return false
+      if node.slot < 0 or node.slot >= functions.len():
+        return false
+      let dest = functions.at(node.slot).params
+      if dest.len() != node.args.len() or dest.at(i) != "Bytes":
+        return false
+      add_caller(~callers, body(function_id(caller)), target: body(function_id(node.slot)))
+      continue
+    if not reads_bytes(~callers, arg, caller: caller, functions: functions):
+      return false
+  true
+
+pub fn call_owner(em: Emitter, node: IR, { arg: IR, index: i32 }) -> IR
+  let params = em.byte_inputs[node.slot] ?? []
+  if params.len() != node.args.len() or params.at(index) != "Bytes":
+    return arg
+  span_owner(arg)

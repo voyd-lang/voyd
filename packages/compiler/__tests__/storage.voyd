@@ -415,6 +415,15 @@ fn alternate_bytes(data: Bytes, next: Bytes, count: i32, sum: i32) -> i32
 pub fn alternate_views(input: Bytes) -> i32
   alternate_bytes(input.slice(from: 1, len: 2), "Z".to_bytes(), 3, 0)
 
+fn forward_bytes(data: Bytes, count: i32) -> Bytes
+  return_bytes(data, count)
+
+fn return_bytes(data: Bytes, count: i32) -> Bytes
+  if count == 0: data else: forward_bytes(data, count - 1)
+
+pub fn escaping_call(input: String) -> Bytes
+  forward_bytes(input.to_bytes(), 2)
+
 fn first_index(~calls: i32) -> i32
   calls += 1
   0

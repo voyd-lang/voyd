@@ -6,6 +6,7 @@ use src::runtime_schema::{ external_stub, project_signature, update_signature, d
   target_table, resume_table, project_table, update_table, table_offset }
 use src::aggregates::native_functions
 use src::artifact::artifact
+use src::byte_views::byte_readers
 use src::binary::{ Runtime, TypeSection, blob, leb, section, signature_index, type_section, unsigned }
 use src::callbacks::{ Binding, prepare_callbacks }
 use src::callback_lanes::plan_callbacks
@@ -93,6 +94,7 @@ pub fn generate(input: Generation) -> Emission
     native.results[view.functions.len() + i] = variants.results.at(i)
   lowered.functions = native.functions
   var em = Emitter {
+    byte_inputs: if optimize: byte_readers(lowered.functions) else: Dict<i32, Array<String>>(),
     runtime, meta, storage: storage(lowered, optimize: optimize),
     diagnostics: [], locals: [], params: 0, locations: locations(), recur: -1, nesting: 0
   }

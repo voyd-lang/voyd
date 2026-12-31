@@ -3876,3 +3876,46 @@ Ran two additional 90-input suites at all three levels on both engines,
 covering partial UTF-8 bytes, offset slices, mutually recursive calls,
 captures and dictionary keys. The storage regression checks the emitted
 view and exchanges arrays and ranges across a self tail call.
+
+## Pass an immutable text span to byte readers
+
+Prove a property of each direct callee on the lowered graph. Each Bytes
+parameter must be used only for length, indexed reads, checked byte slices,
+buffer extension or forwarding to the same kind of reader. Use reverse
+reachability so an escape in any member of a forwarding cycle blocks the
+whole chain. Reject suspension and uncertain argument positions. Leave
+slice checks and the original evaluation order intact. Partial relinks
+have no whole-program proof and keep the ordinary conversion. Their
+isolated bodies must already have primitive signatures.
+
+Full construction count on the merged input dropped from 5,907,309 to
+5,868,739. Four rotated processes measured 249.09 → 249.81 ms on the
+merged input and 160.26 → 162.36 ms frozen, with peaks moving in
+opposite directions. Two sets of microbenchmarks gave similar results.
+Here are the second medians for 262,144 iterations, in ms.
+
+| Operation | V8 Voyd | V8 release | Wasmtime Voyd | Wasmtime release |
+| --- | ---: | ---: | ---: | ---: |
+| Forwarded byte read | 0.307 → 0.303 | 1.091 → 0.541 | 4.087 → 0.991 | 2.393 → 0.881 |
+| Loop in reader | 0.367 → 0.359 | 0.953 → 0.749 | 3.119 → 1.560 | 1.810 → 1.053 |
+| One-byte substring | 1.773 → 1.854 | 2.798 → 1.940 | 7.768 → 4.440 | 5.976 → 3.651 |
+| Returned argument | 0.822 → 0.831 | 1.431 → 1.436 | 4.415 → 4.417 | 2.617 → 2.588 |
+
+The storage fixture inspects the recursive reader and the dynamic
+type returned through a mutually recursive pair. Bootstrap reproduced,
+1,418 tests passed, 538 diagnostic comparisons matched and nine of
+84 binaries changed. Repeated both 90-input suites for all levels
+on both engines, plus the alias, append, return, editor and incremental
+comparisons.
+
+## Evaluate capacity hints without changing the seed
+
+A disposable runtime and library added a checked ByteBuffer constructor
+with initial capacity. Compared that pair against the same code with
+reserve estimates at module, artifact, code, function and splice
+construction sites. Estimated payload fell from 228.60 to 222.56 MB.
+Over four processes the frozen median peak went from 575,144 to
+585,192 KiB and main from 568,520 to 659,792 KiB. Full builds went
+from 161.46 to 162.59 ms and 248.58 to 251.13 ms. Left out the change.
+Using a new library API in the compiler would require promoting a
+compatible seed. No seed files changed.

@@ -10,7 +10,7 @@ use src::runtime_symbols::{
 }
 use src::runtime_schema::{ bytes_type }
 use src::binary::{ float_bytes, signed, unsigned }
-use src::byte_views::{ byte_storage, cache_views, span_owner }
+use src::byte_views::{ byte_storage, cache_views, call_owner, span_owner }
 use src::collection_ops::{ collection, fixed }
 use src::metadata::{ intern, literal_slot, site }
 use src::record_code::{ construct, header }
@@ -216,8 +216,13 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       out.push(15)
     Unreachable: out.push(0)
     Call:
-      for arg in args:
-        emit(~em, ~out, value: arg, depth: depth)
+      for position in 0..<args.len():
+        let arg = args.at(position)
+        let input = if arg.kind is InstructionKind::Runtime and arg.ty == "Bytes" and arg.name == "string_to_bytes":
+          call_owner(em, value, arg: arg, index: position)
+        else:
+          arg
+        emit(~em, ~out, value: input, depth: depth)
         // Unit expressions have effects but leave the stack empty. A
         // parameter still occupies a position in the function signature.
         if arg.ty == "void":

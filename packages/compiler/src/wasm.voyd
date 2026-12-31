@@ -9,6 +9,7 @@ use src::source::Span
 use src::source_map::{ Locations, WasmOffset, mark }
 
 pub obj Emitter {
+  byte_inputs: Dict<i32, Array<String>>,
   runtime: Runtime, meta: Metadata, storage: Storage, diagnostics: Array<Issue>,
   locals: Array<String>, params: i32, locations: Locations, recur: i32, nesting: i32
 }
