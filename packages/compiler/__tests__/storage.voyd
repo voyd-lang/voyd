@@ -105,6 +105,18 @@ pub fn overlapping() -> i32
 
 obj Tables { a: Dict<i32, i32>, b: Dict<i32, i32> }
 
+obj Inventory { tables: Tables, items: Array<i32> }
+
+pub fn mixed_snapshot() -> i32
+  var batch = Inventory {
+    tables: Tables { a: Dict<i32, i32>().set(0, 3), b: Dict<i32, i32>() },
+    items: [4]
+  }
+  let saved = batch
+  batch.items[0] = 5
+  batch.tables.a.set(0, 6)
+  (saved.tables.a[0] ?? 0) * 10 + saved.items.at(0)
+
 fn parent(before: Tables, ~child: Dict<i32, i32>) -> i32
   child.set(0, 5)
   before.a[0] ?? -1

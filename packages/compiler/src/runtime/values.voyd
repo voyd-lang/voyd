@@ -1,5 +1,5 @@
 //! Base GC types, erased payloads and bit-preserving scalar boxes.
-use src::runtime_symbols::{ rt_at, rt_box, rt_len, rt_put, rt_type, rt_unbox, rt_vec }
+use src::runtime_symbols::{ rt_at, rt_box, rt_len, rt_put, rt_share_leaf, rt_type, rt_unbox, rt_vec }
 use src::runtime::instructions::all
 use src::runtime::declarations::all
 use src::runtime_schema::all
@@ -65,7 +65,7 @@ pub fn define_values(~m: Module) -> void
     body: [field("Obj", "shared", of: cast("Obj", local("v")))]
   )
 
-  define(~m, "mark",
+  define(~m, rt_share_leaf(),
     params: [slot("v", "eqref")],
     body: [set_field("Obj", "shared", of: cast("Obj", local("v")), value: num(1))]
   )

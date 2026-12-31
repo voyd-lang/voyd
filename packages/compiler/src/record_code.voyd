@@ -2,7 +2,7 @@
 //! fields in source order. Each layout is a different index in one
 //! Wasm recursive type group, even if its lanes match another layout.
 //! This lets the cast check field order and scalar tags too.
-use src::runtime_symbols::{ rt_field, rt_unique_record, rt_write_field }
+use src::runtime_symbols::{ rt_field, rt_share_leaf, rt_unique_record, rt_write_field }
 use src::runtime_schema::{ record_parent, record_header, record_width, mutable_word, kind_record,
   project_keys, project_values, project_references }
 use src::binary::{ Runtime, blob, leb, section, signed, unsigned }
@@ -151,9 +151,20 @@ pub fn project_body(~em: Emitter, layout: Layout) -> Bytes
   out.push(1)
   receiver(~out, heap, slot: 2)
   test(~out, project_references)
-  for index in layout.references:
-    get(~out, heap, index: index, slot: 2)
-  vector(~out, layout.references.len())
+  // Older runtimes always expect a vector. With the leaf helper we can
+  // mark collections directly and enqueue only nested values for walking.
+  let direct = em.runtime.symbols.contains(rt_share_leaf())
+  var pending = 0
+  for field in layout.references:
+    get(~out, heap, index: field.index, slot: 2)
+    if direct and field.leaf:
+      helper(~out, em.runtime, name: rt_share_leaf())
+    else:
+      pending += 1
+  if direct and pending == 0:
+    boxed(~out, em.runtime, ty: "void") // null means traversal is complete
+  else:
+    vector(~out, pending)
   out.push(15)
   out.push(11)
   for mode in [project_keys, project_values]:

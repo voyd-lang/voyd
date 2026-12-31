@@ -143,6 +143,13 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(w["$metric.fullTableCopies"]()).toBe(1);
   });
 
+  it("marks a collection directly and walks its nested record sibling", () => {
+    if (level === "voyd") expect(wasmText).toContain("(call $record.shareLeaf");
+    const w = instance();
+    expect(w.mixed_snapshot()).toBe(34);
+    expect(w["$metric.fullTableCopies"]()).toBe(1);
+  });
+
   it("keeps sliced string keys, escaped optionals and mutable payloads independent", () => {
     expect(instance().text_keys()).toBe(123);
   });

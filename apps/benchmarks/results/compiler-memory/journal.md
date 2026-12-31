@@ -1,0 +1,49 @@
+# Compiler optimization journal
+
+Work began on 2026-12-31 UTC at `2f7922e35393042e38a474cac93488682d007d3f`.
+[V-532](https://linear.app/voyd-lang/issue/V-532) concerns the peak memory
+of an SDK process alternating complete and incremental builds. The separate
+editor project owns language server changes. Editor runs here check the
+shared front end and runtime.
+
+## Establish a comparable workload
+
+- Built the checkout and reproduced both runtime objects, the compiler and
+  the analyzer. The [frozen run](../selfhost-regression/README.md) stops in
+  the allocation probe. The parser rejects `then:` in the original source
+  at `e8e93759` following the language change in #790. Tracked in
+  [V-545](https://linear.app/voyd-lang/issue/V-545). Kept the reference,
+  thresholds and measurement settings unchanged. Used an additional local
+  baseline with the entire compiler input fixed at the starting revision.
+- Three preliminary compiler-only rounds on the M5 Ultra gave a median
+  341.13 ms full build and 10.82 ms edit. Before post-link the median peak
+  was 916,016 KiB with a median absolute deviation of 169,456 KiB. Keep
+  individual process samples and compare more than one set of runs.
+- One separate retained session used 99,197,256 bytes of V8 heap after a
+  full build, a one-body edit and diagnostic collections. A Node heap
+  snapshot attempt exited with signal 11. Use staged retention probes and
+  instrumented allocation counts instead. Leave GC settings at their
+  defaults in all timed and process-peak runs.
+- In a disposable copy of the compiler, grouped the existing Wasm
+  allocation sites by enclosing function. Counted 13,095,098 executions,
+  matching the ordinary probe, and reproduced the original output digest.
+  Leading sources included 1,732,806 mutable locations, 1,449,311 text
+  spans, 943,844 collection rings and 800,035 snapshot work items.
+  Counts alone omit the size of backing storage and object lifetimes.
+
+## Share leaves of typed records directly
+
+The snapshot walker built a vector and a pending item even for a record
+whose only mutable fields were arrays. Mark known collection fields when
+projecting the record. Keep the iterative work list for records, unknown
+fields and optional payloads. Select this path only with a runtime that
+accepts completed projections.
+
+The first prototype removed 1.38 million constructions. Three alternating
+short runs gave nearly unchanged times and a *higher* median peak (968 vs
+886 MiB), so fewer constructions alone do not resolve V-532. Keep the
+simpler record traversal for its deterministic savings and check process
+memory again with the other changes. The integrated version executed
+11,711,275 constructions, including 106,544 pending items. Rebuilt all
+bootstrap products and exercised mixed collection and record snapshots
+with and without optimization.

@@ -9,8 +9,10 @@ use src::program::{ IR, ProgramCodegenView }
 
 pub obj Layout {
   id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
-  canonical: bool, references: Array<i32>, count: i32, first_slot: i32
+  canonical: bool, references: Array<Reference>, count: i32, first_slot: i32
 }
+
+pub obj Reference { index: i32, leaf: bool }
 
 pub obj Accessor { layout: i32, index: i32, lane: String, write: bool }
 
@@ -71,6 +73,14 @@ fn immutable(~plan: Storage, info: TypeDescriptor) -> bool
     return has_name(["Bytes", "StringSlice", "Ref"], info.name)
   info.kind is TypeKind::Primitive or info.kind is TypeKind::Function
 
+// A shared collection detaches its backing store before a write. Only
+// the detach needs to mark the elements, even for arrays of records.
+fn leaf(plan: Storage, ty: String) -> bool
+  match plan.types[ty]
+    Some { value }:
+      value.kind is TypeKind::Builtin and has_name(["Array", "FixedArray", "Deque", "Dict", "Set", "ByteBuffer"], value.name)
+    None: false
+
 // Erased generic constructors, codecs and reflected aliases allow more
 // than one run-time token for a member and require canonical lookup.
 fn nominal(plan: Storage, aliases: Set<String>, { members: Array<String> }) -> bool
@@ -116,7 +126,7 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       return -1
     var lanes = Array<String>()
     var canonical = true
-    var references = Array<i32>()
+    var references = Array<Reference>()
     var seen = Set<String>()
     for key in keys:
       let index = field_index(info, key)
@@ -129,7 +139,7 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       // A mutable record may have many immutable fields. Only paths
       // to mutable storage need to participate in snapshot traversal.
       if lane == "$ref" and not (plan.immutable[field.ty] ?? false):
-        references.push(lanes.len())
+        references.push(Reference { index: lanes.len(), leaf: not field.optional and leaf(plan, field.ty) })
       lanes.push(lane)
     id = plan.layouts.len()
     // Each field has consecutive slots for a reader and a writer. The

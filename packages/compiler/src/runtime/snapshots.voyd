@@ -26,7 +26,7 @@ pub fn define_snapshots(~m: Module) -> void
   define(~m, "record.share",
     params: [slot("v", "eqref"), slot("pending", "eqref")],
     results: ["eqref"],
-    locals: [slot("kind", "i32"), slot("object", "Obj")],
+    locals: [slot("kind", "i32"), slot("object", "Obj"), slot("items", "eqref")],
     body: [
       // Most fields of a snapshot are scalars or already shared. Check
       // the common header once before visiting the payload or its children.
@@ -55,7 +55,10 @@ pub fn define_snapshots(~m: Module) -> void
             i32_eq(local("kind"), num(kind_trait)),
             [tail_call("record.share", [call("trait.value", [local("v")]), local("pending")])]
           ),
-          give(construct("Snapshot", [call("record.references", [local("v")]), local("pending")]))
+          // A typed projection can finish all its work in place.
+          assign("items", call("record.references", [local("v")])),
+          when_true(is_null(local("items")), [give(local("pending"))]),
+          give(construct("Snapshot", [local("items"), local("pending")]))
         ]
       ),
       local("pending")
