@@ -199,10 +199,10 @@ fn step(~frame: Frame, study: Study, { value: IR, read: bool }) -> Value
     return callback(~frame, study, value: value, inputs: inputs)
   if op == "invoke":
     let signature = type_args(value.args.at(0).ty)
-    forward_inputs(~frame, study, formal: signature, inputs: inputs, start: 1, span: span, held: held)
+    forward_inputs(~frame, study, formal: signature, inputs: inputs, start: 1, span: span, held: held, indirect: true)
     if not held.is_empty():
       apply_writes(~frame, inputs.at(0).sources, inputs: inputs, start: 1)
-    return invoke(~frame, inputs.at(0), span: span, held: held)
+    return invoke(~frame, inputs.at(0), span: span, held: held, inputs: inputs)
   if op == "perform":
     return request(~frame, study, value: value, inputs: inputs, held: held)
   if op == "dispatch":

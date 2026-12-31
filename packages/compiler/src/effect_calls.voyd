@@ -5,9 +5,8 @@ use src::context::World
 use src::effect_values::{
   Access, Edit, Event, Frame, Need, Origin, Summary, Value, add_place, apply_writes, array_type,
   blocked, call_path, concrete, demand, erase_target, include, issue, mapped, merge_sources,
-  observe, pack, record_need, select_field, specialize, substitute_sources, temporary, write_path
+  observe, pack, record_need, return_path, select_field, specialize, substitute_sources, temporary, through, write_path
 }
-use src::kinds::TypeKind
 use src::names::{ after, base_name, field_key, row_spec, type_args }
 use src::operations::declared_row
 use src::places::Place
@@ -94,16 +93,16 @@ pub fn call_target(~frame: Frame, study: Study, {
 pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }) -> Value
   let callee = study.summaries.at(value.slot)
   var summary = instantiated(~frame, callee, inputs: inputs)
-  // Explicit parameters of a first-class function are not captures.
-  // Keep their cleanup obligations when the target becomes opaque.
+  // Specialization retains explicit bounds. Open parameters also need
+  // their cleanup obligations when the target becomes opaque.
   if study.cleanup:
     for event in callee.events:
-      if event.effect.cleanup != "" and event.effect.input >= inputs.len():
+      if event.effect.cleanup != "" and event.effect.trait_id == "" and event.effect.input >= inputs.len():
         var unknown = event
         unknown.effect.input = -1
         summary.events.push(unknown)
     for need in callee.needs:
-      if need.effect.input >= inputs.len():
+      if need.effect.trait_id == "" and need.effect.input >= inputs.len():
         var unknown = need
         unknown.effect.input = -1
         summary.needs.push(unknown)
@@ -127,13 +126,20 @@ pub fn callback(~frame: Frame, study: Study, { value: IR, inputs: Array<Value> }
     include(~result.sources, [event.effect])
   include(~result.sources, summary.outputs, at: ".()")
   // Captures precede explicit parameters in the lifted target.
+  for item in callee.outputs:
+    if item.input >= inputs.len() and item.trait_id == "":
+      var flow = item
+      flow.field = return_path(item.input - inputs.len(), item.member) + item.field
+      flow.input = -1
+      flow.member = ""
+      include(~result.sources, specialize(flow, inputs))
   for event in callee.events:
     var call = event.effect
-    if call.input >= inputs.len() and target.decl.params.at(call.input).mutable:
+    if call.input >= inputs.len() and (call.trait_id == "" or target.decl.params.at(call.input).mutable):
       call.field = call_path(call.input - inputs.len()) + call.member
       call.input = -1
       call.member = ""
-      include(~result.sources, [call])
+      include(~result.sources, specialize(call, inputs))
   if not summary.writes.is_empty():
     for i in inputs.len()..<target.params.len():
       let written = select_field(summary.writes, write_path(i))
@@ -161,19 +167,26 @@ fn check_edit(~frame: Frame, call: Origin, { item: Origin, span: Span }) -> void
   if item.trait_id != "":
     issue(~frame, span, message: "Synchronous array edit cannot perform " + type_text(item.trait_id))
 
-pub fn invoke(~frame: Frame, fn_value: Value, { span: Span, held: Array<Place> }) -> Value
+pub fn invoke(~frame: Frame, fn_value: Value, { span: Span, held: Array<Place>, inputs: Array<Value> = [] }) -> Value
   for source in fn_value.sources:
     if source.field == "":
       demand(~frame, source, span: span, loans: held)
   var result = temporary(span)
   result.sources = select_field(fn_value.sources, ".()")
+  // Keep a returned field lazy. Only invoking the result can demand it.
+  for i in 1..<inputs.len():
+    for source in inputs.at(i).sources:
+      for flow in select_field(fn_value.sources, return_path(i - 1, source.field)):
+        var leaf = source
+        leaf.field = flow.field
+        through(~result.sources, leaf, target: flow)
   result
 
 // A dynamic target can forward any callback accepted by an open
-// parameter, independently of the target's own row. Follow labeled,
-// optional, array, record and tuple inputs down to their callable leaves.
+// parameter, independently of the target's own row. Follow the supplied
+// projection through the formal type, including untagged variant paths.
 pub fn forward_inputs(~frame: Frame, study: Study, {
-  formal: Array<String>, inputs: Array<Value>, start: i32, span: Span, held: Array<Place>
+  formal: Array<String>, inputs: Array<Value>, start: i32, span: Span, held: Array<Place>, indirect: bool = false
 }) -> void
   var i = start
   while i < inputs.len() and i - start < formal.len():
@@ -184,7 +197,16 @@ pub fn forward_inputs(~frame: Frame, study: Study, {
       if open_input(study.world.types, ty, field: source.field):
         var effect = source
         effect.field = ""
-        demand(~frame, effect, span: span, loans: held)
+        if indirect and source.field != "":
+          let path = call_path(i - start) + source.field
+          var forwarded = Array<Origin>()
+          for call in inputs.at(0).sources:
+            if call.field == path:
+              through(~forwarded, effect, target: call)
+          for leaf in forwarded:
+            demand(~frame, leaf, span: span, loans: held)
+        else:
+          demand(~frame, effect, span: span, loans: held)
     i += 1
 
 fn open_input(types: Types, ty: String, { field: String }) -> bool
@@ -196,8 +218,9 @@ fn open_input(types: Types, ty: String, { field: String }) -> bool
   let info = describe(types, ty)
   if array_type(info) and prefix(field, ".value"):
     return open_input(types, info.args.at(0), field: after(field, 6))
-  if not (info.kind is TypeKind::Record) and not (info.kind is TypeKind::Tuple):
-    return false
+  for variant in info.variants:
+    if open_input(types, variant, field: field):
+      return true
   for member in info.fields:
     let path = "." + member.name + (if member.optional: ".value" else: "")
     if field == path or prefix(field, path + "."):

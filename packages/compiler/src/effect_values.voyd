@@ -10,7 +10,9 @@ use src::types::{ TypeDescriptor, Types, describe }
 
 pub obj Origin {
   field: String, input: i32, member: String, trait_id: String,
-  operation: String, mask: Array<String>, cleanup: String
+  operation: String, mask: Array<String>, cleanup: String,
+  // Alternative targets that may invoke this argument. Empty means unconditional.
+  via: Array<Origin>
 }
 
 pub obj Value { sources: Array<Origin>, place: Place }
@@ -50,7 +52,7 @@ pub fn temporary(span: Span) -> Value
   Value { sources: [], place }
 
 pub fn concrete(trait_id: String, { operation: String = "" }) -> Origin
-  Origin { field: "", input: -1, member: "", trait_id, operation, mask: [], cleanup: "" }
+  Origin { field: "", input: -1, member: "", trait_id, operation, mask: [], cleanup: "", via: [] }
 
 pub fn issue(~frame: Frame, span: Span, { message: String, code: DiagnosticCode = DiagnosticCode::Effect {} }) -> void
   if frame.checking and frame.result.issues.len() == 0:
@@ -77,6 +79,11 @@ pub fn merge_sources(~frame: Frame, place: Place, { sources: Array<Origin>, at: 
 pub fn write_path(i: i32) -> String = ".~" + decimal(i)
 
 pub fn call_path(i: i32) -> String = ".(~" + decimal(i) + ")"
+
+// A callback can return one of its argument's callable fields. The
+// projection following .(result) names the leaf in the returned value.
+pub fn return_path(i: i32, member: String) -> String
+  call_path(i) + member + ".(result)"
 
 pub fn apply_writes(~frame: Frame, sources: Array<Origin>, { inputs: Array<Value>, start: i32 = 0 }) -> void
   if sources.is_empty():
@@ -162,13 +169,14 @@ pub fn parameters(types: Types, ty: String, {
       var ancestors = seen
       ancestors.push(ty)
       result.extend(parameters(types, output, active: active, input: input, path: path + ".()", seen: ancestors))
+    let returned = select_field(result, path + ".()")
     let row = row_spec(ty)
     let bounds = type_args(row)
     if row == "" or has_name(bounds, "open"):
-      result.push(Origin { field: path, input, member: path, trait_id: "", operation: "", mask: [], cleanup: "" })
+      result.push(Origin { field: path, input, member: path, trait_id: "", operation: "", mask: [], cleanup: "", via: [] })
     for bound in bounds:
       if bound != "open":
-        result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [], cleanup: "" })
+        result.push(Origin { field: path, input, member: path, trait_id: bound, operation: "", mask: [], cleanup: "", via: [] })
     // A pure edit can still store an effectful callback in its argument.
     let signature = type_args(ty)
     for i in 0..<(signature.len() - 1):
@@ -181,6 +189,25 @@ pub fn parameters(types: Types, ty: String, {
         let element = after(arg, 1)
         result.extend(parameters(types, element, active: active, input: input, path: path + write_path(i), seen: ancestors))
         result.extend(parameters(types, element, active: active, input: input, path: path + call_path(i), seen: ancestors))
+      else:
+        let optional = prefix(arg, "?")
+        let element = if optional: after(arg, 1) else: arg
+        if active.contains(element):
+          var ancestors = seen
+          ancestors.push(ty)
+          let slot = if optional: ".value" else: ""
+          for leaf in parameters(types, element, active: active, input: input, path: slot, seen: ancestors):
+            if leaf.trait_id == "":
+              var call = leaf
+              call.field = path + call_path(i) + leaf.field
+              call.member = call.field
+              result.push(call)
+              for output_leaf in returned:
+                if output_leaf.trait_id == "":
+                  var flow = leaf
+                  flow.field = path + return_path(i, leaf.field) + output_leaf.field
+                  flow.member = flow.field
+                  result.push(flow)
     return result
   var ancestors = seen
   ancestors.push(ty)
@@ -195,7 +222,8 @@ pub fn parameters(types: Types, ty: String, {
 
 // A recursive data type may store the same leaf at arbitrarily many depths.
 // Share its origin across those depths, just as array indices share .value.
-// Keep siblings distinct and stop at callable boundaries (a factory is lazy).
+// Keep siblings distinct. A factory that returns the enclosing type
+// contributes a .() projection, so only invoking it unfolds its result.
 pub fn recursive_paths(types: Types, active: Set<String>) -> Dict<String, Array<String>>
   var result = Dict<String, Array<String>>()
   for info in types.order:
@@ -221,6 +249,10 @@ fn cycles(~paths: Array<String>, types: Types, {
   var next = seen
   next.push(ty)
   let info = describe(types, ty)
+  if info.kind is TypeKind::Function:
+    let output = info.args.at(info.args.len() - 1)
+    cycles(~paths, types, active: active, root: root, ty: output, path: path + ".()", seen: next)
+    return
   for variant in info.variants:
     cycles(~paths, types, active: active, root: root, ty: variant, path: path, seen: next)
   for field in info.fields:
@@ -243,13 +275,49 @@ pub fn blocked(mask: Array<String>, item: Origin) -> bool
   (item.trait_id != "" and has_name(mask, item.trait_id)) or (item.operation != "" and has_name(mask, item.operation))
 
 pub fn specialize(item: Origin, inputs: Array<Value>) -> Array<Origin>
+  if item.via.is_empty():
+    return resolve_source(item, inputs)
+  // A higher-order call may only forward a stored callback when its
+  // consumer invokes that field. Keep the dependency through captures
+  // and recursive calls until the concrete consumer is known.
+  var source = item
+  source.via = []
+  let leaves = resolve_source(source, inputs)
+  var result = Array<Origin>()
+  for call in item.via:
+    if call.input < 0 or call.input >= inputs.len():
+      return leaves
+    for target in resolve_source(call, inputs):
+      for leaf in leaves:
+        through(~result, leaf, target: target)
+  result
+
+// A consumer may install a handler around the field it invokes or
+// returns. Propagate that mask separately for each possible consumer.
+pub fn through(~result: Array<Origin>, leaf: Origin, { target: Origin }) -> void
+  if blocked(target.mask, leaf):
+    return
+  var effect = leaf
+  if target.input >= 0:
+    effect.via = [target]
+  else:
+    if not target.via.is_empty():
+      effect.via = target.via
+  for key in target.mask:
+    if not has_name(effect.mask, key):
+      effect.mask.push(key)
+  include(~result, [effect])
+
+fn resolve_source(item: Origin, inputs: Array<Value>) -> Array<Origin>
   if item.input < 0:
     return [item]
-  if item.input >= inputs.len():
-    return []
+  // A closure supplies only its captures. Its explicit arguments arrive
+  // at invocation, so retain their declared bounds just as for a supplied
+  // argument with no known operations. Open leaves have no bound to add.
+  let sources = if item.input < inputs.len(): inputs.at(item.input).sources else: Array<Origin>()
   var result = Array<Origin>()
   var matched = false
-  for source in inputs.at(item.input).sources:
+  for source in sources:
     if source.field != item.member or (item.trait_id != "" and item.trait_id != source.trait_id):
       continue
     matched = true
@@ -257,9 +325,11 @@ pub fn specialize(item: Origin, inputs: Array<Value>) -> Array<Origin>
       continue
     var effect = source
     effect.field = item.field
+    if not item.via.is_empty():
+      effect.via = item.via
     if item.cleanup != "":
       effect.cleanup = item.cleanup
-    if effect.input >= 0:
+    if effect.input >= 0 or effect.trait_id == "":
       for mask in item.mask:
         if not has_name(effect.mask, mask):
           effect.mask.push(mask)

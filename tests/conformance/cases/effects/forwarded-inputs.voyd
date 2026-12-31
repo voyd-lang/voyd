@@ -53,3 +53,44 @@ fn pure(n: i32) -> fn() -> i32
 pub fn recursive(): () -> i32
   with Clock = Fixed { value: 21 }
     relay(2, () => Clock::now()) + pure(2)()
+
+obj Stream { read: Job, next: fn(): () -> Stream }
+
+fn stream(read: Job) -> Stream
+  Stream { read, next: () => stream(read) }
+
+pub fn factory(): () -> i32
+  let first = stream(() => Clock::now())
+  let third = first.next().next()
+  with Clock = Fixed { value: 42 }
+    third.read()
+
+union Envelope
+  Item { work: fn(): (open) -> i32, value: i32 }
+
+fn process(consume: fn(Envelope): (open) -> i32): (open) -> i32
+  consume(Envelope::Item { work: () => Clock::now(), value: 42 })
+
+pub fn ignored(): () -> i32
+  process((item) =>
+    match item
+      Item { value }: value
+  )
+
+obj Reader { read: fn(): (open) -> i32 }
+
+fn copy(transform: fn(Reader): () -> Reader) -> Reader
+  transform(Reader { read: () => Clock::now() })
+
+fn wrap_reader(reader: Reader) -> Reader
+  Reader { read: () =>
+    with Clock = Fixed { value: 21 }
+      reader.read()
+  }
+
+pub fn returned(): () -> i32
+  let value = copy((item) => item)
+  let handled = copy(wrap_reader)
+  let left = handled.read()
+  with Clock = Fixed { value: 21 }
+    left + value.read()

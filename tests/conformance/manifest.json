@@ -2232,6 +2232,33 @@
           }
         },
         {
+          "id": "effects.forwarded-inputs.ignored",
+          "title": "a callback may inspect a union without invoking its open field",
+          "entryName": "ignored",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.returned",
+          "title": "a returned argument's callback stays lazy until invoked under a handler",
+          "entryName": "returned",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
+          "id": "effects.forwarded-inputs.factory",
+          "title": "a recursive factory defers a sibling callback's effect until invocation",
+          "entryName": "factory",
+          "expect": {
+            "kind": "equals",
+            "value": 42
+          }
+        },
+        {
           "id": "effects.forwarded-inputs.recursive",
           "title": "recursive wrappers preserve pure results and the origin of an input effect",
           "entryName": "recursive",
@@ -2627,6 +2654,24 @@
       ]
     },
     {
+      "id": "effects.inferred-argument",
+      "entry": "cases/effects/inferred-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.inferred-argument.rejected",
+          "title": "an inferred function passed as a callback retains the effect of invoking a field of its argument",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "collect(update)",
+            "code": "effect",
+            "mentions": ["Sleep", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.open-prefix",
       "entry": "cases/effects/open-prefix.voyd",
       "modes": ["debug", "optimized"],
@@ -2639,6 +2684,24 @@
             "at": "run(() => 42)",
             "code": "effect",
             "mentions": ["Clock", "row"]
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.open-variant",
+      "entry": "cases/effects/open-variant.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.open-variant.rejected",
+          "title": "a dynamic call forwards an open callback stored in a union variant",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "run(handle)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
           }
         }
       ]
@@ -2841,6 +2904,24 @@
       ]
     },
     {
+      "id": "effects.recursive-factory",
+      "entry": "cases/effects/recursive-factory.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.recursive-factory.rejected",
+          "title": "recursive factories preserve the effect of an invoked result field",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "first.next().next().read()",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.recursive-lambda",
       "entry": "cases/effects/recursive-lambda.voyd",
       "modes": ["debug", "optimized"],
@@ -2975,6 +3056,24 @@
             "exact": true,
             "code": "effect",
             "mentions": ["Post", "main"],
+            "single": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "effects.returned-argument",
+      "entry": "cases/effects/returned-argument.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.returned-argument.rejected",
+          "title": "a callback returned through a function argument retains its effect",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "take((item) => item)",
+            "code": "effect",
+            "mentions": ["Clock", "main"],
             "single": true
           }
         }

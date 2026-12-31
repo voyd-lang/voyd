@@ -1,0 +1,11 @@
+trait Clock
+  fn now(self) -> i32
+
+obj Item { read: fn(): (open) -> i32 }
+
+fn take(transform: fn(Item): () -> Item) -> i32
+  let value = transform(Item { read: () => Clock::now() })
+  value.read()
+
+pub fn main(): () -> i32
+  take((item) => item)
