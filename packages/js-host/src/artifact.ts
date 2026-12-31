@@ -25,31 +25,35 @@ export function cloneModule(module: WebAssembly.Module) {
  * ABI. Compare only inside one compiler session. Do not keep old compiled
  * code, its custom sections or a decoded object graph alive between edits. */
 export function createArtifactReader() {
-  let previous: WeakRef<WebAssembly.Module> | undefined;
+  const session: ReaderSession = {};
   return (module: WebAssembly.Module) => {
-    const artifact = read(module, previous?.deref());
-    previous = new WeakRef(module);
+    const artifact = read(module, session);
+    session.previous = new WeakRef(module);
     return artifact;
   };
 }
 
+type Part = { text: string; value: unknown };
+type ReaderSession = {
+  previous?: WeakRef<WebAssembly.Module>;
+  parts?: WeakRef<Part[]>;
+};
+
 // A module can run many times. Only its immutable metadata is reusable.
 const artifacts = new WeakMap<WebAssembly.Module, Artifact>();
 
-function read(
-  module: WebAssembly.Module,
-  previous?: WebAssembly.Module,
-): Artifact {
+function read(module: WebAssembly.Module, session?: ReaderSession): Artifact {
   const cached = artifacts.get(module);
   if (cached) return cached;
   const section = metadata(module);
+  const previous = session?.previous?.deref();
   const last = previous && artifacts.get(previous);
   const artifact =
     previous &&
     last &&
     sameBytes(new Uint8Array(section), new Uint8Array(metadata(previous)))
       ? last
-      : decodeArtifact(section);
+      : decodeArtifact(section, previous ? session : undefined);
   artifacts.set(module, artifact);
   return artifact;
 }
@@ -63,23 +67,19 @@ function metadata(module: WebAssembly.Module): ArrayBuffer {
   return sections[0];
 }
 
-function decodeArtifact(section: ArrayBuffer): Artifact {
+function decodeArtifact(
+  section: ArrayBuffer,
+  session?: ReaderSession,
+): Artifact {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(section);
+    if (session && text.length >= 4 * blockSize) {
+      const artifact = readParts(text, session);
+      if (artifact) return artifact;
+    }
     const data: unknown = JSON.parse(text);
     if (!hasHeader(data)) throw new TypeError("Invalid Voyd artifact header");
-    // A reviver visits every number and string in the source map. JSON
-    // cannot contain cycles, so a stack of just the containers suffices.
-    const pending: object[] = [data];
-    while (pending.length) {
-      const item = pending.pop()!;
-      for (const child of Array.isArray(item) ? item : Object.values(item)) {
-        if (typeof child === "object" && child !== null) pending.push(child);
-      }
-      // Traverse ordinary arrays before switching to frozen elements.
-      Object.freeze(item);
-    }
-    return data;
+    return freeze(data);
   } catch (cause) {
     const error = new WebAssembly.LinkError(
       `Malformed ${ABI_SECTION} metadata`,
@@ -87,6 +87,97 @@ function decodeArtifact(section: ArrayBuffer): Artifact {
     error.cause = cause;
     throw error;
   }
+}
+
+// Moving one span changes a large module's metadata. In the compiler's
+// usual field order each value can be decoded independently. The delimiters
+// are only hints. Every fragment must be a complete JSON value, or match
+// one already parsed and frozen. Other layouts use the ordinary decoder.
+const fields = [
+  "instrument",
+  "strings",
+  "sites",
+  "types",
+  "functions",
+  "exports",
+  "requirements",
+  "tests",
+] as const satisfies readonly (keyof Artifact)[];
+const blockSize = 16 * 1024;
+
+function readParts(text: string, session: ReaderSession): Artifact | undefined {
+  if (!text.startsWith("{") || !text.endsWith("}")) return;
+  const previous = session.parts?.deref();
+  const parts: Part[] = [];
+  const parse = (source: string): unknown => {
+    const old = previous?.[parts.length];
+    const value = old?.text === source ? old.value : freeze(JSON.parse(source));
+    // Keep slices of only the latest text, even for a hit.
+    parts.push({ text: source, value });
+    return value;
+  };
+  const data: Record<string, unknown> = {};
+  let offset = 1;
+  try {
+    for (const [index, key] of fields.entries()) {
+      const label = `"${key}":`;
+      if (!text.startsWith(label, offset)) return;
+      offset += label.length;
+      // Sites can themselves contain a "types" array.
+      const end =
+        index === fields.length - 1
+          ? text.length - 1
+          : key === "sites"
+            ? text.indexOf('],"types":{', offset) + 1
+            : text.indexOf(`,"${fields[index + 1]}":`, offset);
+      if (end <= offset) return;
+      const source = text.slice(offset, end);
+      data[key] = key === "sites" ? readSites(source, parse) : parse(source);
+      offset = end + 1;
+    }
+  } catch (error) {
+    if (error instanceof SyntaxError) return;
+    throw error;
+  }
+  if (!hasHeader(data)) return;
+  session.parts = new WeakRef(parts);
+  return Object.freeze(data);
+}
+
+function readSites(source: string, parse: (text: string) => unknown) {
+  if (
+    source.length <= blockSize ||
+    !source.startsWith("[") ||
+    !source.endsWith("]")
+  )
+    return parse(source);
+  const sites: unknown[] = [];
+  let start = 1;
+  while (start < source.length - 1) {
+    const next = source.indexOf('},{"op":', start + blockSize);
+    const end = next < 0 ? source.length - 1 : next + 1;
+    const block = parse("[" + source.slice(start, end) + "]");
+    if (!Array.isArray(block)) return;
+    for (const site of block) sites.push(site);
+    start = end + 1;
+  }
+  return Object.freeze(sites);
+}
+
+function freeze<T>(data: T): T {
+  if (!data || typeof data !== "object") return data;
+  // A reviver visits every number and string in the source map. JSON
+  // cannot contain cycles, so a stack of just the containers suffices.
+  const pending: object[] = [data];
+  while (pending.length) {
+    const item = pending.pop()!;
+    for (const child of Array.isArray(item) ? item : Object.values(item)) {
+      if (typeof child === "object" && child !== null) pending.push(child);
+    }
+    // Traverse ordinary arrays before switching to frozen elements.
+    Object.freeze(item);
+  }
+  return data;
 }
 
 const record = (value: unknown): value is Record<string, unknown> =>

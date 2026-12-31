@@ -2533,3 +2533,45 @@ with several bodies emitted, 36 failures, 172 intervening checks,
 fresh builds. Another 3,060 mixed expression builds, 960 resizes,
 the position, call, folded call and boundary suites, bootstrap and
 the full set of targeted checks also passed.
+
+## Reuse immutable portions of large module metadata
+
+On a changed module in a compiler session, try the writer's field
+order when the decoded section has at least 65,536 code units. Parse
+individual JSON values and groups of sites, with a target size of
+16,384 code units to avoid a parse per site. Use exact textual equality
+against previously validated, frozen values. A possible delimiter
+inside a nested value cannot produce a complete independent JSON
+fragment. Fall back to the original decoder on layout or parse
+mismatch, then validate the whole header as usual. This is optional
+for every caller. The first module, smaller sections and the one-shot
+reader use the existing path. Old layouts remain supported. Only
+a weak reference points to the previous fragments. Reuse decoded
+values, always taking source slices from the current text.
+
+A standalone timing of parsing and freezing the merged metadata was
+3.36 ms. Splitting only by field gave 2.97 ms, grouping sites as
+well gave 1.45, and decoding the earlier section again to compare
+gave 1.93. The grouped decoder without a hit cost 3.91 ms, hence
+the one-shot path. Median of the final 313 of 317 alternating SDK
+calls, with the same segmented source map compiler on both sides.
+
+| Edit | Before (ms) | After (ms) | Before p95 | After p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Arithmetic | 7.52 | 5.38 | 14.08 | 7.51 |
+| Nested branch | 7.53 | 5.29 | 13.94 | 7.36 |
+| Conditional | 7.47 | 5.24 | 13.92 | 7.30 |
+| Identical metadata | 2.98 | 2.96 | 4.01 | 3.67 |
+
+The short branch run rose from 461 to 505 MiB peak. The other
+three pairs differed by at most 8 MiB. In a separate series of 545
+distinct arithmetic edits, retaining the first and last artifacts,
+the median moved from 7.26 to 5.12 ms and peak from 658 to 655 MiB.
+Across five diagnostic collections at intervals of 109 edits, the
+old live heap stayed between 82.16 and 82.23 MB, the new between
+80.04 and 80.11 MB. Periodic fresh comparisons included the complete
+artifact and binary. The old and new readers agreed on 1,519 valid
+and 285 rejected sections including Unicode, nesting, reordered,
+older and incomplete metadata. Added a host regression for nested
+delimiters and frozen values. Type checks and all 79 selected host,
+SDK and integration tests passed.

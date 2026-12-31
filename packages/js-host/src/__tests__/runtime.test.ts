@@ -1,4 +1,5 @@
 import { ABI_SECTION, Kind } from "@voyd-lang/lib/abi.js";
+import { concat, customSection, utf8 } from "@voyd-lang/lib/wasm-sections.js";
 import { describe, expect, it } from "vitest";
 import { cloneModule, createArtifactReader } from "../artifact.js";
 import {
@@ -70,6 +71,14 @@ describe("runtime scheduling", () => {
 });
 
 describe("host isolation", () => {
+  const module = (...texts: string[]) =>
+    new WebAssembly.Module(
+      concat([
+        Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0),
+        ...texts.map((text) => customSection(ABI_SECTION, utf8(text))),
+      ]),
+    );
+
   const artifact: Artifact = {
     strings: [""],
     sites: [],
@@ -286,19 +295,6 @@ describe("host isolation", () => {
   });
 
   it("reuses only byte-identical, validated metadata within a compiler session", () => {
-    const encoder = new TextEncoder();
-    const name = encoder.encode(ABI_SECTION);
-    const module = (...texts: string[]) => {
-      const sections = texts.flatMap((text) => {
-        const body = [name.length, ...name, ...encoder.encode(text)];
-        // Each fixture's custom section fits in a one-byte unsigned LEB.
-        expect(body.length).toBeLessThan(128);
-        return [0, body.length, ...body];
-      });
-      return new WebAssembly.Module(
-        Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0, ...sections),
-      );
-    };
     const read = createArtifactReader();
     const text = JSON.stringify({ ...artifact, strings: ["", "x"] });
     const first = read(module(text));
@@ -329,6 +325,58 @@ describe("host isolation", () => {
       expect(() => readArtifact(malformed)).toThrow(WebAssembly.LinkError);
     }
     expect(readArtifact(module(JSON.stringify(artifact)))).toEqual(artifact);
+  });
+
+  it("reuses frozen metadata across moved sites and checks each fragment", () => {
+    const read = createArtifactReader();
+    const site = (start: number) => ({
+      op: "ref_new",
+      type: "i32",
+      span: { file: "🍋.voyd", start, end: start + 1 },
+      inputs: [],
+      types: ["x".repeat(17_000)],
+    });
+    const large = (start: number) => ({
+      instrument: false,
+      strings: [""],
+      sites: [site(1), site(start), site(31), site(63)],
+      types: {},
+      functions: {},
+      exports: {},
+      requirements: {},
+      tests: [],
+    });
+    // The first read stays on the one-shot decoder. The first change
+    // indexes the large section for subsequent edits in this session.
+    read(module(JSON.stringify(large(8))));
+    const before = read(module(JSON.stringify(large(9))));
+    const after = read(module(JSON.stringify(large(10))));
+    expect(after).toEqual(large(10));
+    expect(after.sites[0]).toBe(before.sites[0]);
+    expect(after.sites[1]).not.toBe(before.sites[1]);
+    expect(after.sites[3]).toBe(before.sites[3]);
+    expect(Object.isFrozen(after.sites)).toBe(true);
+    expect(Object.isFrozen(after.sites[1]!.span)).toBe(true);
+
+    // A delimiter inside a nested array cannot establish a site boundary.
+    const nested = {
+      ...large(3),
+      sites: [{ op: "nested", items: large(4).sites }],
+    };
+    expect(read(module(JSON.stringify(nested)))).toEqual(nested);
+    const legacy = JSON.stringify({ ...large(12), requirements: undefined });
+    expect(read(module(legacy))).toEqual(JSON.parse(legacy));
+    const text = JSON.stringify(large(11));
+    for (const bad of [
+      text.replace('"start":11', '"start":'),
+      text.replace('"start":11', '"start":011'),
+      text.replace('},{"op":', '},,{"op":'),
+      text.replace('"op":"ref_new"', '"op":null'),
+      text.slice(0, -1) + ",}",
+    ]) {
+      expect(() => read(module(bad))).toThrow(WebAssembly.LinkError);
+    }
+    expect(read(module(text))).toEqual(large(11));
   });
 
   it("prevents a host extension from passing task handles between independent runs", async () => {
