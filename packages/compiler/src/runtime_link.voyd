@@ -2,11 +2,14 @@
 //! selected host exports. Only the application contributes table elements.
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
+use src::runtime_symbols::rt_key_walk
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, leb, read_blob, signed, unsigned }
 use src::metadata::{ Image, Metadata, image, intern, wide_dispatch }
 use src::relocations::{ References, references }
 use src::program::Headers
+use src::kinds::TypeKind
+use src::names::{ scalar, text_span }
 
 pub obj NamedFunction { name: String, index: i32 }
 pub obj Layout { indices: Array<i32>, base: i32 }
@@ -31,10 +34,17 @@ pub fn link_runtime(rt: Runtime, ~meta: Metadata, {
     links.push(References { calls: [], segments: 0 })
     live.push(false)
 
+  var alternatives = Dict<i32, i32>()
+  if meta.optimize and rt.symbols.contains(rt_key_walk("packed")):
+    let extra = key_elements(meta, view)
+    if extra != "":
+      let base = rt.symbols[rt_key_walk("")] ?? -1
+      let extended = rt.symbols[rt_key_walk(extra)] ?? -1
+      if base >= 0 and extended >= 0:
+        alternatives[base] = extended
   // Select the extended reader and its row format together. Older
   // runtime objects and programs with only small tables keep the
   // original call graph and pair representation.
-  var alternatives = Dict<i32, i32>()
   if wide_dispatch(meta):
     let linear = rt.symbols["siteTarget"] ?? -1
     let indexed = rt.symbols["siteTarget.indexed"] ?? -1
@@ -188,3 +198,26 @@ pub fn append_relocated(~out: ByteBuffer, bytes: Bytes, { layout: Layout, calls:
     out.push(target)
     start = end
   out.extend(bytes.slice(from: start, len: bytes.len() - start))
+
+// The generic walker accepts every key. Link additional loops for
+// homogeneous arrays used directly by equality or as table keys.
+fn key_elements(meta: Metadata, view: Headers) -> String
+  var keys = Set<String>()
+  for t in view.types:
+    if t.kind is TypeKind::Builtin and (t.name == "Dict" or t.name == "Set") and not t.args.is_empty():
+      keys.insert(t.args.at(0))
+  for s in meta.sites:
+    if s.op == "equal" and not s.types.is_empty():
+      keys.insert(s.types.at(0))
+  var extra = ""
+  for t in view.types:
+    if t.kind is TypeKind::Builtin and (t.name == "Array" or t.name == "FixedArray") and
+      t.args.len() == 1 and keys.contains(t.id):
+      let ty = t.args.at(0)
+      if ty == "i32" or (not scalar(ty) and not text_span(ty)):
+        continue
+      let width = if scalar(ty): ty else: "text"
+      if extra != "" and extra != width:
+        return "packed"
+      extra = width
+  extra

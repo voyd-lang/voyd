@@ -11,9 +11,9 @@ pub fn define_packed(~m: Module) -> void
 
 // Boolean operands travel through i32 lanes and occupy one byte in an
 // array. Read that byte unsigned before crossing a generic boundary.
-pub fn load_element(ty: String) -> Inst
+pub fn load_element(ty: String, { source: String = "items" }) -> Inst
   let heap = packed_type(ty)
-  let items = cast(heap, local("items"))
+  let items = cast(heap, local(source))
   if ty == "bool":
     return unsigned_item(heap, items, index: local("i"))
   item(heap, items, index: local("i"))

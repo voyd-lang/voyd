@@ -71,6 +71,29 @@ pub fn row_keys(input: Array<i32>) -> i32
   assert(not nested.contains([row, other]))
   (rows[input] ?? 0) + (rows[other] ?? 0) + (nested[[other, row]] ?? 0)
 
+pub fn float_keys(input: Array<f64>) -> i32
+  let nan = 0.0 / 0.0
+  let row = [-0.0, nan, 4.0]
+  let other = [0.0, -nan, 4.0]
+  assert(row != row and row != other and row != input)
+  assert([0.0f32] == [-0.0f32])
+  let rows = Dict<Array<f64>, i32>().set(row, 7).set(other, 30)
+  let nested = Dict<Array<Array<f64>>, i32>().set([input, other], 12)
+  assert(rows.len() == 1 and not rows.contains([0.0, 0.0, 4.0]))
+  (rows[input] ?? 0) + (nested[[row, input]] ?? 0)
+
+pub fn text_keys() -> bool
+  let a = ["x🍐y".slice(bytes: 1, len: 4), "z".as_slice()]
+  let b = ["🍐".as_slice(), "z".as_slice()]
+  let rows = Dict<Array<StringSlice>, i32>().set(a, 42)
+  var left = Deque<String>()
+  left.push_front("b")
+  left.push_front("a")
+  var right = Deque<String>()
+  right.push_back("a")
+  right.push_back("b")
+  a == b and (rows[b] ?? 0) == 42 and left == right and right == left
+
 pub fn escape(items: Array<i32>, i: i32) -> Optional<i32>
   items.get(i)
 
@@ -428,6 +451,15 @@ describe.each(levels)("collection storage (%s)", (level) => {
 
   it("hashes packed and host-supplied integer rows alike inside composite keys", () => {
     expect(w.row_keys(input())).toBe(42);
+  });
+
+  it("distinguishes IEEE equality from key equality across storage types", () => {
+    const items = w.$vec(3);
+    for (const [i, n] of [0, NaN, 4].entries())
+      w.$put(items, i, w["$box.f64"](n));
+    const type = artifact.strings.indexOf("Array<f64>");
+    expect(w.float_keys(w.$array(type, items))).toBe(42);
+    expect(w.text_keys()).toBe(1);
   });
 
   it("protects a slice receiver only when an endpoint can mutate it", () => {

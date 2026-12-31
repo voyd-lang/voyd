@@ -3445,3 +3445,31 @@ a key lookup. Immutable byte spans use the existing range comparison.
   views, aliases, byte offsets, traps and assignments on the right.
   Only the keys and storage conformance programs changed optimized bytes
   among the 84 binaries. Both executed successfully.
+
+## Walk packed array keys in place
+
+Dispatch once after checking key witnesses, shape and length. Walk
+zero-based arrays of numeric lanes or immutable text directly. Wrapped
+deques, mixed storage and ordinary boxed numbers retain the general
+walker. Share the floating-point rules for NaNs and signed zeros with
+boxed numbers, including the distinction between keys and equality.
+
+* A single extended walker increased the release bytecode benchmark
+  from 48,383 to 49,451 bytes, outside its size limit. Select a compact
+  default, one extra element type, or the combined walker from the actual
+  table key types and equality sites. The release benchmark is now 48,243
+  bytes. A program comparing just two f64 arrays grew by 56 vs 1,163
+  bytes. A small integer dictionary shrank by 142 bytes. The private
+  runtime object carries about 8.5 KB more code to make these choices
+  available. Previous objects keep their normal walk.
+* For 32,768 comparisons of eight f32s, V8 took 5.68 vs 0.64 ms and
+  Wasmtime 17.67 vs 3.04. Probing by eight f64s took 10.79 vs 1.43 ms
+  and 31.65 vs 4.61. Probing by eight strings took 7.98 vs 1.96 and
+  26.41 vs 5.47. The three-round native main medians were 1,077.84
+  vs 1,075.83 ms.
+* Passed 8,080 executions over ten element types and 56 host inputs
+  covering array and nested key equality, mutations, wrapped storage,
+  NaNs, signed zeros and custom witnesses. Verified both compiler and
+  runtime fixed points, 1,408 tests, all inspection and editor checks,
+  and compatibility with earlier objects. All 32 regression checks
+  passed in one round at 475,072 / 685,024 KiB and 165.49 / 2.13 ms.
