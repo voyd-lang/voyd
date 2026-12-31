@@ -69,10 +69,20 @@ pub fn key_method(types: Types, ty: String, { trait: String, depth: i32 = 0 }) -
 // Follow selected sites after witness resolution. A custom equality without
 // a matching hash is correct only with a constant fallback at that node.
 pub fn key_warnings(types: Types, functions: Array<FunctionView>) -> Array<Issue>
+  if not needs_key_check(types):
+    return []
   var warnings = Warnings { types, visited: Dict<String, bool>(), items: [] }
   for f in functions:
     inspect(~warnings, f.body)
   warnings.items
+
+// All selected witnesses are in the type table. Walk the unpruned
+// bodies for first-use spans only if some type could trigger a warning.
+fn needs_key_check(types: Types) -> bool
+  for info in types.order:
+    if info.equality >= 0 and info.hash < 0:
+      return true
+  false
 
 obj Warnings { types: Types, visited: Dict<String, bool>, items: Array<Issue> }
 

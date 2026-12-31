@@ -1237,3 +1237,16 @@ and analyzer bootstrap, both runtimes, 1,306 compiler and conformance
 tests and 77 SDK and host tests. Also ran the current collection
 fixture with and without instrumentation at all three optimization
 levels using the current runtime and two earlier runtime objects.
+
+## Avoid traversing bodies when no key warning is possible
+
+Constant hash warnings require a selected equality witness with no
+hash witness. Scan the type table once and skip the recursive walk
+when all types rule it out. Otherwise keep the first-use diagnostic
+order across all functions, including nested structural keys.
+
+On the merged input the probe removed 42,463 constructions and about
+1.47 MB of estimated payload. In eleven rotations, uncached builds
+took 312.53 vs 320.79 ms. The SDK test checked the warning, span,
+execution, uncached check and later emission error. Both bootstrap
+stages agreed and 538 diagnostic cases and 84 binaries matched.
