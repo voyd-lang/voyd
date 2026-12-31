@@ -261,6 +261,26 @@ pub fn classify_pair(left: Code, right: Code) -> i32
     right is Code::Positive: 1
     else: 0
 
+// These variants have the same physical layout. An update that rebuilds
+// a value must retain its own variant, including through a shared lens.
+union Distance
+  Millimeters { length: i32 }
+  Centimeters { length: i32 }
+  Meters { length: i32 }
+  Kilometers { length: i32 }
+  Inches { length: i32 }
+  Feet { length: i32 }
+
+pub fn distance(unit: i32) -> Distance
+  if unit == 0: return Distance::Millimeters { length: 1 }
+  if unit == 1: return Distance::Centimeters { length: 2 }
+  if unit == 2: return Distance::Meters { length: 3 }
+  if unit == 3: return Distance::Kilometers { length: 4 }
+  if unit == 4: return Distance::Inches { length: 5 }
+  var value = Distance::Feet { length: 5 }
+  value.length += 1
+  value
+
 union Signal
   Start
   Step

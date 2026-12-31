@@ -1,8 +1,8 @@
-//! Each concrete type extends the runtime's TypedRecord with native
-//! fields in source order. Each layout is a different index in one
-//! Wasm recursive type group, even if its lanes match another layout.
-//! This lets the cast check field order and scalar tags too.
-use src::runtime_symbols::{ rt_field, rt_record_children, rt_share_leaf, rt_unique_record,
+//! Each record layout extends the runtime's TypedRecord with native
+//! fields in source order. A cast checks field order, scalar tags and
+//! snapshot requirements. Records sharing all three can use the same
+//! struct in the recursive group and keep their nominal type tokens.
+use src::runtime_symbols::{ rt_type, rt_field, rt_record_children, rt_share_leaf, rt_unique_record,
   rt_unique_value, rt_update_local, rt_write_field }
 use src::runtime_schema::{ record_parent, record_header, record_width, header_type, mutable_word, kind_record,
   project_keys, project_values, project_references }
@@ -61,9 +61,12 @@ fn label(~out: ByteBuffer, index: i32, { name: String }) -> void
   unsigned(~out, index)
   blob(~out, name.to_bytes())
 
-pub fn header(~em: Emitter, ~out: ByteBuffer, { layout: Layout }) -> void
+pub fn header(~em: Emitter, ~out: ByteBuffer, { layout: Layout, ty: String }) -> void
   constant(~out, kind_record)
-  constant(~out, intern(~em.meta, layout.ty))
+  constant(~out, intern(~em.meta, ty))
+  layout_header(~out, layout)
+
+fn layout_header(~out: ByteBuffer, layout: Layout) -> void
   constant(~out, if layout.references.is_empty(): 1 else: 0)
   constant(~out, layout.id)
 
@@ -246,7 +249,12 @@ pub fn update_body(~em: Emitter, layout: Layout) -> Bytes
   out.push(1)
   out.push(127)
   receiver(~out, heap, slot: 4)
-  header(~em, ~out, layout: layout)
+  // This lens can rebuild any record with the same shape. Keep the
+  // receiver's type, including when writing through a structural view.
+  constant(~out, kind_record)
+  local(~out, 0)
+  helper(~out, em.runtime, name: rt_type())
+  layout_header(~out, layout)
   var i = 0
   for lane in layout.lanes:
     test(~out, intern(~em.meta, layout.keys.at(i)), result: wasm_type(lane))

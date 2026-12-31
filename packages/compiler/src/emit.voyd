@@ -355,7 +355,7 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     let id = constructor(em.storage, value)
     if id >= 0:
       let layout = em.storage.layouts.at(id)
-      header(~em, ~out, layout: layout)
+      header(~em, ~out, layout: layout, ty: ty)
       for arg in args:
         emit(~em, ~out, value: arg, depth: depth)
         if arg.ty == "void":

@@ -82,7 +82,7 @@ fn construct_argument(~em: Emitter, ~out: ByteBuffer, { shape: Shape, first: i32
     return
   let id = register(~em.storage, shape.ty, keys: shape.names)
   if id >= 0:
-    header(~em, ~out, layout: em.storage.layouts.at(id))
+    header(~em, ~out, layout: em.storage.layouts.at(id), ty: shape.ty)
     for field in shape.fields:
       construct_argument(~em, ~out, shape: field, first: first, vectors: vectors)
     construct(~out, em.storage.first_heap + id)

@@ -74,6 +74,9 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
       expect(body("zero_code")).toContain("(call $variant.empty");
       expect(body("classify").match(/\(call \$type\s/g)).toHaveLength(1);
       expect(body("classify_pair").match(/\(call \$type\s/g)).toHaveLength(2);
+      const layouts = body("distance").match(/struct\.new \$Record\.\d+/g);
+      expect(layouts).toHaveLength(6);
+      expect(new Set(layouts).size).toBeLessThan(6);
       expect(body("is_here")).toMatch(/\(call \$isType\s/);
       expect(body("view_byte")).toMatch(/\(call \$bytes\.view\s/);
       expect(body("view_byte")).toMatch(
@@ -258,6 +261,19 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
 
   it("distinguishes equal layouts and accepts canonical and erased host tags", () => {
     const w = instance();
+    const units = [
+      "Millimeters",
+      "Centimeters",
+      "Meters",
+      "Kilometers",
+      "Inches",
+      "Feet",
+    ];
+    units.forEach((unit, i) => {
+      const value = w.distance(i);
+      expect(tokens[Number(w.$type(value))]).toContain("::Distance::" + unit);
+      expect(w["$unbox.i32"](w.$at(w.$values(value), 0))).toBe(i + 1);
+    });
     const zero = w.zero_code();
     expect(tokens[Number(w.$type(zero))]).toMatch(/::Code::Zero$/);
     expect(w.$len(w.$values(zero))).toBe(0);

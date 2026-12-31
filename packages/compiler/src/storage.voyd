@@ -9,7 +9,7 @@ use src::program::{ IR, ProgramCodegenView }
 use src::runtime_schema::layout_capacity
 
 pub obj Layout {
-  id: i32, ty: String, keys: Array<String>, lanes: Array<String>,
+  id: i32, keys: Array<String>, lanes: Array<String>,
   canonical: bool, references: Array<Reference>, count: i32, first_slot: i32
 }
 
@@ -29,6 +29,7 @@ pub obj Accessor {
 pub obj Storage {
   types: Dict<String, TypeDescriptor>, immutable: Dict<String, bool>, tags: Dict<String, Array<String>>,
   layouts: Array<Layout>, families: Dict<String, Array<i32>>, updates: bool,
+  priv orders: Dict<String, Array<i32>>,
   accessors: Array<Accessor>, accesses: Array<i32>, first_heap: i32, first_accessor: i32
 }
 
@@ -41,6 +42,7 @@ pub fn storage(view: ProgramCodegenView, { optimize: bool }) -> Storage
   var plan = Storage {
     types: Dict<String, TypeDescriptor>(), immutable: Dict<String, bool>(), tags: Dict<String, Array<String>>(),
     layouts: [], families: Dict<String, Array<i32>>(), updates: false, accessors: [],
+    orders: Dict<String, Array<i32>>(),
     accesses: [], first_heap: 0, first_accessor: 0
   }
   if optimize:
@@ -132,10 +134,6 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
     layout.count += 1
     plan.layouts[id] = layout
   else:
-    // Keep using existing layouts after the last encodable index.
-    // A new field order can still use the general record representation.
-    if plan.layouts.len() >= layout_capacity():
-      return -1
     let info = match plan.types[ty]
       Some { value }: value
       None: return -1
@@ -158,15 +156,11 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       if lane == "$ref" and not (plan.immutable[field.ty] ?? false):
         references.push(Reference { index: lanes.len(), leaf: not field.optional and leaf(plan, field.ty) })
       lanes.push(lane)
-    id = plan.layouts.len()
-    // Each field has consecutive slots for the three access kinds. The
-    // linker allocates each helper only when a body uses it.
-    let first_slot = plan.accesses.len()
-    for i in 0..<keys.len():
-      plan.accesses.push(-1) // read
-      plan.accesses.push(-1) // write
-      plan.accesses.push(-1) // local update
-    plan.layouts.push(Layout { id, ty, keys, lanes, canonical, references, count: 1, first_slot })
+    id = install(~plan, Layout {
+      id: plan.layouts.len(), keys, lanes, canonical, references, count: 1, first_slot: plan.accesses.len()
+    })
+    if id < 0:
+      return -1
     family.push(id)
     plan.families[ty] = family
   if family.at(0) != id:
@@ -181,9 +175,55 @@ pub fn register(~plan: Storage, ty: String, { keys: Array<String> }) -> i32
       plan.families[ty] = family
   id
 
+// Unrelated nominal types can use the same Wasm struct, projections
+// and update helpers. Their runtime type tokens remain distinct. Only
+// search a bounded list under the first key. Small groups get their
+// own layouts so a lone accessor need not cover unrelated callers.
+fn install(~plan: Storage, layout: Layout) -> i32
+  let first = layout.keys.at(0)
+  var orders = plan.orders[first] ?? Array<i32>()
+  if orders.len() >= 4:
+    for index in orders:
+      let old = plan.layouts.at(index)
+      if old.canonical == layout.canonical and same_names(old.keys, layout.keys) and
+        same_names(old.lanes, layout.lanes) and same_references(old.references, layout.references):
+        return index
+  // Existing shapes still work after the last encodable index.
+  // New field orders can use general records.
+  if layout.id >= layout_capacity():
+    return -1
+  if orders.len() < 8:
+    orders.push(layout.id)
+    plan.orders[first] = orders
+  // Three accessor slots per field. Emit a helper on first use.
+  for i in 0..<layout.keys.len():
+    plan.accesses.push(-1)
+    plan.accesses.push(-1)
+    plan.accesses.push(-1)
+  plan.layouts.push(layout)
+  layout.id
+
+fn same_names(a: Array<String>, b: Array<String>) -> bool
+  if a.len() != b.len():
+    return false
+  for i in 0..<a.len():
+    if a.at(i) != b.at(i):
+      return false
+  true
+
+fn same_references(a: Array<Reference>, b: Array<Reference>) -> bool
+  if a.len() != b.len():
+    return false
+  for i in 0..<a.len():
+    let left = a.at(i)
+    let right = b.at(i)
+    if left.index != right.index or left.leaf != right.leaf:
+      return false
+  true
+
 pub fn layout_id(plan: Storage, ty: String, { keys: Array<String> }) -> i32
   for index in (plan.families[ty] ?? Array<i32>()):
-    if plan.layouts.at(index).keys == keys:
+    if same_names(plan.layouts.at(index).keys, keys):
       return index
   -1
 

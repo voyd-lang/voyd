@@ -3377,3 +3377,40 @@ at capacity and a new order goes through ordinary key and value vectors.
   two field orders, detached array writes and local mutations gave
   196,560 in all three builds on V8 and Wasmtime, before and after
   post-link.
+
+## Share typed record helpers for repeated field orders
+
+The packed layout index passed the frozen compiler gate at 484,672
+and 689,728 KiB and 168.34 and 2.15 ms. The overflow probe exposed
+a separate scaling cost. Wasmtime spent 2.27 ms in the 312-type
+fixture and only 0.42 ms with most records forced through the
+general representation.
+
+Share a Wasm struct and its helper set only with an exact match on
+field order, storage lanes, canonical order and snapshot traversal.
+Retain the actual type token at construction and read it back from
+the receiver when rebuilding a value. Limit the search to eight
+candidates with the same first field. Keep the first four separate.
+The existing per-type table still finds already registered orders.
+
+* Searching from the second layout reduced code but slowed native
+  main from 1,137 to 1,182 ms. Across thresholds two through eight
+  main took 1,059 to 1,108 ms and frozen 759 to 778 ms vs 793.
+  Four gave 1,075 and 759 ms. V8 full times were within 0.3 ms on
+  both projects. Peak medians were 465,968 and 568,768 KiB with
+  occasional higher runs. Main output shrank by 13,335 bytes.
+* On the 312-type fixture, V8 took 0.168 vs 0.124 ms and Wasmtime
+  2.302 vs 0.138 ms. After post-link, Wasmtime took 3.117 vs 0.169 ms.
+  Compared 2,352 type and order observations and ran 1,224 additional
+  generated aggregate cases. Extended the storage fixture to check
+  shared structs and the tag on a rebuilt variant at all three levels.
+  Passed bootstrap, conformance, compiler, SDK, host, editor and
+  inspection comparisons and all public contracts on 16 changed binaries.
+
+Separately profiled about 65 million calls to record getters on main.
+Inlining a checked fast path increased main code by 241,580 bytes and
+native setup by 300 ms while moving native execution from 1,137 to
+1,135 ms. Caching the current parser token and first stopping position
+required changes throughout checkpoint recovery and rollback. V8
+full and edit timings stayed within 1 ms and 0.1 ms respectively.
+Omitted both experiments.
