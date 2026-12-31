@@ -60,17 +60,17 @@ impl String
 
   /// Return the byte offset of the first match, or None.
   fn find(self, substring: StringSlice) -> Optional<i32>
-    self.as_slice().find(substring)
+    found(search(self.to_bytes(), substring.to_bytes()))
 
   fn find(self, substring: String) -> Optional<i32>
-    self.as_slice().find(substring)
+    found(search(self.to_bytes(), substring.to_bytes()))
 
   /// Test whether the supplied text occurs anywhere.
   fn contains(self, substring: StringSlice) -> bool
-    self.as_slice().contains(substring)
+    search(self.to_bytes(), substring.to_bytes()) >= 0
 
   fn contains(self, substring: String) -> bool
-    self.as_slice().contains(substring)
+    search(self.to_bytes(), substring.to_bytes()) >= 0
 
   /// Split on non-overlapping delimiters, preserving empty fields.
   /// An empty delimiter leaves the input whole.
@@ -147,24 +147,17 @@ impl StringSlice
 
   /// Find a relative UTF-8 byte offset. The empty string matches at zero.
   fn find(self, substring: StringSlice) -> Optional<i32>
-    let bytes = self.to_bytes()
-    let needle = substring.to_bytes()
-    if needle.is_empty():
-      return Some { value: 0 }
-    if needle.len() > bytes.len():
-      return None {}
-    let index = find_from(bytes, start: 0, needle: needle, prefix: prefix_lengths(needle))
-    if index < 0: None {} else: Some { value: index }
+    found(search(self.to_bytes(), substring.to_bytes()))
 
   fn find(self, substring: String) -> Optional<i32>
-    self.find(substring.as_slice())
+    found(search(self.to_bytes(), substring.to_bytes()))
 
   /// Check for a complete match within the slice.
   fn contains(self, substring: StringSlice) -> bool
-    self.find(substring) is Some<i32>
+    search(self.to_bytes(), substring.to_bytes()) >= 0
 
   fn contains(self, substring: String) -> bool
-    self.contains(substring.as_slice())
+    search(self.to_bytes(), substring.to_bytes()) >= 0
 
   /// Return non-overlapping fields as views, including leading, trailing
   /// and interior empty fields. An empty separator leaves the slice whole.
@@ -231,12 +224,34 @@ fn join_text<T>(parts: Array<T>, separator: Bytes, bytes_of: fn(T): () -> Bytes)
     Ok { value }: value
     Err: panic("Invalid UTF-8 after joining text")
 
+fn found(index: i32) -> Optional<i32>
+  if index < 0: None {} else: Some { value: index }
+
+// Skip bytes that cannot start a match. Try one candidate directly,
+// then use failure links on the remaining suffix. Overlapping matches
+// still work and repetitive input still takes linear time.
+fn search(bytes: Bytes, needle: Bytes) -> i32
+  if needle.is_empty():
+    return 0
+  let last = bytes.len() - needle.len()
+  let first = needle.at(0)
+  var i = 0
+  while i <= last:
+    if bytes.at(i) == first:
+      if matches(bytes, at: i, needle: needle):
+        return i
+      if i == last:
+        return -1
+      return find_from(bytes, start: i + 1, needle: needle, prefix: prefix_lengths(needle))
+    i += 1
+  -1
+
 // Knuth–Morris–Pratt failure links. Compute once per search or split.
 // For a one-byte separator the direct scan needs no table entries.
 fn prefix_lengths(needle: Bytes) -> Array<i32>
-  var prefix = Array<i32>()
   if needle.len() < 2:
-    return prefix
+    return []
+  var prefix = Array<i32>(capacity: needle.len())
   prefix.push(0)
   var length = 0
   for index in 1..needle.len():

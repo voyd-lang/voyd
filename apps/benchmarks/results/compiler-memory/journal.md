@@ -403,3 +403,22 @@ The first three rotating runs on main dropped the median peak from
 from 710 to 807 and 814 MiB. Packing later, in smaller groups, or both
 still measured 780–786 MiB there. Defer a new representation while
 testing reductions in the working set for both inputs.
+
+## Delay substring search tables
+
+44,541 substring checks on the merged compiler came from overload and
+receiver matching. Checking for a structural type marker first helped.
+The more general fix is in the string library. Scan for the first
+possible starting byte, try one match directly, then use KMP on the
+suffix one byte later. Only that one partial match can be rescanned.
+Allocate the failure table at its final size and share the byte search
+between the string and slice overloads.
+
+A V8 microbenchmark took 2.28 vs 15.82 ms for 300,000 misses, 5.39 vs
+10.71 ms for 240,000 hits and 7.68 vs 11.76 ms for 10,000 overlapping
+searches. The compiler executed 11,023,285 constructions, saving
+346,843. Compared 465,465 pairs of short strings over two ASCII and
+two multibyte characters against byte offsets from Node in each of
+debug, optimized and release modes. The bundled sources, both runtime
+objects and the compiler were rebuilt. All 45 library tests passed in
+both modes, along with 1,294 compiler and conformance tests.
