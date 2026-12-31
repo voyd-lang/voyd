@@ -1902,3 +1902,24 @@ effects, 54 handler examples and the regular compiler, conformance
 and SDK suites. Extended the existing session comparison to introduce
 a cycle, replace it with the first effect in a generic declaration
 and repair the program.
+
+## Append exported names in place
+
+Publishing a name used to read a snapshot, append and store it back.
+Lend the existing list for the append. Use a singleton on the first
+export in each scope. Keep the existing duplicate and visibility rules.
+
+Checking 9,200 distinct public functions took 75.50 vs 203.81 ms.
+With overload resolution in each body the times were 98.90 vs 228.20
+ms. Removing the list first still took 193.15 and 223.79 ms. Updating
+with a default factory took 76.33 and 98.11 ms but made 3,203 more
+allocations in the main build than updating on a hit. Extending the
+change to several unrelated small lists showed no further gain in
+the large-export case. Checked 120 import graphs including cycles,
+aliasing, duplicate exports, file reordering and wildcard conflicts.
+
+On main the comparison went from 284.20 to 285.13 ms on V8 and
+1,394.17 to 1,393.20 ms on Wasmtime. Frozen full builds took 178.47
+vs 179.48 ms, edits 2.52 vs 2.21 ms and peak 526,352 vs 506,160 KiB.
+The main workload paid 9,312 extra constructions for callbacks.
+The benefit is on larger modules.

@@ -92,9 +92,9 @@ fn insert(~index: Dict<String, Array<i32>>, key: String, { id: i32 }) -> bool
 fn expose(~g: Graph, scope: String, { name: String }) -> bool
   if not g.exported.try_insert(scope + "::" + name, true):
     return false
-  var names = g.names[scope] ?? Array<String>()
-  names.push(name)
-  g.names[scope] = names
+  // Reading the array out first would copy the growing export list on every push.
+  if not g.names.update(scope, (~items) => items.push(name)):
+    g.names[scope] = [name]
   true
 
 pub fn bind_imports(~g: Graph, { complete: bool = true }) -> void
