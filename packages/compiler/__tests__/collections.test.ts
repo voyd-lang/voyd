@@ -338,6 +338,28 @@ pub fn write_fields(index: i32) -> i32
   row.values[0] = 7
   saved.rows.at(0).values.at(0) * 100 + grid.rows.at(0).values.at(0) * 10 + row.values.at(0)
 
+pub fn grow_wrapped(n: i32) -> i32
+  var row = Row { values: [n] }
+  var queue = Deque<i32>()
+  for i in 1..17:
+    row.values.push(n + i)
+    if i < 5:
+      queue.push_front(5 - i)
+    else:
+      queue.push_back(i)
+  let saved = row
+  let previous = queue
+  row.values.extend(row.values)
+  queue.push_front(0)
+  row.values[0] = 0
+  for i in 0..17:
+    assert((queue.pop_front() ?? -1) == i)
+  assert(queue.is_empty() and previous.len() == 16)
+  assert((previous.front() ?? -1) == 1 and (previous.back() ?? -1) == 16)
+  assert(row.values.len() == 34 and row.values.at(17) == n)
+  assert(saved.values.len() == 17 and saved.values.at(16) == n + 16)
+  saved.values.at(0) + row.values.at(33)
+
 pub fn appended_rows() -> i32
   var source = Row { values: [1, 2] }
   var rows = Array<Row>(capacity: 4)
@@ -609,6 +631,17 @@ describe.each(levels)("collection storage (%s)", (level) => {
     expect(w.borrowed_row(0)).toBe(2);
     // A later write through the array must leave its saved row alone.
     expect(w.checked_row()).toBe(23);
+  });
+
+  it("checks logical lengths across wrapped growth and shared writes", () => {
+    expect(w.grow_wrapped(13)).toBe(42);
+    if (level === "voyd") {
+      const bounds = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.startsWith("$array.inBounds "));
+      expect(bounds).toContain("(struct.get $Ring");
+      expect(bounds).not.toContain("(call ");
+    }
   });
 
   it("checks and detaches array fields after evaluating the operands", () => {

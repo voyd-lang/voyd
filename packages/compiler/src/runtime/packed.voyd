@@ -61,7 +61,7 @@ fn define_element(~m: Module, ty: String) -> void
     results: [lane],
     locals: [slot("items", "array")],
     body: [
-      assign("items", field("Ring", "items", of: call("ring.ref", [local("source")]))),
+      assign("items", field("Ring", "items", of: cast("Ring", local("source")))),
       when_true(
         test_ref(packed_type(ty), local("items")),
         [load_element(ty)],

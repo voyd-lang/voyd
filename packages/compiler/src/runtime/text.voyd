@@ -43,7 +43,7 @@ pub fn define_text(~m: Module) -> void
     ],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("src")])),
+      assign("v", cast("TextSpan", local("src"))),
       copy_items(bytes_type(),
         cast(bytes_type(), local("dst")),
         to: local("to"),
@@ -59,7 +59,7 @@ pub fn define_text(~m: Module) -> void
     results: ["eqref"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("x")])),
+      assign("v", cast("TextSpan", local("x"))),
       call("text.new",
         [
           local("type"),
@@ -181,7 +181,7 @@ pub fn define_text(~m: Module) -> void
     results: ["?Bytes", "i32", "i32"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("value")])),
+      assign("v", cast("TextSpan", local("value"))),
       field("TextSpan", "bytes", of: local("v")),
       field("TextSpan", "start", of: local("v")),
       field("TextSpan", "length", of: local("v"))
@@ -325,7 +325,7 @@ pub fn define_text(~m: Module) -> void
     locals: buffer,
     body: [
       when_true(i32_gt_u(local("b"), num(255)), [call(rt_fail(), [local("s"), token("Byte is out of range")])]),
-      assign("v", call("text.span", [call(rt_read(), [local("place")])])),
+      assign("v", cast("TextSpan", call(rt_read(), [local("place")]))),
       assign("n", field("TextSpan", "length", of: local("v"))),
       assign("end", i32_add(local("n"), num(1))),
       resize_bytes(),
@@ -340,7 +340,7 @@ pub fn define_text(~m: Module) -> void
 fn extend_bytes(start: Inst) -> Array<Inst>
   [
     when_true(i32_eqz(local("count")), [finish()]),
-    assign("v", call("text.span", [call(rt_read(), [local("place")])])),
+    assign("v", cast("TextSpan", call(rt_read(), [local("place")]))),
     assign("n", field("TextSpan", "length", of: local("v"))),
     assign("end", i32_add(local("n"), local("count"))),
     resize_bytes(),
@@ -391,7 +391,7 @@ fn define_concat(~m: Module, name: String, { parts: Array<String> }) -> void
     let size = local(key + ".len")
     copies.push(call("copyBytes", [dest, total, local(key), num(0), size]))
     total = i32_add(total, size)
-  body.push(assign("result", call("text.extend", [token("String"), call("text.span", [local("x")]), total])))
+  body.push(assign("result", call("text.extend", [token("String"), cast("TextSpan", local("x")), total])))
   body.extend(copies)
   body.push(local("result"))
   define(~m, name, params: params, results: ["eqref"], locals: locals, body: body)

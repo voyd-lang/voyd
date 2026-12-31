@@ -3697,3 +3697,45 @@ conformance cases, 82 SDK and host cases and the inspection, editor,
 shape, relocation and alias probes passed. As expected, the indices
 changed all 84 comparison binaries. All 538 diagnostics agreed. For
 alternating width changes compare each stage to its own fresh outputs.
+
+## Read lengths and backing stores in the runtime helpers
+
+The previous compiler passed all 32 frozen checks. Both memory peaks
+were close to their limits at 567,184 and 786,304 KiB. Continue checking
+both peaks in fresh processes.
+
+* In separate trials, sharing positional labels or compressing relative
+  source spans reduced some frozen peaks. On main the control reached
+  561,008 KiB and candidates ranged from 555,360 to 687,360. No version
+  improved both workloads consistently. A second per-module lookup table
+  for short names removed about 23,000 allocations. Full builds took
+  249.50 vs 249.80 ms and edits 2.42 vs 2.48 ms. Kept one index.
+* Reusing an exclusive ring during growth removed 34,418 constructions
+  and cut a V8 loop of 262,144 appends to a new record's single-element
+  field from 4.10 to 2.83 ms. That required making backing storage
+  mutable. In seven processes reading all seven packed representations
+  took 2.18 vs 2.36 ms. Both frozen memory gates also failed. Keep
+  the immutable backing reference and the new wrap and snapshot case.
+* Tested returning a value and an invalid-index flag together. This
+  maintained the panic at the original call site and nearly halved
+  Wasmtime read times before post-link. The release compiler grew from
+  3,219,945 to 3,289,308 bytes and V8 release writes took 7.77 ms against
+  5.85 ms for the same seven lanes. Moving the panic into the helper
+  instead cost about 30% on V8 reads. Dropped both.
+
+The bounds helper now reads the ring's logical length in place. Emit
+the casts as instructions within the existing array and text operations.
+This leaves the check, error site, copy policy, field layouts and
+evaluation order intact. The release compiler is 3,218,685 bytes.
+On Wasmtime seven builds measured 679.46 vs 650.40 ms on main and
+449.58 vs 430.66 ms frozen. Across 262,144 reads of each packed type
+the ring change alone took 7.65 vs 5.17 ms on Wasmtime. A byte range
+loop took 3.04 vs 2.28 ms on Wasmtime and 0.56 vs 0.55 ms on V8.
+
+The added bounds assertion failed on the previous compiler. Bootstrap,
+1,332 compiler and conformance tests, 82 SDK and host tests, diagnostic,
+inspection, editor and mixed-runtime checks passed. All 84 compared
+modules changed bytes with the runtime. They kept their public contracts.
+Both engines also agreed on 3,780 combinations per level of growth,
+wrapped queues, detaching fields and extending from the same array,
+as well as 3,681 alias and ownership cases per level.

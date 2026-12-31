@@ -581,7 +581,7 @@ fn define_members(~m: Module) -> void
     results: ["i32"],
     locals: [slot("span", "TextSpan"), slot("bytes", "Bytes"), slot("end", "i32"), slot("i", "i32")],
     body: [
-      assign("span", call("text.span", [local("a")])),
+      assign("span", cast("TextSpan", local("a"))),
       assign("bytes", field("TextSpan", "bytes", of: local("span"))),
       assign("i", field("TextSpan", "start", of: local("span"))),
       assign("end", i32_add(local("i"), field("TextSpan", "length", of: local("span")))),

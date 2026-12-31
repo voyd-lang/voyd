@@ -55,16 +55,10 @@ pub fn define_spans(~m: Module) -> void
     ]
   )
 
-  define(~m, "text.span",
-    params: [slot("x", "eqref")],
-    results: ["TextSpan"],
-    body: [cast("TextSpan", local("x"))]
-  )
-
   define(~m, rt_byte_len(),
     params: [slot("x", "eqref")],
     results: ["i32"],
-    body: [field("TextSpan", "length", of: call("text.span", [local("x")]))]
+    body: [field("TextSpan", "length", of: cast("TextSpan", local("x")))]
   )
 
   define(~m, "byte",
@@ -72,7 +66,7 @@ pub fn define_spans(~m: Module) -> void
     results: ["i32"],
     locals: [slot("v", "TextSpan")],
     body: [
-      assign("v", call("text.span", [local("x")])),
+      assign("v", cast("TextSpan", local("x"))),
       when_true(i32_ge_u(local("i"), field("TextSpan", "length", of: local("v"))), [give(num(-1))]),
       unsigned_item(bytes_type(),
         field("TextSpan", "bytes", of: local("v")),

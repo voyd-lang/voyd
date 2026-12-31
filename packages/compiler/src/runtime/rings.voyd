@@ -90,6 +90,11 @@ fn repack(heap: String) -> Array<Inst>
   body.push(give(local("out")))
   body
 
+// Share the logical length expression between size and the bounds
+// predicate. This keeps both reads local even without post-link inlining.
+pub fn ring_length(value: Inst) -> Inst
+  field("Ring", "length", of: cast("Ring", value))
+
 pub fn define_rings(~m: Module) -> void
   structure(~m, "Ring",
     fields: object_fields(
@@ -123,16 +128,10 @@ pub fn define_rings(~m: Module) -> void
     body: [call(rt_ring_new(), [num(kind_array), local("type"), local("items"), length(cast("array", local("items")))])]
   )
 
-  define(~m, "ring.ref",
-    params: [slot("value", "eqref")],
-    results: ["Ring"],
-    body: [cast("Ring", local("value"))]
-  )
-
   define(~m, rt_size(),
     params: [slot("value", "eqref")],
     results: ["i32"],
-    body: [field("Ring", "length", of: call("ring.ref", [local("value")]))]
+    body: [ring_length(local("value"))]
   )
 
   define(~m, "ring.index",
@@ -156,7 +155,7 @@ pub fn define_rings(~m: Module) -> void
     results: ["eqref"],
     locals: [slot("ring", "Ring")],
     body: [
-      assign("ring", call("ring.ref", [local("value")])),
+      assign("ring", cast("Ring", local("value"))),
       call("slots.load",
         [field("Ring", "items", of: local("ring")), call("ring.index", [local("ring"), local("index")])]
       )
@@ -210,7 +209,7 @@ pub fn define_rings(~m: Module) -> void
     results: ["Ring"],
     locals: [slot("old", "Ring"), slot("capacity", "i32"), slot("needed", "i32")],
     body: [
-      assign("old", call("ring.ref", [local("value")])),
+      assign("old", cast("Ring", local("value"))),
       assign("capacity", length(field("Ring", "items", of: local("old")))),
       assign("needed", i32_add(field("Ring", "length", of: local("old")), local("append"))),
       when_true(
@@ -252,7 +251,7 @@ pub fn define_rings(~m: Module) -> void
         )
       ),
       when_true(i32_eqz(is_null(local("place"))), [call(rt_write(), [local("place"), local("value")])]),
-      call("ring.ref", [local("value")])
+      cast("Ring", local("value"))
     ]
   )
 
