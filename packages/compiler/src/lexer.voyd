@@ -177,9 +177,28 @@ fn spaces(~s: Scanner) -> void
   s.pos = i
   s.units += count
 
+fn same_spelling(input: Bytes, index: i32, { text: String, count: i32 }) -> bool
+  if text.byte_len() != count:
+    return false
+  let data = text.to_bytes()
+  for i in 0..<count:
+    if input.at(index + i) != data.at(i):
+      return false
+  true
+
 fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
   let data = s.data
   let source = s.input.source
+  // Share common spellings within a file. Skip short restarts and
+  // nested scans so an interpolation never needs another table.
+  let slots = 512
+  let remaining = if stop >= 0: stop - s.units else: data.len() - s.pos
+  let pooled = depth == 0 and remaining >= slots
+  var spellings = Array<String>()
+  if pooled:
+    spellings = Array<String>(capacity: slots)
+    for _ in 0..<slots:
+      spellings.push("")
   var braces = 0
   while s.pos < data.len() and s.diagnostics.is_empty():
     let from = ByteOffset { index: s.pos }
@@ -270,7 +289,20 @@ fn scan(~s: Scanner, { depth: i32, tag: bool = false, stop: i32 = -1 }) -> bool
           let eq = c == 43 or c == 45 or c == 42 or c == 47 or c == 37 or c == 61 or c == 33 or c == 60 or c == 62
           if (n == 61 and eq) or (c == 58 and n == 58) or ((c == 45 or c == 61) and n == 62) or (c == 63 and (n == 63 or n == 46)):
             step(~s)
-    let text = text_slice(source, from, end: ByteOffset { index: s.pos })
+    let text = if pooled:
+      // The endpoints and byte count only select a candidate. Always
+      // compare the entire spelling before reusing its source slice.
+      let length = s.pos - from.index
+      let index = bit_and((c * 43 + data.at(s.pos - 1)) * 31 + length, slots - 1)
+      let old = spellings.at(index)
+      if same_spelling(data, from.index, text: old, count: length):
+        old
+      else:
+        let word = text_slice(source, from, end: ByteOffset { index: s.pos })
+        spellings[index] = word
+        word
+    else:
+      text_slice(source, from, end: ByteOffset { index: s.pos })
     if identifier and s.units - start.index < s.pos - from.index and not is_identifier(text):
       invalid(~s, start: start, message: "Invalid identifier " + text)
       return false

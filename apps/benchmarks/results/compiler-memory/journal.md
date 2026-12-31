@@ -682,3 +682,24 @@ a further 21,551 constructions. The merged workload now executes
 10,152,104. All 1,294 compiler and conformance tests passed. The same
 538 diagnostic results and 84 compiled binaries matched the earlier
 producer.
+
+## Reuse common scanner spellings
+
+After the aggregate change, tested a file-local dictionary, a bounded
+array indexed by endpoints and length, and an array with the earlier
+ASCII table. Prototypes with a compact syntax cache measured 64.4,
+64.9 and 64.6 MB of retained heap, down from 69.2 MB. The dictionary
+does extra table work and still creates a temporary slice per token.
+Comparing the input bytes directly against one candidate avoids the
+slice on a hit. The cache lives only in the outer scan, skips short
+restarts and retains the full comparison on every collision.
+
+On the frozen input three rotations of the syntax prototype measured
+213.29 ms without the table and 208.42 ms with byte comparisons. The
+median process peak rose from 596,000 to 626,944 KiB in this comparison.
+Recheck with the isolated scanner and the final set of changes.
+The integrated scanner without any syntax archive saved 221,722
+constructions on main, now 9,930,382. Both bootstrap stages and both
+runtime objects reproduced. The 538 diagnostic results and 84 binaries
+matched. The scanner test checked repeated, colliding ASCII and Unicode
+spellings in both modes and the optimized local representation.

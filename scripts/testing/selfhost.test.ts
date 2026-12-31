@@ -556,7 +556,16 @@ pub fn main() -> i32
   assert(matches_spelling(number.kind))
   assert(tokens.at(5).kind is TokenKind::Piece)
   assert(tokens.at(7).kind is TokenKind::Eof)
-  42`;
+  42
+
+pub fn spellings(source: String) -> Array<String>
+  let result = lex(SourceFile { file: "sample", source })
+  assert(result.diagnostics.is_empty())
+  var words = Array<String>()
+  for item in result.tokens:
+    if item.kind is TokenKind::Word:
+      words.push(item.text)
+  words`;
   for (const optimizationLevel of ["none", "voyd"] as const) {
     const result = await compiler.compile({
       files,
@@ -566,6 +575,13 @@ pub fn main() -> i32
     });
     if (!result.success) throw new Error(JSON.stringify(result.diagnostics));
     await expect(result.run({ entryName: "main" })).resolves.toBe(42);
+    // Matching endpoints and byte counts can hide different interiors.
+    const words = Array(32)
+      .fill(["name", "nine", "nine", "πaδ", "πbδ", "πaδ"])
+      .flat();
+    await expect(
+      result.run({ entryName: "spellings", args: [words.join(" ")] }),
+    ).resolves.toEqual(words);
     if (optimizationLevel !== "voyd") continue;
     const wat = result.wasmText!;
     expect(
