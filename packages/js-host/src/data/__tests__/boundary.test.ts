@@ -81,6 +81,25 @@ const specimen = () => ({
 });
 
 describe("typed JS data", () => {
+  it("validates guest strings and reports the first invalid array index", () => {
+    const ctx = context({
+      "Array<String>": { kind: "builtin", name: "Array", args: ["String"] },
+    });
+    const project = (root: unknown[]) =>
+      projectOutput(ctx, "Array<String>", {
+        root,
+        unpack: (value) => value,
+        array: (value) => (Array.isArray(value) ? value.slice() : undefined),
+      });
+    expect(project([])).toEqual([]);
+    expect(project(["", "🗒"])).toEqual(["", "🗒"]);
+    for (const bad of [42, "\ud800", "\udfff"]) {
+      expect(() => project(["🗒", "", bad, null])).toThrowError(
+        /TypeMismatch at \$\[2\]/,
+      );
+    }
+  });
+
   it("projects nested variants and optionals with the same checks as older modules", () => {
     const ctx = context(envelope());
     const root = fromHost(ctx, "Envelope", specimen()) as {

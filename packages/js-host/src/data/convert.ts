@@ -85,6 +85,21 @@ export function projectOutput(
     if (plan.kind === "array") {
       const items = guest.array(ref);
       if (items) {
+        // Every string is a leaf at the same depth. Large indexes can
+        // contain many thousands of them. Check the first depth once
+        // and build subsequent paths only for an invalid element.
+        if (
+          plan.element.kind === "primitive" &&
+          plan.element.scalar === "String"
+        ) {
+          if (items.length) checkDepth(depth + 1, `${path}[0]`);
+          for (let i = 0; i < items.length; i++) {
+            const value = guest.unpack(items[i]);
+            if (!validString(value)) mismatch(`${path}[${i}]`, "String", value);
+            items[i] = value;
+          }
+          return items;
+        }
         for (let i = 0; i < items.length; i++) {
           items[i] = read(plan.element, items[i], {
             path: `${path}[${i}]`,
@@ -340,6 +355,10 @@ function fields(plan: RecordPlan, step: Step, tag?: string) {
     : Object.setPrototypeOf(result, Object.prototype);
 }
 
+function validString(value: unknown): value is string {
+  return typeof value === "string" && !/[\ud800-\udfff]/u.test(value);
+}
+
 function scalar(type: Scalar, value: unknown, path: string): unknown {
   switch (type) {
     case "void":
@@ -378,9 +397,7 @@ function scalar(type: Scalar, value: unknown, path: string): unknown {
       if (typeof value !== "number") mismatch(path, type, value);
       return type === "f32" ? Math.fround(value) : value;
     case "String":
-      return typeof value === "string" && !/[\ud800-\udfff]/u.test(value)
-        ? value
-        : mismatch(path, type, value);
+      return validString(value) ? value : mismatch(path, type, value);
     case "Bytes":
       if (!ArrayBuffer.isView(value) || !(value instanceof Uint8Array))
         mismatch(path, type, value);

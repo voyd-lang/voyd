@@ -2891,3 +2891,16 @@ process added 2.93 MB each on the merged project before and 2.58 MB
 after. With 20,000 documented declarations the averages were 7.19
 and 5.87 MB. Those diagnostics use explicit collections outside
 the timed runs, and include V8 heap and array buffers.
+
+## Read arrays of strings at one depth
+
+The JS host previously constructed a diagnostic path and a new
+cursor for every element in a projected array. For primitive strings
+the depth is fixed. Check it once at the first element of a nonempty
+array. Each element still has to be a string without unpaired surrogates.
+Use its actual index in the error. In a trial transferring a full
+declaration index with 38,857 string fields, 36 replays of the host
+projection took a median 5.48 ms before and 4.23 ms after. Added
+coverage for empty arrays, supplementary characters, both kinds of
+unpaired surrogate and a non-string element. All 81 JS host, SDK
+and integration checks passed.
