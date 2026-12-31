@@ -398,6 +398,7 @@ test "Slice matching stays inside the view and returns relative UTF-8 offsets"
   assert(fields.join(separator: "é✨") == part.to_owned())
   assert(part.split(on: "").at(0).to_owned() == "é✨é✨")
   assert("aaaaa".split(on: "aa").join(separator: "|") == "||a")
+  assert("aaaaab".find("aaab") == Some { value: 2 })
   assert("abababac".find("ababac") == Some { value: 2 })
   let overlap = "zééé✨x".slice(runes: 1, len: 4)
   assert(overlap.find("éé✨".as_slice()) == Some { value: 2 })

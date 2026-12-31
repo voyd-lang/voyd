@@ -3919,3 +3919,59 @@ Over four processes the frozen median peak went from 575,144 to
 from 161.46 to 162.59 ms and 248.58 to 251.13 ms. Left out the change.
 Using a new library API in the compiler would require promoting a
 compatible seed. No seed files changed.
+
+## Retention and projection alternatives
+
+* A throwaway one-shot compiler kept transient syntax until an ordinary
+  function consumed it. A later read could recover by reparsing the
+  source. Storing the packed form in a Ref brought the frozen live heap
+  at effects from 54.6 to 47.0 MB, main from 71.3 to 61.1 MB. Over five
+  runs the peaks went from 484,368 to 568,400 KiB and 595,168 to
+  616,304 KiB. Routing recovery through a callback, even with an explicit
+  empty effect row, put that code on the continuation path. The merged
+  build executed over 11 million constructors.
+* Packing nearby spans and sharing positional labels alongside retirement
+  helped the historical peak at a full build cost of about 4 ms. On main,
+  three runs gave peaks of 567,632 vs 603,504 KiB. A second approach kept
+  uncompressed expressions until consumption. A third saved each leaf as
+  one node in the preorder archive. Both brought the historical peak
+  below 500,000 KiB in three runs. Main rose from 554,800 to 752,992 and
+  625,072 KiB respectively. Kept the current archive and no recovery path.
+* Keeping field lenses of parameters in initially empty Wasm locals
+  removed 51,615 constructions but increased estimated payload. Restricting
+  that to loops removed 23,582 constructions. Both were within 1 ms of
+  the 649 ms native build. Neither change justified a new set of locals
+  and extra control flow at each projection.
+
+## Retry short substring candidates directly
+
+Scan for the first byte, then compare from the next byte. A mismatch
+within four bytes takes constant time per candidate. On a later mismatch
+use the existing failure links on the suffix starting one byte after
+the candidate. This also preserves overlapping matches. A prototype
+with one loop for both paths slowed a V8 miss from 3.26 to 3.89 ms.
+An inner loop skipping impossible starts brought that back to 3.31 ms.
+
+Medians for 262,144 searches with the reader proof already enabled.
+
+| Needle and input | V8 Voyd (ms) | V8 release | Wasmtime Voyd | Wasmtime release |
+| --- | ---: | ---: | ---: | ---: |
+| g in abcdefgh | 1.878 → 1.366 | 1.935 → 1.482 | 4.424 → 3.170 | 3.637 → 2.898 |
+| ab after repeated a | 9.141 → 4.679 | 8.273 → 4.880 | 21.866 → 7.691 | 18.480 → 7.247 |
+| Four-byte Unicode match | 1.882 → 1.461 | 1.939 → 1.620 | 4.655 → 3.102 | 3.828 → 2.880 |
+| Absent first byte | 3.261 → 3.312 | 3.418 → 3.444 | 7.322 → 7.083 | 6.607 → 6.571 |
+
+A separate 1,024 searches with a 42-byte prefix were close before
+Binaryen and took 0.769 vs 0.831 ms on V8 after. Merged full builds
+were 249.83 vs 249.50 ms on V8, 649.02 vs 649.55 ms on Wasmtime.
+No consistent peak improvement. Added a short overlapping search to
+the existing library fixture. All 52 standard tests passed twice.
+Checked 465,465 string pairs per level plus 9,594 mixed cases per
+level with and without instrumentation against Node byte offsets.
+The latter exercised all four combinations of sliced and owned inputs,
+partial prefixes, embedded zeroes and repeated patterns through 8,192
+bytes. Rebuilt from the seed and checked 1,418 additional tests, 538
+diagnostic comparisons and all 84 modules. The new lines shifted the
+editor's standard source positions as expected. With common library
+bytes both compilers produced identical analyzers and all 720 editor
+queries matched.

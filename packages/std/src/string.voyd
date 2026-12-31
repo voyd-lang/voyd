@@ -227,21 +227,30 @@ fn join_text<T>(parts: Array<T>, separator: Bytes, bytes_of: fn(T): () -> Bytes)
 fn found(index: i32) -> Optional<i32>
   if index < 0: None {} else: Some { value: index }
 
-// Skip bytes that cannot start a match. Try one candidate directly,
-// then use failure links on the remaining suffix. Overlapping matches
-// still work and repetitive input still takes linear time.
+// Skip bytes that cannot start a match. Retry directly if the mismatch
+// is in the first four bytes. After a longer comparison use failure links
+// for the suffix. Short needles need no table and repetitive input stays linear.
 fn search(bytes: Bytes, needle: Bytes) -> i32
-  if needle.is_empty():
+  let n = needle.len()
+  if n == 0:
     return 0
-  let last = bytes.len() - needle.len()
+  let last = bytes.len() - n
   let first = needle.at(0)
   var i = 0
   while i <= last:
-    if bytes.at(i) == first:
-      if matches(bytes, at: i, needle: needle):
-        return i
-      if i == last:
+    while bytes.at(i) != first:
+      i += 1
+      if i > last:
         return -1
+    if n == 1:
+      return i
+    var j = 1
+    while j < n and bytes.at(i + j) == needle.at(j):
+      j += 1
+    if j == n:
+      return i
+    if j >= 4 and i < last:
+      // A match can overlap the failed prefix, even by one byte.
       return find_from(bytes, start: i + 1, needle: needle, prefix: prefix_lengths(needle))
     i += 1
   -1
