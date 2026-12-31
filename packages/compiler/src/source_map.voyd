@@ -2,8 +2,8 @@
 //! is relative to the entire module, including the code section header.
 //! Original positions are UTF-16. No source text is embedded in the map.
 use src::binary::blob
-use src::json::names
-use src::source::{ SourceFile, Span, Utf16Offset, decoded, units_for_byte }
+use src::json::write_names
+use src::source::{ SourceFile, Span, Utf16Offset, units_for_byte }
 
 pub obj WasmOffset { index: i32 }
 
@@ -37,7 +37,10 @@ pub fn source_map(map: Locations, sources: Array<SourceFile>, { base: WasmOffset
     let id = paths.len()
     paths.push(source.file)
     files[source.file] = Lines { id, starts: line_starts(source.source) }
-  var mappings = ByteBuffer()
+  var json = ByteBuffer()
+  json.extend("{\"version\":3,\"sources\":".to_bytes())
+  write_names(~json, paths)
+  json.extend(",\"names\":[],\"mappings\":\"".to_bytes())
   var last_offset = 0
   var last_file = 0
   var last_line = 0
@@ -53,19 +56,19 @@ pub fn source_map(map: Locations, sources: Array<SourceFile>, { base: WasmOffset
     if last_offset > 0:
       // Preserve distinct calls at the same source position. A post-link
       // optimizer can move one of them to a different instruction range.
-      mappings.push(44)
-    vlq(~mappings, offset - last_offset)
-    vlq(~mappings, lines.id - last_file)
-    vlq(~mappings, line - last_line)
-    vlq(~mappings, column - last_column)
+      json.push(44)
+    vlq(~json, offset - last_offset)
+    vlq(~json, lines.id - last_file)
+    vlq(~json, line - last_line)
+    vlq(~json, column - last_column)
     last_offset = offset
     last_file = lines.id
     last_line = line
     last_column = column
-  let json = "{\"version\":3,\"sources\":" + names(paths) + ",\"names\":[],\"mappings\":\"" + decoded(mappings.as_bytes()) + "\"}"
+  json.extend("\"}".to_bytes())
   var out = ByteBuffer()
   blob(~out, "sourceMappingURL".to_bytes())
-  blob(~out, inline_url(json.to_bytes()))
+  blob(~out, inline_url(json.as_bytes()))
   out.as_bytes()
 
 pub fn line_starts(source: String) -> Array<i32>

@@ -4,8 +4,12 @@ use src::source::decoded
 fn hex(n: i32) -> i32 = "0123456789abcdef".to_bytes().at(n)
 
 pub fn quoted(text: String) -> String
-  let data = text.to_bytes()
   var out = ByteBuffer()
+  write_quoted(~out, text)
+  decoded(out.as_bytes())
+
+pub fn write_quoted(~out: ByteBuffer, text: String) -> void
+  let data = text.to_bytes()
   out.push(34)
   var start = 0
   var pos = 0
@@ -23,17 +27,32 @@ pub fn quoted(text: String) -> String
         out.push(c)
       start = pos + 1
     pos += 1
-  if start < data.len():
-    out.extend(data.slice(from: start, len: data.len() - start))
+  if start == 0:
+    out.extend(data)
+  else:
+    if start < data.len():
+      out.extend(data.slice(from: start, len: data.len() - start))
   out.push(34)
-  decoded(out.as_bytes())
 
-pub fn names(values: Array<String>) -> String
-  var result = "["
-  var i = 0
+pub fn write_names(~out: ByteBuffer, values: Array<String>) -> void
+  out.push(91)
+  var first = true
   for value in values:
-    if i > 0:
-      result += ","
-    result += quoted(value)
-    i += 1
-  result + "]"
+    if not first:
+      out.push(44)
+    write_quoted(~out, value)
+    first = false
+  out.push(93)
+
+// Emit the most significant digits first. A signed i32 takes at most
+// ten digits, and only negating the remainder also handles the minimum.
+pub fn write_number(~out: ByteBuffer, n: i32) -> void
+  if n < 0:
+    out.push(45)
+  digits(~out, n)
+
+fn digits(~out: ByteBuffer, n: i32) -> void
+  if n <= -10 or n >= 10:
+    digits(~out, n / 10)
+  let digit = n % 10
+  out.push(if digit < 0: 48 - digit else: 48 + digit)

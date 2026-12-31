@@ -47,3 +47,19 @@ memory again with the other changes. The integrated version executed
 11,711,275 constructions, including 106,544 pending items. Rebuilt all
 bootstrap products and exercised mixed collection and record snapshots
 with and without optimization.
+
+## Stream the public ABI and source map
+
+Wrote the metadata and map into byte buffers in field order, escaping all
+variable strings. Emit offset digits directly. Using the same byte buffer
+approach to return standalone decimal strings added 40,454 constructions.
+Interpolating a nonzero integer instead saved 21,209 over the first
+streaming prototype. The integrated producer executed 10,915,030
+constructions on the starting project, down 796,245 from the snapshot
+change, and emitted the same Wasm bytes.
+
+Compared this producer directly with the preceding stage on the conformance
+manifest in debug and linked modes, plus two ABI and storage fixtures with
+and without instrumentation. The 426 diagnostic results and all 78
+successful outputs were identical. Bootstrap and the 44 emission tests
+also passed.

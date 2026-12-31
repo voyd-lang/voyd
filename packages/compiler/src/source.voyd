@@ -74,15 +74,7 @@ pub fn decoded(bytes: Bytes) -> String
 pub fn decimal(n: i32) -> String
   if n == 0:
     return "0"
-  var v = n
-  var digits = ""
-  while v != 0:
-    var digit = v % 10
-    if digit < 0:
-      digit = -digit
-    digits = part("0123456789", start: digit, end: digit + 1) + digits
-    v = v / 10
-  if n < 0: "-" + digits else: digits
+  "${n}"
 
 pub fn digit_value(c: i32) -> i32
   if c >= 48 and c <= 57:
