@@ -2,23 +2,24 @@
 //! Keep one layout from the last successful link. Even for a proven local
 //! edit we require exact agreement with the old relocated bytes and all
 //! their side tables. On any mismatch the caller runs the ordinary linker.
-use src::binary::{ Runtime, blob, leb }
+use src::binary::{ Runtime, blob, leb, section, unsigned }
 use src::emit::function_body
 use src::kinds::InstructionKind
 use src::metadata::{ Site, metadata }
 use src::names::primitive
 use src::optimize::optimize_functions
 use src::program::{ FunctionView, ProgramCodegenView, Replacement }
-use src::relocations::references
+use src::relocations::{ References, references }
 use src::runtime_link::{ Layout, relocate }
 use src::source::SourceFile
-use src::source_map::{ Locations, line_starts, locations }
+use src::source_map::{ Locations, Mappings, WasmOffset, line_starts, locations, source_map }
 use src::storage::storage
 use src::wasm::Emitter
 
 pub obj Image {
   wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
-  base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>
+  base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>,
+  size_offset: i32, map_start: i32, marks: Mappings
 }
 
 // A check advances the semantic snapshot without emitting code. Preserve
@@ -45,11 +46,13 @@ pub fn relink(image: Image, view: ProgramCodegenView, {
 }) -> Optional<Image>
   if image.optimize != optimize or not same_lines(image.sources, sources):
     return None {}
-  var next = image
-  next.sources = sources
   if image.pending.is_empty():
+    var next = image
+    next.sources = sources
     return Some { value: next }
-  var out = ByteBuffer()
+  var patches = Array<Patch>()
+  var remap = false
+  var delta = 0
   var pos = 0
   for edit in image.pending:
     let index = edit.index
@@ -60,28 +63,115 @@ pub fn relink(image: Image, view: ProgramCodegenView, {
     let base = image.sites.at(index)
     let old = encode(edit.previous, runtime, index: index, image: image, base: base)
     let new = encode(view.functions.at(index), runtime, index: index, image: image, base: base)
-    if not old.valid or not new.valid or old.bytes.len() != new.bytes.len() or
-      old.locations != new.locations or old.sites != new.sites or old.locals != new.locals:
+    if not old.valid or not new.valid or old.locations.has_call != new.locations.has_call or
+      old.sites != new.sites or old.locals != new.locals:
       return None {}
     let calls = references(old.bytes, program: false)
-    if calls != references(new.bytes, program: false):
+    let replacements = references(new.bytes, program: false)
+    if not same_calls(old.bytes, new.bytes, layout: image.layout, before: calls, after: replacements):
       return None {}
-    for offset in calls.calls:
-      var a = offset
-      var b = offset
-      let id = leb(old.bytes, ~a)
-      if id != leb(new.bytes, ~b) or a != b or id >= image.layout.indices.len() or image.layout.indices.at(id) < 0:
-        return None {}
     let previous = encoded(old.bytes, image.layout, calls: calls.calls)
     if previous != image.wasm.slice(from: start, len: end - start):
       return None {}
-    out.extend(image.wasm.slice(from: pos, len: start - pos))
-    out.extend(encoded(new.bytes, image.layout, calls: calls.calls))
+    let bytes = encoded(new.bytes, image.layout, calls: replacements.calls)
+    if bytes.len() != previous.len() or old.locations != new.locations:
+      remap = true
+    delta += bytes.len() - previous.len()
+    patches.push(Patch { index, bytes, before: old.locations, after: new.locations })
     pos = end
-  out.extend(image.wasm.slice(from: pos, len: image.wasm.len() - pos))
-  next.wasm = out.as_bytes()
+  splice(image, patches, sources: sources, remap: remap, delta: delta)
+
+// A changed immediate can move a runtime call. Its target and the
+// reserved width of its operand must still match the linked layout.
+fn same_calls(old: Bytes, new: Bytes, { layout: Layout, before: References, after: References }) -> bool
+  if before.segments != after.segments or before.calls.len() != after.calls.len():
+    return false
+  for i in 0..<before.calls.len():
+    var a = before.calls.at(i)
+    var b = after.calls.at(i)
+    let id = leb(old, ~a)
+    if id != leb(new, ~b) or a - before.calls.at(i) != b - after.calls.at(i) or
+      id >= layout.indices.len() or layout.indices.at(id) < 0:
+      return false
+  true
+
+obj Patch { index: i32, bytes: Bytes, before: Locations, after: Locations }
+
+fn splice(image: Image, patches: Array<Patch>, {
+  sources: Array<SourceFile>, remap: bool, delta: i32
+}) -> Optional<Image>
+  var next = image
   next.pending = []
+  next.sources = sources
+  var out = ByteBuffer()
+  var pos = 0
+  if remap:
+    // Account for both the new body lengths and the width of the code
+    // section's own length prefix. Offsets in marks are relative to base.
+    pos = image.size_offset
+    out.extend(image.wasm.slice(from: 0, len: pos))
+    let length = leb(image.wasm, ~pos)
+    unsigned(~out, length + delta)
+    next.base += out.len() - pos
+    if not move_offsets(~next, patches):
+      return None {}
+  for patch in patches:
+    let start = image.base + image.starts.at(patch.index)
+    out.extend(image.wasm.slice(from: pos, len: start - pos))
+    out.extend(patch.bytes)
+    pos = image.base + image.starts.at(patch.index + 1)
+  let end = if remap: image.map_start else: image.wasm.len()
+  out.extend(image.wasm.slice(from: pos, len: end - pos))
+  if remap:
+    next.map_start = out.len()
+    if not next.marks.offsets.is_empty():
+      section(~out, id: 0, payload: source_map(next.marks, sources, base: WasmOffset { index: next.base }))
+  next.wasm = out.as_bytes()
   Some { value: next }
+
+// Move every later function, including helpers and resumptions. Within
+// a changed body require the same source marks at their old positions
+// before substituting new instruction offsets. The size field excludes
+// local declarations and the prefix, as in source_map::relocate.
+fn move_offsets(~image: Image, patches: Array<Patch>) -> bool
+  let marks = image.marks
+  var shifted = marks.offsets
+  var cursor = 0
+  var slot = 0
+  var delta = 0
+  for patch in patches:
+    let start = image.starts.at(patch.index)
+    let end = image.starts.at(patch.index + 1)
+    while slot <= patch.index:
+      if delta != 0:
+        image.starts[slot] = image.starts.at(slot) + delta
+      slot += 1
+    while cursor < marks.offsets.len() and marks.offsets.at(cursor) < start:
+      if delta != 0:
+        shifted[cursor] = marks.offsets.at(cursor) + delta
+      cursor += 1
+    delta += patch.bytes.len() - (end - start)
+    if patch.before.body.len() != patch.after.body.len():
+      return false
+    for i in 0..<patch.before.body.len():
+      let old = patch.before.body.at(i)
+      let new = patch.after.body.at(i)
+      if old.span != new.span or cursor >= marks.offsets.len() or marks.spans.at(cursor) != old.span or
+        marks.offsets.at(cursor) != end - patch.before.size + old.offset:
+        return false
+      shifted[cursor] = end + delta - patch.after.size + new.offset
+      cursor += 1
+    if cursor < marks.offsets.len() and marks.offsets.at(cursor) < end:
+      return false
+  if delta != 0:
+    while slot < image.starts.len():
+      image.starts[slot] = image.starts.at(slot) + delta
+      slot += 1
+    while cursor < marks.offsets.len():
+      shifted[cursor] = marks.offsets.at(cursor) + delta
+      cursor += 1
+  image.marks.offsets = shifted
+  true
 
 // Source maps contain UTF-16 positions, not the source text itself.
 fn same_lines(previous: Array<SourceFile>, current: Array<SourceFile>) -> bool

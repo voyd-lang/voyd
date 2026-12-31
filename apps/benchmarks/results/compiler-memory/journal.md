@@ -82,7 +82,8 @@ variant still emitted the original digest.
 
 | Roots removed cumulatively | V8 heap used, bytes |
 | --- | ---: |
-| None | 99,350,184 |
+| None | 101,137,560 |
+| Only parse cache | 99,350,184 |
 | Emitted image | 96,579,120 |
 | Also checked snapshot | 58,227,296 |
 | Also resolved workspace | 55,847,784 |
@@ -245,7 +246,7 @@ Three fresh processes at `9dc08a8b` gave 433.42 ms full builds,
 producer with the compatible frozen project gave 231.97 ms, 7.67 ms and
 872,976 / 1,060,336 KiB. Keep these inputs separate in all comparisons.
 
-A single incremental SDK session on main used 107.28 MB of heap after
+A single incremental SDK session on main used 109.10 MB of heap after
 one build and 107.48 MB after 200 alternating edits. The dispatch change
 gave 107.44 MB at edit 200. Both reused 1,356 signatures and 1,775 bodies
 and checked and emitted one body. In disposable stages only, after an
@@ -255,7 +256,8 @@ unwind and collect three times. The numbers below are decimal MB of
 
 | Roots removed on main | MB |
 | --- | ---: |
-| None | 107.28 |
+| None | 109.10 |
+| Parse cache | 107.28 |
 | Image | 104.18 |
 | Checked snapshot | 68.27 |
 | Both | 63.13 |
@@ -476,3 +478,64 @@ fixtures, ABI, storage and benchmark programs. The latter fixtures
 also matched in WAT. Reused the SDK fixture to exercise two nested
 call pairs with different targets of the same signature, checking
 both the returned value and all four overflow locations.
+
+## Stress the release optimizer
+
+Timing the individual Binaryen passes attributed about 847 ms to inlining,
+530 ms to local simplification and 107 ms to vacuum. Inlining considered
+12,266 calls to 1,055 generated record readers. Keeping these readers
+out of line took the post-link median from 1,882 to 1,552 ms. Adding
+the copy and read helpers took it to 1,179 ms. Release output shrank from
+3,332,273 to 3,060,404 and 2,790,466 bytes. Compiler execution by itself
+looked reasonable on both hosts.
+
+Checked other programs before adopting either policy. Wasmtime bytecode
+execution went from 2.10 to 2.24 and 2.40 ms. Keeping only reference
+getters out of line gave 2.11 ms and a 1,629 ms post-link. A second
+microbenchmark repeatedly read nested fields and arrays in a two
+million iteration loop. The reference policy took Wasmtime from 28.31
+to 40.33 ms and V8 from 11.12 to 11.31 ms. Sharing only getters with at
+least eight callers took 37.71 and 11.94 ms. Excluding getters used
+inside loops left just 751 calls eligible. Keep the existing inlining
+policy. Simpler local passes also made the compiler binary 2–7% larger.
+
+## Reject speculative runtime changes
+
+- Replacing record cells written only through local field assignments
+  saved 232,243 locations but added 21,776 IR rewrites. All 1,294 tests
+  passed. Main builds took 352.27 vs 351.17 ms, edits 6.90 vs 7.25 ms
+  and process peaks 942 vs 1,081 MiB. The frozen peak also rose.
+- Filtering aggregate types by length and classifying known suspension
+  operations early made little difference in full builds. Neither
+  improved peak memory.
+- Caching small boxes, empty tables or using Wasm i31 references saved
+  constructions. Across three runs each the main workload took 351–355
+  ms and the frozen one 213–216 ms. Peak memory moved in opposite
+  directions on the two inputs. Leave the object and host representations
+  unchanged.
+
+## Relink edits across instruction and section boundaries
+
+A one-byte growth in an integer literal used to re-emit 1,499 functions
+on the current compiler workload. Verify relocated bytes, references,
+slots, line starts and marked spans. Track shifted offsets and re-encode
+the last source map only when needed. Include both length prefixes in
+the new positions. Store offsets in a packed array next to immutable
+spans. Holding onto per-mark records had added 1.24 MB to the heap.
+The split form added 0.42 MB after 200 edits and saved 19,714
+constructions during a full build.
+
+The local 63 to 64 edit took 11–14 ms instead of about 117 ms and
+re-emitted one function. Compared 864 complete binaries with fresh
+builds on both optimization levels with and without instrumentation.
+All matched. All 720 incremental changes reused unaffected bodies.
+Separately constructed code sections of exactly 16,383 and 16,384
+bytes in all four modes and alternated between them six times.
+All 24 matched the fresh bytes. Bootstrap, the overlapping SDK session
+test, 538 diagnostic and 84 binary comparisons passed.
+
+Corrected the diagnostic tables above. The original probe used a
+label containing the one-letter selector for dropping syntax. Reran
+with the unmodified producers and retained the extra syntax-only
+sample as a separate row. Timings and process peaks use a separate
+harness with neither selectors nor forced collections.

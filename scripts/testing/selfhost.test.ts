@@ -1257,8 +1257,8 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     emitted: 3,
     reusedEmission: 1,
   });
-  // An instruction that grows past a signed LEB boundary needs a full
-  // link. A line break with the same UTF-16 width can change a source map.
+  // Cross a signed LEB boundary in both directions, including a pending
+  // check. Byte equality includes the shifted source map of the caller.
   const width = (n: number) => ({
     source:
       "fn one(n: i32) -> i32 = n + " + n + "\npub fn main() -> i32 = one(1)",
@@ -1266,15 +1266,39 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await compare(width(63));
   expect((await compare(width(64))).stats).toMatchObject({
     checkedBodies: 1,
-    reusedEmission: 0,
+    emitted: 1,
+    reusedEmission: 1,
   });
   await warm.check(width(63));
-  expect((await compare(width(63))).stats?.reusedEmission).toBe(0);
+  expect((await compare(width(63))).stats?.reusedEmission).toBe(1);
   await warm.check(width(62));
   await warm.check({ source: "pub fn main() -> i32 = missing" });
   expect((await compare(width(62))).stats?.reusedEmission).toBe(0);
   await compare({ source: "//x\n" + width(64).source });
-  await compare({ source: "//\n\n" + width(64).source });
+  // The byte offsets match but line numbers change. Rebuild the image.
+  expect(
+    (await compare({ source: "//\n\n" + width(64).source })).stats
+      ?.reusedEmission,
+  ).toBe(0);
+
+  // Move a call inside an otherwise equal-size function, then grow the
+  // body across a length-prefix boundary while shrinking its neighbour.
+  const resize = (a: number, b: number, c: number) => ({
+    source: [
+      `fn one(n: i32) -> i32 = n + ${a} + ${b} + 1 + 1 + 1`,
+      `fn two(n: i32) -> i32 = n + ${c}`,
+      "pub fn main() -> i32 = one(1) + two(2)",
+    ].join("\n"),
+    optimizationLevel: "voyd" as const,
+  });
+  await compare(resize(63, 64, 64));
+  expect((await compare(resize(64, 63, 64))).stats?.reusedEmission).toBe(2);
+  await warm.check(resize(64, 63, 63));
+  expect((await compare(resize(64, 64, 63))).stats).toMatchObject({
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  expect((await compare(resize(63, 64, 64))).stats?.reusedEmission).toBe(1);
   await compare({ ...local(5, 7), instrument: true });
   await compare({ ...local(5, 8), instrument: true });
   await compare({ ...local(5, 8), optimizationLevel: "none" });
@@ -1418,7 +1442,7 @@ pub fn main() -> i32 = add(1) + base`,
   await compare(cycle("Clock::now()", true), false);
 
   // The most recent request owns the instance and index even across
-  // mixed entry points. A check between builds invalidates the old image.
+  // mixed entry points. A compatible check can leave pending edits.
   await compare(local(0, 1));
   await warm.check(local(2, 3, true));
   await compare(local(3, 3, true));

@@ -19,7 +19,7 @@ use src::relink::Image
 use src::resumable::{ enter, entry, resumable }
 use src::runtime_link::{ Layout, NamedFunction, link_runtime, mapped }
 use src::source::{ Compilation, SourceFile, decimal }
-use src::source_map::{ WasmOffset, locations, relocate, source_map }
+use src::source_map::{ Mappings, WasmOffset, locations, relocate, source_map }
 use src::storage::storage
 use src::suspension::analyze_suspension
 use src::program::{ FunctionView, ProgramCodegenView }
@@ -76,6 +76,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   var types = ByteBuffer()
   var indices = ByteBuffer()
   var code = ByteBuffer()
+  var marks = Mappings { offsets: [], spans: [] }
   var names = Array<NamedFunction>()
   var exports = Array<NamedFunction>()
   let record = cache is Some
@@ -102,7 +103,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
     // uninstrumented leaves without a mapped call or panic can be folded
     // into their callers without losing a source location.
     let leaf = optimize and not runtime.instrument and f.exports.is_empty() and not em.locations.has_call
-    relocate(~em.locations, WasmOffset { index: code.len() })
+    relocate(~em.locations, ~marks, end: WasmOffset { index: code.len() })
     let name = "fn." + decimal(i) + "." + f.name
     let label = if
       f.suspending: "entry." + name
@@ -132,7 +133,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
       if em.diagnostics.len() > 0:
         return Compilation { success: false, wasm: "".to_bytes(), diagnostics: public_diagnostics(em.diagnostics) }
       blob(~code, body)
-      relocate(~em.locations, WasmOffset { index: code.len() })
+      relocate(~em.locations, ~marks, end: WasmOffset { index: code.len() })
     i += 1
 
   // Both direct and resumption bodies have now registered their sites.
@@ -230,6 +231,7 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   unsigned(~segments, linked.segments)
   if linked.segments > 0:
     section(~out, id: 12, payload: segments.as_bytes())
+  let size_offset = out.len() + 1
   section(~out, id: 10, payload: extend_vector(linked.code, linked.program, count: total))
   let code_start = out.len() - code.len()
   if linked.segments > 0:
@@ -247,15 +249,18 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   section(~debug, id: 1, payload: named_functions(symbols, linked.layout, public: false))
   record_names(~debug, runtime, plan: records)
   section(~out, id: 0, payload: debug.as_bytes())
-  if not em.locations.code.is_empty():
-    section(~out, id: 0, payload: source_map(em.locations, sources, base: WasmOffset { index: code_start }))
+  // Keep this section last. A resized incremental link replaces it
+  // from this byte through the end of the module.
+  let map_start = out.len()
+  if not marks.offsets.is_empty():
+    section(~out, id: 0, payload: source_map(marks, sources, base: WasmOffset { index: code_start }))
   let wasm = out.as_bytes()
   match cache
     Some { value }:
       value.update() do(~slot):
         slot = Some { value: Image {
           wasm, sources, optimize, layout: linked.layout, tokens: em.meta.indices,
-          base: code_start, starts, sites, pending: []
+          base: code_start, starts, sites, pending: [], size_offset, map_start, marks
         } }
     None: void
   Compilation { success: true, wasm, diagnostics: [] }
