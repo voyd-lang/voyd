@@ -352,6 +352,27 @@ use src::source::{ SourceFile, decimal, origin }
 use src::specializations::{ for_templates, remember_function, remember_type, specializations, specialized }
 use src::type_identity::same_type
 use src::types::{ Field, Types, describe, descriptor, for_probe, put_type, type_at, type_count, type_for, type_present, types_for }
+use src::unification::{ Equation, Search, solutions }
+
+fn constraints(types: Types) -> void
+  let search = Search { generics: ["T", "U"], bounds: [], evidence: [], keys: [], limit: 0, depth: 0 }
+  let fixed = Equation { formal: "Box<T>", actual: "Box<i32>" }
+  let alternatives = Equation {
+    formal: "#union<Box<T>,Box<U>>", actual: "#union<Box<bool>,Box<i32>>"
+  }
+  let empty = Dict<String, String>()
+  let direct = solutions(types, search, equations: [fixed], bindings: empty)
+  assert(direct.len() == 1 and direct.at(0)["T"] == Some { value: "i32" })
+  // Positional constraints introduced by a match must settle before
+  // trying either witness, regardless of the original equation order.
+  for equations in [[fixed, alternatives], [alternatives, fixed]]:
+    let rows = solutions(types, search, equations: equations, bindings: empty)
+    assert(rows.len() == 1 and rows.at(0)["U"] == Some { value: "bool" })
+  assert(solutions(types, search, equations: [alternatives], bindings: empty).len() == 2)
+  var first = search
+  first.limit = 1
+  assert(solutions(types, first, equations: [alternatives], bindings: empty).len() == 1)
+  assert(empty.is_empty())
 
 fn shared_prefix() -> void
   let owner = declaration_id(0)
@@ -429,6 +450,7 @@ pub fn main() -> i32
     packages: [], include_tests: false, optimize: true }, [])
   var w = world_for(graph)
   callback_paths(w.types)
+  constraints(w.types)
   let node = resolve(~w.types, "Node<i32>")
   assert(describe(w.types, node).fields.at(0).ty == node)
   let pair = resolve(~w.types, "Pair<i32,bool>")

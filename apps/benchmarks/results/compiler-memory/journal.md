@@ -2361,3 +2361,43 @@ The stages and runtimes reproduced. Passed 1,320 compiler and
 conformance tests and 78 SDK, host and self-host tests. Matched 538
 diagnostics, 84 binaries, 311 inspections, 720 editor requests, 438
 scoring and argument cases, 312 method cases and 864 aggregate builds.
+
+## Settle ordinary type equations before allocating a search
+
+Read initial equations in reverse, completing introduced equations
+before taking the next one. Descend into the final positional argument
+without pushing a new pair. Check each label, passing unlabeled types
+through unchanged. Positional matches still check bounds and all
+available evidence. Allocate the result collector and witness counts
+only if an unordered group needs exploring. For each trial, keep the
+remaining choices below any groups introduced by its substitution.
+
+On merged sources 8,920 searches needed no accumulator. This first
+step went from 6,586,278 to 6,482,647 constructions. Descending the
+last argument reached 6,414,622, or 250.65 MB estimated payload.
+Returning whole type labels without descending saved only 17,117 on
+top of the first step. In five warm SDK checks of 1,700 functions per
+shape, medians in ms were
+
+| Input | Before | Ordinary cases | Plus label slices only | Descend |
+| --- | ---: | ---: | ---: | ---: |
+| Nested array indexing | 56.52 | 55.85 | 54.72 | 54.64 |
+| Generic receiver | 42.02 | 41.74 | 39.94 | 39.87 |
+| Two concrete witnesses | 55.67 | 51.74 | 51.62 | 51.89 |
+| Nested trait bound | 61.93 | 57.71 | 55.87 | 54.97 |
+| Unordered alternatives | 63.37 | 56.29 | 55.10 | 55.30 |
+
+On Wasmtime the same four stages measured 1,375.98, 1,353.85,
+1,354.96 and 1,350.75 ms on the compiler. In four rotated V8
+runs the last stage measured 269.70 vs 272.52 ms on merged and
+173.68 vs 174.26 on frozen. Peak moved from 599,384 to 637,608
+and 487,072 to 503,456 KiB respectively. The final cleanup checks
+group widths before allocating choices and skips unused count keys.
+
+In the existing semantic fixture check solution order, substitutions
+across sibling choices, the caller's unchanged bindings and the search
+limit. Compared 762 generated projects, 144 of which compiled, across
+unions, bounds, nested boxes, records, tuples and functions. Matched
+another 438 argument cases and 312 method cases in both cache modes.
+Bootstrap, compiler, conformance, host, SDK, inspection and editor
+tests passed, with 538 diagnostic results and 84 binaries unchanged.

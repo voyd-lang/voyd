@@ -20,8 +20,21 @@ pub obj Search {
 pub fn solutions(types: Types, search: Search, {
   equations: Array<Equation>, bindings: Bindings
 }) -> Array<Bindings>
+  // Read the caller's terms in stack order without detaching its
+  // vector. Only equations introduced by a match need a work list.
+  var state = State { bindings, equations: [], groups: [] }
+  var i = equations.len()
+  while i > 0:
+    i -= 1
+    if not constrain(~state, types, pair: equations.at(i), search: search):
+      return []
+  // Positional matching has at most one solution. Only alternatives
+  // need an accumulator and a count of witnesses for each method key.
+  if state.groups.is_empty():
+    if allowed(types, search, bindings: state.bindings):
+      return [state.bindings]
+    return []
   var result = Solutions { rows: [], counts: Dict<String, i32>() }
-  let state = State { bindings, equations, groups: [] }
   solve(~result, types, search: search, state: state)
   result.rows
 
@@ -32,13 +45,18 @@ obj Group {
 }
 obj State { bindings: Bindings, equations: Array<Equation>, groups: Array<Group> }
 
+fn constrain(~state: State, types: Types, { pair: Equation, search: Search }) -> bool
+  if not settle(~state, types, pair: pair, search: search):
+    return false
+  while not state.equations.is_empty():
+    let next = state.equations.pop() ?? panic("Expected a type equation")
+    if not settle(~state, types, pair: next, search: search):
+      return false
+  true
+
 fn solve(~result: Solutions, types: Types, { search: Search, state: State }) -> void
   var current = state
-  while not current.equations.is_empty():
-    let pair = current.equations.pop() ?? panic("Expected a type equation")
-    if not settle(~current, types, pair: pair, search: search):
-      return
-  let key = group_key(search, current.bindings)
+  let key = if search.limit > 0: group_key(search, current.bindings) else: ""
   if full(result, search, key: key) or not allowed(types, search, bindings: current.bindings):
     return
   if current.groups.is_empty():
@@ -58,14 +76,15 @@ fn solve(~result: Solutions, types: Types, { search: Search, state: State }) -> 
     if seen and needed == group.terms.len() - group.index:
       continue
     var next = current
-    next.equations.push(Equation { formal: choice.formal, actual: group.values.at(index) })
+    let pair = Equation { formal: choice.formal, actual: group.values.at(index) }
     if group.index + 1 < group.terms.len():
       var rest = group
       rest.index += 1
       if not seen:
         rest.covered.push(index)
       next.groups.push(rest)
-    solve(~result, types, search: search, state: next)
+    if constrain(~next, types, pair: pair, search: search):
+      solve(~result, types, search: search, state: next)
 
 // Once two witnesses agree on every input to a method, another such
 // witness cannot resolve the tie. A still-open key must be explored.
@@ -81,67 +100,83 @@ fn full(result: Solutions, search: Search, { key: String }) -> bool
   search.limit > 0 and key != "" and (result.counts[key] ?? 0) >= search.limit
 
 fn settle(~current: State, types: Types, { pair: Equation, search: Search }) -> bool
-  let a = pair.formal
-  let b = pair.actual
-  if has_name(search.generics, a):
-    if current.bindings.contains(a):
-      return (current.bindings[a] ?? "") == b
-    current.bindings[a] = b
-    return true
-  if a == b:
-    return true
-  for marker in ["~", "?"]:
-    if prefix(a, marker):
-      if not prefix(b, marker):
-        return false
-      current.equations.push(Equation { formal: after(a, 1), actual: after(b, 1) })
+  // Descend through the last positional pair in place. Earlier
+  // siblings still go on the stack in their original order.
+  var a = pair.formal
+  var b = pair.actual
+  while true:
+    if has_name(search.generics, a):
+      if current.bindings.contains(a):
+        return (current.bindings[a] ?? "") == b
+      current.bindings[a] = b
       return true
-  let name = base_name(a)
-  let formals = type_args(a)
-  if name == "#record":
-    let info = describe(types, b)
-    if info.fields.len() != formals.len() or not (info.kind is TypeKind::Record):
-      return false
-    for field in formals:
-      let label = field_key(field)
-      let optional = label.ends_with("?")
-      let key = if optional: part(label, start: 0, end: label.byte_len() - 1) else: label
-      let i = field_index(info, decode_label(key))
-      if i < 0 or optional != info.fields.at(i).optional:
+    if a == b:
+      return true
+    if prefix(a, "~") or prefix(a, "?"):
+      if b.byte_len() == 0 or a.to_bytes().at(0) != b.to_bytes().at(0):
         return false
-      let formal = after(field, label.byte_len() + 1)
-      current.equations.push(Equation { formal, actual: info.fields.at(i).ty })
-    return true
-  if name == "#union" or name == "#intersection" or name == "#row":
-    var values = type_args(b)
+      a = after(a, 1)
+      b = after(b, 1)
+      continue
+    let name = base_name(a)
+    let formals = type_args(a)
+    if name == "#record":
+      return match_fields(~current, types, actual: b, formals: formals)
+    if name == "#union" or name == "#intersection" or name == "#row":
+      return match_set(~current, types, name: name, actual: b, formals: formals)
     if name != base_name(b):
-      if name != "#union":
-        return false
-      let info = describe(types, b)
-      values = if info.kind is TypeKind::Union: info.variants else: [b]
-    var terms = Array<Choice>()
+      return false
+    let values = arguments_of(types, b)
+    if formals.len() != values.len():
+      return false
+    if name == "#fn":
+      current.equations.push(Equation { formal: row_spec(a), actual: row_spec(b) })
+    if formals.is_empty():
+      return true
+    var i = 0
     for formal in formals:
-      terms.push(Choice { formal, possible: [], priority: 0 })
-    if terms.len() < values.len() or terms.len() == 0 or values.len() == 0:
+      let actual = values.at(i)
+      let label = field_key(formal)
+      if field_key(actual) != label:
+        return false
+      a = formal
+      b = actual
+      if label != "":
+        let start = label.byte_len() + 1
+        a = after(formal, start)
+        b = after(actual, start)
+      i += 1
+      if i < formals.len():
+        current.equations.push(Equation { formal: a, actual: b })
+
+fn match_fields(~current: State, types: Types, { actual: String, formals: Array<String> }) -> bool
+  let info = describe(types, actual)
+  if info.fields.len() != formals.len() or not (info.kind is TypeKind::Record):
+    return false
+  for field in formals:
+    let label = field_key(field)
+    let optional = label.ends_with("?")
+    let key = if optional: part(label, start: 0, end: label.byte_len() - 1) else: label
+    let i = field_index(info, decode_label(key))
+    if i < 0 or optional != info.fields.at(i).optional:
       return false
-    current.groups.push(Group { terms, values, covered: [], index: 0 })
-    return true
-  if name != base_name(b):
+    let formal = after(field, label.byte_len() + 1)
+    current.equations.push(Equation { formal, actual: info.fields.at(i).ty })
+  true
+
+fn match_set(~current: State, types: Types, { name: String, actual: String, formals: Array<String> }) -> bool
+  var values = type_args(actual)
+  if name != base_name(actual):
+    if name != "#union":
+      return false
+    let info = describe(types, actual)
+    values = if info.kind is TypeKind::Union: info.variants else: [actual]
+  if values.is_empty() or formals.len() < values.len():
     return false
-  let values = arguments_of(types, b)
-  if formals.len() != values.len():
-    return false
-  if name == "#fn":
-    current.equations.push(Equation { formal: row_spec(a), actual: row_spec(b) })
-  var i = 0
+  var terms = Array<Choice>(capacity: formals.len())
   for formal in formals:
-    let actual = values.at(i)
-    let label = field_key(formal)
-    if field_key(actual) != label:
-      return false
-    let start = if label == "": 0 else: label.byte_len() + 1
-    current.equations.push(Equation { formal: after(formal, start), actual: after(actual, start) })
-    i += 1
+    terms.push(Choice { formal, possible: [], priority: 0 })
+  current.groups.push(Group { terms, values, covered: [], index: 0 })
   true
 
 pub fn settled(term: String, generics: Array<String>, { bindings: Bindings }) -> bool
@@ -177,7 +212,7 @@ fn restrict(~group: Group, types: Types, { search: Search, bindings: Bindings })
   var probe = search
   probe.limit = 1
   probe.keys = []
-  var terms = Array<Choice>()
+  var terms = Array<Choice>(capacity: group.terms.len())
   for original in group.terms:
     var choice = original
     var index = 0
