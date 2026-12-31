@@ -3100,3 +3100,31 @@ inspection checks passed. All 538 diagnostics and 84 binaries matched.
 Compared 272 type inputs, including malformed continuations, with
 both compilers and both cache modes. All 96 successful examples had
 identical binaries and the other diagnostics also matched.
+
+## Index wide field layouts and detect repeated labels once
+
+Build the first matching field position as part of publishing a type
+with at least 24 fields, including its final recursive definition.
+The layout array remains authoritative. The inspection format is
+unchanged. Initializers and calls share the same check for the first
+repeated nonempty label. Small lists need no auxiliary data, large
+lists use a set. Report a duplicate when that item is reached, so an
+earlier type error still wins. A spread can override a prior field
+without introducing an explicit label.
+
+Checking a declaration with 6,000 fields took about 10 ms. Adding
+one initializer raised that to 159 ms before and 15 ms after. A spread
+and a local override took 265 vs 16 ms. An anonymous record took
+43 vs 14 ms. At 3,200 fields, indexing the layout alone took a spread
+from 101 to 20 ms, adding the label change took it to 12 ms. Reading
+each field into a distinct local still took 118 of the original 191 ms.
+Profiling traced most of this to searches for local variables.
+
+The merged project emitted identical bytes with 1,094 fewer
+constructions. Checked both cache modes against the previous compiler
+on 192 generated programs. The 112 successful cases had identical
+bytes. Diagnostics and analysis also matched, including spreads over
+private fields, missing names, conflicting labels, structural aliases
+and generic layouts. Added a cached edit that reverses the fields and
+checks a duplicate across a spread. Bootstrap, compiler, conformance,
+SDK, host, inspection and editor tests passed.

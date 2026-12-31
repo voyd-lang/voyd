@@ -292,9 +292,8 @@ pub fn parse_fields(~p: Cursor, { public: bool, structural: bool }) -> FieldList
       unexpected(~p, "Use only one visibility modifier on an object field")
       break
     let name = identifier(~p)
-    if names.contains(name):
+    if not names.insert(name):
       report(~p, span, code: DiagnosticCode::Type {}, message: "Duplicate field " + name)
-    names.insert(name)
     let optional = eat(~p, "?")
     expect(~p, ":")
     let ty = parse_type(~p)

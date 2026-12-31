@@ -16,6 +16,27 @@ pub fn node(kind: ExprKind, span: Span, {
 }) -> Expr
   Expr { kind, span, name, annotation, items, labels, label_spans }
 
+// Empty labels denote positional arguments or spreads. Report only
+// the first repeat, preserving diagnostic order at the use site.
+pub fn duplicate_label(labels: Array<String>) -> i32
+  if labels.len() < 2:
+    return -1
+  if labels.len() <= 16:
+    for i in 1..<labels.len():
+      let key = labels.at(i)
+      if key != "":
+        for j in 0..<i:
+          if labels.at(j) == key:
+            return i
+    return -1
+  var seen = Set<String>()
+  var i = 0
+  for key in labels:
+    if key != "" and not seen.insert(key):
+      return i
+    i += 1
+  -1
+
 pub obj Parameter {
   name: String, label: String, ty: String, span: Span,
   metadata: Array<Expr>, mutable: bool, optional: bool, visible: bool, hidden: bool, initial: Expr, doc: String

@@ -1796,6 +1796,23 @@ pub fn main() -> i32 = first(3).at(0) + later().at(1).byte_len()`,
     expect(await actual.run({ entryName: "main" })).toBe(item === "n" ? 7 : 5);
   }
 
+  // The last spread wins, but only an explicit field can duplicate a
+  // label. Move the selected field between the two ends of the layout.
+  const fields = Array.from({ length: 32 }, (_, i) => `k${i}`);
+  const record = (names: string[], duplicate = false) => ({
+    source: `obj Row { ${names.map((k) => k + ": i32").join(", ")} }
+pub fn main() -> i32
+  let row = Row { ${fields.map((k, i) => k + ": " + i).join(", ")} }
+  let result = Row { k0: 1, ...row, ${duplicate ? "k0" : "k31"}: 42 }
+  result.k0 + result.k31`,
+  });
+  for (const names of [fields, fields.toReversed()]) {
+    const { actual } = await compare(record(names));
+    if (!actual.success) throw new Error("Expected a valid record spread");
+    expect(await actual.run({ entryName: "main" })).toBe(42);
+  }
+  await compare(record(fields, true), false);
+
   // Inferred results, generated targets and the first unvisited body
   // on failure must be the same as a new queue, including shifted spans.
   const inferred = (body: string) => ({

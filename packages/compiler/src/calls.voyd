@@ -20,7 +20,7 @@ use src::resolution::{ Query, resolve_call }
 use src::selection::{ argument_hint, named, potential }
 use src::semantics::check
 use src::source::{ decimal, has_name, join_text, prefix }
-use src::tree::Expr
+use src::tree::{ Expr, duplicate_label }
 use src::type_text::type_text
 use src::types::{ Types, describe, fail, field_index, nominal_key, qualified_variant, type_for }
 use src::program::{ IR, dead, ir, unit }
@@ -29,15 +29,11 @@ pub fn call(~w: World, ~b: Body, { e: Expr, want: String, receiver_value?: IR })
   let callee = e.items.at(0)
   let span = e.span
   let dot = callee.kind is ExprKind::Field
-  var position = 0
-  for label in e.labels:
-    if label != "":
-      for prior in 0..<position:
-        if e.labels.at(prior) == label:
-          let site = e.label_spans[position] ?? span
-          fail(~w.types, site, code: DiagnosticCode::Overload {}, message: "Duplicate argument label " + label)
-          return dead(span)
-    position += 1
+  let position = duplicate_label(e.labels)
+  if position >= 0:
+    let site = e.label_spans[position] ?? span
+    fail(~w.types, site, code: DiagnosticCode::Overload {}, message: "Duplicate argument label " + e.labels.at(position))
+    return dead(span)
   if (not (callee.kind is ExprKind::Name) and not dot) or (callee.kind is ExprKind::Name and binding(b, callee.name) >= 0):
     return indirect(~w, ~b, e: e, want: want)
   var name = if dot: leaf(callee.name) else: callee.name

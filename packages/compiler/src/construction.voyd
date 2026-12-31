@@ -10,8 +10,8 @@ use src::modules::home
 use src::names::{ base_name, row_spec }
 use src::observations::field_use
 use src::semantics::check
-use src::source::{ Span, has_name }
-use src::tree::Expr
+use src::source::Span
+use src::tree::{ Expr, duplicate_label }
 use src::types::{
   Field, TypeDescriptor, Types, compound, describe, fail, field_index, library_type, structural
 }
@@ -69,7 +69,7 @@ pub fn construct(~w: World, ~b: Body, {
   // because its evaluation may perform work visible to later initializers.
   var values = Array<IR>()
   var last = Dict<String, i32>()
-  var named = Array<String>()
+  let duplicate = duplicate_label(e.labels)
   var i = -1
   for item in e.items:
     i += 1
@@ -77,9 +77,8 @@ pub fn construct(~w: World, ~b: Body, {
     let index = field_index(plan.shape, key)
     var hint = field_hints[key] ?? ""
     if key != "":
-      if has_name(named, key):
+      if i == duplicate:
         fail(~w.types, item.span, message: "Duplicate field " + key)
-      named.push(key)
       if index >= 0:
         hint = field_hint(~w.types, plan, index: index, span: item.span, module: b.module)
       else:

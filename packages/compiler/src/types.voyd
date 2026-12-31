@@ -22,7 +22,8 @@ pub obj TypeDescriptor {
   id: String, kind: TypeKind, name: String, origin: i32, doc: String,
   args: Array<String>, fields: Array<Field>, variants: Array<String>,
   parents: Array<String>, equality: i32, hash: i32,
-  canonical: String, representation: String, reader: i32, writer: i32
+  canonical: String, representation: String, reader: i32, writer: i32,
+  priv positions?: Dict<String, i32>
 }
 
 // The inspection wire format retains its original names and string fields.
@@ -75,7 +76,26 @@ pub fn for_probe(types: Types) -> Types
   result.probing = true
   result
 
-pub fn put_type(~types: Types, info: TypeDescriptor) -> void
+// A published layout can replace a provisional one during recursion.
+// Index the current field order and preserve the first matching name.
+fn index_fields(raw: TypeDescriptor) -> TypeDescriptor
+  if raw.fields.len() < 24:
+    if raw.positions is Some:
+      var small = raw
+      small.positions = None {}
+      return small
+    return raw
+  var positions = Dict<String, i32>()
+  var index = 0
+  for field in raw.fields:
+    positions.try_insert(field.name, index)
+    index += 1
+  var info = raw
+  info.positions = Some { value: positions }
+  info
+
+pub fn put_type(~types: Types, raw: TypeDescriptor) -> void
+  let info = index_fields(raw)
   let existing = types.table[info.id] ?? -1
   if types.probing and existing < 0:
     // Application lookups can fall back to the canonical type name.
@@ -569,6 +589,9 @@ fn remember_alias(~index: Dict<String, Array<String>>, id: String, { target: Str
     names.push(base_name(id))
 
 pub fn field_index(info: TypeDescriptor, name: String) -> i32
+  match info.positions
+    Some { value }: return value[name] ?? -1
+    None: void
   var i = 0
   while i < info.fields.len():
     if info.fields.at(i).name == name:
