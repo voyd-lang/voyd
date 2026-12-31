@@ -1,5 +1,17 @@
 # Compiler optimization journal
 
+The [final report](README.md) compares three fixed inputs and links the
+raw samples. Entries below are chronological. An intermediate result
+can describe a prototype or a failed check. For the final disposition,
+see [the closing entry](#verify-the-combined-compiler-and-sdk).
+
+- [Main integration](#integrate-main-through-804) and [retained graphs](#attribute-retained-memory-on-the-merged-project)
+- [Body retention](#retain-directly-editable-bodies-and-pack-the-rest) and [syntax storage](#store-large-function-bodies-in-preorder)
+- [Host transfers](#bound-byte-transfers-and-avoid-copying-fresh-output-twice) and [input reuse](#keep-uploads-available-while-the-guest-retains-them)
+- [Runtime layout](#fit-the-record-layout-index-beside-the-object-flags) and [snapshot specialization](#snapshot-concrete-records-through-their-preferred-layout)
+- [Release relocation](#relocate-optimized-release-metadata-across-source-edits) and [inlining tradeoffs](#check-post-link-inlining-against-both-execution-engines)
+- [Editor analysis](#compact-the-sdks-immutable-analysis-snapshot) and [check-only requests](#keep-a-weak-reference-to-the-last-linked-image-during-checks)
+
 Work began on 2026-12-31 UTC at `2f7922e35393042e38a474cac93488682d007d3f`.
 [V-532](https://linear.app/voyd-lang/issue/V-532) concerns the peak memory
 of an SDK process alternating complete and incremental builds. The separate
@@ -4422,3 +4434,29 @@ pruning those expressions cost about 30 ms more. Running the resulting
 compilers took 346, 352 and 342 ms on V8 and 1,138, 1,138 and 1,139 ms
 on Wasmtime. Nested reads, field updates and loans showed only small
 mixed changes. Left the existing optimizer intact.
+
+## Verify the combined compiler and SDK
+
+The [final report](README.md) uses producer `524f8720`. The merged
+language server from `9dc08a8b` remained unchanged. A scan of tracked
+Voyd sources found the retired conditional keyword only in its negative
+syntax conformance test. The pinned seed and original gate budgets are
+unchanged.
+
+The [main project](main-after.json) measured 247.16 ms per full build
+and 2.58 ms per edit. Median process peaks were 562,608 KiB before
+post-link and 778,704 KiB including it. The [fixed historical project](frozen-after.json)
+gave 159.23 ms, 1.98 ms and 496,304 / 734,528 KiB over three processes.
+The full and compiler-only gates independently passed 32/32 and 21/21
+on their first rounds. The [pre-merge input](after.json) saw smaller
+peak reductions. The report includes all three comparisons.
+
+Rebuilt the compiler from the seed and compared the SDK assets. Ran
+the workspace checks, test inventory, full tests, acceptance budgets,
+self-hosted tests and performance tests. Wasmtime reproduced the
+compiler and ran the portable suite in both modes. Rust formatting,
+Clippy, the renderer rebuild, native tests, mixed service, adapters,
+installed distributions and Chrome checks passed. A distribution check
+first caught a stale generated helper from an intermediate build.
+Removed that output from the package directory, rebuilt and repeated
+the check with the existing archive validation enabled.

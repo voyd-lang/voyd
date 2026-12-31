@@ -1,0 +1,94 @@
+{
+  "main": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":1263.588583,"medianCleanMs":1195.3967089999996,"medianPostEditMs":26.258000000000266,"medianHoverMs":0.21749999999974534,"speedup":45.52504794729178,"peakRssMiB":2893.203125},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19303752,"external":5114826,"arrayBuffers":2241904,"rss":138887168},
+      "first": {"heapUsed":498130312,"external":5146229,"arrayBuffers":2241912,"rss":864436224},
+      "after": [{"edits":5,"heapUsed":498458320,"external":5146229,"arrayBuffers":2241912,"rss":870088704},{"edits":10,"heapUsed":498737968,"external":5146229,"arrayBuffers":2241912,"rss":870875136},{"edits":15,"heapUsed":499209240,"external":5146229,"arrayBuffers":2241912,"rss":951910400}],
+      "closed": {"heapUsed":22509216,"external":5146221,"arrayBuffers":2241904,"rss":907116544}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":1266.053917,"medianRenameMs":61.48316700000032,"medianApplyMs":6.887416999999914,"medianErrorMs":96.41008300000067,"medianRepairMs":32.791999999999916,"peakRssMiB":1318.875},
+    "turns": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19373896,"external":5180723,"arrayBuffers":2307447,"rss":137560064},
+      "first": {"heapUsed":498197760,"external":5212126,"arrayBuffers":2307455,"rss":860782592},
+      "after": [{"edits":5,"heapUsed":498528624,"external":5212126,"arrayBuffers":2307455,"rss":864223232},{"edits":10,"heapUsed":498769240,"external":5212126,"arrayBuffers":2307455,"rss":864567296},{"edits":15,"heapUsed":499288720,"external":5212126,"arrayBuffers":2307455,"rss":946438144}],
+      "closed": {"heapUsed":22581304,"external":5212118,"arrayBuffers":2307447,"rss":914309120},
+      "nextTurn": {"heapUsed":22653936,"external":5146598,"arrayBuffers":2241927,"rss":914407424},
+      "settled": {"heapUsed":22622584,"external":5146598,"arrayBuffers":2241927,"rss":914407424}
+    }
+  },
+  "after": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":970.6162499999999,"medianCleanMs":927.6665829999997,"medianPostEditMs":19.395708000000013,"medianHoverMs":0.2652909999997064,"speedup":47.82844653054166,"peakRssMiB":2456.671875},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19542544,"external":5115191,"arrayBuffers":2242269,"rss":140214272},
+      "first": {"heapUsed":368195864,"external":5146594,"arrayBuffers":2242277,"rss":643006464},
+      "after": [{"edits":5,"heapUsed":368556400,"external":5146594,"arrayBuffers":2242277,"rss":643940352},{"edits":10,"heapUsed":368794856,"external":5146594,"arrayBuffers":2242277,"rss":644874240},{"edits":15,"heapUsed":369052680,"external":5146594,"arrayBuffers":2242277,"rss":644972544}],
+      "closed": {"heapUsed":27898776,"external":5146586,"arrayBuffers":2242269,"rss":617906176}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":982.377833,"medianRenameMs":26.354624999999942,"medianApplyMs":6.145584000000099,"medianErrorMs":48.19970900000021,"medianRepairMs":18.227583000000095,"peakRssMiB":852.28125},
+    "turns": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19599304,"external":5181088,"arrayBuffers":2307812,"rss":140132352},
+      "first": {"heapUsed":368256936,"external":5212491,"arrayBuffers":2307820,"rss":638943232},
+      "after": [{"edits":5,"heapUsed":368615160,"external":5212491,"arrayBuffers":2307820,"rss":639909888},{"edits":10,"heapUsed":368892120,"external":5212491,"arrayBuffers":2307820,"rss":640204800},{"edits":15,"heapUsed":369126112,"external":5212491,"arrayBuffers":2307820,"rss":640679936}],
+      "closed": {"heapUsed":27974536,"external":5212483,"arrayBuffers":2307812,"rss":613548032},
+      "nextTurn": {"heapUsed":23063216,"external":5146963,"arrayBuffers":2242292,"rss":613466112},
+      "settled": {"heapUsed":23031248,"external":5146963,"arrayBuffers":2242292,"rss":613466112}
+    }
+  },
+  "after2": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":992.0773750000001,"medianCleanMs":919.9652920000008,"medianPostEditMs":19.580833999999868,"medianHoverMs":0.2672499999998763,"speedup":46.982947304492086,"peakRssMiB":2687.5},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19609264,"external":5115191,"arrayBuffers":2242269,"rss":140394496},
+      "first": {"heapUsed":368262136,"external":5146594,"arrayBuffers":2242277,"rss":643088384},
+      "after": [{"edits":5,"heapUsed":368621424,"external":5146594,"arrayBuffers":2242277,"rss":643907584},{"edits":10,"heapUsed":368899728,"external":5146594,"arrayBuffers":2242277,"rss":644186112},{"edits":15,"heapUsed":369114632,"external":5146594,"arrayBuffers":2242277,"rss":644415488}],
+      "closed": {"heapUsed":27965208,"external":5146586,"arrayBuffers":2242269,"rss":617299968}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":970.843875,"medianRenameMs":26.741292000000158,"medianApplyMs":6.0063749999999345,"medianErrorMs":48.19516599999997,"medianRepairMs":19.15554199999997,"peakRssMiB":853.9375}
+  },
+  "main2": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":1262.2875,"medianCleanMs":1183.154708,"medianPostEditMs":26.56533300000001,"medianHoverMs":0.23024999999961437,"speedup":44.53754477687141,"peakRssMiB":2882.640625},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19380208,"external":5114826,"arrayBuffers":2241904,"rss":139165696},
+      "first": {"heapUsed":498206768,"external":5146229,"arrayBuffers":2241912,"rss":861093888},
+      "after": [{"edits":5,"heapUsed":498534768,"external":5146229,"arrayBuffers":2241912,"rss":864927744},{"edits":10,"heapUsed":498776568,"external":5146229,"arrayBuffers":2241912,"rss":866435072},{"edits":15,"heapUsed":499309728,"external":5146229,"arrayBuffers":2241912,"rss":949485568}],
+      "closed": {"heapUsed":22586224,"external":5146221,"arrayBuffers":2241904,"rss":917323776}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":1281.451375,"medianRenameMs":62.300459000000046,"medianApplyMs":6.677624999999807,"medianErrorMs":96.04087499999969,"medianRepairMs":32.746124999999665,"peakRssMiB":1322.109375}
+  },
+  "main3": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":1272.487334,"medianCleanMs":1190.0612920000003,"medianPostEditMs":25.40858399999979,"medianHoverMs":0.22020900000006804,"speedup":46.83697808583155,"peakRssMiB":2785.78125},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19380272,"external":5114826,"arrayBuffers":2241904,"rss":139362304},
+      "first": {"heapUsed":498206848,"external":5146229,"arrayBuffers":2241912,"rss":861077504},
+      "after": [{"edits":5,"heapUsed":498534856,"external":5146229,"arrayBuffers":2241912,"rss":866516992},{"edits":10,"heapUsed":498774976,"external":5146229,"arrayBuffers":2241912,"rss":867926016},{"edits":15,"heapUsed":499325640,"external":5146229,"arrayBuffers":2241912,"rss":950353920}],
+      "closed": {"heapUsed":22586312,"external":5146221,"arrayBuffers":2241904,"rss":918192128}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":1258.697458,"medianRenameMs":60.61658299999999,"medianApplyMs":6.697707999999693,"medianErrorMs":93.20679199999995,"medianRepairMs":32.58820800000012,"peakRssMiB":1316.65625}
+  },
+  "after3": {
+    "editor": {"modules":1101,"functionsPerLeaf":90,"edits":5,"initialMs":991.118625,"medianCleanMs":904.3547500000004,"medianPostEditMs":19.676167000000078,"medianHoverMs":0.26470800000015515,"speedup":45.96193709882605,"peakRssMiB":2685.609375},
+    "retained": {
+      "modules": 1101,
+      "functionsPerLeaf": 90,
+      "before": {"heapUsed":19542224,"external":5115191,"arrayBuffers":2242269,"rss":139935744},
+      "first": {"heapUsed":368195504,"external":5146594,"arrayBuffers":2242277,"rss":643186688},
+      "after": [{"edits":5,"heapUsed":368556032,"external":5146594,"arrayBuffers":2242277,"rss":644055040},{"edits":10,"heapUsed":368794464,"external":5146594,"arrayBuffers":2242277,"rss":644251648},{"edits":15,"heapUsed":369053320,"external":5146594,"arrayBuffers":2242277,"rss":644694016}],
+      "closed": {"heapUsed":27910000,"external":5146586,"arrayBuffers":2242269,"rss":617578496}
+    },
+    "interactive": {"modules":1101,"fields":false,"functionsPerLeaf":90,"effectDepth":0,"edits":15,"initialMs":977.8522079999999,"medianRenameMs":27.22791600000005,"medianApplyMs":6.077624999999898,"medianErrorMs":47.215333999999984,"medianRepairMs":18.69679199999996,"peakRssMiB":876.921875}
+  }
+}
