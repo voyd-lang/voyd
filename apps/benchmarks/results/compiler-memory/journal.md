@@ -219,3 +219,21 @@ more transfers, so omitted it. On the larger main project, three short
 runs gave 1,132 vs 997 MiB, with full builds at 417.71 vs 417.57 ms.
 These short runs compare the same SDK on both sides. They exclude
 post-link and are separate from the regression gate.
+
+## Separate dynamic calls from handler access analysis
+
+On main an entire analysis could switch to computing private access
+paths for every function as soon as one call used dynamic dispatch.
+Only handlers consume those paths. A dispatch still uses its declared
+row and all implementations. Seed the caller as well as following the
+target edges. Without that seed a new regression case accepted a
+forbidden `Clock` call through a helper when the only implementation
+was pure. Both the original and the optimized producer reject it.
+
+This reduced WasmGC constructions from 15,683,633 to 12,001,706 and
+median full time from 418.82 to 360.06 ms in three rotating short runs.
+Their median peaks were 1,004 and 936 MiB. A broader change to skip
+some functions even when handlers are present was unnecessary for this
+gain. Keep the conservative scope path. The two-mode comparison matched
+536 diagnostic outcomes and all 84 successful binaries. The focused
+effect and dispatch runs passed 298 tests, including the new case.

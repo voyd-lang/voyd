@@ -28,7 +28,9 @@ pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
   // The caller supplies a verified prefix only while its dispatch tables
   // and handlers remain fixed. New callers can still specialize a symbolic
   // request in an existing handler (checked below).
-  let scoped = w.prompts.len() > 0 or w.installations.len() > 0 or w.dispatches.len() > 0
+  // Only handlers consume a callee's access paths. Dynamic calls still
+  // contribute their own declared row and every possible target below.
+  let scoped = w.prompts.len() > 0 or w.installations.len() > 0
   var dependencies: Optional<Adjacency> = None {}
   var active = Array<bool>()
   if verified.is_empty():
@@ -127,6 +129,9 @@ fn visit(~graph: Sources, value: IR, { caller: FunctionId, w: World }) -> void
     activate(~graph.seeds, body(caller))
   if runtime:
     if op == "dispatch":
+      // The requirement may promise an effect none of the concrete
+      // targets perform. Preserve that obligation even with no targets.
+      activate(~graph.seeds, body(caller))
       for target in w.dispatches.at(value.slot).table.targets:
         graph.edges.push(call_edge(caller, function_id(target)))
     if op == "closure":

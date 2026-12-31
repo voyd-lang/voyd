@@ -1225,6 +1225,23 @@
       ]
     },
     {
+      "id": "effects.dispatch-row",
+      "entry": "cases/effects/dispatch-row.voyd",
+      "modes": ["debug", "optimized"],
+      "cases": [
+        {
+          "id": "effects.dispatch-row.rejected",
+          "title": "A dynamic call propagates the trait's promised effect through a helper with only pure targets",
+          "expect": {
+            "kind": "diagnostic",
+            "at": "read(Fixed {})",
+            "code": "effect",
+            "mentions": ["Clock", "main"]
+          }
+        }
+      ]
+    },
+    {
       "id": "effects.dynamic-callback",
       "entry": "cases/effects/dynamic-callback.voyd",
       "modes": ["debug", "optimized"],
