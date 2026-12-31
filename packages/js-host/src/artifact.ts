@@ -1,5 +1,6 @@
 import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
 import type { Artifact } from "./contract.js";
+import { sameBytes } from "./data/bytes.js";
 
 export function readArtifact(module: WebAssembly.Module): Artifact {
   return read(module);
@@ -29,7 +30,9 @@ function read(
   const section = metadata(module);
   const last = previous && artifacts.get(previous);
   const artifact =
-    previous && last && identical(section, metadata(previous))
+    previous &&
+    last &&
+    sameBytes(new Uint8Array(section), new Uint8Array(metadata(previous)))
       ? last
       : decodeArtifact(section);
   artifacts.set(module, artifact);
@@ -43,20 +46,6 @@ function metadata(module: WebAssembly.Module): ArrayBuffer {
       `Expected one ${ABI_SECTION} metadata section`,
     );
   return sections[0];
-}
-
-function identical(left: ArrayBuffer, right: ArrayBuffer) {
-  if (left.byteLength !== right.byteLength) return false;
-  // Large programs can have megabytes of metadata. Compare complete
-  // words first, then the remaining zero to three bytes.
-  const words = left.byteLength >>> 2;
-  const a = new Uint32Array(left, 0, words);
-  const b = new Uint32Array(right, 0, words);
-  for (let i = 0; i < words; i++) if (a[i] !== b[i]) return false;
-  const tail = new Uint8Array(left, words * 4);
-  const other = new Uint8Array(right, words * 4);
-  for (let i = 0; i < tail.length; i++) if (tail[i] !== other[i]) return false;
-  return true;
 }
 
 function decodeArtifact(section: ArrayBuffer): Artifact {

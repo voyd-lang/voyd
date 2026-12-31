@@ -132,7 +132,11 @@ export function createCompilerSession(input: WebAssembly.Module) {
     const previous = idle;
     idle = undefined;
     const machine = previous ?? (await instantiate(wasm, group.signal));
-    const result = await group.run((task) => execute(options, task, machine));
+    const run = () => group.run((task) => execute(options, task, machine));
+    // A stats query should leave the previous build's inputs available.
+    const result = request.args?.length
+      ? await machine.bridge.withCompilerInputs(run)
+      : await run();
     if (latest === generation) idle = machine;
     return result;
   };

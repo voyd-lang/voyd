@@ -1,4 +1,4 @@
-import { ABI_SECTION } from "@voyd-lang/lib/abi.js";
+import { ABI_SECTION, Kind } from "@voyd-lang/lib/abi.js";
 import { describe, expect, it } from "vitest";
 import { createArtifactReader } from "../artifact.js";
 import {
@@ -214,6 +214,57 @@ describe("host isolation", () => {
       Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0),
     );
     expect(() => readArtifact(module)).toThrow(/metadata/);
+  });
+
+  it("reuses immutable uploads only on the same compiler machine", async () => {
+    const machine = () =>
+      new Machine(
+        { ...artifact, strings: ["", "String", "Bytes"] },
+        {
+          $bytes: (n: number) => new Uint8Array(n),
+          $storeByte: (a: Uint8Array, i: number, byte: number) => {
+            a[i] = byte;
+          },
+          $text: (type: number, bytes: Uint8Array) => ({ type, bytes }),
+          $kind: () => Kind.Text,
+          $type: (value: { type: number }) => value.type,
+          $byteLen: (value: { bytes: Uint8Array }) => value.bytes.length,
+          $byte: (value: { bytes: Uint8Array }, i: number) => value.bytes[i],
+        },
+      ).bridge;
+    const first = machine();
+    const source = "\ufeff" + "é🍏".repeat(120);
+    const bytes = new Uint8Array(263).subarray(1, 260);
+    const upload = (bridge = first, text = source, data = bytes) =>
+      bridge.withCompilerInputs(async () => {
+        const string = bridge.pack(text);
+        const runtime = bridge.pack(data);
+        expect(bridge.unpack(string)).toBe(text);
+        const result = bridge.unpack(runtime) as Uint8Array;
+        expect(result).toEqual(data);
+        result.fill(42);
+        return { string, runtime };
+      });
+    const sent = await upload();
+    const repeat = await upload(first, source, bytes.slice());
+    expect(repeat.string).toBe(sent.string);
+    expect(repeat.runtime).toBe(sent.runtime);
+    const other = await upload(machine());
+    expect(other.string).not.toBe(sent.string);
+    expect(other.runtime).not.toBe(sent.runtime);
+    bytes[258] = 1;
+    const changed = await upload(first, source + "!");
+    expect(changed.string).not.toBe(sent.string);
+    expect(changed.runtime).not.toBe(sent.runtime);
+    bytes[0] = 2;
+    expect((await upload()).runtime).not.toBe(changed.runtime);
+    await first.withCompilerInputs(async () => {
+      expect(first.unpack(sent.string)).toBe(source);
+      expect(first.unpack(first.pack(source + "\ud800"))).toBe(
+        source + "\ufffd",
+      );
+    });
+    expect(first.pack(source)).not.toBe(sent.string);
   });
 
   it("reuses only byte-identical, validated metadata within a compiler session", () => {

@@ -892,3 +892,71 @@ appears first. Matched all 538 diagnostics, 84 binaries and 311 repeated
 inspections with the previous stage. The split also passed 54 suspending
 callback runs. All 864 local edit results and the section boundary
 cases matched the outputs from fresh builds.
+
+## Compare checkpoints after linking
+
+At `36c69763`, both default gates passed on the first round. The
+compiler-only run measured 551,120 / 733,472 KiB and the complete run
+529,088 / 711,040 KiB. The second run passed all 32 checks. Repeated
+both fixed inputs in three fresh processes independent of those gates.
+
+| Input | Full, ms | Edit, ms | SDK post-link, ms | Peak, KiB | With post-link, KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Frozen, main compiler | 231.97 | 7.67 | 1353.47 | 872,976 | 1,060,336 |
+| Frozen, two-stage link | 209.14 | 4.77 | 1356.40 | 543,968 | 740,112 |
+| Main, main compiler | 433.42 | 12.18 | 1891.68 | 1,022,608 | 1,198,192 |
+| Main, two-stage link | 333.68 | 6.59 | 1872.37 | 668,576 | 867,472 |
+
+The main input had 9,662,453 constructions, down from 19,831,722.
+Despite the end-to-end improvement, the resolve phase rose from
+15.91 to 17.49 ms. Path discovery now includes packing large
+declarations. A separate 200-edit session on main ended at 64.09 MB
+of used heap, falling to 7.14 MB after release. On the 1,101-module
+editor project the 15-edit session ended at 479.14 MB, down from
+499.21 MB. The separate five-edit run measured a median of 24.70 ms
+after an edit, 0.228 ms for hover and 2,648 MiB peak.
+
+## Attribute backing arrays to their callers
+
+In a disposable stage, inserted a caller number before each direct
+array mutation and a JS probe on each allocation inside the repack
+helper. Compared with the first transition to shared on large
+arrays. The unmodified and probed stages emitted the same module.
+A narrower package-root helper left the counts unchanged. Reading
+overloads when registering declarations, type inference probes for
+peer expressions and candidate viability checks account for many
+of the large detachments.
+
+Precomputing a numeric fallback before every trial saved 1.52 MB
+of estimated payload but required scanning a whole group for each
+successful call. Avoid quadratic work on arrays of calls. A static
+set of well-known snapshot observers also made little difference.
+Kept both out of the compiler.
+
+Fewer allocations do not by themselves imply a lower process peak.
+With three improvements together, three separate frozen collection
+traces reached about 288 MiB just before an old-space collection
+and 107–108 MiB after it. At the two-stage link checkpoint this
+collection reached 274–277 MiB and retained 65–67 MiB. The next
+cycle grew to about 440 vs 290 MiB. Compare exact process runs on
+both inputs and repeat for the final combination.
+
+## Compiler request transfers
+
+On the merged compiler input, a 250-edit loop on the two-stage
+linker took 5.64 ms at the median. Temporary host changes on
+120 edits isolated unchanged string uploads (5.40 to 4.24 ms)
+and repeated runtime bytes (3.87 ms combined). The implementation
+ran 600 edits at 4.00 ms median, 8.15 ms p95 and 834 MiB peak.
+Each version produced one stable digest and all 600 reused the
+validated artifact. Later probes include the cost of copying
+the output and the timing of full collections.
+
+Keep one weak batch per leased compiler machine. Check exact
+string content and compare the complete visible bytes of runtime
+inputs against a private copy. A weak reverse lookup can recover
+the original JS string when a checked file returns from an older
+snapshot. File reads, decoding, grants, concurrency and the rule
+for discarding a failed machine stay in place. No cache is used
+for arbitrary programs. Added coverage for mutation, slices,
+lossy encoding, BOMs, multibyte text and separate machines.

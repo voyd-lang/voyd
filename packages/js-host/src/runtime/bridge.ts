@@ -7,11 +7,17 @@ import {
 } from "@voyd-lang/lib/abi.js";
 import type { Closure, Context, Place } from "../contract.js";
 import { prepareFields, projectOutput, toHost } from "../data/convert.js";
+import { sameBytes } from "../data/bytes.js";
 import type { RecordPlan } from "@voyd-lang/lib/data-plan.js";
 import { brand, record, tuple, typeOf } from "../values.js";
 import type { ValueExports } from "@voyd-lang/lib/wasm-exports.js";
 import { readBytes, writeBytes } from "./byte-transfer.js";
 import { bindComponent, type ComponentCall } from "./component.js";
+
+type CompilerInputs = {
+  strings: Map<string, unknown>;
+  runtime?: { bytes: Uint8Array; ref: unknown };
+};
 
 /** Translate the checked DTOs and callbacks used by host adapters. Only the
  * creating instance can turn an opaque capture or task result back into a
@@ -23,6 +29,12 @@ export class Bridge {
     ((vec: unknown) => unknown[]) | null
   >();
   readonly #handles = new WeakMap<object, unknown>();
+  #last?: WeakRef<CompilerInputs>;
+  #originals?: WeakMap<object, string>;
+  #inputs?: {
+    previous?: CompilerInputs;
+    current: CompilerInputs;
+  };
   readonly #components = new WeakMap<Operation, ComponentCall | null>();
   readonly #layouts = new WeakMap<
     RecordPlan,
@@ -34,6 +46,25 @@ export class Bridge {
     exports: WebAssembly.Exports,
   ) {
     this.#wasm = exports as unknown as ValueExports;
+  }
+
+  // Only an exclusively leased compiler instance can reuse its uploads.
+  // The input strings are immutable. A file still goes through the usual
+  // source reader and checks before any match here. Keep one weak batch
+  // so dropping a project does not pin its buffers in the host.
+  async withCompilerInputs<T>(run: () => Promise<T>): Promise<T> {
+    const current: CompilerInputs = { strings: new Map() };
+    this.#inputs = {
+      previous: this.#last?.deref(),
+      current,
+    };
+    try {
+      const result = await run();
+      this.#last = new WeakRef(current);
+      return result;
+    } finally {
+      this.#inputs = undefined;
+    }
   }
 
   token(name: string): number {
@@ -214,13 +245,45 @@ export class Bridge {
         if (type === "u64") return w["$box.u64"](value);
         return w["$box.i64"](value);
       case "string":
+        if (this.#inputs && value.length >= 64) {
+          const { previous, current } = this.#inputs;
+          let ref = previous?.strings.get(value);
+          if (ref === undefined) {
+            ref = this.#text("String", encoder.encode(value));
+            // The compiler can return an unchanged file from an older
+            // snapshot. Remember the original only for the lifetime of
+            // that exact guest string and only if encoding was lossless.
+            if (
+              ref &&
+              typeof ref === "object" &&
+              !/[\ud800-\udfff]/u.test(value)
+            )
+              (this.#originals ??= new WeakMap()).set(ref, value);
+          }
+          current.strings.set(value, ref);
+          return ref;
+        }
         return this.#text("String", encoder.encode(value));
     }
     if (typeof value !== "object")
       throw new TypeError("Unsupported Voyd argument");
     const ref = this.#handles.get(value);
     if (ref !== undefined) return ref;
-    if (value instanceof Uint8Array) return this.#text("Bytes", value);
+    if (value instanceof Uint8Array) {
+      if (this.#inputs && value.length >= 64) {
+        const { previous, current } = this.#inputs;
+        const old = previous?.runtime;
+        // Bytes arrive in mutable views. Compare against a private copy
+        // even when the caller supplies the very same view again.
+        if (old && sameBytes(old.bytes, value)) current.runtime = old;
+        else {
+          const bytes = new Uint8Array(value);
+          current.runtime = { bytes, ref: this.#text("Bytes", bytes) };
+        }
+        return current.runtime.ref;
+      }
+      return this.#text("Bytes", value);
+    }
     const tag = typeOf(value);
     if (!tag) throw new TypeError("Expected a Voyd value from this instance");
     const id = tag === "Array" && type ? type : tag;
@@ -368,6 +431,10 @@ export class Bridge {
 
   #readText(value: unknown, type: string) {
     if (type !== "String" && type !== "Bytes") return this.raw(value);
+    if (type === "String" && value && typeof value === "object") {
+      const original = this.#originals?.get(value);
+      if (original !== undefined) return original;
+    }
     const bytes = readBytes(this.#wasm, value);
     return type === "String" ? decoder.decode(bytes) : bytes;
   }
