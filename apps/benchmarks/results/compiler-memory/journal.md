@@ -3630,3 +3630,43 @@ matched. Compiler, conformance, SDK and host tests passed, as did the
 editor, inspection and compatibility checks. All 538 diagnostics agreed,
 five binaries changed and all three alias probes passed across engines
 and optimization levels.
+
+## Transfer fresh direct call results through recursive groups
+
+Reserve a vertex before each frame in the existing retention graph.
+Tail calls connect the two result vertices. Any unprotected exit,
+including an early return inside a loop, connects to the retention
+root. Keep the conservative path for effects and delimited exits.
+An elided snapshot carries the freshness fact forward on the call
+so that later collection lowering can transfer the element. A mere
+immediate read does not confer that fact.
+
+In the shared fixture, mutating two fresh tables previously copied both
+backing stores with either optimizer. Now neither store is copied.
+The unoptimized control still makes both copies. A second recursive
+case can return a borrowed source early. Mutating its result preserved
+the original on either path.
+
+| Mutate returned value, ms | V8 | V8 new | Wasmtime | Wasmtime new |
+| --- | ---: | ---: | ---: | ---: |
+| Nested field | 4.87 | 1.90 | 16.58 | 7.34 |
+| Through forwarding calls | 5.18 | 2.27 | 18.20 | 7.46 |
+| Array element | 2.65 | 0.89 | 9.52 | 4.95 |
+| Dictionary | 1.66 | 0.90 | 3.74 | 2.53 |
+| Nested field after post-link | 6.30 | 2.68 | 13.54 | 4.54 |
+| Through forwarding calls after post-link | 6.38 | 2.88 | 14.90 | 5.01 |
+| Array element after post-link | 2.92 | 0.78 | 6.69 | 2.77 |
+| Dictionary after post-link | 1.68 | 0.98 | 2.88 | 1.83 |
+
+The dictionary used 16,384 iterations with initial capacity 32. The
+other loops ran 262,144 iterations. The merged compile saved 7,889
+constructions and an estimated 0.98 MB. Three V8 pairs on this change
+during development gave 250.52 vs 249.79 ms full and 2.66 vs 2.66 ms
+editing. Returning a value into a read-only array can defer the work
+until extraction, where the benefit was small or absent.
+
+Passed both bootstraps, 1,329 compiler and conformance cases, 82 SDK
+and host cases, inspection, editor and compatible runtime checks.
+All 538 diagnostics agreed and eight binaries changed. The three alias
+probes included 1,152 return cases per level with forwarding, mutual
+recursion, loops, early exits and cleanup. All matched on both engines.

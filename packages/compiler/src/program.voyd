@@ -16,20 +16,33 @@ pub obj IR {
 // Share one immutable default across ordinary instructions. A borrowed
 // element still needs its bounds check, but no snapshot on extraction.
 // A borrowed array literal may reuse a shared snapshot from the pool.
+// A fresh call supplies its own storage or a protected snapshot, so a
+// later collection write can transfer the result without another copy.
 // Keep the resolved effect row in the same spelling as a function
 // type. Only effect checking and public inspection need its members.
-pub obj InstructionData { row: String, limit: String, bits: i64, borrowed: bool }
+pub obj InstructionData { row: String, limit: String, bits: i64, borrowed: bool, fresh: bool }
 impl InstructionData
   pub fn empty_row(self) -> bool = self.row == "#row"
+
+  pub fn is_default(self) -> bool
+    self.empty_row() and self.limit == "" and self.bits == 0i64 and not self.borrowed and not self.fresh
 
   pub fn row_members(self) -> Array<String>
     if self.empty_row(): [] else: type_args(self.row)
 
-let empty_data = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: false }
-let borrowed_element = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: true }
+let empty_data = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: false, fresh: false }
+let borrowed_element = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: true, fresh: false }
+let fresh_return = InstructionData { row: "#row", limit: "", bits: 0i64, borrowed: false, fresh: true }
+
+pub fn fresh_call(data: InstructionData) -> InstructionData
+  if data.is_default():
+    return fresh_return
+  var next = data
+  next.fresh = true
+  next
 
 pub fn borrowed_read(data: InstructionData) -> InstructionData
-  if data.empty_row() and data.limit == "" and data.bits == 0i64:
+  if data.is_default():
     return borrowed_element
   var next = data
   next.borrowed = true
@@ -39,7 +52,7 @@ pub fn ir(kind: InstructionKind, span: Span, {
   ty: String = "void", name: String = "", slot: i32 = -1, bits: i64 = 0i64,
   args: Array<IR> = [], labels: Array<String> = [], types: Array<String> = []
 }) -> IR
-  let data = if bits == 0i64: empty_data else: InstructionData { row: "#row", limit: "", bits, borrowed: false }
+  let data = if bits == 0i64: empty_data else: InstructionData { row: "#row", limit: "", bits, borrowed: false, fresh: false }
   IR { kind, ty, span, name, slot, args, labels, types, data }
 
 // Call only after a recursive rewrite changed at least one argument.
@@ -56,6 +69,8 @@ pub fn fresh_result(value: IR) -> bool
     return fresh_result(value.args.at(1)) and fresh_result(value.args.at(2))
   if value.kind is InstructionKind::Block and not value.args.is_empty():
     return fresh_result(value.args.at(value.args.len() - 1))
+  if value.kind == InstructionKind::Call {}:
+    return value.data.fresh
   if value.kind is InstructionKind::Runtime and not value.data.borrowed:
     if has_name(["array", "array_new", "array_capacity_new", "dict_new", "dict_capacity_new",
       "set_new", "deque_new", "byte_buffer_new", "fixed_new", "ref_new", "copy", "array_at",

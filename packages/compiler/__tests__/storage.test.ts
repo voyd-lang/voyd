@@ -162,6 +162,16 @@ describe.each(levels)("WasmGC storage (%s)", (level) => {
     expect(Number(w["$metric.peakLiveFrames"]())).toBeLessThan(10);
   });
 
+  it("transfers a fresh result only when every recursive exit is protected", () => {
+    const fresh = instance();
+    expect(fresh.change_result(8)).toBe(3);
+    expect(fresh.change_result(9)).toBe(5);
+    expect(fresh["$metric.fullTableCopies"]()).toBe(optimize ? 0 : 2);
+    const mixed = instance();
+    expect(mixed.change_choice(8)).toBe(89);
+    expect(mixed.change_choice(9)).toBe(85);
+  });
+
   it("borrows across pure defaults and snapshots before an effectful labeled input", () => {
     const w = instance();
     expect(w.defaults()).toBe(912);

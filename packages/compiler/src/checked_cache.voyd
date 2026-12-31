@@ -114,7 +114,7 @@ fn write(~a: Archive, v: IR) -> void
 
 fn write_layout(~a: Archive, v: IR) -> void
   let n = v.args.len()
-  if n <= arity_mask and v.data.empty_row() and v.data.limit == "" and v.data.bits == 0i64 and not v.data.borrowed:
+  if n <= arity_mask and v.data.is_default():
     if v.labels.is_empty() and v.types.is_empty() and v.slot >= -1 and v.slot < max_payload:
       a.layout.push(shift_left(v.slot + 1, payload_shift) + n)
       return
