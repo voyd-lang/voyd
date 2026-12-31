@@ -309,3 +309,29 @@ In three rotating trials the affected case improved from 421.84 to
 grew by about 1 KiB. Added two-order read and write checks including
 a snapshot, then reproduced both runtimes, the compiler and analyzer.
 All 1,291 focused V8 tests passed.
+
+## End the source-loading frame before linking
+
+The older V-524 producer retained about 46 MiB on the frozen input. Its
+edit took about 176 ms. The new producer retained around 83 MiB with
+5 ms edits. Running each under both SDK generations pointed to the guest
+cache and execution path. The older producer still took 173 ms with the
+new SDK. Using the historic host on the new guest missed the newer
+session entry and took 161 ms per edit.
+
+Revisited releasing syntax early, this time probing live heap inside
+the actual SDK entry. Added callbacks around direct calls in a disposable
+module, collecting at those boundaries only for this experiment. Previously
+a full uncached build on the main input still held 95.6 MB on entry to
+assembly, 116.1 at emission and 124.1 when writing the artifact. The
+declaration index needed the loaded graph afterwards. Moving the index
+ahead of analysis and returning from the session's load frame before
+assembly brought these measurements to 57.3, 77.8 and 85.7 MB. Preserve
+the index and sources on both success and failure. Keep the previous
+image for a local edit only.
+
+Three alternating process pairs on the frozen project measured 875 vs
+724 MiB peaks with 219.49 vs 219.77 ms full builds. On main the effect
+on peak was small, 1,061 vs 1,050 MiB with 357.93 vs 360.35 ms full
+builds. Timing and peak runs used default collection behavior. A
+bootstrap and 18 focused SDK and project tests passed.

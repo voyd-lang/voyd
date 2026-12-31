@@ -128,9 +128,13 @@ fn load_session(request: Request, rt: Runtime, { options: SessionOptions }): Sou
 /// or transferring every instruction in the optional inspection view.
 pub fn compile_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Changes
   let rt = project_runtime(runtime)
+  let ready = prepare_session(request, rt, options: options)
+  produce(request, rt, ready: ready, cache: options.cache, check_only: options.check_only)
+
+fn prepare_session(request: Request, rt: Runtime, { options: SessionOptions }): Sources -> Prepared
   let loaded = load_session(request, rt, options: options)
-  project(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
-    partial: true, cache: options.cache, check_only: options.check_only)
+  prepare(request, rt, loaded: loaded, all_tests: options.all_tests, changes: options.changes,
+    partial: true, cache: options.cache)
 
 pub obj Explained { project: Project, costs: Array<Cost> }
 
@@ -144,27 +148,23 @@ pub fn compile_explained(request: Request, runtime: Bytes, all_tests: bool, work
   Explained { project: result.project, costs: report.get() }
 
 fn project(request: Request, rt: Runtime, {
-  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false, report?: Ref<Array<Cost>>,
-  cache: bool = false, check_only: bool = false
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool = false, report?: Ref<Array<Cost>>
 }) -> Changes
+  let ready = prepare(request, rt, loaded: loaded, all_tests: all_tests, changes: changes, partial: partial, cache: false)
+  produce(request, rt, ready: ready, report: report, cache: false, check_only: false)
+
+// Finish the declaration index before returning from the load and
+// check frames. A one-shot session can release syntax before lowering.
+obj Prepared {
+  update: Update, image: Optional<Image>, derived: bool, sources: Array<SourceFile>,
+  index: Array<Declaration>, unchanged: Array<String>, edits: Array<IndexEdit>
+}
+
+fn prepare(request: Request, rt: Runtime, {
+  loaded: LoadedGraph, all_tests: bool, changes: bool, partial: bool, cache: bool
+}) -> Prepared
   let image = take_image()
   let graph = loaded.graph
-  let fold_literals = request.optimize and not rt.instrument
-  let update = if cache:
-    update_analysis(graph, Settings { include_tests: request.include_tests, all_tests, fold_literals }, revision: loaded.revision)
-  else:
-    discard()
-    let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
-    Update { analysis, local: false, edits: [] }
-  let analysis = update.analysis
-  let output = if check_only:
-    let success = analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0))
-    Compilation { success, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
-  else:
-    if cache:
-      cached_build(request, rt, update: update, image: image, sources: graph.sources)
-    else:
-      build(request, rt, analysis: analysis, sources: graph.sources, report: report)
   var unchanged = Array<String>()
   var edits = Array<IndexEdit>()
   var items = graph.declarations
@@ -187,8 +187,35 @@ fn project(request: Request, rt: Runtime, {
         else:
           items.extend(declarations)
   let index = index_declarations(items, graph)
-  let project = Project { derived: not graph.applications.is_empty(), output, api: analysis.api, declarations: index, sources: graph.sources }
-  Changes { project, unchanged, edits }
+  let fold_literals = request.optimize and not rt.instrument
+  let update = if cache:
+    update_analysis(graph, Settings { include_tests: request.include_tests, all_tests, fold_literals }, revision: loaded.revision)
+  else:
+    discard()
+    let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
+    Update { analysis, local: false, edits: [] }
+  Prepared {
+    update, image: if update.local: image else: None {}, derived: not graph.applications.is_empty(),
+    sources: graph.sources, index, unchanged, edits
+  }
+
+fn produce(request: Request, rt: Runtime, {
+  ready: Prepared, report?: Ref<Array<Cost>>, cache: bool, check_only: bool
+}) -> Changes
+  let update = ready.update
+  let analysis = update.analysis
+  let output = if check_only:
+    let success = analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0))
+    Compilation { success, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
+  else:
+    if cache:
+      cached_build(request, rt, update: update, image: ready.image, sources: ready.sources)
+    else:
+      build(request, rt, analysis: analysis, sources: ready.sources, report: report)
+  let project = Project {
+    derived: ready.derived, output, api: analysis.api, declarations: ready.index, sources: ready.sources
+  }
+  Changes { project, unchanged: ready.unchanged, edits: ready.edits }
 
 fn cached_build(request: Request, rt: Runtime, {
   update: Update, image: Optional<Image>, sources: Array<SourceFile>
