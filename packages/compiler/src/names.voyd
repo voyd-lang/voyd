@@ -3,11 +3,13 @@
 use src::identifiers::is_identifier
 use src::source::{ decoded, digit_value, has_name, join_text, part, prefix }
 
-// Compute the reflection key once per bound declaration. Builtins keep
-// their published short names, and variants include their parent.
+// A declaration's key must not depend on which other modules are loaded.
+// Variants inherit the key of their union.
 pub fn nominal_name(module: String, name: String, { owner: String = "" }) -> String
-  let key = if owner == "": name else: owner + "::" + name
-  if prefix(module, "std::"): key else: module + "::" + key
+  let root = if owner == "": name else: owner
+  let short = prefix(module, "std::") and (short_name_owners[root] ?? "") == module
+  let key = if short: root else: module + "::" + root
+  if owner == "": key else: key + "::" + name
 
 // Open or speculative names may not yet have a descriptor. Check the
 // delimiter without materializing a substring for each candidate.
@@ -217,3 +219,57 @@ pub fn includes_type(ty: String, needle: String) -> bool
     if includes_type(arg, needle):
       return true
   false
+
+// Frozen owners of short names in the voyd.2 ABI and compiler intrinsics.
+// New std declarations use their qualified names, even in these modules.
+let short_name_owners = legacy_names()
+
+fn legacy_names() -> Dict<String, String>
+  var owners = Dict<String, String>()
+  for group in [
+    ["std::array", "Array"],
+    ["std::async::types", "Cancelled", "Completion"],
+    ["std::bytes", "ByteBuffer", "Bytes"],
+    ["std::data", "CustomDto", "CustomDtoError", "CustomDtoFailure", "DataArray", "DataBool", "DataBytes",
+      "DataF32", "DataF64", "DataField", "DataI32", "DataI64", "DataNull", "DataObject",
+      "DataString", "DataValue", "DataVariant", "DecodeError", "DecodeErrorKind", "DecodeOptions",
+      "DuplicateField", "IgnoreUnknownFields", "InvalidEncoding", "InvalidShapeReference",
+      "InvalidVariant", "LimitExceeded", "MissingField", "RejectUnknownFields", "TypeMismatch",
+      "UnknownField", "UnknownFieldPolicy"],
+    ["std::debug", "Debug"],
+    ["std::deque", "Deque"],
+    ["std::dict", "Dict", "DictEntry", "DuplicateKey", "DuplicatePolicy"],
+    ["std::encoding::errors", "EncodingError"],
+    ["std::env", "Env"],
+    ["std::fixed_array", "FixedArray"],
+    ["std::fs", "DirEntry", "Fs", "IoError", "Read", "Write"],
+    ["std::input", "Input"],
+    ["std::json", "JsonFailure"],
+    ["std::json::errors", "JsonError"],
+    ["std::log", "Entry", "Level", "Log"],
+    ["std::meta", "ArrayShape", "BoolShape", "BytesShape", "F32Shape", "F64Shape", "I32Shape", "I64Shape",
+      "RecordShape", "RefShape", "Shape", "ShapeDefinition", "ShapeField", "ShapeNode",
+      "ShapeVariant", "StringShape", "TupleShape", "U32Shape", "U64Shape", "UnionShape", "UnitShape"],
+    ["std::msgpack", "MsgPackError"],
+    ["std::number", "u32", "u64"],
+    ["std::optional", "None", "Optional", "Some"],
+    ["std::output", "Output", "Stderr", "StderrWriter", "StdoutWriter", "StringBuffer", "Writer"],
+    ["std::process", "Exit"],
+    ["std::random", "Generator"],
+    ["std::range", "Range"],
+    ["std::ref", "Ref", "RefConflict"],
+    ["std::result", "Err", "Ok", "Result", "Unit"],
+    ["std::set", "Set"],
+    ["std::string", "ParseIntError", "StringSlice", "Utf8Error"],
+    ["std::subscript", "SubscriptRead", "SubscriptWrite"],
+    ["std::task", "Task", "TaskError", "TaskOutcome", "TaskRuntime"],
+    ["std::time", "Clock", "Duration", "Instant", "Sleep", "SystemTime", "Time"],
+    ["std::traits", "Eq", "Hash", "Hasher", "Iterator", "Sequence", "StdCursor"],
+    ["std::vx", "Html", "VxAttrs", "VxEvent", "VxInput", "VxRenderer"]
+  ]:
+    let module = group.at(0)
+    for i in 1..<group.len():
+      let name = group.at(i)
+      if not owners.try_insert(name, module):
+        panic("Duplicate short type name " + name)
+  owners
