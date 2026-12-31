@@ -22,7 +22,7 @@ pub fn make_writable(place: Inst, { append: bool }) -> Inst
 pub fn define_array_writes(~m: Module, lane: String, { store: Inst }) -> void
   let locals = [slot("ring", "Ring"), slot("i", "i32")]
   define(~m, rt_array_append_field(lane),
-    params: [slot("place", "eqref"), slot("key", "i32"), slot("value", lane), slot("source", "eqref")],
+    params: [slot("place", "eqref"), slot("key", "i32"), slot("value", element_lane(lane)), slot("source", "eqref")],
     locals: locals, body: append_body(local("source"), store, lens: true)
   )
   let address = call(rt_field_lens(), [local("place"), local("key")])
@@ -35,7 +35,7 @@ pub fn define_array_writes(~m: Module, lane: String, { store: Inst }) -> void
   define(~m, rt_array_set_field(lane),
     params: [
       slot("s", "i32"), slot("place", "eqref"), slot("key", "i32"),
-      slot("i", "i32"), slot("value", lane), slot("source", "eqref")
+      slot("i", "i32"), slot("value", element_lane(lane)), slot("source", "eqref")
     ],
     locals: [slot("ring", "Ring")], body: set
   )
@@ -43,12 +43,12 @@ pub fn define_array_writes(~m: Module, lane: String, { store: Inst }) -> void
   var body = append_body(local("source"), store)
   body.push(local("ring"))
   define(~m, rt_array_append(lane),
-    params: [slot("value", lane), slot("source", "eqref"), slot("place", "eqref")],
+    params: [slot("value", element_lane(lane)), slot("source", "eqref"), slot("place", "eqref")],
     results: ["eqref"], locals: locals, body: body
   )
   if lane != "eqref":
     define(~m, rt_array_lane("push", lane),
-      params: [slot("place", "eqref"), slot("value", lane)],
+      params: [slot("place", "eqref"), slot("value", element_lane(lane))],
       locals: locals, body: append_body(call(rt_read(), [local("place")]), store)
     )
 
@@ -185,7 +185,7 @@ pub fn define_rings(~m: Module) -> void
       when_true(i32_gt_u(local("first"), local("length")), [assign("first", local("length"))])
     ])
   ]
-  for width in ["i32", "i64", "f32", "f64"]:
+  for width in packed_elements():
     let heap = packed_type(width)
     move.push(when_true(test_ref(heap, local("items")), repack(heap)))
   move.extend(repack(vector_type()))

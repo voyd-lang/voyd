@@ -1206,3 +1206,34 @@ Rebuilt from the seed. All 84 modules and 538 diagnostic sets matched
 the selection checkpoint. The 311 inspection and check comparisons,
 432 resized edits, 24 boundary checks, 54 resumption checks and
 compiler, conformance, SDK and host tests passed.
+
+## Pack boolean arrays
+
+Generate array readers, writers and generic slot conversions from the
+same list of packed element types. A boolean travels as 0 or 1 in an
+i32 lane. In an optimized array or fixed array it occupies one byte.
+The host can still supply boxed vectors and observe the original bool
+tag on each item. Older runtime objects select the reference path.
+The dynamic scalar write regression now exercises u32 through both
+a local and a field. The additional boolean case covers storage growth,
+shared writes, mixed storage and host tags.
+
+The merged build saved 69,129 constructions, reaching 8,380,608.
+Three alternating pairs measured 316.70 to 314.62 ms full and 3.75
+to 3.62 ms edit. The frozen run measured 198.58 to 200.33 ms full
+and 3.18 to 3.00 ms edit. Peak RSS was 900,960 to 668,576 KiB on
+main and 621,440 to 627,232 KiB frozen.
+
+Filling 262,144 flags, taking a snapshot, toggling all elements and
+reading both versions took 9.36 to 2.43 ms on V8 and 13.50 to 5.64 ms
+on Wasmtime. With release passes this measured 8.46 to 2.53 ms and
+8.57 to 3.09 ms. A separate growing and popping loop measured 2.63
+to 2.48 and 8.96 to 2.92 ms respectively before release passes.
+
+The generic helpers affect programs using numeric arrays as well.
+79 of 84 modules changed. The interfaces and all 538 diagnostics
+matched. Verified 311 cached and uncached inspections, the compiler
+and analyzer bootstrap, both runtimes, 1,306 compiler and conformance
+tests and 77 SDK and host tests. Also ran the current collection
+fixture with and without instrumentation at all three optimization
+levels using the current runtime and two earlier runtime objects.

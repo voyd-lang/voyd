@@ -51,12 +51,15 @@ pub let kind_text = 7
 pub fn record_parent() -> String = "TypedRecord"
 pub fn vector_type() -> String = "Vec"
 pub fn bytes_type() -> String = "Bytes"
+pub fn packed_elements() -> Array<String> = ["i32", "i64", "f32", "f64", "bool"]
+pub fn element_lane(ty: String) -> String = if ty == "bool": "i32" else: ty
 pub fn packed_type(width: String) -> String
   if
     width == "i32": "Ints"
     width == "i64": "Longs"
     width == "f32": "Floats"
     width == "f64": "Doubles"
+    width == "bool": bytes_type()
     else: panic("Unknown packed element type")
 
 pub fn target_table() -> String = "targets"

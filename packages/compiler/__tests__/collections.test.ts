@@ -235,20 +235,35 @@ pub fn checked_product(index: i32) -> i32
   let products = [Product { price: 42 }]
   products.at(index).price
 
-obj Flags { values: Array<bool> }
+obj Words { values: Array<u32> }
 
 pub fn boxed_values(n: i32) -> Array<u32>
   var words = Array<u32>(capacity: n)
   words.push(1u32)
   let previous = words
-  words[0] = 4294967295u32
+  words[0] = 2u32
   assert(previous.at(0) == 1u32)
-  var flags = Flags { values: [] }
+  var box = Words { values: words }
+  box.values[0] = 4294967295u32
+  assert(words.at(0) == 2u32)
+  box.values
+
+obj Flags { values: Array<bool> }
+
+pub fn flags(items: Array<bool>) -> Array<bool>
+  var flags = Flags { values: Array<bool>(capacity: 1) }
   flags.values.push(false)
   let saved = flags
   flags.values[0] = true
   assert(flags.values.at(0) and not saved.values.at(0))
-  words
+  flags.values.extend(items)
+  var bits = items
+  bits[0] = true
+  bits.push(false)
+  assert(not (bits.pop() ?? true) and bits.at(0) and not items.at(0))
+  let row = [true, false].to_fixed_array()
+  assert((row[0] ?? false) and not (row[1] ?? true))
+  flags.values
 
 obj Row { values: Array<i32> }
 obj Grid { rows: Array<Row> }
@@ -529,6 +544,31 @@ describe.each(levels)("collection storage (%s)", (level) => {
       expect(body).toContain("(call $array.set.ref");
       expect(body).toContain("(call $array.setField.eqref");
       expect(body).not.toContain("(call $op.array_capacity_new");
+    }
+  });
+
+  it("preserves boolean tags across packed and boxed storage and shared writes", () => {
+    const flags = artifact.strings.indexOf("Array<bool>");
+    expect(flags).toBeGreaterThan(0);
+    for (const type of [flags, 0]) {
+      const items = w.$vec(3);
+      for (const [i, n] of [0, 1, 0].entries())
+        w.$put(items, i, w["$box.bool"](n));
+      const result = w.flags(w.$array(type, items));
+      expect(w.$size(result)).toBe(4);
+      for (const [i, n] of [1, 0, 1, 0].entries()) {
+        const value = w.$item(result, i);
+        expect(artifact.strings[w.$type(value)]).toBe("bool");
+        expect(w["$unbox.bool"](value)).toBe(n);
+      }
+    }
+    if (level === "voyd") {
+      const body = wasmText
+        .split("\n (func ")
+        .find((fn) => fn.split("\n", 1)[0]!.includes("::flags "));
+      expect(body).toContain("(call $array.setField.bool");
+      expect(body).toContain("(call $array.item.bool");
+      expect(body).toContain("(call $array.take.bool");
     }
   });
 
