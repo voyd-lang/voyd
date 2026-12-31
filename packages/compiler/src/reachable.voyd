@@ -70,8 +70,13 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
   if fold or live.len() < view.functions.len():
     compact(~view, live, edges: edges)
 
+// Reading a constant calls its initializer without arguments. Only
+// literal bodies can bypass the lazy initializer and its recursion guard.
+fn direct(value: IR) -> bool
+  value.kind is InstructionKind::Call or (value.kind is InstructionKind::Runtime and value.name == "constant")
+
 fn trace(~links: Links, value: IR, { edges: Edges }) -> void
-  if value.kind is InstructionKind::Call:
+  if direct(value):
     if value.args.is_empty() and edges.literals.contains(value.slot):
       links.fold = true
     else:
@@ -80,10 +85,9 @@ fn trace(~links: Links, value: IR, { edges: Edges }) -> void
     let op = value.name
     if op == "perform" or op == "external":
       links.requests.push(value.slot)
-    if op == "constant" or op == "closure":
+    if op == "closure":
       links.calls.push(value.slot)
-      if op == "closure":
-        links.closures.push(Closure { ty: value.ty, target: value.slot })
+      links.closures.push(Closure { ty: value.ty, target: value.slot })
     if op == "dispatch":
       links.calls.extend(edges.tables.at(value.slot).targets)
     if op == "trait":
@@ -223,7 +227,7 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
   let kind = value.kind
   if value.args.is_empty() and kind != InstructionKind::Call {} and kind != InstructionKind::Runtime {}:
     return value
-  if kind == InstructionKind::Call {} and value.args.is_empty():
+  if value.args.is_empty() and direct(value):
     match literals[value.slot]
       Some { value: body }:
         var result = body
@@ -231,9 +235,8 @@ fn remap(value: IR, ~changes: i32, { map: Array<i32>, literals: Dict<i32, IR> })
         changes += 1
         return result
       None: void
-  let direct = kind == InstructionKind::Call {} or
-    kind == InstructionKind::Runtime {} and (value.name == "constant" or value.name == "closure")
-  let slot = if direct: map.at(value.slot) else: value.slot
+  let remapped = direct(value) or (kind == InstructionKind::Runtime {} and value.name == "closure")
+  let slot = if remapped: map.at(value.slot) else: value.slot
   let before = changes
   var args = value.args
   var i = 0

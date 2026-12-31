@@ -133,3 +133,20 @@ create a replacement node only on changed paths. This removes 338,980
 locations and 339,653 total constructions. The exact project output hash,
 426 diagnostic cases and 78 fixture binaries were unchanged. Bootstrap
 including the analyzer and both runtime objects passed.
+
+## Fold reads of literal module constants
+
+The existing literal pass handled direct calls but passed a freshly
+allocated argument vector to a lazy initializer even for a literal
+constant. Reuse its proof for constant reads. Computed bodies and
+instrumented builds retain the initializer, including its recursion
+checks. Total constructions fell from 10,378,258 to 10,227,536.
+The incremental test now edits a literal with direct and transitive
+callers, checks the linked artifact and runs both versions. Compared
+cached bytes and analysis with fresh builds.
+
+The starting producer also finished three full rounds on the corrected
+historical project. It needed 228.70 ms per full build and 7.50 ms per
+edit. Peaks before post-link were 842,960, 814,144 and 839,008 KiB.
+This is the smaller of the two frozen projects, with 8,997,077
+constructions in the starting compiler.

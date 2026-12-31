@@ -1144,6 +1144,21 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
   await compare({ ...local(5, 8), instrument: true });
   await compare({ ...local(5, 8), optimizationLevel: "none" });
 
+  // A literal read can be folded into every caller. Editing its
+  // initializer must replace the earlier embedded values as well.
+  for (const n of [40, 41]) {
+    const { actual } = await compare({
+      source: `let base = ${n}
+fn add(x: i32) -> i32 = x + base
+pub fn main() -> i32 = add(1) + base`,
+      optimizationLevel: "voyd",
+    });
+    if (!actual.success)
+      throw new Error("Expected a valid literal initializer");
+    expect(actual.artifact.sites.some((s) => s.op === "constant")).toBe(false);
+    expect(await actual.run({ entryName: "main" })).toBe(n * 2 + 1);
+  }
+
   // Inferred results, generated targets and the first unvisited body
   // on failure must be the same as a new queue, including shifted spans.
   const inferred = (body: string) => ({
