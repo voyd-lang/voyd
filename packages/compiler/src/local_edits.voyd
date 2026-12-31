@@ -1,21 +1,21 @@
 //! A local value edit can keep the entire dependency graph. Prove that
 //! the edited syntax changes only values in an already checked body.
-//! Match spans on both trees so an erased use, annotation or name lookup
-//! cannot hide a new dependency behind an otherwise identical instruction.
+//! Pair each syntax change with an instruction at both its old and new
+//! span so an erased use or name lookup cannot hide a dependency.
 use src::kinds::{ ExprKind, InstructionKind }
 use src::names::{ numeric, primitive, scalar }
 use src::program::{ FunctionView, IR }
 use src::source::{ Span, has_name }
 use src::tree::Expr
 
-pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, closed: bool }) -> bool
-  if not same_signature(old, next, moved: closed):
+pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: Expr, closed: bool, movable: bool }) -> bool
+  if not same_signature(old, next, moved: movable):
     return false
   var edits = Array<Edit>()
-  if not differences(~edits, before, after: after, closed: closed):
+  if not differences(~edits, before, after: after, movable: movable):
     return false
   var cursor = 0
-  equivalent(~cursor, old.body, next: next.body, edits: edits, closed: closed) and cursor == edits.len()
+  equivalent(~cursor, old.body, next: next.body, edits: edits, closed: closed, movable: movable) and cursor == edits.len()
 
 fn same_signature(old: FunctionView, next: FunctionView, { moved: bool }) -> bool
   var signature = old
@@ -63,11 +63,11 @@ pub fn project_edit(live: IR, checked: IR, { literals: Dict<i32, IR> }) -> IR
 
 obj Edit { prior: Span, current: Span, kind: ExprKind, before: String, after: String }
 
-fn differences(~edits: Array<Edit>, old: Expr, { after: Expr, closed: bool }) -> bool
+fn differences(~edits: Array<Edit>, old: Expr, { after: Expr, movable: bool }) -> bool
   if old.kind != after.kind or old.span.file != after.span.file or old.annotation != after.annotation or
     old.labels != after.labels or old.items.len() != after.items.len():
     return false
-  if not closed and (old.span != after.span or old.label_spans != after.label_spans):
+  if not movable and (old.span != after.span or old.label_spans != after.label_spans):
     return false
   if old.name != after.name:
     if not (old.kind is ExprKind::Name | ExprKind::Binary | ExprKind::Boolean | ExprKind::Number):
@@ -75,7 +75,7 @@ fn differences(~edits: Array<Edit>, old: Expr, { after: Expr, closed: bool }) ->
     edits.push(Edit { prior: old.span, current: after.span, kind: old.kind, before: old.name, after: after.name })
   var i = 0
   for child in old.items:
-    if not differences(~edits, child, after: after.items.at(i), closed: closed):
+    if not differences(~edits, child, after: after.items.at(i), movable: movable):
       return false
     i += 1
   true
@@ -107,9 +107,9 @@ fn supported(old: IR) -> bool
     InstructionKind::Unary | InstructionKind::If | InstructionKind::Block | InstructionKind::While |
     InstructionKind::Break | InstructionKind::Continue | InstructionKind::Return | InstructionKind::Unreachable
 
-fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: bool }) -> bool
+fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: bool, movable: bool }) -> bool
   let kind = old.kind
-  if kind != next.kind or (not closed and old.span != next.span) or old.ty != next.ty or old.args.len() != next.args.len() or
+  if kind != next.kind or (not movable and old.span != next.span) or old.ty != next.ty or old.args.len() != next.args.len() or
     old.labels != next.labels or old.types != next.types or old.data.row != next.data.row or old.data.limit != next.data.limit:
     return false
   if not supported(old) and not (closed and kind is InstructionKind::Call):
@@ -138,7 +138,7 @@ fn equivalent(~cursor: i32, old: IR, { next: IR, edits: Array<Edit>, closed: boo
     cursor += 1
   var i = 0
   for child in old.args:
-    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, closed: closed):
+    if not equivalent(~cursor, child, next: next.args.at(i), edits: edits, closed: closed, movable: movable):
       return false
     i += 1
   true

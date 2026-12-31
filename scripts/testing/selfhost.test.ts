@@ -1534,6 +1534,25 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     reusedEmission: 0,
   });
   expect(await clean.semanticCacheStats()).toBeUndefined();
+  // The comparison uses byte views, so it cannot use primitive replay.
+  // Its header is fixed even when the last instruction or its span moves.
+  const original = local(5, 7);
+  for (const tail of [
+    "x.len() <   y.len()",
+    "// compare 🪴\r\n  y.len() > x.len()",
+    "x.len() < y.len()",
+  ]) {
+    const { stats } = await compare({
+      ...original,
+      source: original.source.replace("x.len() < y.len()", tail),
+    });
+    expect(stats).toMatchObject({
+      checkedBodies: 1,
+      reusedBodies: 3,
+      emitted: 1,
+      reusedEmission: 3,
+    });
+  }
   // Checks advance semantic state without emitting. Edit the later
   // function first, then both functions and then the earlier one again.
   // Relocation must start from the bodies in the original image.

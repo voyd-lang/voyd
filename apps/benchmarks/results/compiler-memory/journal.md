@@ -3794,3 +3794,33 @@ Of the pairs, 452 had different source metadata, 32 changed code and
 CRLF, escaped paths, Unicode and column edits. The SDK fixture verifies
 the fast path and both old and new panic locations across files. SDK
 type checks, section and SDK tests and the self-host integration passed.
+
+## Keep a local check when a fixed header's body moves
+
+The revision comparison already verifies the complete header when a
+compiler declaration starts at the same offset. Compare the old and
+new syntax edits to the instructions at their respective positions.
+Keep the stronger closed primitive requirement for direct calls. The
+editor still requires its frame checks. This covers the non-primitive
+byte views in the compiler's own string comparison.
+
+Alternate the two compilers on the merged workload for nine rounds.
+Adding spaces to the last comparison went from 192.36 to 5.93 ms.
+Inserting a comment and newline there went from 188.33 to 5.95 ms.
+Changing the operator after that took 191.36 vs 5.56 ms. The checker
+visited one of 1,762 bodies instead of 1,638. Restoring the original
+operator at fixed width took 2.19 vs 2.34 ms, with identical requests
+at 0.53 ms on both. The same spacing edit on the frozen project took
+117.26 vs 5.43 ms. In four release rounds on the merged project the
+spacing edit took 210.48 vs 9.66 ms with the SDK map change in both
+cases. The following comment took 205.50 vs 19.01 ms. All output
+hashes matched.
+
+Before the change the regression emitted all four functions. Now it
+emits one. Added a separate differential run with byte loops, header
+edits, changed offsets, Unicode, CRLF, error and repair, padded
+operands, changed operators, nested calls and changed integer widths. Across
+ordinary and instrumented builds at all three levels, 1,956 builds,
+60 errors, 192 checks and 96 inspections matched cold results.
+Bootstrap, compiler and conformance checks, hosts, editor comparisons
+and the earlier span, call, fold and resize probes passed.

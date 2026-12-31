@@ -213,9 +213,8 @@ fn commit(~stats: Stats, w: World, {
     stats.checked_bodies = complete - stats.reused_bodies
   Update { analysis: checked(analysis), local: false, edits: [] }
 
-// Only the closed primitive replay proof licenses direct calls and
-// moving spans. Editor replay includes nominal readers and has its own
-// rules for replacing a frame when source positions move.
+// Only the closed primitive replay proof licenses direct calls.
+// Editor replay also admits nominal readers and uses separate frames.
 fn closed_primitive(saved: Snapshot, slot: i32) -> bool
   not saved.initial.trace.enabled and saved.deps.reusable.at(slot)
 
@@ -239,7 +238,11 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     let moved = prior.span != d.span or prior.params != d.params
     let reusable = initial.trace.enabled and initial.trace.member.file == "" and saved.deps.reusable.at(slot)
     let closed = closed_primitive(saved, slot)
-    if moved and not reusable and not closed:
+    // With a fixed start, the revision check already matched the entire
+    // signature. A compiler body can move internally without invalidating
+    // stored source positions. The editor must also update its use sites.
+    let movable = closed or (not initial.trace.enabled and prior.span.start == d.span.start)
+    if moved and not reusable and not movable:
       return None {}
     let before = prior.expression()
     let after = d.expression()
@@ -255,7 +258,7 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    if (moved and not closed) or not local_edit(old, next, before: before, after: after, closed: closed) or
+    if (moved and not movable) or not local_edit(old, next, before: before, after: after, closed: closed, movable: movable) or
       (initial.trace.enabled and not same_names(before, after)):
       // A different tree cannot be projected onto old calls. Require
       // an independent body on both sides or a replaceable editor frame.
