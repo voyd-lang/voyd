@@ -3414,3 +3414,34 @@ native setup by 300 ms while moving native execution from 1,137 to
 required changes throughout checkpoint recovery and rollback. V8
 full and edit timings stayed within 1 ms and 0.1 ms respectively.
 Omitted both experiments.
+
+## Compare scalar records without an erased traversal
+
+For checked equality on one exact record shape with no custom witness,
+evaluate the left and right values completely, in order, before testing
+their fields. Either side can keep its box when it escapes. Retain the
+declared view for wider objects and use ordinary IEEE comparisons outside
+a key lookup. Immutable byte spans use the existing range comparison.
+
+* For 262,144 pairs of integers the V8 loop fell from 14.02 to 0.14 ms
+  and Wasmtime from 76.53 to 0.17. Records with a string took 19.16
+  vs 0.58 and 109.66 vs 1.81 ms. Five mixed widths loaded from an
+  array took 38.22 vs 0.68 and 262.00 vs 4.18 ms. After post-link
+  the last pair on Wasmtime was 110.19 vs 1.65 ms.
+* The merged build made 118,777 fewer constructions. Five fresh rotated
+  runs gave 166.76 vs 166.27 ms frozen and 256.76 vs 256.29 ms on
+  main. Process peaks were 472,096 vs 471,984 and 568,048 vs 585,920
+  KiB. A separate three-run prototype reached 572,416 KiB frozen. Two
+  collections during a full build retained 95 and 98 MiB and the next
+  major collection fell outside the run. Both versions retained 44.7
+  MiB after diagnostic collection with a live edit session.
+* Short alternations showed 2.11 vs 2.27 ms frozen edits. Rechecked
+  separately in both orders for 950 edits per session. Medians were
+  1.36 vs 1.34 ms frozen and 1.89 vs 1.88 ms on main, with reuse
+  confirmed for all 7,600 edits.
+* Both bootstrap stages and runtime objects reproduced. Passed 1,405
+  tests, the public inspection and editor comparisons, 440 generated
+  record comparisons with and without cache, and additional checks for
+  views, aliases, byte offsets, traps and assignments on the right.
+  Only the keys and storage conformance programs changed optimized bytes
+  among the 84 binaries. Both executed successfully.

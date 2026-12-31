@@ -2,7 +2,7 @@
 //! ABI. Only non-escaping flows can change representation. A method used
 //! through a value, host entry or continuation keeps its public signature.
 use src::kinds::{ InstructionKind, TypeKind }
-use src::names::scalar
+use src::names::{ scalar, text_span }
 use src::types::TypeDescriptor
 use src::program::{ FunctionView, IR, ProgramCodegenView, operation }
 
@@ -67,9 +67,22 @@ fn eligible(info: TypeDescriptor) -> bool
   // An escaping or externally visible record still keeps its box.
   for field in info.fields:
     let ty = field.ty
-    if field.optional or (not scalar(ty) and ty != "String" and ty != "Bytes" and ty != "StringSlice"):
+    if field.optional or (not scalar(ty) and not text_span(ty)):
       return false
   true
+
+// The generic walker owns user witnesses, variants and erased views.
+// Specialize only the exact declared shape and its primitive comparisons.
+pub fn field_equality(input: Sources, node: IR) -> bool
+  if node.types.len() != 1 or node.args.len() != 2:
+    return false
+  let ty = node.types.at(0)
+  if node.args.at(0).ty != ty or node.args.at(1).ty != ty:
+    return false
+  let info = match input.shapes[ty]
+    None: return false
+    Some { value }: value
+  info.equality < 0 and info.canonical == "" and info.representation == ""
 
 fn forwards(f: FunctionView) -> bool
   var i = 0

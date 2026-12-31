@@ -17,7 +17,7 @@ use src::record_code::{ construct, header }
 use src::storage::{ AccessKind, constructor, direct_tag, accessor, skip_snapshot, leaf }
 use src::scalar::{ arithmetic, bit_unary, checked_offset, convert }
 use src::source::prefix
-use src::names::integer_type
+use src::names::{ integer_type, text_span }
 use src::source_map::{ WasmOffset, mark }
 use src::program::{ FunctionView, IR }
 use src::wasm::{
@@ -368,10 +368,11 @@ fn runtime_call(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32 }) -> vo
     let access = site(~em.meta, value)
     checked(~em, ~out, site: access, span: value.span, message: "Assertion failed")
     return
-  if op == "equal" and args.at(0).ty == "String" and args.at(1).ty == "String":
+  if op == "equal" and args.at(0).ty == args.at(1).ty and
+    (args.at(0).ty == "String" or (em.meta.optimize and text_span(args.at(0).ty))):
     let left = args.at(0)
     let right = args.at(1)
-    if em.meta.optimize and (left.kind is InstructionKind::Literal or
+    if em.meta.optimize and left.ty == "String" and (left.kind is InstructionKind::Literal or
       right.kind is InstructionKind::Literal) and rt.symbols.contains(rt_key_same_literal()):
       if left.kind is InstructionKind::Literal and right.kind is InstructionKind::Literal:
         constant(~out, if left.name == right.name: 1 else: 0)

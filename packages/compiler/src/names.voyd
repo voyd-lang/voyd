@@ -201,6 +201,8 @@ pub fn numeric(ty: String) -> bool
 
 pub fn scalar(ty: String) -> bool = ty == "bool" or numeric(ty)
 
+pub fn text_span(ty: String) -> bool = ty == "String" or ty == "Bytes" or ty == "StringSlice"
+
 pub fn primitive(ty: String) -> bool
   scalar(ty) or ty == "void" or ty == "String" or ty == "never"
 

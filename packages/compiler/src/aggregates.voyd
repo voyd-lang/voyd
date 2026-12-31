@@ -1,14 +1,15 @@
 //! Flatten proven record flows into native parameters, locals and Wasm
 //! multi-value results. Keep the original checked signatures in reflection.
 use src::aggregate_flow::{ Bindings, Flow, analyze, expanded, lowers }
-use src::aggregate_sources::{ source, sources, uses_for }
+use src::aggregate_sources::{ field_equality, source, sources, uses_for }
 use src::compact_arrays::{ array_shapes, pack_arrays }
 use src::compact_tags::{ lower_tags, tag_types }
 use src::ids::local_slot
 use src::kinds::InstructionKind
 use src::metadata::ArrayLanes
+use src::names::scalar
 use src::types::{ TypeDescriptor, field_index }
-use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, project, sequence, set_slot }
+use src::program::{ FunctionView, IR, ProgramCodegenView, get_slot, ir, operation, project, select, sequence, set_slot }
 
 pub obj Native {
   functions: Array<FunctionView>, results: Array<Array<String>>, blocks: Array<Array<String>>
@@ -106,6 +107,9 @@ fn rewrite(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
   if flow.input.shapes.contains(node.ty):
     live = expanded(flow, cursor.next)
     cursor.next += 1
+  if kind == InstructionKind::Runtime {} and node.name == "equal" and field_equality(flow.input, node):
+    cursor.changes += 1
+    return compare_fields(~cursor, ~s, flow: flow, node: node)
   let projection = kind == InstructionKind::Runtime {} and node.name == "field" and
     flow.input.shapes.contains(node.args.at(0).ty) and expanded(flow, cursor.next)
   // Consume every region even on an unchanged path. Only copy the
@@ -194,9 +198,49 @@ fn construct(~s: Scope, node: IR, { info: TypeDescriptor }) -> IR
 
 fn unpack(~s: Scope, node: IR, { info: TypeDescriptor }) -> IR
   var steps = Array<IR>()
-  let owner = save(~s, ~steps, value: node)
-  var fields = Array<IR>()
-  for field in info.fields:
-    fields.push(project(owner, field.name, ty: field.ty, span: node.span))
+  let fields = boxed_fields(~s, ~steps, node: node, info: info)
   steps.push(ir(InstructionKind::Lanes {}, node.span, ty: node.ty, args: fields))
   sequence(steps, node.span)
+
+fn boxed_fields(~s: Scope, ~steps: Array<IR>, { node: IR, info: TypeDescriptor }) -> Array<IR>
+  let owner = save(~s, ~steps, value: node)
+  var fields = Array<IR>(capacity: info.fields.len())
+  for field in info.fields:
+    fields.push(project(owner, field.name, ty: field.ty, span: node.span))
+  fields
+
+// Evaluate both operands completely before the first field test. Even
+// an expanded local on the left can be replaced by the right operand.
+fn compare_fields(~cursor: Cursor, ~s: Scope, { flow: Flow, node: IR }) -> IR
+  let info = shape(flow, node.types.at(0))
+  var steps = Array<IR>()
+  let left = operand_fields(~cursor, ~s, steps: ~steps, flow: flow, node: node.args.at(0), info: info)
+  let right = operand_fields(~cursor, ~s, steps: ~steps, flow: flow, node: node.args.at(1), info: info)
+  let no = ir(InstructionKind::Literal {}, node.span, ty: "bool", name: "false")
+  var result = no
+  var i = info.fields.len()
+  while i > 0:
+    i -= 1
+    let args = [left.at(i), right.at(i)]
+    let ty = info.fields.at(i).ty
+    let test = if scalar(ty):
+      ir(InstructionKind::Binary {}, node.span, ty: "bool", name: "==", args: args)
+    else:
+      operation("equal", node.span, ty: "bool", args: args, types: [ty])
+    result = if i == info.fields.len() - 1: test else: select(test, node.span, yes: result, no: no, ty: "bool")
+  steps.push(result)
+  sequence(steps, node.span)
+
+fn operand_fields(~cursor: Cursor, ~s: Scope, { ~steps: Array<IR>, flow: Flow, node: IR, info: TypeDescriptor }) -> Array<IR>
+  let live = expanded(flow, cursor.next)
+  let value = rewrite(~cursor, ~s, flow: flow, node: node)
+  if not live:
+    return boxed_fields(~s, ~steps, node: value, info: info)
+  let index = s.params.len() + s.locals.len()
+  let types = lanes(flow, info.id)
+  steps.push(ir(InstructionKind::StoreLanes {}, node.span, args: [value], types: types, slot: index))
+  var parts = Array<IR>(capacity: types.len())
+  for ty in types:
+    parts.push(get_slot(node.span, local_slot(index + parts.len()), ty: ty))
+  s.locals.extend(types)
+  parts
