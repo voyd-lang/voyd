@@ -1,7 +1,7 @@
 //! Body dependencies refer to the unpruned function queue. A declaration
 //! can own several specializations. Invalidate them all, then propagate
 //! backwards through calls, constants, closures and dispatch witnesses.
-use src::call_graph::{ Edge, activate, body, call_edge, empty_seeds, solve }
+use src::call_graph::{ Edge, activate, body, call_edge, empty_seeds, solve, source_vertex, target_vertex }
 use src::context::{ Target, World }
 use src::ids::{ FunctionId, ModuleId, function_id }
 use src::kinds::{ DeclKind, ExprKind, InstructionKind, TypeKind }
@@ -59,6 +59,26 @@ pub fn dependencies(w: World, view: ProgramCodegenView, { fixed: i32 }) -> Depen
         count_replay(~sheets, target.decl)
   assert(visible == view.functions.len())
   Dependencies { origins, edges, live, reusable, body_slots, bodies, independent, sheets }
+
+// Reachability substitutes nullary literals once, using the original
+// queue. Refresh just their live direct users. A generated target or a
+// caller without a complete replay proof requires normal reachability.
+pub fn include_literal_users(~slots: Array<i32>, deps: Dependencies, { literals: Dict<i32, IR> }) -> bool
+  var seen = Set<i32>()
+  for slot in slots:
+    seen.insert(slot)
+  for edge in deps.edges:
+    if not literals.contains(target_vertex(edge).index):
+      continue
+    let caller = source_vertex(edge).index
+    if deps.live.at(caller) < 0 or not seen.insert(caller):
+      continue
+    if caller >= deps.reusable.len() or not deps.reusable.at(caller):
+      return false
+    slots.push(caller)
+  if slots.len() > 1:
+    slots = slots.sorted(by: (a, b) => a < b)
+  true
 
 pub fn retained_body(deps: Dependencies, target: i32) -> FunctionView
   deps.bodies.at(deps.body_slots.at(target))

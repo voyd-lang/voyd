@@ -4,15 +4,16 @@
 use src::source::Span
 use src::checked_cache::{ Checked, checked, editable_function, replace_live, retain_program }
 use src::context::World
-use src::dependencies::{ Dependencies, count_replay, dependencies, invalidated, isolated, retained_body }
+use src::dependencies::{ Dependencies, count_replay, dependencies, include_literal_users, invalidated, isolated, retained_body }
 use src::diagnostics::is_error
 use src::ids::function_id
-use src::kinds::{ DeclKind, InstructionKind }
+use src::kinds::DeclKind
 use src::local_edits::{ local_edit, project_edit }
 use src::modules::Graph
 use src::element_inference::{ element_signatures, implicit_element }
 use src::observations::{ Trace, observations, replace_frame, same_names }
-use src::program::{ Replacement, unit }
+use src::program::{ IR, Replacement, unit }
+use src::reachable::foldable
 use src::revisions::{ Revision, changes, matching_functions }
 use src::semantics::{ Analysis, check_target, checked_analysis, signatures, world_for }
 
@@ -212,10 +213,16 @@ fn commit(~stats: Stats, w: World, {
     stats.checked_bodies = complete - stats.reused_bodies
   Update { analysis: checked(analysis), local: false, edits: [] }
 
+// Only the closed primitive replay proof licenses direct calls. The
+// editor can also replay nominal readers and has no pruned program.
+fn closed_calls(saved: Snapshot, slot: i32) -> bool
+  not saved.initial.trace.enabled and saved.deps.reusable.at(slot) and not saved.deps.independent.at(slot)
+
 fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision }) -> Optional<Update>
   var current = saved
   current.initial = initial
-  var edits = Array<Replacement>()
+  var slots = Array<i32>()
+  var literals = Dict<i32, IR>()
   var w = initial
   var checked = 0
   var trace = saved.analysis.trace
@@ -240,32 +247,35 @@ fn recheck(~stats: Stats, saved: Snapshot, { initial: World, revision: Revision 
     if stored < 0:
       return None {}
     let old = saved.deps.bodies.at(stored)
-    // A folded constant also changes every direct user. Let normal
-    // reachability rewrite those users from the original bodies.
-    if saved.settings.fold_literals and old.params.is_empty() and old.body.kind is InstructionKind::Literal:
-      return None {}
     checked += 1
     check_target(~w, function_id(slot))
     if not w.types.diagnostics.is_empty() or w.targets.len() != initial.targets.len() or
       w.requests.len() != initial.requests.len() or w.dispatches.len() != initial.dispatches.len():
       return None {}
     let next = w.functions.at(slot)
-    // Only the closed primitive replay proof licenses direct calls.
-    let direct = not initial.trace.enabled and saved.deps.reusable.at(slot) and not saved.deps.independent.at(slot)
-    if moved or not local_edit(old, next, before: before, after: after, direct: direct) or
+    if moved or not local_edit(old, next, before: before, after: after, direct: closed_calls(saved, slot)) or
       (initial.trace.enabled and not same_names(before, after)):
       if not reusable or not isolated(w, slot, prior: prior) or
         not replace_frame(~trace, w.trace, prior: prior, next: d, slot: slot):
         return None {}
     current.deps.bodies[stored] = next
+    if saved.settings.fold_literals and foldable(old):
+      literals[slot] = next.body
+    if saved.deps.live.at(slot) >= 0:
+      slots.push(slot)
+  if not literals.is_empty() and not include_literal_users(~slots, saved.deps, literals: literals):
+    return None {}
+  // Apply all edits before projecting callers. A caller can change in
+  // the same revision as any number of its folded targets.
+  var edits = Array<Replacement>()
+  for slot in slots:
     let live = saved.deps.live.at(slot)
-    if live >= 0:
-      let previous = editable_function(saved.analysis, live)
-      edits.push(Replacement { index: live, previous })
-      var body = next
-      if direct:
-        body.body = project_edit(previous.body, next.body)
-      replace_live(~current.analysis, live, body: body)
+    let previous = editable_function(saved.analysis, live)
+    edits.push(Replacement { index: live, previous })
+    var body = retained_body(current.deps, slot)
+    if closed_calls(saved, slot):
+      body.body = project_edit(previous.body, body.body, literals: literals)
+    replace_live(~current.analysis, live, body: body)
   stats.checked_bodies = checked
   stats.reused_bodies = saved.deps.origins.len() - stats.checked_bodies
   stats.invalidated_bodies = stats.checked_bodies

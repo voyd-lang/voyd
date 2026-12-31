@@ -17,6 +17,9 @@ obj Edges {
   literals: Dict<i32, IR>
 }
 
+pub fn foldable(f: FunctionView) -> bool
+  f.body.kind is InstructionKind::Literal and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty()
+
 pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_literals: bool }) -> void
   let size = view.functions.len()
   var edges = Edges { links: Array<Links>(capacity: size), ids: Dict<String, i32>(), tables: view.tables, literals: Dict<i32, IR>() }
@@ -27,7 +30,7 @@ pub fn reachable(~view: ProgramCodegenView, { externals: Array<String>, fold_lit
     // A call to a nullary literal has no operands, side effects or trap
     // sites. Substitute it while remapping so its target can be pruned.
     // Function values, table references and exports still keep it alive.
-    if fold_literals and f.body.kind is InstructionKind::Literal and f.body.ty == f.result and f.params.is_empty() and f.effects.is_empty():
+    if fold_literals and foldable(f):
       edges.literals[i] = f.body
     if not f.exports.is_empty():
       pending.push(i)

@@ -1569,3 +1569,24 @@ settings and instrumentation modes, overloads, changed loads, labels,
 recursion, failures and recovery, simultaneous edits and wide call
 indices. Also compared 768 resizes and 24 section boundary cases.
 Bootstrap, compiler, conformance, SDK, host and inspection checks passed.
+
+## Refresh direct users of a folded literal together
+
+Share the reachability predicate for a nullary literal. Accumulate
+changed literal values while checking a revision. After all bodies
+are checked, find the live users in the existing dependency graph
+and project each affected body once. The substituted value takes the
+caller's span. Reachability folds the original queue in one pass, so
+a transitive caller still has the same target. Require a full rebuild
+if a live caller lacks a replay proof. This retains no extra bodies.
+
+In a merged project with two direct users and a transitive caller,
+changing the shared literal checked one body and emitted two. Previously
+it checked 1,642 and emitted 1,490. Eleven warm alternations measured
+238.68 to 3.49 ms with matching output and execution. The SDK test
+edits a literal and one of its users together. Added diagnostic runs
+compared another 1,120 fresh and retained builds, 400 pending checks
+and 400 V8 calls. Cases included multiple embedded copies, exports,
+pruned and cross-module uses, generic targets, function values, overloads
+and callers with mutable state. The ordinary bootstrap, compiler,
+conformance, SDK, host and binary comparisons also passed.

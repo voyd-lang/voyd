@@ -20,16 +20,19 @@ pub fn local_edit(old: FunctionView, next: FunctionView, { before: Expr, after: 
   equivalent(~cursor, old.body, next: next.body, edits: edits, direct: direct) and cursor == edits.len()
 
 // Reachability may have renumbered calls or folded nullary calls to
-// literals. Their targets and arguments survived the local edit proof.
-// Keep each call's live representation while taking edits from the
-// original, unpruned function queue.
-pub fn project_edit(live: IR, checked: IR) -> IR
+// literals. Keep live targets and apply all changes from the original
+// queue, including edits to any folded callee at the caller's span.
+pub fn project_edit(live: IR, checked: IR, { literals: Dict<i32, IR> }) -> IR
   let call = checked.kind is InstructionKind::Call
+  if call and live.kind is InstructionKind::Literal:
+    var literal = literals[checked.slot] ?? live
+    literal.span = checked.span
+    return literal
   if checked.args.is_empty():
     return if call: live else: checked
   var result = if call: live else: checked
   for i in 0..<checked.args.len():
-    result.args[i] = project_edit(live.args.at(i), checked.args.at(i))
+    result.args[i] = project_edit(live.args.at(i), checked.args.at(i), literals: literals)
   result
 
 obj Edit { span: Span, kind: ExprKind, before: String, after: String }

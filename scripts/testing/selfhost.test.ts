@@ -1370,13 +1370,17 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
 
   // Removing unused functions renumbers the live targets. The optimized
   // caller also contains a literal where the checked queue has a call.
-  const direct = (n: number, delta = 2, callee = "incr") => ({
+  const direct = (
+    n: number,
+    delta = 2,
+    { callee = "incr", folded = 20 } = {},
+  ) => ({
     source: `fn unused(x: i32) -> i32 = x * 10
-fn folded() -> i32 = 20
+fn folded() -> i32 = ${folded}
 fn incr(x: i32) -> i32 = x + 1
 fn decr(x: i32) -> i32 = x - 1
 fn walk(n: i32, x: i32) -> i32
-  if n <= 0: x else: walk(n - 1, x + ${delta})
+  if n <= 0: x + folded() else: walk(n - 1, x + ${delta})
 pub fn main(x: i32) -> i32 = walk(2, ${callee}(x + ${n})) + folded()`,
     optimizationLevel: "voyd" as const,
   });
@@ -1397,9 +1401,23 @@ pub fn main(x: i32) -> i32 = walk(2, ${callee}(x + ${n})) + folded()`,
   if (!recursive.actual.success) throw new Error("Expected a recursive call");
   await expect(
     recursive.actual.run({ entryName: "main", args: [5] }),
-  ).resolves.toBe(94);
+  ).resolves.toBe(114);
+  // Both direct users embed the changed literal. One is also edited.
+  const projected = await compare(direct(61, 3, { folded: 21 }));
+  expect(projected.stats).toMatchObject({
+    checkedBodies: 2,
+    emitted: 2,
+    reusedEmission: 1,
+  });
+  if (!projected.actual.success) throw new Error("Expected a folded call");
+  await expect(
+    projected.actual.run({ entryName: "main", args: [5] }),
+  ).resolves.toBe(115);
   // A new callee changes reachability even at the same source width.
-  expect((await compare(direct(62, 3, "decr"))).stats?.reusedEmission).toBe(0);
+  const retargeted = await compare(
+    direct(61, 3, { callee: "decr", folded: 21 }),
+  );
+  expect(retargeted.stats?.reusedEmission).toBe(0);
 
   // A check leaves a packed program and no linked image. Inspect it
   // twice, change just the editable function, then force a complete
