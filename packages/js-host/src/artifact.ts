@@ -157,8 +157,10 @@ function readParts(
             : text.indexOf(`,"${fields[index + 1]}":`, offset);
       if (end <= offset) return;
       const source = text.slice(offset, end);
-      data[key] =
-        key === "sites" ? readSites(source, parse, shared) : parse(source);
+      if (key === "sites") data[key] = readSites(source, parse, shared);
+      else if (session && key === "functions")
+        data[key] = readFunctions(source, parse);
+      else data[key] = parse(source);
       offset = end + 1;
     }
   } catch (error) {
@@ -168,6 +170,33 @@ function readParts(
   if (!hasHeader(data)) return;
   if (session) session.parts = new WeakRef(parts);
   return Object.freeze(data);
+}
+
+// An edit can shift just one function's span in a large signature table.
+// As with sites, split only at a comma between complete JSON members.
+// Parsing each group also checks that a nested key didn't fool the split.
+function readFunctions(source: string, parse: (text: string) => unknown) {
+  if (
+    source.length < 2 * blockSize ||
+    !source.startsWith('{"$fn.') ||
+    !source.endsWith("}")
+  )
+    return parse(source);
+
+  const functions = {};
+  let start = 1;
+  while (start < source.length - 1) {
+    const next = source.indexOf('},"$fn.', start + blockSize);
+    const end = next < 0 ? source.length - 1 : next + 1;
+    const group = parse("{" + source.slice(start, end) + "}");
+    // JSON.parse defines an own property for this key. Object.assign
+    // would invoke the inherited setter, so use the ordinary decoder.
+    if (!record(group) || Object.hasOwn(group, "__proto__"))
+      return parse(source);
+    Object.assign(functions, group);
+    start = end + 1;
+  }
+  return Object.freeze(functions);
 }
 
 function readSites(

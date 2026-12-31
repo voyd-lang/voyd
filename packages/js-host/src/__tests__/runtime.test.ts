@@ -341,7 +341,14 @@ describe("host isolation", () => {
       strings: [""],
       sites: [site(1), site(start), site(31), site(63)],
       types: {},
-      functions: {},
+      functions: {
+        "$fn.0.first": { params: ["x".repeat(17_000)] },
+        "$fn.1.moved": {
+          span: { file: "🍋.voyd", start },
+          result: "y".repeat(17_000),
+        },
+        "$fn.2.last": { params: [] },
+      },
       exports: {},
       requirements: {},
       tests: [],
@@ -357,6 +364,24 @@ describe("host isolation", () => {
     expect(after.sites[3]).toBe(before.sites[3]);
     expect(Object.isFrozen(after.sites)).toBe(true);
     expect(Object.isFrozen(after.sites[1]!.span)).toBe(true);
+    expect(after.functions["$fn.0.first"]).toBe(
+      before.functions["$fn.0.first"],
+    );
+    expect(after.functions["$fn.2.last"]).toBe(before.functions["$fn.2.last"]);
+    expect(Object.isFrozen(after.functions)).toBe(true);
+    expect(Object.isFrozen(after.functions["$fn.1.moved"]!.span)).toBe(true);
+
+    const unusual = large(11);
+    const signatures = JSON.stringify({
+      ...unusual,
+      functions: { ...unusual.functions, ["__proto__"]: { result: "i32" } },
+    });
+    const decoded = read(module(signatures));
+    expect(decoded).toStrictEqual(JSON.parse(signatures));
+    expect(Object.getPrototypeOf(decoded.functions)).toBe(Object.prototype);
+    expect(() =>
+      read(module(signatures.replace('},"$fn.1', '},,"$fn.1'))),
+    ).toThrow(WebAssembly.LinkError);
 
     // A delimiter inside a nested array cannot establish a site boundary.
     const nested = {

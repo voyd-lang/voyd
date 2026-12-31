@@ -3975,3 +3975,33 @@ diagnostic comparisons and all 84 modules. The new lines shifted the
 editor's standard source positions as expected. With common library
 bytes both compilers produced identical analyzers and all 720 editor
 queries matched.
+
+## Reuse unchanged groups of function signatures
+
+Shifting spans still spent 35.7% of a sample in the host's metadata
+reader. Tried streaming changed source positions directly in the compiler
+without a temporary writer. Two rotations of 109 edits on the merged
+workload went from 7.13 to 7.24 and 6.84 to 7.18 ms. Dropped that change.
+
+In a reader session, split large compiler-ordered function maps into groups
+at commas, checking each as a complete object. Reuse only an exact match
+in the previous weak cache. Fall back for an own `__proto__` to preserve
+JSON property semantics. No new cache lifetime or public wire change.
+Expanded the host fixture for moving spans, frozen identities, unusual
+keys and bad delimiters. All 83 host, SDK and self-host tests passed.
+Compared 7,593 inputs to ordinary decoding, including 2,136 rejections.
+
+Across 313 edits per case on the merged graph, median SDK time for
+arithmetic, branch and conditional edits went from 5.066, 5.033 and
+5.036 to 4.110, 4.063 and 4.034 ms. Their p95s went from 7.042,
+6.735 and 7.071 to 6.182, 6.109 and 6.172. Identical metadata took
+2.773 vs 2.787 ms. Decoding a single signature change among 1,486
+went from 1.802 to 1.062 ms and among 8,916 from 9.854 to 3.748.
+Changing all signatures and sites went from 4.718 to 3.887 ms but
+p95 rose from 6.647 to 7.818.
+
+A longer run with 545 distinct edits and periodic fresh comparisons
+went from 4.842 to 3.978 ms (p95 10.623 to 8.965). Peak process memory
+rose from 695,568 to 722,752 KiB in that run. Separate forced-collection
+samples stayed flat near 75.7 and 75.2 MB respectively. The unchanged
+compiler gate passed all 21 checks on its first round.
