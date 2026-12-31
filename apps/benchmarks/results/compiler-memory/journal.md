@@ -1865,3 +1865,40 @@ ms on Wasmtime. The native change repeated in three independent
 comparisons. The frozen V8 median was 179.33 vs 177.52 ms, edit 2.26
 vs 2.24 ms and peak 514,992 vs 503,216 KiB. Main peaks spanned
 614,240–828,416 KiB across the two variants.
+
+## Reuse checks across generic declarations and module constants
+
+A pure program returns no effect summaries. Each template probe was
+therefore walking the entire checked function queue again. Keep the
+lengths of the proven pure target and type prefixes for the presence
+test. Inference still sees the whole program if a probe introduces
+the first effect. An existing summary prefix retains the original
+invalidation rules.
+
+Enqueue constants as pending initializer checks. Traverse the graph
+reachable from those roots once and use strongly connected components
+to rule out acyclic roots. A self edge counts as a cycle. Preserve
+the ordered callback and witness checks for indirect calls. Discharge
+the roots only if later handler, dispatch or type metadata cannot
+change the graph. The initial snapshot retains its own pending list.
+
+Checking 1,700 generic declarations took 190.31 ms originally,
+96.64 after skipping previously checked functions and 60.82 after
+indexing initializers. Skipping previously checked types as well
+took the distinct-type case from 93.87 to 78.89 ms. Paged queues for
+both type descriptors and specialization entries took 70.98 ms but
+raised a frozen peak from 503,392 to 612,800 KiB and the native main
+build from 1,403 to 1,450 ms. Kept the original arrays.
+
+With 1,800 constants in a chain, the integrated checker took 15.29
+vs 404.29 ms. With 1,800 independent constants and as many templates,
+sharing the cycle proof cut 168.98 to 37.74 ms. With a common helper
+it cut 309.40 to 42.99 ms. All emitted bytes matched. The initial
+combined prototype took 178.64 vs 177.77 ms frozen, 283.91 vs 281.73
+on main and 1,393.98 vs 1,403.24 on native main.
+
+Checked 195 cycle cases, 240 combinations of generic and concrete
+effects, 54 handler examples and the regular compiler, conformance
+and SDK suites. Extended the existing session comparison to introduce
+a cycle, replace it with the first effect in a generic declaration
+and repair the program.

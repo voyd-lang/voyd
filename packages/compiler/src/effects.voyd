@@ -21,8 +21,14 @@ use src::tree::{ Decl, has_attribute }
 use src::type_text::type_text
 use src::types::{ Types, fail }
 
-pub fn verify_effects(~w: World, verified: Array<Summary>) -> Array<Summary>
-  if not needs_analysis(w):
+// Limits for the cheap presence test only. No inferred events or access
+// paths are assumed when a template introduces the first effect.
+pub obj PurePrefix { targets: i32, types: i32 }
+
+pub fn verify_effects(~w: World, verified: Array<Summary>, {
+  pure: PurePrefix = PurePrefix { targets: 0, types: 0 }
+}) -> Array<Summary>
+  if not needs_analysis(w, pure):
     return []
   let callbacks = callback_types(w.types)
   // The caller supplies a verified prefix only while its dispatch tables
@@ -210,10 +216,10 @@ fn resolve_inputs(~study: Study) -> bool
         study.resolved.push(item)
   study.resolved.len() > before
 
-fn needs_analysis(w: World) -> bool
+fn needs_analysis(w: World, pure: PurePrefix) -> bool
   if w.requests.len() > 0 or w.prompts.len() > 0:
     return true
-  for slot in 0..<w.targets.len():
+  for slot in pure.targets..<w.targets.len():
     let target = w.targets.at(slot)
     if target.decl.name == "$finally":
       return true
@@ -223,7 +229,8 @@ fn needs_analysis(w: World) -> bool
   for site in w.dispatches:
     if not w.types.graph.declarations.at(site.requirement_index).row.is_empty():
       return true
-  for info in w.types.order:
+  for slot in pure.types..<w.types.order.len():
+    let info = w.types.order.at(slot)
     // Editors also need symbolic callback events in otherwise pure programs.
     if w.trace.enabled and info.kind is TypeKind::Function:
       return true

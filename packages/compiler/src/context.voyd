@@ -1,6 +1,6 @@
 use src::flow::{ Flow, empty_flow }
 use src::ids::{ DeclarationId, FunctionId, LocalSlot, function_id, local_slot }
-use src::kinds::{ ExprKind, InstructionKind }
+use src::kinds::{ DeclKind, ExprKind, InstructionKind }
 use src::names::{ base_name, includes_type, scalar, type_args }
 use src::observations::{ Trace, record_local }
 use src::source::{ Span, decimal, has_name }
@@ -53,7 +53,8 @@ pub obj Prompt {
 
 pub obj World {
   trace: Trace,
-  types: Types, targets: WorkQueue<Target>, monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
+  types: Types, targets: WorkQueue<Target>, pending_initializers: Array<i32>,
+  monomorphic: Dict<i32, i32>, instances: Specializations<FunctionId>,
   codec_indices: Dict<String, i32>,
   current: i32, hinting: bool, diagnostic_element: String,
   functions: WorkQueue<FunctionView>, tests: Array<TestInfo>,
@@ -300,6 +301,8 @@ pub fn enqueue(~w: World, target: Target) -> FunctionId
     let ty = if d.params.at(i).mutable: "$place" else: target.params.at(i)
     params.push(ty)
     i += 1
+  if d.kind is DeclKind::Constant:
+    w.pending_initializers.push(index)
   w.targets.push(target)
   w.functions.push(FunctionView {
     id, name: debug_name(d, w.types.graph), exports: target.exports, span: d.span, params, locals: [],

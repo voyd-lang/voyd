@@ -1724,6 +1724,24 @@ pub fn main() -> i32 = add(1) + base`,
   await compare(cycle("42", true));
   await compare(cycle("Clock::now()", true), false);
 
+  // A pure concrete prefix still has to admit a new effect in a template
+  // probe. A previous cycle check is valid only for the same checked bodies.
+  const probes = (body: string, generic: string) => ({
+    source: [
+      "trait Read",
+      "  fn data(self) -> i32",
+      "let seed: i32 = first()",
+      "let answer: i32 = seed + 1",
+      "fn first() -> i32 = " + body,
+      "fn unused<T>(x: T): () -> i32 = " + generic,
+      "pub fn main() -> i32 = answer",
+    ].join("\n"),
+  });
+  await compare(probes("40", "answer"));
+  await compare(probes("answer", "answer"), false);
+  await compare(probes("40", "Read::data()"), false);
+  await compare(probes("41", "answer"));
+
   // The most recent request owns the instance and index even across
   // mixed entry points. A compatible check can leave pending edits.
   await compare(local(0, 1));

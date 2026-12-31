@@ -64,6 +64,19 @@ pub fn solve(edges: Array<Edge>, seeds: Seeds, { functions: i32, size: i32 }) ->
         pending.push(target.index)
   reachable_callers(reverse, Seeds { indices: pending })
 
+// An edge in a strongly connected component lies on a cycle. This also
+// catches a singleton with a self edge, but excludes other singletons.
+pub fn cycle_members(edges: Array<Edge>, { size: i32 }) -> Array<bool>
+  let forward = adjacency(edges, size: size, reverse: false)
+  let group = components(forward, incoming(edges, size: size))
+  var result = Array<bool>(capacity: size)
+  for i in 0..<size:
+    result.push(false)
+  for link in edges:
+    if group.at(link.from_index) == group.at(link.to_index):
+      result[link.from_index] = true
+  result
+
 pub fn incoming(edges: Array<Edge>, { size: i32 }) -> Adjacency
   adjacency(edges, size: size, reverse: true)
 

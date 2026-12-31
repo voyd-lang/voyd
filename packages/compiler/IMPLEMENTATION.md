@@ -212,6 +212,12 @@ All dense IDs are local to a checked graph, including speculative copies of its 
 
 The [identifier tables](src/unicode_ranges.voyd) and [wire path character classes](src/runtime/unicode.voyd) are frozen data. Regenerate them with `node scripts/selfhost/unicode.mjs` when updating the language's Unicode version.
 
+### Generic bodies and initializer checks
+
+A generic body is checked in a copy of the concrete program. The [effect checker](src/effects.voyd) can skip a prefix of targets and types already known to have no effects when testing whether analysis is needed. If a probe introduces the first effect, solve the whole program. A program with inferred summaries has a separate reuse check for changes to handlers and dispatch.
+
+The [initializer check](src/constants.voyd) collects dependencies reachable from pending constants. Only roots on a cycle in the [call graph](src/call_graph.voyd) can fail. For indirect calls, follow concrete callback and witness values before reporting a cycle. Preserve declaration order for diagnostics. Keep the roots pending if new handlers, witnesses or type metadata could change the dependencies. A new check starts from the signature snapshot with its original roots.
+
 ## Optimize a program
 
 The compiler's `optimize` flag enables the Voyd passes. These passes use the [checked view](src/program.voyd) to make decisions about representation, ownership, dispatch and control flow.
