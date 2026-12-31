@@ -253,7 +253,10 @@ pub fn assemble(program: ProgramCodegenView, runtime: Runtime, {
   match cache
     Some { value }:
       value.update() do(~slot):
-        slot = Some { value: Image { wasm, sources, optimize, layout: linked.layout, tokens: em.meta.indices, base: code_start, starts, sites } }
+        slot = Some { value: Image {
+          wasm, sources, optimize, layout: linked.layout, tokens: em.meta.indices,
+          base: code_start, starts, sites, pending: []
+        } }
     None: void
   Compilation { success: true, wasm, diagnostics: [] }
 

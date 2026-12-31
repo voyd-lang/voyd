@@ -120,7 +120,9 @@ A [local edit](src/local_edits.voyd) can preserve the rest of the checked graph.
 
 #### Executable reuse
 
-The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link. Inspection, check-only calls, failed builds and changes of runtime or build settings prevent reuse of the previous image. Cost reports use the full pipeline.
+The [incremental linker](src/relink.voyd) retains one successful pre-Binaryen module with function offsets, site numbers, tokens and the runtime relocation table. For an isolated value edit it emits the old and new checked functions, verifies the old relocated bytes against the module, and requires identical widths, runtime references, locations, sites, locals and source line starts. Any mismatch triggers a complete link.
+
+Compatible session checks and inspections can advance the checked program without emitting code. For each locally edited live function the image keeps the first displaced body until the next compile. That compile compares the original body with the latest one in function order. A failed check or build, a nonlocal change or incompatible settings discard the image. Cost reports use the full pipeline.
 
 See the [edit measurements](../../apps/benchmarks/results/semantic-edits/README.md) for the limits of these paths and check-only versus executable timings.
 

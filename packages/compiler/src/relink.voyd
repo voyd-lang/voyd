@@ -18,21 +18,40 @@ use src::wasm::Emitter
 
 pub obj Image {
   wasm: Bytes, sources: Array<SourceFile>, optimize: bool, layout: Layout, tokens: Dict<String, i32>,
-  base: i32, starts: Array<i32>, sites: Array<i32>
+  base: i32, starts: Array<i32>, sites: Array<i32>, pending: Array<Replacement>
 }
 
+// A check advances the semantic snapshot without emitting code. Preserve
+// the body that actually produced the bytes, even after repeated edits to
+// one function. The next compile compares it with the latest checked body.
+pub fn queue_edits(image: Image, edits: Array<Replacement>) -> Image
+  if edits.is_empty():
+    return image
+  var next = image
+  if image.pending.is_empty():
+    next.pending = edits
+    return next
+  var seen = Set<i32>()
+  for edit in image.pending:
+    seen.insert(edit.index)
+  for edit in edits:
+    if seen.insert(edit.index):
+      next.pending.push(edit)
+  next.pending = next.pending.sorted(by: (a, b) => a.index < b.index)
+  next
+
 pub fn relink(image: Image, view: ProgramCodegenView, {
-  runtime: Runtime, optimize: bool, sources: Array<SourceFile>, edits: Array<Replacement>
+  runtime: Runtime, optimize: bool, sources: Array<SourceFile>
 }) -> Optional<Image>
   if image.optimize != optimize or not same_lines(image.sources, sources):
     return None {}
   var next = image
   next.sources = sources
-  if edits.is_empty():
+  if image.pending.is_empty():
     return Some { value: next }
   var out = ByteBuffer()
   var pos = 0
-  for edit in edits:
+  for edit in image.pending:
     let index = edit.index
     let start = image.base + image.starts.at(index)
     let end = image.base + image.starts.at(index + 1)
@@ -61,6 +80,7 @@ pub fn relink(image: Image, view: ProgramCodegenView, {
     pos = end
   out.extend(image.wasm.slice(from: pos, len: image.wasm.len() - pos))
   next.wasm = out.as_bytes()
+  next.pending = []
   Some { value: next }
 
 // Source maps contain UTF-16 positions, not the source text itself.

@@ -1227,6 +1227,28 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     reusedEmission: 0,
   });
   expect(await clean.semanticCacheStats()).toBeUndefined();
+  // Checks advance semantic state without emitting. Edit the later
+  // function first, then both functions and then the earlier one again.
+  // Relocation must start from the bodies in the original image.
+  for (const input of [local(5, 6), local(4, 8), local(3, 8)]) {
+    expect(await warm.check(input)).toEqual(await clean.check(input));
+    expect(await warm.semanticCacheStats()).toMatchObject({
+      emitted: 0,
+      reusedEmission: 0,
+    });
+  }
+  expect((await compare(local(3, 8))).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 2,
+    reusedEmission: 2,
+  });
+  await warm.check(local(3, 8));
+  expect((await compare(local(3, 8))).stats?.reusedEmission).toBe(4);
+  await warm.check(local(2, 8));
+  expect((await compare(local(1, 7, true))).stats).toMatchObject({
+    emitted: 3,
+    reusedEmission: 1,
+  });
   // An instruction that grows past a signed LEB boundary needs a full
   // link. A line break with the same UTF-16 width can change a source map.
   const width = (n: number) => ({
@@ -1238,11 +1260,25 @@ it("reuses checked bodies, invalidates lookups and links only proven local edits
     checkedBodies: 1,
     reusedEmission: 0,
   });
+  await warm.check(width(63));
+  expect((await compare(width(63))).stats?.reusedEmission).toBe(0);
+  await warm.check(width(62));
+  await warm.check({ source: "pub fn main() -> i32 = missing" });
+  expect((await compare(width(62))).stats?.reusedEmission).toBe(0);
   await compare({ source: "//x\n" + width(64).source });
   await compare({ source: "//\n\n" + width(64).source });
   await compare({ ...local(5, 7), instrument: true });
   await compare({ ...local(5, 8), instrument: true });
   await compare({ ...local(5, 8), optimizationLevel: "none" });
+  const inspectedEdit = { ...local(6, 8), optimizationLevel: "none" as const };
+  expect(await warm.analyze(inspectedEdit)).toEqual(
+    await clean.analyze(inspectedEdit),
+  );
+  expect((await compare(inspectedEdit)).stats).toMatchObject({
+    checkedBodies: 0,
+    emitted: 1,
+    reusedEmission: 3,
+  });
 
   // A literal read can be folded into every caller. Editing its
   // initializer must replace the earlier embedded values as well.

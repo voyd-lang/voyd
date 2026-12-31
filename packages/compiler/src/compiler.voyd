@@ -13,7 +13,7 @@ use src::loader::{ LoadedGraph, Sources, load, load_workspace, parse_stats }
 use src::module_syntax::ParseStats
 use src::modules::{ Graph, Request, link }
 use src::parser::{ Document, parse, reparse }
-use src::relink::{ Image, relink }
+use src::relink::{ Image, queue_edits, relink }
 use src::semantics::{ Analysis, analyze }
 use src::source::{ Compilation, Diagnostic, SourceFile }
 use src::syntax::{ Parsed, parsed_file }
@@ -67,6 +67,13 @@ fn take_image() -> Optional<Image>
   emitted.update() do(~slot):
     slot = None {}
   image
+
+fn pending_image(image: Optional<Image>, update: Update) -> Optional<Image>
+  if not update.local:
+    return None {}
+  match image
+    Some { value }: Some { value: queue_edits(value, update.edits) }
+    None: None {}
 
 fn project_runtime(bytes: Bytes) -> Runtime
   match last_runtime.get()
@@ -195,7 +202,7 @@ fn prepare(request: Request, rt: Runtime, {
     let analysis = analyze(graph, include_tests: request.include_tests, all_tests: all_tests, fold_literals: fold_literals)
     Update { analysis, local: false, edits: [] }
   Prepared {
-    update, image: if update.local: image else: None {}, derived: not graph.applications.is_empty(),
+    update, image: pending_image(image, update), derived: not graph.applications.is_empty(),
     sources: graph.sources, index, unchanged, edits
   }
 
@@ -205,6 +212,8 @@ fn produce(request: Request, rt: Runtime, {
   let update = ready.update
   let analysis = update.analysis
   let output = if check_only:
+    emitted.update() do(~slot):
+      slot = ready.image
     let success = analysis.diagnostics.is_empty() or not is_error(analysis.diagnostics.at(0))
     Compilation { success, wasm: "".to_bytes(), diagnostics: public_diagnostics(analysis.diagnostics) }
   else:
@@ -225,11 +234,11 @@ fn cached_build(request: Request, rt: Runtime, {
   if update.local:
     match image
       Some { value }:
-        match relink(value, analysis.view, runtime: rt, optimize: request.optimize, sources: sources, edits: update.edits)
+        match relink(value, analysis.view, runtime: rt, optimize: request.optimize, sources: sources)
           Some { value: next }:
             emitted.update() do(~slot):
               slot = Some { value: next }
-            stats.emitted = update.edits.len()
+            stats.emitted = value.pending.len()
             stats.reused_emission = analysis.view.functions.len() - stats.emitted
             publish_stats(stats)
             return Compilation { success: true, wasm: next.wasm, diagnostics: public_diagnostics(analysis.diagnostics) }
@@ -246,11 +255,14 @@ fn cached_build(request: Request, rt: Runtime, {
 pub fn inspect_session(request: Request, runtime: Bytes, options: SessionOptions): Sources -> Inspection
   let rt = project_runtime(runtime)
   let loaded = load_session(request, rt, options: options)
-  take_image()
+  let image = take_image()
   let graph = loaded.graph
   let settings = Settings { include_tests: request.include_tests, all_tests: options.all_tests, fold_literals: false }
   let analysis = if options.cache:
-    update_analysis(graph, settings, revision: loaded.revision).analysis
+    let update = update_analysis(graph, settings, revision: loaded.revision)
+    emitted.update() do(~slot):
+      slot = pending_image(image, update)
+    update.analysis
   else:
     discard()
     analyze(graph, include_tests: request.include_tests, all_tests: options.all_tests)

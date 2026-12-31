@@ -335,3 +335,21 @@ Three alternating process pairs on the frozen project measured 875 vs
 on peak was small, 1,061 vs 1,050 MiB with 357.93 vs 360.35 ms full
 builds. Timing and peak runs used default collection behavior. A
 bootstrap and 18 focused SDK and project tests passed.
+
+## Keep an executable across compatible checks
+
+Added a local function to the pinned main project for a fallback test.
+A literal moving from 63 to 64 changes the signed LEB width. It must
+keep semantic reuse and trigger a full link. A subsequent same-width
+edit must emit only one function. Compared every result with a fresh
+compile. An unchanged check also caused the next compile to emit all
+1,501 functions, twice measuring 117.3 ms.
+
+Keep the image across compatible session checks and inspections, with
+at most one original body per pending live slot. Preserve the earliest
+body so a second check never compares against bytes it did not emit.
+Compile after the unchanged check now took 5.82 and 5.89 ms, reusing
+all 1,501 functions. The width change still forced a full link. Verified
+multiple successive edits, reverse order, changed width, errors, debug
+inspection, a further edit at compile time and byte parity in the shared
+SDK integration fixture. Checks themselves emit nothing.
