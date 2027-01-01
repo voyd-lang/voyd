@@ -15,15 +15,32 @@ pub obj Subject { member: String, authenticated: i64, methods: Array<String>, co
 let sessions = browser::cookie(session::collection<Subject>("sessions"),
   name: "__Host-journal", ttl: Duration::from_secs(1800i64))
 
+let gate = storage::collection<String>("gate")
+
+// Test-only synchronization after proof verification and link lookup.
+fn pause() -> Result<Unit, Failure>
+  gate.set("phase", "ready")?
+  for i in 0..<1000:
+    if gate.get("phase")? is None:
+      return Ok { value: Unit {} }
+    std::time::sleep(5i64)
+  Err { error: Error::Unavailable {} }
+
 fn complete(query: oidc::Callback) -> Result<Response, Failure>
-  let identity = company.finish(flows, query)?
-  match directory.get(identity.key())?
+  let proof = company.verify(flows, query)?
+  let identity = proof.identity
+  match directory.get_versioned(identity.key())?
     None: Err { error: Error::Rejected {} }
     Some { value: member }:
+      if (identity.acr ?? "") == "urn:test:pause":
+        pause()?
+      var batch = storage::Batch()
+      proof.redeem(~batch)?
+      batch.check_revision(directory, identity.key(), member.revision)?
       sessions.start(Subject {
-        member, authenticated: identity.auth_time_ms,
+        member: member.value, authenticated: identity.auth_time_ms,
         methods: identity.amr, context: identity.acr
-      })?
+      }, changes: batch)?
       Ok { value: redirect("/inbox") }
 
 fn navigation(result: Result<Response, Failure>) -> Response
@@ -39,6 +56,15 @@ fn insert(key: String) -> Result<Response, Failure>
   directory.insert(key, "employee-47")?
   Ok { value: text("linked") }
 
+fn resume(key: String, unlink: bool) -> Result<Response, Failure>
+  browser::check_write()?
+  var batch = storage::Batch()
+  if unlink:
+    batch.remove(directory, key)?
+  batch.remove(gate, "phase")?
+  batch.commit()?
+  Ok { value: text("resumed") }
+
 fn logout() -> Result<Response, Failure>
   browser::check_write()?
   company.cancel(flows)?
@@ -52,6 +78,10 @@ pub fn main(): HttpServer -> void
       text("alive")
     post("/logout") do:
       navigation(logout())
+    get("/fixture/gate") do:
+      json(gate.get("phase") ?? None {})
+    post("/fixture/release") do(req: { body: { key: String, unlink: bool } }):
+      navigation(resume(req.body.key, req.body.unlink))
     post("/fixture/link") do(req: { body: { key: String } }):
       navigation(insert(req.body.key))
     get("/login/backup") do:

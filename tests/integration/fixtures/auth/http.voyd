@@ -25,10 +25,10 @@ fn login(input: Login) -> Result<Viewer, Failure>
   let member = password::check(input.password, found, (row) => row.value.password_hash)?
   admit(input.member_id, member)
 
-fn admit(id: String, member: storage::Versioned<Member>) -> Result<Viewer, Failure>
+fn admit(id: String, member: storage::Versioned<Member>, { changes: storage::Batch = storage::Batch() }) -> Result<Viewer, Failure>
   if not member.value.enabled or member.value.login_mfa:
     return Err { error: Error::Rejected {} }
-  var checks = storage::Batch()
+  var checks = changes
   checks.check_revision(members, id, member.revision)?
   sessions.start(Subject { member_id: id, revision: member.revision }, changes: checks)?
   Ok { value: Viewer { name: member.value.name } }
@@ -119,12 +119,20 @@ fn begin_key() -> Result<passkey::Options, Failure>
   browser::check_write()?
   keys.begin()
 
-fn finish_key(proof: passkey::Assertion) -> Result<Viewer, Failure>
+fn finish_key(proof: passkey::Assertion, { pause: bool = false }) -> Result<Viewer, Failure>
   browser::check_write()?
-  let id = keys.finish(proof)?
+  var batch = storage::Batch()
+  let id = keys.verify(~batch, proof)?
+  if pause:
+    // The browser revokes this key while an admission decision is pending.
+    writes.set("started", "passkey")?
+    for i in 0..<1000:
+      if keys.load(proof.id)? is None:
+        break
+      std::time::sleep(5i64)
   match members.get_versioned(id)?
     None: Err { error: Error::Rejected {} }
-    Some { value: member }: admit(id, member)
+    Some { value: member }: admit(id, member, changes: batch)
 
 let setups = storage::collection<totp::Pending>("setups", codec: totp::pending_codec())
 let writes = storage::collection<String>("writes")
@@ -371,6 +379,8 @@ pub fn main(): HttpServer -> void
       reply(enroll_start())
     post("/api/key/enroll") do(req: { body: passkey::Registration }):
       reply(enroll_finish(req.body))
+    post("/fixture/key/paused") do(req: { body: passkey::Assertion }):
+      reply(finish_key(req.body, pause: true))
     post("/api/key/revoke") do(req: { body: { id: String } }):
       reply(revoke(req.body.id))
     post("/api/login") do(req: { body: Login }):

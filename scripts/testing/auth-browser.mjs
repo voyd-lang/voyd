@@ -183,7 +183,19 @@ try {
         await post("/api/key/finish", assertion, 401);
         await run("sign_out");
         assert.deepEqual(await run("sign_in_with_key"), viewer);
+        // Revocation after signature verification must still prevent
+        // issuing a session. The original session remains independently valid.
+        const paused = post("/fixture/key/paused", await sign(), 409);
+        await page.waitForFunction(
+          async () =>
+            (await (await fetch("/fixture/writes/started")).json()).value ===
+            "passkey",
+          undefined,
+          { timeout: 5000 },
+        );
         await post("/api/key/revoke", { id });
+        await paused;
+        assert.equal((await run("viewer")).$variant, "Some");
         await run("sign_out");
         const revoked = await run("get_key", await post("/api/key/start"));
         await post("/api/key/finish", revoked, 401);

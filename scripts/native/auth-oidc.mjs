@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { withAuthHost } from "../testing/auth-host.mjs";
 import { withIssuer } from "../testing/oidc-issuer.mjs";
 
@@ -24,9 +25,10 @@ await withIssuer(
           },
         ],
       },
-      collections: ["pending_sso", "company_members"],
+      collections: ["pending_sso", "company_members", "gate"],
       operations: [
         "time.clock",
+        "time.sleep",
         "storage.collection",
         "auth.lookup",
         "auth.random",
@@ -109,16 +111,17 @@ await withIssuer(
             .update(provider.issuer)
             .update("\0employee")
             .digest("base64url");
-          const linked = await request("/fixture/link", {
-            method: "POST",
-            headers: {
-              origin,
-              "x-voyd-csrf": "1",
-              "content-type": "application/json",
-            },
-            body: JSON.stringify({ key }),
-          });
-          assert.equal(linked.status, 200);
+          const fixture = (route, data) =>
+            request("/fixture/" + route, {
+              method: "POST",
+              headers: {
+                origin,
+                "x-voyd-csrf": "1",
+                "content-type": "application/json",
+              },
+              body: JSON.stringify(data),
+            });
+          assert.equal((await fixture("link", { key })).status, 200);
           await deny(await unlinked.finish());
           const flow = await start();
           const other = await start();
@@ -246,6 +249,32 @@ await withIssuer(
           await deny(await pending, [401, 409]);
           await deny(await exchanging.finish());
 
+          // After a successful network exchange, logout or directory
+          // revocation can still win the pending session transaction.
+          for (const unlink of [false, true]) {
+            const flow = await start({ claims: { acr: "urn:test:pause" } });
+            const admission = flow.finish();
+            let ready = false;
+            for (let n = 0; n < 300; n++) {
+              const observed = await (await request("/fixture/gate")).json();
+              if (observed.value === "ready") {
+                ready = true;
+                break;
+              }
+              await delay(5);
+            }
+            assert.ok(ready, "admission never reached the barrier");
+            if (!unlink)
+              assert.equal((await postLogout(flow.cookie)).status, 200);
+            assert.equal(
+              (await fixture("release", { key, unlink })).status,
+              200,
+            );
+            await deny(await admission, [409]);
+            if (unlink)
+              assert.equal((await fixture("link", { key })).status, 200);
+            await deny(await flow.finish());
+          }
           const release = Promise.withResolvers();
           const closed = Promise.withResolvers();
           const interrupt = await start({
