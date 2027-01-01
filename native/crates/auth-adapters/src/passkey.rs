@@ -9,8 +9,9 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, rc::Rc, time::Duration};
 use voyd_runtime::Grants;
 use webauthn_rs::prelude::{
-    DiscoverableAuthentication, Passkey, PasskeyRegistration, PublicKeyCredential,
-    RegisterPublicKeyCredential, Url, Uuid, Webauthn, WebauthnBuilder,
+    COSEAlgorithm, COSEKeyType, DiscoverableAuthentication, ECDSACurve, Passkey,
+    PasskeyRegistration, PublicKeyCredential, RegisterPublicKeyCredential, Url, Uuid, Webauthn,
+    WebauthnBuilder,
 };
 
 const FORMAT: &str = "webauthn-rs-v1";
@@ -276,7 +277,16 @@ impl Party {
             .rp
             .finish_passkey_registration(&reg, &state.inner)
             .map_err(|_| Error::Rejected)?;
-        if key.cred_id() != &reg.raw_id {
+        // webauthn-rs imports and validates the public key. Require the
+        // declared algorithm to agree with the concrete curve as well.
+        let public = key.get_public_key();
+        let supported = match (&public.type_, &public.key) {
+            (COSEAlgorithm::ES256, COSEKeyType::EC_EC2(ec)) => ec.curve == ECDSACurve::SECP256R1,
+            (COSEAlgorithm::ES384, COSEKeyType::EC_EC2(ec)) => ec.curve == ECDSACurve::SECP384R1,
+            (COSEAlgorithm::RS256, COSEKeyType::RSA(rsa)) => rsa.n.len() == 256 && rsa.n[0] >= 128,
+            _ => false,
+        };
+        if !supported || key.cred_id() != &reg.raw_id {
             return Err(Error::Rejected);
         }
         Ok(Credential {

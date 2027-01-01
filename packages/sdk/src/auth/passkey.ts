@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, webcrypto } from "node:crypto";
 import { isIP } from "node:net";
 import { grant } from "@voyd-lang/js-host";
 import { Passkeys, type PasskeysHandlers } from "./operations.generated.js";
@@ -129,7 +129,11 @@ export function passkeyGrant(parties: readonly RelyingParty[]) {
           return fail("Rejected");
         const { credential, credentialDeviceType, credentialBackedUp } =
           result.registrationInfo;
-        if (credential.id !== proof.id) return fail("Rejected");
+        if (
+          credential.id !== proof.id ||
+          !(await importable(credential.publicKey, platform[1]))
+        )
+          return fail("Rejected");
         return ok({
           id: credential.id,
           handle: stored.handle,
@@ -282,10 +286,99 @@ function readState(json: string, party: Party) {
     return;
   }
 }
+// With anonymous attestation there is no attestation signature forcing a
+// key import during registration. Validate the exact public COSE fields
+// and require WebCrypto to accept the key for verification before saving it.
+const maxPublicKey = 8192;
+async function importable(
+  raw: Uint8Array<ArrayBuffer>,
+  {
+    cose,
+    decodeCredentialPublicKey,
+  }: typeof import("@simplewebauthn/server/helpers"),
+) {
+  if (raw.byteLength > maxPublicKey) return false;
+  const decoded = decodeCredentialPublicKey(raw);
+  if (!(decoded instanceof Map)) return false;
+  const key: ReadonlyMap<number, unknown> = decoded;
+  const { COSEKEYS: field, COSEKTY, COSEALG, COSECRV } = cose;
+  const algorithm = key.get(field.alg);
+  const kind = key.get(field.kty);
+  const bytes = (id: number, size?: number) => {
+    const value = key.get(id);
+    if (
+      !(value instanceof Uint8Array) ||
+      !value.length ||
+      (size && value.length !== size)
+    )
+      throw new TypeError("Invalid credential public key");
+    return Buffer.from(value);
+  };
+  const verify = (
+    jwk: webcrypto.JsonWebKey,
+    algorithm: webcrypto.AlgorithmIdentifier,
+  ) => webcrypto.subtle.importKey("jwk", jwk, algorithm, false, ["verify"]);
+  if (kind === COSEKTY.EC2 && key.size === 5) {
+    const curve = key.get(field.crv);
+    const p256 = algorithm === COSEALG.ES256 && curve === COSECRV.P256;
+    if (!p256 && !(algorithm === COSEALG.ES384 && curve === COSECRV.P384))
+      return false;
+    const crv = p256 ? "P-256" : "P-384";
+    const length = p256 ? 32 : 48;
+    const x = bytes(field.x, length).toString("base64url");
+    const y = bytes(field.y, length).toString("base64url");
+    const params = { name: "ECDSA", namedCurve: crv };
+    await verify({ kty: "EC", crv, x, y }, params);
+  } else if (
+    kind === COSEKTY.RSA &&
+    algorithm === COSEALG.RS256 &&
+    key.size === 4
+  ) {
+    const n = bytes(field.n);
+    const e = bytes(field.e);
+    if (
+      n.length < 256 ||
+      !n[0] ||
+      (n.length === 256 && n[0] < 128) ||
+      !(n[n.length - 1] & 1) ||
+      !e[0] ||
+      e.length > 4 ||
+      !(e[e.length - 1] & 1) ||
+      (e.length === 1 && e[0] <= 1)
+    )
+      return false;
+    const params = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
+    await verify(
+      { kty: "RSA", n: n.toString("base64url"), e: e.toString("base64url") },
+      params,
+    );
+  } else if (
+    kind === COSEKTY.OKP &&
+    algorithm === COSEALG.EdDSA &&
+    key.get(field.crv) === COSECRV.ED25519 &&
+    key.size === 4
+  ) {
+    const x = bytes(field.x, 32).toString("base64url");
+    await verify({ kty: "OKP", crv: "Ed25519", x }, "Ed25519");
+  } else if (
+    kind === COSEKTY.AKP &&
+    algorithm === COSEALG.ML_DSA_44 &&
+    key.size === 3
+  ) {
+    const jwk = {
+      kty: "AKP",
+      alg: "ML-DSA-44",
+      pub: bytes(field.pub).toString("base64url"),
+    };
+    await verify(jwk, jwk.alg);
+  } else return false;
+  return true;
+}
+
 function readMaterial(json: string, party: Party) {
   try {
     const data = JSON.parse(json);
-    const key = canonical(data.publicKey, 8192);
+    const key = canonical(data.publicKey, maxPublicKey);
     if (
       !key ||
       data.rp !== party.id ||

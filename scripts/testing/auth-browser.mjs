@@ -5,6 +5,7 @@ import { build } from "esbuild";
 import {
   decodeAttestationObject,
   isoCBOR,
+  parseAuthenticatorData,
 } from "@simplewebauthn/server/helpers";
 import { createSdk } from "@voyd-lang/sdk";
 import { launchChromium } from "./headless-chromium.mjs";
@@ -131,11 +132,24 @@ try {
         });
         // Anonymous registration is unsigned. Even a valid enrollment
         // must be rejected if it was embedded on a different top-level site.
-        for (const invalid of ["embedded", "attestation"]) {
-          const attempt = await run(
-            "create_key",
-            await post("/api/key/register"),
+        for (const invalid of [
+          "embedded",
+          "attestation",
+          "missing",
+          "oversized",
+          "curve",
+          "point",
+        ]) {
+          const options = await post("/api/key/register");
+          const creation = JSON.parse(options.public_key);
+          // Use a known, offered curve for the structural negative cases.
+          creation.pubKeyCredParams = creation.pubKeyCredParams.filter(
+            (p) => p.alg === -7,
           );
+          assert.equal(creation.pubKeyCredParams.length, 1);
+          const attempt = await run("create_key", {
+            public_key: JSON.stringify(creation),
+          });
           if (invalid === "embedded") {
             const client = JSON.parse(
               Buffer.from(attempt.client_data_json, "base64url"),
@@ -149,7 +163,35 @@ try {
             const object = decodeAttestationObject(
               Buffer.from(attempt.attestation_object, "base64url"),
             );
-            object.set("fmt", "packed");
+            if (invalid === "attestation") object.set("fmt", "packed");
+            else {
+              // Keep the browser's actual challenge, RP and flags intact.
+              const data = Buffer.from(object.get("authData"));
+              const { credentialPublicKey } = parseAuthenticatorData(
+                Uint8Array.from(data),
+              );
+              const offset = data.indexOf(credentialPublicKey);
+              assert.ok(offset > 0);
+              const key = isoCBOR.decodeFirst(credentialPublicKey);
+              assert.equal(key.get(1), 2); // Chrome's virtual authenticator uses EC2.
+              if (invalid === "missing") key.delete(-2);
+              if (invalid === "oversized") key.set(-2, new Uint8Array(8193));
+              if (invalid === "curve") key.set(3, key.get(3) === -7 ? -35 : -7);
+              if (invalid === "point") {
+                key.set(-2, new Uint8Array(key.get(-2).length));
+                key.set(-3, new Uint8Array(key.get(-3).length));
+              }
+              object.set(
+                "authData",
+                Uint8Array.from(
+                  Buffer.concat([
+                    data.subarray(0, offset),
+                    isoCBOR.encode(key),
+                    data.subarray(offset + credentialPublicKey.length),
+                  ]),
+                ),
+              );
+            }
             attempt.attestation_object = Buffer.from(
               isoCBOR.encode(object),
             ).toString("base64url");
