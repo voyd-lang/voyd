@@ -8,7 +8,7 @@ use std::storage
 use std::time::Duration
 use src::shared::{ Login, Viewer, AcceptInvite, ExportRequest }
 
-type Member = { name: String, enabled: bool, password_hash?: String, handle: String }
+type Member = { name: String, enabled: bool, password_hash?: String, handle: String, login_mfa: bool }
 pub obj Subject { member_id: String, revision: String }
 type Failure = Error | storage::StorageError
 
@@ -26,9 +26,11 @@ fn login(input: Login) -> Result<Viewer, Failure>
   admit(input.member_id, member)
 
 fn admit(id: String, member: storage::Versioned<Member>) -> Result<Viewer, Failure>
-  if not member.value.enabled:
+  if not member.value.enabled or member.value.login_mfa:
     return Err { error: Error::Rejected {} }
-  sessions.start(Subject { member_id: id, revision: member.revision })?
+  var checks = storage::Batch()
+  checks.check_revision(members, id, member.revision)?
+  sessions.start(Subject { member_id: id, revision: member.revision }, changes: checks)?
   Ok { value: Viewer { name: member.value.name } }
 
 fn current() -> Result<Optional<Viewer>, Failure>
@@ -41,6 +43,8 @@ fn current() -> Result<Optional<Viewer>, Failure>
 
 fn logout() -> Result<Unit, Failure>
   browser::check_write()?
+  if steps.active()? is Some:
+    steps.end()?
   sessions.end()
 
 fn reply<T>(result: Result<T, Failure>) -> Json<T> | Response
@@ -73,7 +77,7 @@ fn accept(invitation: String, secret: String) -> Result<Unit, Failure>
       var batch = storage::Batch()
       batch.check_revision(invites, key, invite.revision)?
       batch.remove(invites, key)?
-      batch.insert(members, info.member_id, { name: info.name, enabled: true, password_hash: hash, handle })?
+      batch.insert(members, info.member_id, { name: info.name, enabled: true, password_hash: hash, handle, login_mfa: false })?
       batch.commit()?
       Ok { value: Unit {} }
 
@@ -203,6 +207,111 @@ fn revoke(id: String) -> Result<Unit, Failure>
       batch.commit()?
       Ok { value: Unit {} }
 
+// An application can require proof before sign-in as well as for an
+// individual action. The short-lived ticket has a different subject,
+// cookie and collection. It can never authenticate a viewer.
+use pkg::auth::rate_limit
+pub obj Step { account: Subject, factor_revision: String }
+let step_cookie = "__Host-journal-step"
+let steps = browser::cookie(session::collection<Step>("login_steps"),
+  name: step_cookie, ttl: Duration::from_secs(120i64))
+let attempts = rate_limit::collection("login_attempts",
+  limit: 4, interval: Duration::from_secs(120i64))
+
+fn require_second_factor() -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  var member = member_for(active)?
+  let id = active.subject.member_id
+  match factors.get_versioned(id)?
+    None: Err { error: Error::Forbidden {} }
+    Some { value: factor }:
+      if not factor.value.bound_to(id):
+        return Err { error: Error::Forbidden {} }
+      member.login_mfa = true
+      var batch = storage::Batch()
+      active.check(~batch)?
+      batch.check_revision(members, id, active.subject.revision)?
+      batch.check_revision(factors, id, factor.revision)?
+      batch.set(members, id, member)?
+      batch.commit()?
+      Ok { value: Unit {} }
+
+fn password_step(input: Login) -> Result<Unit, Failure>
+  browser::check_write()?
+  let id = input.member_id
+  attempts.take("password/" + id)?
+  let found = members.get_versioned(id)?
+  let member = password::check(input.password, found, (row) => row.value.password_hash)?
+  if not member.value.enabled or not member.value.login_mfa:
+    return Err { error: Error::Rejected {} }
+  match factors.get_versioned(id)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: factor }:
+      var batch = storage::Batch()
+      batch.check_revision(members, id, member.revision)?
+      batch.check_revision(factors, id, factor.revision)?
+      let account = Subject { member_id: id, revision: member.revision }
+      steps.start(Step { account, factor_revision: factor.revision }, changes: batch)
+
+fn factor_step(code: String) -> Result<Viewer, Failure>
+  browser::check_write()?
+  let pending = steps.require()?
+  let account = pending.subject.account
+  let id = account.member_id
+  attempts.take("factor/" + id)?
+  let member = match members.get_versioned(id)?
+    None: return Err { error: Error::Rejected {} }
+    Some { value }: value
+  let factor = match factors.get_versioned(id)?
+    None: return Err { error: Error::Rejected {} }
+    Some { value }: value
+  if member.revision != account.revision or not member.value.enabled or not member.value.login_mfa:
+    return Err { error: Error::Rejected {} }
+  if factor.revision != pending.subject.factor_revision or not factor.value.bound_to(id):
+    return Err { error: Error::Rejected {} }
+  let updated = totp::verify(factor.value, code)?
+  var batch = storage::Batch()
+  pending.revoke(~batch)?
+  batch.check_revision(members, id, member.revision)?
+  batch.check_revision(factors, id, factor.revision)?
+  batch.set(factors, id, updated)?
+  sessions.start(account, changes: batch)?
+  browser::credential(step_cookie).clear()?
+  Ok { value: Viewer { name: member.value.name } }
+
+// A bearer token has a separate repository and an explicit audience.
+// Never treat the browser cookie as authorization for these API reads.
+let api_keys = session::collection<Subject>("api_keys")
+let authorization = browser::bearer()
+
+fn issue_key() -> Result<String, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  member_for(active)?
+  var checks = storage::Batch()
+  active.check(~checks)?
+  checks.check_revision(members, active.subject.member_id, active.subject.revision)?
+  let issued = session::issue(active.subject, ttl: Duration::from_secs(600i64))?
+  api_keys.rotate(None {}, issued, changes: checks)?
+  Ok { value: authorization.send(issued)? }
+
+fn api_key() -> Result<session::Active<Subject>, Failure>
+  let key = match authorization.lookup()?
+    None: return Err { error: Error::Rejected {} }
+    Some { value }: value
+  match api_keys.find(key)?
+    None: Err { error: Error::Rejected {} }
+    Some { value }: Ok { value }
+
+fn api_viewer() -> Result<Viewer, Failure>
+  let member = member_for(api_key()?)?
+  Ok { value: Viewer { name: member.name } }
+
+fn revoke_key() -> Result<Unit, Failure>
+  let active = api_key()?
+  api_keys.revoke(active.key)
+
 fn disable() -> Result<Unit, Failure>
   browser::check_write()?
   let active = sessions.require()?
@@ -236,6 +345,18 @@ pub fn main(): HttpServer -> void
       text("alive")
     post("/fixture/invite") do(req: { body: { id: String } }):
       reply(seed(req.body.id))
+    post("/api/key/issue") do:
+      reply(issue_key())
+    get("/client/viewer") do:
+      reply(api_viewer())
+    post("/client/revoke") do:
+      reply(revoke_key())
+    post("/fixture/require-mfa") do:
+      reply(require_second_factor())
+    post("/api/password") do(req: { body: Login }):
+      reply(password_step(req.body))
+    post("/api/factor") do(req: { body: { code: String } }):
+      reply(factor_step(req.body.code))
     post("/fixture/disable") do:
       reply(disable())
     post("/fixture/write") do(req: { body: { key: String } }):

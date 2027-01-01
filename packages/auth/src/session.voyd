@@ -126,6 +126,13 @@ impl<T> Active<T>
     batch.check_revision(self.records, self.key, self.revision)?
     Ok { value: Unit {} }
 
+  /// End exactly the observed login as part of a caller-owned transaction.
+  /// Clear its transport after commit when it will not be replaced.
+  fn revoke(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
+    self.check(~batch)?
+    batch.remove(self.records, self.key)?
+    Ok { value: Unit {} }
+
 impl<T> Sessions<T>
   fn find(self, key: String): (storage::CollectionRead, Clock) -> Result<Optional<Active<T>>, Failure>
     let found = self.records.get_versioned(key)?
@@ -146,8 +153,10 @@ impl<T> Sessions<T>
     Ok { value: Unit {} }
 
   /// Insert first so even a credential collision cannot replace a session.
-  fn rotate(self, previous: Optional<String>, next: Issued<T>): (storage::CollectionRead, storage::CollectionWrite, Clock) -> Result<Unit, Failure>
-    var batch = storage::Batch()
+  /// Commit any supplied application checks and proof consumption in the
+  /// same transaction. Never retry a failed admission automatically.
+  fn rotate(self, previous: Optional<String>, next: Issued<T>, { changes: storage::Batch = storage::Batch() }): (storage::CollectionRead, storage::CollectionWrite, Clock) -> Result<Unit, Failure>
+    var batch = changes
     batch.insert(self.records, next.key, next.record)?
     match previous
       None: void
@@ -171,13 +180,14 @@ pub type Read = CredentialRead & Lookup & storage::CollectionRead & Clock
 pub type Start = Read & CredentialWrite & Random & storage::CollectionWrite
 
 impl<T> CookieSessions<T>
-  fn start(self, subject: T): Start -> Result<Unit, Failure>
+  /// Includes changes in the session transaction, then stages the cookie.
+  fn start(self, subject: T, { changes: storage::Batch = storage::Batch() }): Start -> Result<Unit, Failure>
     self.transport.check()?
     if self.ttl.as_millis() > 2147483647000i64:
       return Err { error: Error::InvalidInput {} }
     let previous = self.transport.lookup()?
     let issued = issue(subject, ttl: self.ttl)?
-    self.store.rotate(previous, issued)?
+    self.store.rotate(previous, issued, changes: changes)?
     self.transport.send(issued)?
     Ok { value: Unit {} }
 

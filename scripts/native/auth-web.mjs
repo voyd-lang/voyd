@@ -115,6 +115,33 @@ async function exercise(host) {
     ["Some", "None", "None", "Some"],
   );
   assert.equal((await view(rotated + "; " + second)).status, 403);
+  const issued = await post("/api/key/issue", {}, rotated);
+  assert.equal(issued.status, 200);
+  assert.equal(issued.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(issued.headers.getSetCookie(), []);
+  const bearer = await issued.json();
+  const access = (authorization) =>
+    host.request("/client/viewer", {
+      headers: { authorization, cookie: rotated },
+    });
+  assert.deepEqual(await (await access("bEaReR " + bearer)).json(), {
+    name: "Member Ada",
+  });
+  for (const malformed of [
+    "Basic " + bearer,
+    "Bearer  " + bearer,
+    "Bearer " + bearer + ", Bearer " + bearer,
+    "Bearer " + rotated.split("=")[1],
+  ])
+    assert.equal((await access(malformed)).status, 401);
+  assert.equal(await state("__Host-journal=" + bearer), "None");
+  const revoked = await host.request("/client/revoke", {
+    method: "POST",
+    headers: { authorization: "Bearer " + bearer },
+  });
+  assert.equal(revoked.status, 200);
+  assert.equal((await access("Bearer " + bearer)).status, 401);
+  assert.equal(await state(rotated), "Some");
   const setup = URI.parse(
     await (await post("/api/totp/start", {}, rotated)).json(),
   );
@@ -152,6 +179,7 @@ async function exercise(host) {
   await assert.rejects(cancelled, { name: "AbortError" });
   await delay(320);
   assert.equal((await read("cancelled")).$variant, "None");
+  await multifactorLogin({ post, state, invite });
   const write = post("/fixture/write", { key: "logout" }, rotated);
   await started("logout");
   const ended = await post("/api/logout", {}, rotated);
@@ -172,4 +200,77 @@ async function exercise(host) {
   assert.equal((await read("disabled")).$variant, "None");
   assert.equal(await state(second), "None");
   assert.equal((await post("/api/login", login)).status, 401);
+}
+
+// Prove password acceptance by itself grants no session and the two
+// final concurrent submissions can commit only one factor, ticket and login.
+async function multifactorLogin({ post, state, invite }) {
+  const user = { member_id: "Grace", password };
+  const invitation = await invite(user.member_id);
+  assert.equal((await post("/api/join", { invitation, password })).status, 200);
+  const active = credential(await post("/api/login", user));
+  const otp = URI.parse(
+    await (await post("/api/totp/start", {}, active)).json(),
+  );
+  const enrolled = otp.generate();
+  assert.equal(
+    (await post("/api/totp/finish", { code: enrolled }, active)).status,
+    200,
+  );
+  assert.equal((await post("/fixture/require-mfa", {}, active)).status, 200);
+  assert.equal(await state(active), "None");
+  assert.equal((await post("/api/login", user)).status, 401);
+  const start = async () => {
+    const response = await post("/api/password", user);
+    assert.equal(response.status, 200);
+    const fields = response.headers.getSetCookie();
+    assert.equal(fields.length, 1);
+    assert.match(
+      fields[0],
+      /^__Host-journal-step=[\w-]{43}; Path=\/; Secure; HttpOnly; SameSite=Lax;/,
+    );
+    return fields[0].split(";")[0];
+  };
+  const abandoned = await start();
+  assert.equal((await post("/api/logout", {}, abandoned)).status, 200);
+  const ticket = await start();
+  assert.equal(await state(ticket), "None");
+  assert.equal(await state(ticket.replace("-step=", "=")), "None");
+  const finish = (cookie, code) => post("/api/factor", { code }, cookie);
+  const code = otp.generate({ timestamp: Date.now() + 30000 });
+  assert.equal((await finish("", code)).status, 401);
+  assert.equal((await finish(abandoned, code)).status, 401);
+  assert.equal((await finish(ticket, enrolled)).status, 401);
+  assert.equal((await finish(ticket, "wrong")).status, 401);
+  const results = await Promise.all([
+    finish(ticket, code),
+    finish(ticket, code),
+  ]);
+  assert.equal(sorted(results)[0], 200);
+  assert.ok([401, 409].includes(sorted(results)[1]));
+  const winner = results.find((r) => r.status === 200);
+  const loser = results.find((r) => r.status !== 200);
+  assert.deepEqual(loser.headers.getSetCookie(), []);
+  assert.equal(await state(credential(winner)), "Some");
+  assert.ok(
+    winner.headers
+      .getSetCookie()
+      .some(
+        (field) =>
+          field.startsWith("__Host-journal-step=;") &&
+          field.endsWith("Max-Age=0"),
+      ),
+  );
+  assert.equal((await finish(ticket, code)).status, 401);
+  assert.equal(
+    (await post("/api/password", { ...user, password: "wrong" })).status,
+    401,
+  );
+  assert.equal(
+    (await post("/api/password", { ...user, password: "wrong" })).status,
+    401,
+  );
+  const throttled = await post("/api/password", user);
+  assert.equal(throttled.status, 429);
+  assert.deepEqual(throttled.headers.getSetCookie(), []);
 }

@@ -35,7 +35,12 @@ export async function withAuthHost(
     const extension = extra?.(origin) ?? {};
     const web = config("web", {
       origin,
-      credentialCookies: ["__Host-journal", "__Host-journal-passkey"],
+      authorization: source === fixture,
+      credentialCookies: [
+        "__Host-journal",
+        "__Host-journal-passkey",
+        "__Host-journal-step",
+      ],
       ...extension.web,
     });
     const storage = config("storage", {
@@ -51,6 +56,9 @@ export async function withAuthHost(
         "writes",
         "registered_keys",
         "pending_assertions",
+        "api_keys",
+        "login_steps",
+        "login_attempts",
         ...(denySessions ? [] : ["sessions"]),
         ...(extension.collections ?? []),
       ],
