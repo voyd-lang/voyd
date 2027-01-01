@@ -310,6 +310,49 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
   });
 }
 
+it("validates storage grant tuples before selecting a lifetime and access mode", async () => {
+  const base = memoryStorage(options);
+  const [read, write] = base.persistent;
+  const provider = (persistent: StorageAdapter["persistent"]) =>
+    defineStorageProvider({
+      persistent,
+      temporary: base.temporary,
+      get: base.read.get,
+      scanVersioned: base.versions.scanVersioned,
+      commit: base.write.commit,
+      close: base.close,
+    });
+  for (const bad of [
+    [write, read],
+    base.temporary,
+    [read, base.temporary[1]],
+    [read],
+    [read, write, write],
+    [{ ...read, kind: "operation" }, write],
+    [{ ...read, operations: [write.operations[0]] }, write],
+    [
+      read,
+      { ...write, operations: [write.operations[0], write.operations[0]] },
+    ],
+  ])
+    expect(() => provider(bad as never)).toThrow(/storage grant/i);
+
+  const mutable = { ...read, operations: [...read.operations] };
+  const tuple: StorageProvider["persistent"] = [mutable, write];
+  const db = provider(tuple);
+  tuple.reverse();
+  Object.assign(mutable, write);
+  const grants = db.grants({ persistent: "read" });
+  expect(grants).toEqual([read]);
+  expect(
+    await program.run({ entryName: "load", grants, args: ["key"] }),
+  ).toEqual(none);
+  await expect(
+    program.run({ entryName: "save", grants, args: ["key", "value"] }),
+  ).rejects.toThrow(/No handler/);
+  await db.close();
+});
+
 it("keeps each provider method bound to its stateful adapter", async () => {
   class Provider implements StorageAdapter {
     #db = memoryStorage(options);
