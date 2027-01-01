@@ -150,6 +150,13 @@ struct Registration {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Attestation {
+    fmt: String,
+    att_stmt: std::collections::BTreeMap<String, serde::de::IgnoredAny>,
+}
+
+#[derive(Deserialize)]
 struct Assertion {
     id: String,
     client_data_json: String,
@@ -211,6 +218,11 @@ impl Party {
             .map_err(|_| Error::Unavailable)?;
         let mut public =
             serde_json::to_value(options.public_key).map_err(|_| Error::Unavailable)?;
+        // The browser helper never requests user verification method
+        // details or any extension that can store data on an authenticator.
+        if let Some(extensions) = public["extensions"].as_object_mut() {
+            extensions.remove("uvm");
+        }
         public["authenticatorSelection"]["residentKey"] = json!("required");
         public["authenticatorSelection"]["requireResidentKey"] = json!(true);
         self.ceremony(public, state, Some(URL_SAFE_NO_PAD.encode(uuid.as_bytes())))
@@ -221,11 +233,13 @@ impl Party {
             .rp
             .start_discoverable_authentication()
             .map_err(|_| Error::Unavailable)?;
-        self.ceremony(
-            serde_json::to_value(options.public_key).map_err(|_| Error::Unavailable)?,
-            state,
-            None,
-        )
+        let mut public =
+            serde_json::to_value(options.public_key).map_err(|_| Error::Unavailable)?;
+        public
+            .as_object_mut()
+            .ok_or(Error::Unavailable)?
+            .remove("extensions");
+        self.ceremony(public, state, None)
     }
 
     // Reject third-party embedding even if a library would accept a signed
@@ -248,7 +262,12 @@ impl Party {
         decode::<16>(&handle).ok_or(Error::InvalidRecord)?;
         self.check(&proof.client_data_json)?;
         raw(&proof.id, 1023)?;
-        raw(&proof.attestation_object, 131072)?;
+        let object = raw(&proof.attestation_object, 131072)?;
+        let statement: Attestation =
+            serde_cbor_2::from_slice(&object).map_err(|_| Error::Rejected)?;
+        if statement.fmt != "none" || !statement.att_stmt.is_empty() {
+            return Err(Error::Rejected);
+        }
         let reg:RegisterPublicKeyCredential=serde_json::from_value(json!({
           "type":"public-key","id":proof.id,"rawId":proof.id, "extensions":{},
           "response":{"clientDataJSON":proof.client_data_json,"attestationObject":proof.attestation_object}

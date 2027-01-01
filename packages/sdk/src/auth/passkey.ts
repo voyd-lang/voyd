@@ -83,18 +83,31 @@ export function passkeyGrant(parties: readonly RelyingParty[]) {
       const stored = readState(state, party);
       if (!stored?.handle || !decode(stored.handle, 16))
         return fail("InvalidRecord");
+      const object = canonical(proof.attestation_object, 131072);
       if (
         !canonical(proof.id, 1023) ||
         !sameOrigin(proof.client_data_json, party) ||
-        !canonical(proof.attestation_object, 131072)
+        !object
       )
         return fail("Rejected");
-      const platform = await import("@simplewebauthn/server").catch(
-        () => undefined,
-      );
+      const platform = await Promise.all([
+        import("@simplewebauthn/server"),
+        import("@simplewebauthn/server/helpers"),
+      ]).catch(() => undefined);
       if (!platform) return fail("Unavailable");
-      const { verifyRegistrationResponse } = platform;
+      const [{ verifyRegistrationResponse }, { decodeAttestationObject }] =
+        platform;
       try {
+        // Only anonymous attestation was requested. Other formats may
+        // trigger independent certificate or revocation-list lookups.
+        const attestation = decodeAttestationObject(Uint8Array.from(object));
+        const statement = attestation.get("attStmt");
+        if (
+          attestation.get("fmt") !== "none" ||
+          !(statement instanceof Map) ||
+          statement.size !== 0
+        )
+          return fail("Rejected");
         const result = await verifyRegistrationResponse({
           response: {
             id: proof.id,

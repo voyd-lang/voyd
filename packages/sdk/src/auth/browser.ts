@@ -12,12 +12,15 @@ export function browserAuthenticator(): CapabilityGrant {
       grant.handler(Authenticator.get, async (control, options) => {
         const { signal } = control;
         const result = await interact(async () => {
-          const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(
-            parse(options.public_key),
-          );
+          const input = parse(options.public_key);
+          if (!supportedExtensions(input.extensions, false))
+            return fail("Forbidden");
+          const publicKey =
+            PublicKeyCredential.parseRequestOptionsFromJSON(input);
           if (
             publicKey.rpId !== location.hostname ||
-            publicKey.userVerification !== "required"
+            publicKey.userVerification !== "required" ||
+            publicKey.allowCredentials?.length
           )
             return fail("Forbidden");
           const credential = await navigator.credentials.get({
@@ -45,9 +48,11 @@ export function browserAuthenticator(): CapabilityGrant {
       grant.handler(Authenticator.create, async (control, options) => {
         const { signal } = control;
         const result = await interact(async () => {
-          const publicKey = PublicKeyCredential.parseCreationOptionsFromJSON(
-            parse(options.public_key),
-          );
+          const input = parse(options.public_key);
+          if (!supportedExtensions(input.extensions, true))
+            return fail("Forbidden");
+          const publicKey =
+            PublicKeyCredential.parseCreationOptionsFromJSON(input);
           if (
             publicKey.rp.id !== location.hostname ||
             publicKey.authenticatorSelection?.userVerification !== "required" ||
@@ -78,6 +83,8 @@ export function browserAuthenticator(): CapabilityGrant {
 }
 
 async function interact<T>(action: () => Promise<T>) {
+  if (typeof window === "undefined" || typeof navigator === "undefined")
+    return fail("Unavailable");
   if (!window.isSecureContext || window.top !== window)
     return fail("Forbidden");
   if (
@@ -101,6 +108,21 @@ async function interact<T>(action: () => Promise<T>) {
         : "Unavailable",
     );
   }
+}
+
+// A get grant does not authorize credential writes (e.g. largeBlob) or
+// alternate RP IDs. Inspect the JSON before a browser drops unknown fields.
+function supportedExtensions(value: unknown, enrollment: boolean) {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  return Object.entries(value).every(
+    ([key, option]) =>
+      enrollment &&
+      ((key === "credProps" && option === true) ||
+        (key === "credentialProtectionPolicy" &&
+          option === "userVerificationRequired") ||
+        (key === "enforceCredentialProtectionPolicy" && option === false)),
+  );
 }
 
 function parse(json: string) {

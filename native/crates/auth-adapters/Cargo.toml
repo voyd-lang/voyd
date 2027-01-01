@@ -11,6 +11,7 @@ subtle = "2"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+serde_cbor_2 = "0.13"
 base64.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

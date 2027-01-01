@@ -2,6 +2,10 @@
 // authenticator exercises the native browser API without physical hardware.
 import assert from "node:assert/strict";
 import { build } from "esbuild";
+import {
+  decodeAttestationObject,
+  isoCBOR,
+} from "@simplewebauthn/server/helpers";
 import { createSdk } from "@voyd-lang/sdk";
 import { launchChromium } from "./headless-chromium.mjs";
 import { withAuthHost } from "./auth-host.mjs";
@@ -121,6 +125,37 @@ try {
           $variant: "Some",
           value: viewer,
         });
+        await checkBrowserProfile(page, {
+          create: await post("/api/key/register"),
+          get: await post("/api/key/start"),
+        });
+        // Anonymous registration is unsigned. Even a valid enrollment
+        // must be rejected if it was embedded on a different top-level site.
+        for (const invalid of ["embedded", "attestation"]) {
+          const attempt = await run(
+            "create_key",
+            await post("/api/key/register"),
+          );
+          if (invalid === "embedded") {
+            const client = JSON.parse(
+              Buffer.from(attempt.client_data_json, "base64url"),
+            );
+            client.crossOrigin = true;
+            client.topOrigin = "https://different.invalid";
+            attempt.client_data_json = Buffer.from(
+              JSON.stringify(client),
+            ).toString("base64url");
+          } else {
+            const object = decodeAttestationObject(
+              Buffer.from(attempt.attestation_object, "base64url"),
+            );
+            object.set("fmt", "packed");
+            attempt.attestation_object = Buffer.from(
+              isoCBOR.encode(object),
+            ).toString("base64url");
+          }
+          await post("/api/key/enroll", attempt, 401);
+        }
         // The original live session must still authorize enrollment.
         const abandoned = await run(
           "create_key",
@@ -152,6 +187,25 @@ try {
           );
           await post("/api/key/finish", valid, 401);
         }
+        for (const flag of ["isBadUV", "isBadUP"]) {
+          await cdp.send("WebAuthn.setResponseOverrideBits", {
+            authenticatorId,
+            [flag]: true,
+          });
+          try {
+            const invalid = await sign();
+            const flags = Buffer.from(
+              invalid.authenticator_data,
+              "base64url",
+            )[32];
+            assert.equal(flags & (flag === "isBadUV" ? 4 : 1), 0);
+            await post("/api/key/finish", invalid, 401);
+          } finally {
+            await cdp.send("WebAuthn.setResponseOverrideBits", {
+              authenticatorId,
+            });
+          }
+        }
         const earlier = await sign();
         await post("/api/key/start");
         await post("/api/key/finish", earlier, 401);
@@ -182,6 +236,31 @@ try {
         assert.deepEqual(await post("/api/key/finish", assertion), viewer);
         await post("/api/key/finish", assertion, 401);
         await run("sign_out");
+        // Chrome generates and signs both assertions. Only the synthetic
+        // authenticator's counter goes backwards between them.
+        const selector = {
+          authenticatorId,
+          credentialId: Buffer.from(id, "base64url").toString("base64"),
+        };
+        const { credential } = await cdp.send(
+          "WebAuthn.getCredential",
+          selector,
+        );
+        assert.ok(credential.signCount > 1);
+        const restore = async (signCount) => {
+          await cdp.send("WebAuthn.removeCredential", selector);
+          await cdp.send("WebAuthn.addCredential", {
+            authenticatorId,
+            credential: { ...credential, signCount },
+          });
+        };
+        await restore(0);
+        try {
+          await post("/api/key/finish", await sign(), 401);
+          assert.equal((await run("viewer")).$variant, "None");
+        } finally {
+          await restore(credential.signCount);
+        }
         assert.deepEqual(await run("sign_in_with_key"), viewer);
         // Revocation after signature verification must still prevent
         // issuing a session. The original session remains independently valid.
@@ -214,4 +293,55 @@ try {
     });
 } finally {
   await browser.close();
+}
+
+// Do not ask even the virtual authenticator to process extension requests.
+// The real compiled browser client must refuse before navigator.credentials.
+async function checkBrowserProfile(page, options) {
+  const calls = await page.evaluate(async ({ get, create }) => {
+    const api = navigator.credentials;
+    let count = 0;
+    for (const name of ["get", "create"])
+      Object.defineProperty(api, name, {
+        configurable: true,
+        value: async () => {
+          count++;
+          return null;
+        },
+      });
+    try {
+      for (const [entry, input, patch] of [
+        ["get_key", get, { extensions: { largeBlob: { write: "AQI" } } }],
+        ["get_key", get, { extensions: { appid: "https://other.invalid" } }],
+        [
+          "get_key",
+          get,
+          { allowCredentials: [{ id: "AQI", type: "public-key" }] },
+        ],
+        ["create_key", create, { extensions: { prf: {} } }],
+        [
+          "create_key",
+          create,
+          {
+            extensions: {
+              credentialProtectionPolicy: "userVerificationOptional",
+            },
+          },
+        ],
+        ["create_key", create, { attestation: "direct" }],
+      ]) {
+        const request = { ...JSON.parse(input.public_key), ...patch };
+        const result = await AuthTest.run(entry, [
+          { public_key: JSON.stringify(request) },
+        ]);
+        if (result.$variant !== "Err")
+          throw new Error("Unsupported ceremony accepted");
+      }
+      return count;
+    } finally {
+      delete api.get;
+      delete api.create;
+    }
+  }, options);
+  assert.equal(calls, 0);
 }
