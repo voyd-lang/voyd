@@ -54,6 +54,7 @@ pub(crate) struct Fields {
     credential_fields: HashSet<String>,
     verified_navigation: bool,
     navigation_used: bool,
+    cancelled: HashSet<String>,
 }
 
 type WebResult<T> = std::result::Result<T, &'static str>;
@@ -152,7 +153,7 @@ impl Navigation {
     pub fn allowed(&self, name: &str) -> bool {
         let mut fields = self.fields.borrow_mut();
         fields.private = true;
-        !fields.navigation_used && self.names.contains(name)
+        !fields.navigation_used && !fields.cancelled.contains(name) && self.names.contains(name)
     }
     pub fn read(&self, name: &str) -> Option<&str> {
         if !self.allowed(name) {
@@ -177,7 +178,9 @@ impl Navigation {
         );
         let mut fields = self.fields.borrow_mut();
         fields.credential(name, "", 0).map_err(anyhow::Error::msg)?;
-        fields.navigation_used = true;
+        // Cancelling one provider must not prevent logout from revoking
+        // other providers' flows in the same protected request.
+        fields.cancelled.insert(name.to_owned());
         Ok(())
     }
 

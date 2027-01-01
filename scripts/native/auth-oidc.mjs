@@ -8,12 +8,22 @@ import { withIssuer } from "../testing/oidc-issuer.mjs";
 const path = "/login/company/return";
 const source = resolve("tests/integration/fixtures/auth/oidc.voyd");
 const binding = "__Host-company-oidc";
+const backup = "__Host-backup-oidc";
 
 await withIssuer(
   async ({ provider, register, counters, callbacks, loopbackCertificate }) => {
     const extra = (origin) => ({
-      web: { navigationCookies: [binding], redirects: true },
-      adapters: { providers: [{ ...provider, redirectUri: origin + path }] },
+      web: { navigationCookies: [binding, backup], redirects: true },
+      adapters: {
+        providers: [
+          { ...provider, redirectUri: origin + path },
+          {
+            ...provider,
+            name: "backup",
+            redirectUri: origin + "/login/backup/return",
+          },
+        ],
+      },
       collections: ["pending_sso", "company_members"],
       operations: [
         "time.clock",
@@ -29,8 +39,9 @@ await withIssuer(
       await withAuthHost(
         { runtime, source, extra },
         async ({ origin, request }) => {
-          const start = async (options, previous = "") => {
-            const result = await request("/login/company", {
+          const start = async (options, previous = "", name = "company") => {
+            const callback = "/login/" + name + "/return";
+            const result = await request("/login/" + name, {
               headers: { cookie: previous },
             });
             assert.equal(result.status, 303, await result.text());
@@ -44,7 +55,7 @@ await withIssuer(
               response_type: "code",
               scope: "openid",
               client_id: provider.clientId,
-              redirect_uri: origin + path,
+              redirect_uri: origin + callback,
               max_age: "300",
               code_challenge_method: "S256",
             }))
@@ -64,14 +75,15 @@ await withIssuer(
               "private, no-store",
             );
             const [field] = result.headers.getSetCookie();
+            assert.equal(field.split("=")[0], "__Host-" + name + "-oidc");
             assert.match(
               field,
-              /^__Host-company-oidc=[\w.-]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=300$/,
+              /^__Host-(?:company|backup)-oidc=[\w.-]+; Path=\/; Secure; HttpOnly; SameSite=Lax; Max-Age=300$/,
             );
             const cookie = field.split(";")[0];
             const { query, arrived } = register(next, options);
             const finish = (patch = {}) =>
-              request((patch.path ?? path) + "?" + (patch.query ?? query), {
+              request((patch.path ?? callback) + "?" + (patch.query ?? query), {
                 headers: { cookie: patch.cookie ?? cookie },
                 ...(patch.signal && { signal: patch.signal }),
               });
@@ -172,6 +184,36 @@ await withIssuer(
               method: "POST",
               headers: { origin, cookie, "x-voyd-csrf": csrf },
             });
+          // A single protected logout cancels each named provider, even
+          // when the first provider has no pending cookie in this browser.
+          const standalone = await start({}, "", "backup");
+          assert.equal(await (await standalone.finish()).text(), key);
+          await deny(await standalone.finish());
+          for (const both of [false, true]) {
+            const first = both ? await start() : undefined;
+            const second = await start({}, "", "backup");
+            const sent = [first?.cookie, second.cookie, session]
+              .filter(Boolean)
+              .join("; ");
+            const before = counters.tokens;
+            const logout = await postLogout(sent);
+            assert.equal(logout.status, 200);
+            for (const name of [binding, backup, "__Host-journal"])
+              assert.ok(
+                logout.headers
+                  .getSetCookie()
+                  .some(
+                    (s) => s.startsWith(name + "=;") && s.endsWith("Max-Age=0"),
+                  ),
+              );
+            if (first) await deny(await first.finish());
+            await deny(await second.finish());
+            assert.equal(counters.tokens, before);
+            const state = await request("/inbox", {
+              headers: { cookie: session },
+            });
+            assert.equal((await state.json()).$variant, "None");
+          }
           const before = await start();
           const replacement = await start({}, before.cookie);
           await deny(await before.finish());

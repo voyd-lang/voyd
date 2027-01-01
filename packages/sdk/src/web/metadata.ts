@@ -193,10 +193,13 @@ export class ResponseMetadata {
     const parameters = new URLSearchParams(
       url.includes("?") ? url.slice(url.indexOf("?") + 1) : "",
     );
+    // One GET can navigate or verify once. A protected write may cancel
+    // multiple independent flows, each under its own exact cookie grant.
     let used = false;
+    const cancelled = new Set<string>();
     const allowed = (name: string) => {
       this.#private = true;
-      return !used && policy.navigation.has(name);
+      return !used && !cancelled.has(name) && policy.navigation.has(name);
     };
     return {
       origin: policy.origin,
@@ -217,7 +220,7 @@ export class ResponseMetadata {
           this.#credential(name, "", 0).$variant !== "Ok"
         )
           return false;
-        used = true;
+        cancelled.add(name);
         return true;
       },
       begin: ({
