@@ -45,4 +45,4 @@ export {
   type StorageOptions,
 } from "./storage/index.js";
 export { browserInvalidations } from "./invalidations.js";
-export { browserAuthenticator } from "./auth/authenticator.js";
+export { browserAuthenticator } from "./auth/browser.js";
