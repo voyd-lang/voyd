@@ -90,8 +90,12 @@ export const build = async (path: string, build: BuildOptions) => {
       aot: build.aot,
       providers,
       storageAdapter,
-      auth: readArtifact(module).sites.some(({ operation }) =>
-        operation?.id.startsWith("voyd.auth."),
+      // A portable component can be the only caller of an adapter. The
+      // external's own ID names the component, not the delegated operation.
+      auth: readArtifact(module).sites.some(
+        ({ operation }) =>
+          operation?.id.startsWith("voyd.auth.") ||
+          operation?.ports?.some((port) => port.id.startsWith("voyd.auth.")),
       ),
     });
     const staged = join(dir, "app" + executable);
