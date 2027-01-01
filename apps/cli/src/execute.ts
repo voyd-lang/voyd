@@ -53,6 +53,7 @@ export async function execute(
     debug: options.debug,
     logLevel: options.logLevel,
     storage: options.storage,
+    authAdapters: options.authAdapters,
     machineOutput: options.measure,
   };
   if (options.runtime === "native") {

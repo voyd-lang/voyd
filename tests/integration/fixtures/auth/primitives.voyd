@@ -1,0 +1,85 @@
+//! Exercise package composition through public, compiled entry points.
+//! Only synthetic credentials are passed as test inputs.
+
+use pkg::auth::{ platform, password, token, totp, challenge, recovery, rate_limit, Error }
+use std::time::{ Clock, Duration }
+use std::storage
+
+type Failure = Error | storage::StorageError
+type Proofs = platform::Random & platform::Lookup & platform::ShortCodes & Clock
+type Database = storage::CollectionRead & storage::CollectionWrite
+
+pub fn hash(input: String): platform::Password -> Result<String, Error>
+  password::hash(input)
+
+pub fn verify(candidate: String, encoded: String): platform::Password -> Result<bool, Error>
+  password::verify(candidate, encoded)
+
+pub fn upgrade(encoded: String): platform::Password -> Result<bool, Error>
+  password::needs_rehash(encoded)
+
+pub fn lookup(credential: String): platform::Lookup -> Result<String, Error>
+  token::lookup(credential)
+
+pub fn enroll(): platform::Totp -> Result<platform::Seed, Error>
+  platform::Totp::enroll("Journal", "member", "subject/17")
+
+pub fn code(key: String): platform::ShortCodes -> Result<platform::Code, Error>
+  platform::ShortCodes::generate(key)
+
+pub fn valid_code(key: String, verifier: String, code: String): platform::ShortCodes -> Result<bool, Error>
+  platform::ShortCodes::verify(key, verifier, code)
+
+pub fn match_code(sealed: String, binding: String, code: String, at: i64): platform::Totp -> Result<i64, Error>
+  platform::Totp::match_step(sealed, binding, code, at)
+
+let challenges = challenge::collection<i64>("challenges")
+let backup = recovery::collection("recovery")
+let actions = storage::collection<i64>("work")
+let minute = Duration::from_secs(60i64)
+let limit = rate_limit::collection("attempts", interval: minute, limit: 2)
+
+pub fn main(): (Proofs, Database) -> Result<bool, Failure>
+  let first = challenges.start(17i64, purpose: "reset", device: "a", ttl: minute, attempts: 2)?
+  let ticket = first.ticket
+  assert(challenges.consume(ticket, first.code, purpose: "export", device: "a") is Err)
+  assert(challenges.consume(ticket, first.code, purpose: "reset", device: "b") is Err)
+  assert(challenges.consume(ticket, "invalid", purpose: "reset", device: "a") is Err)
+  let proof = challenges.verify(ticket, first.code, purpose: "reset", device: "a")?
+  var batch = storage::Batch()
+  proof.redeem(~batch)?
+  batch.insert(actions, "reset", proof.subject)?
+  batch.commit()?
+  assert((actions.get("reset")? ?? 0i64) == 17i64)
+  assert(challenges.consume(ticket, first.code, purpose: "reset", device: "a") is Err)
+  let last = challenges.start(18i64, purpose: "mail", device: "a", ttl: minute, attempts: 1)?
+  assert(challenges.consume(last.ticket, "", purpose: "mail", device: "a") is Err)
+  match challenges.consume(last.ticket, last.code, purpose: "mail", device: "a")
+    Err { error: RateLimited }: void
+    else: panic("attempt budget")
+  challenges.cancel(last.ticket, purpose: "mail", device: "a")?
+  assert(challenges.verify(last.ticket, last.code, purpose: "mail", device: "a") is Err)
+
+  let issued = backup.replace("user", count: 3)?
+  let old = backup.load("user")? ?? panic("missing codes")
+  assert(issued.len() == 3 and not old.value.keys.any((key) => key == issued.at(0)))
+  var loser = storage::Batch()
+  backup.redeem(~loser, "user", issued.at(0))?
+  loser.insert(actions, "lost", 1i64)?
+  backup.consume("user", issued.at(0))?
+  assert(loser.commit() is Err)
+  assert(actions.get("lost")? is None)
+  assert(backup.consume("user", issued.at(0)) is Err)
+  assert(backup.replace("user", count: 2, revision: old.revision) is Err)
+  let active = backup.load("user")? ?? panic("missing codes")
+  let replacement = backup.replace("user", count: 2, revision: active.revision)?
+  assert(backup.consume("user", issued.at(1)) is Err)
+  backup.consume("user", replacement.at(0))?
+
+  limit.take("caller")?
+  limit.take("caller")?
+  match limit.take("caller")
+    Err { error: RateLimited }: void
+    else: panic("rate limit")
+  limit.take("another")?
+  Ok { value: true }

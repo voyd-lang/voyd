@@ -26,6 +26,9 @@ pub struct Permissions {
     /// Select a memory, LMDB or linked package provider for explicit storage grants.
     #[arg(long)]
     storage: Option<PathBuf>,
+    /// Private adapter keys and protocol endpoints. Never implies a grant.
+    #[arg(long)]
+    auth_adapters: Option<PathBuf>,
     /// Minimum severity for granted logs.
     #[arg(long, value_enum, default_value = "info")]
     log_level: LogLevel,
@@ -255,6 +258,14 @@ impl Permissions {
             log_level: self.log_level,
             storage_file: self.storage,
             storage: None,
+            #[cfg(feature = "auth-adapters")]
+            adapters: voyd_auth_adapters::Adapters::new(
+                self.auth_adapters
+                    .as_deref()
+                    .map(read_object)
+                    .transpose()
+                    .map_err(|_| anyhow::anyhow!("Invalid auth adapter configuration"))?,
+            )?,
         };
         Ok(Execution {
             deadline: run.limits.timeout_ms,
@@ -475,6 +486,8 @@ struct Host<'a> {
     measure: bool,
     storage_file: Option<PathBuf>,
     storage: Option<voyd_storage::Storage>,
+    #[cfg(feature = "auth-adapters")]
+    adapters: voyd_auth_adapters::Adapters,
 }
 
 impl Host<'_> {
@@ -545,6 +558,14 @@ impl Host<'_> {
                                 .as_ref()
                                 .unwrap()
                                 .install(&mut self.standard, op)?;
+                        }
+                        #[cfg(feature = "auth-adapters")]
+                        op if op.starts_with("voyd.auth.") => {
+                            self.adapters.install(&mut self.standard, op)?
+                        }
+                        #[cfg(not(feature = "auth-adapters"))]
+                        op if op.starts_with("voyd.auth.") => {
+                            anyhow::bail!("Rebuild this host with the auth-adapters feature")
                         }
                         _ => anyhow::bail!("Unknown standard operation {id}"),
                     }

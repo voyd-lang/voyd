@@ -1,91 +1,96 @@
-use pkg::auth
-use pkg::auth::{ AuthClient, AuthError, AuthFailure, AuthService, Method, RequestIdentity, SignIn }
-use pkg::web::{ Json, Response, text }
+use src::{ session, password, challenge, lifetime, rate_limit, totp, Error }
+use src::platform::{ Password, Totp, Seed }
+use std::time
 
-obj Script { action: String, payload: String, reply: String }
+obj Fixed { now: i64 }
+impl time::Clock for Fixed
+  fn system_now(self) -> i64 = self.now
+  fn monotonic_now(self) -> i64 = self.now
 
-impl AuthClient for Script
-  fn invoke(self, action: String, payload: String) -> String
-    assert(action == self.action)
-    assert(payload == self.payload)
-    self.reply
+test "Sessions include the issuance instant and exclude expiry and future issuance"
+  let record = session::Record<i64> { subject: 8i64, issued_at_ms: 100i64, expires_at_ms: 200i64 }
+  for at in [99i64, 100i64, 199i64, 200i64]:
+    with time::Clock = Fixed { now: at }
+      assert((session::validate(record) is Some) == (at >= 100i64 and at < 200i64))
 
-test "Sign-in preserves the pending challenge and its permitted methods"
-  let script = Script {
-    action: "sign_in",
-    payload: "{\"identifier\":\"ada\",\"password\":\"example\"}",
-    reply: "{\"$variant\":\"Ok\",\"value\":{\"$variant\":\"VerifyFactor\",\"challenge\":{\"id\":\"c1\",\"methods\":[{\"$variant\":\"Totp\"}],\"expires_at_ms\":\"1800000000000\"}}}"
+obj Verifier { calls: Ref<Array<Optional<String>>> }
+impl Password for Verifier
+  fn hash(self, secret: String) -> Result<String, Error> = panic("unexpected hash")
+  fn needs_rehash(self, encoded: String) -> Result<bool, Error> = panic("unexpected upgrade")
+  fn verify(self, secret: String, encoded: Optional<String>) -> Result<bool, Error>
+    self.calls.update do(~calls):
+      calls.push(encoded)
+    if secret == "failed":
+      return Err { error: Error::Unavailable {} }
+    // A broken adapter returning true on a miss must never admit the record.
+    Ok { value: secret == "correct" }
+
+type Account = { id: String, verifier?: String }
+fn selected(row: Account) -> Optional<String> = row.verifier
+
+test "Password misses perform the same adapter operation and preserve infrastructure errors"
+  let verifier = Verifier { calls: Ref(Array<Optional<String>>()) }
+  let missing: Optional<Account> = None {}
+  let federated: Optional<Account> = Some { value: { id: "sso" } }
+  let local: Optional<Account> = Some { value: { id: "local", verifier: "phc" } }
+  with Password = verifier
+    assert(password::check("correct", missing, selected) is Err)
+    assert(password::check("correct", federated, selected) is Err)
+    match password::check("wrong", local, selected)
+      Err { error: Rejected }: void
+      else: panic("wrong password accepted")
+    match password::check("failed", missing, selected)
+      Err { error: Unavailable }: void
+      else: panic("provider failure hidden")
+    let account = password::check("correct", local, selected) ?? panic("login")
+    assert(account.id == "local")
+  let calls = verifier.calls.get()
+  assert(calls.len() == 5 and calls.at(0) is None and calls.at(1) is None)
+  assert((calls.at(2) ?? "") == "phc" and calls.at(3) is None)
+
+obj Steps {}
+impl Totp for Steps
+  fn enroll(self, issuer: String, label: String, binding: String) -> Result<Seed, Error>
+    Ok { value: Seed { uri: "test-only", sealed: "ciphertext" } }
+  fn match_step(self, sealed: String, binding: String, code: String, now_ms: i64) -> Result<i64, Error>
+    if code != "match":
+      return Err { error: Error::Rejected {} }
+    assert(binding == "subject" and sealed == "ciphertext")
+    Ok { value: now_ms / 30000i64 }
+
+test "TOTP setup requires proof in the original context and records the first accepted step"
+  with Totp = Steps {}
+    let enrollment = with time::Clock = Fixed { now: 30000i64 }
+      totp::begin(issuer: "app", label: "account", binding: "subject", ttl: time::Duration::from_secs(60i64)) ?? panic("setup")
+    let pending = enrollment.pending
+    with time::Clock = Fixed { now: 90000i64 }
+      assert(totp::confirm(pending, "match", binding: "subject") is Err)
+    let factor = with time::Clock = Fixed { now: 31000i64 }
+      assert(totp::confirm(pending, "wrong", binding: "subject") is Err)
+      assert(totp::confirm(pending, "match", binding: "other") is Err)
+      totp::confirm(pending, "match", binding: "subject") ?? panic("confirmation")
+    let encoded = totp::codec().encode(factor) ?? panic("encode")
+    let stored = totp::codec().decode(encoded) ?? panic("decode")
+    assert(stored.bound_to("subject") and not stored.bound_to("other"))
+    with time::Clock = Fixed { now: 55000i64 }
+      match totp::verify(stored, "match")
+        Err { error: Replayed }: void
+        else: panic("replay")
+    with time::Clock = Fixed { now: 62000i64 }
+      let next = totp::verify(stored, "match") ?? panic("next step")
+      assert(totp::verify(next, "match") is Err)
+
+test "Expiry, invalid duration, backwards clocks and full rate windows fail closed"
+  let interval = time::Duration::from_millis(50i64)
+  assert(lifetime::expires(9223372036854775806i64, interval) is Err)
+  assert(lifetime::expires(5i64, time::Duration::from_millis(0i64)) is Err)
+  let old = rate_limit::Window { count: 2, started: 20i64, expires: 70i64 }
+  for at in [19i64, 20i64, 69i64, 70i64]:
+    let next = rate_limit::next(Some { value: old }, now: at, limit: 2, interval: interval)
+    assert((next is Ok) == (at == 70i64))
+  let pending = challenge::Record<i64> {
+    subject: 1i64, purpose: "step", device: "a", started: 20i64, expires: 70i64,
+    remaining: 1, verifier: "keyed"
   }
-  with AuthClient = script
-    match auth::sign_in(identifier: "ada", password: "example")
-      Ok { value: VerifyFactor { challenge } }:
-        assert(challenge.id == "c1")
-        assert(challenge.methods.at(0) is Totp)
-        assert(challenge.expires_at_ms == 1800000000000i64)
-      else: assert(false)
-
-test "Signup omits an absent invitation and propagates the server policy"
-  let script = Script {
-    action: "begin_sign_up",
-    payload: "{\"email\":\"ada@example.test\"}",
-    reply: "{\"$variant\":\"Err\",\"error\":{\"$variant\":\"RegistrationClosed\"}}"
-  }
-  with AuthClient = script
-    match auth::begin_sign_up(email: "ada@example.test")
-      Err { error: RegistrationClosed }: assert(true)
-      else: assert(false)
-
-test "Malformed replies cannot sign out the viewer or establish a session"
-  with AuthClient = Script { action: "current", payload: "{}", reply: "{}" }
-    match auth::current()
-      Err { error: Unavailable }: assert(true)
-      else: assert(false)
-
-obj Service {}
-
-impl AuthService for Service
-  fn execute(self, action: String, payload: String, registration: String, mfa: String) -> String
-    assert(registration == "invite" and mfa == "required")
-    assert(action == "verify_totp")
-    assert(payload == "{\"challenge_id\":\"c1\",\"code\":\"012345\"}")
-    "{\"$variant\":\"Ok\",\"value\":{\"$variant\":\"SignedIn\",\"session\":{\"user_id\":\"usr1\",\"expires_at_ms\":\"1800000000000\"}}}"
-
-test "Server handlers use the request service and route policy for the typed MFA API"
-  with AuthService = Service {}
-    let result = auth::server::handle(
-      registration: auth::Registration::InviteOnly {},
-      mfa: auth::MfaPolicy::Required {}
-    ) do:
-      auth::mfa::verify_totp(challenge_id: "c1", code: "012345")
-    match result
-      Ok { value: SignedIn { session } }: assert(session.user_id == "usr1")
-      else: assert(false)
-
-obj Proof { reply: String }
-
-impl RequestIdentity for Proof
-  fn user_id(self) -> Result<Optional<String>, AuthFailure>
-    panic("The guard must check action-specific proof")
-
-  fn recent_mfa(self, action: String) -> String
-    assert(action == "export_data")
-    self.reply
-
-test "A fresh MFA guard exposes an outstanding challenge without running the action"
-  let reply = "{\"$variant\":\"Err\",\"error\":{\"$variant\":\"StepUpRequired\",\"challenge\":{\"id\":\"c2\",\"methods\":[{\"$variant\":\"Passkey\"}],\"expires_at_ms\":\"1800000000000\"}}}"
-  with RequestIdentity = Proof { reply }
-    let result = auth::web::require_recent_mfa(action: "export_data") do(actor):
-      assert(false)
-      text(actor.user_id())
-    match result
-      Json<AuthError> { status, value: StepUpRequired { challenge } }:
-        assert(status == 403 and challenge.id == "c2")
-      else: assert(false)
-
-test "A fresh MFA guard uses the verified identity for the protected action"
-  with RequestIdentity = Proof { reply: "{\"$variant\":\"Ok\",\"value\":\"verified\"}" }
-    let result = auth::web::require_recent_mfa(action: "export_data") do(actor):
-      text(actor.user_id())
-    match result
-      Response { status, body }: assert(status == 200 and body == "verified")
-      else: assert(false)
+  with time::Clock = Fixed { now: 70i64 }
+    assert(challenge::reserve(pending, purpose: "step", device: "a") is Err)

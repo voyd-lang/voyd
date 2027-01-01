@@ -130,7 +130,32 @@ fn standard_grants() -> Array<StandardGrant>
   for group in ["storage.persistent", "storage.temporary"]:
     add_storage(~grants, group, reads: ["get"], writes: ["set", "remove"])
   add_storage(~grants, "storage.collection", reads: ["get", "scan", "scan_versioned"], writes: ["commit"])
+  add_adapter(~grants, "password", ["hash", "verify", "needs_rehash"])
+  add_adapter(~grants, "random", ["generate"])
+  add_adapter(~grants, "lookup", ["digest"])
+  add_adapter(~grants, "codes", ["generate", "verify"])
+  add_adapter(~grants, "totp", ["enroll", "match_step"])
+  grants.push(StandardGrant {
+    id: "voyd.auth.token", names: ["auth.token", "voyd.auth.token"],
+    operations: ["voyd.auth.random.generate", "voyd.auth.lookup.digest"],
+    capabilities: ["voyd.auth.random", "voyd.auth.lookup"], request: true, directory: false
+  })
   grants
+
+fn add_adapter(~grants: Array<StandardGrant>, group: String, members: Array<String>) -> void
+  let name = "auth." + group
+  let id = "voyd." + name
+  var operations = Array<String>()
+  for member in members:
+    let op = id + "." + member
+    grants.push(StandardGrant {
+      id: op, names: [name + "." + member, op], operations: [op],
+      capabilities: [], request: true, directory: false
+    })
+    operations.push(op)
+  grants.push(StandardGrant {
+    id, names: [name, id], operations, capabilities: [id], request: true, directory: false
+  })
 
 fn add_storage(~grants: Array<StandardGrant>, name: String, { reads: Array<String>, writes: Array<String> }) -> void
   let read = storage_group(~grants, name, suffix: ".read", members: reads)

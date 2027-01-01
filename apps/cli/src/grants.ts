@@ -46,6 +46,7 @@ import { logLevels, type LogLevel } from "./commands.js";
 import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
 import { openStorage, inspectStorage } from "./storage.js";
+import { inspectAuthAdapters, openAuthAdapters } from "./auth-adapters.js";
 
 type Binding = {
   external: VoydExternalFunctionContract;
@@ -210,6 +211,7 @@ export type ExecutionContext = {
   machineOutput?: boolean;
   logLevel?: LogLevel;
   storage?: string;
+  authAdapters?: string;
   sources?: Analysis["sources"];
 };
 
@@ -226,6 +228,7 @@ export async function withGrants<T>(
     machineOutput,
     logLevel = "info",
     storage,
+    authAdapters,
     debug,
     sources,
   }: ExecutionContext,
@@ -277,12 +280,24 @@ export async function withGrants<T>(
   const provider = needsStorage ? await openStorage(storage) : undefined;
   try {
     io.storage = provider?.grants;
+    const selected = authOperations(plan);
+    if (selected.length)
+      io.auth = await openAuthAdapters(selected, authAdapters);
     return await execute(scope(plan.run, false), scope(plan.request, true));
   } finally {
     io.filesystem.close();
     lines?.close();
     await provider?.close();
   }
+}
+
+export function authOperations(plan: Plan) {
+  return [plan.run, plan.request]
+    .flatMap(({ operations, bindings }) => [
+      ...operations,
+      ...[...bindings.values()].flatMap(({ selection }) => selection.grants),
+    ])
+    .filter((name) => name.startsWith("voyd.auth."));
 }
 
 export function usesStorage(plan: Plan) {
@@ -300,6 +315,7 @@ const isStorageGrant = (name: string) => name.startsWith("voyd.std.storage.");
 const inspectionIO: IO = {
   filesystem: filesystemGrants(),
   storage: inspectStorage(),
+  auth: inspectAuthAdapters(),
   error: () => {},
   logLevel: "info",
   read: async () => undefined,
@@ -348,6 +364,7 @@ export function nativePolicy(plan: Plan, serve: boolean): PolicyFile {
 type IO = {
   filesystem: ReturnType<typeof filesystemGrants>;
   storage?: readonly CapabilityGrant[];
+  auth?: readonly CapabilityGrant[];
   logLevel: LogLevel;
   error(text: string): void;
   read(): Promise<string | undefined>;
@@ -371,7 +388,11 @@ function authorize(
 }
 
 function standard(names: string[], io: IO) {
-  const services = [...grant.time(systemClock), ...(io.storage ?? [])];
+  const services = [
+    ...grant.time(systemClock),
+    ...(io.storage ?? []),
+    ...(io.auth ?? []),
+  ];
   const operations = services.flatMap((group) => group.operations);
   // Each SDK operation has one handler, even when several directories are visible.
   const groups = Map.groupBy(names, (name) => name.split(":", 1)[0]);

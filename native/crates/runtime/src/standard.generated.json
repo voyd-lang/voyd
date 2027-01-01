@@ -1648,6 +1648,749 @@
           }
         ]
       }
+    },
+    {
+      "id": "voyd.auth.password.hash",
+      "effect": "voyd.auth.password",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.password.verify",
+      "effect": "voyd.auth.password",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "union",
+          "variants": [
+            {
+              "name": "Some",
+              "fields": [
+                {
+                  "name": "value",
+                  "schema": {
+                    "kind": "string"
+                  }
+                }
+              ]
+            },
+            {
+              "name": "None",
+              "fields": []
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "bool"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.password.needs_rehash",
+      "effect": "voyd.auth.password",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "bool"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.random.generate",
+      "effect": "voyd.auth.random",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.lookup.digest",
+      "effect": "voyd.auth.lookup",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.codes.generate",
+      "effect": "voyd.auth.codes",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "value",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "verifier",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.codes.verify",
+      "effect": "voyd.auth.codes",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "bool"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.totp.enroll",
+      "effect": "voyd.auth.totp",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "uri",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "sealed",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.totp.match_step",
+      "effect": "voyd.auth.totp",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "i64"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "i64"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "grants": [
@@ -2239,6 +2982,219 @@
         "voyd.std.storage.collection.read",
         "voyd.std.storage.collection.versions",
         "voyd.std.storage.collection.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.password.hash",
+      "names": [
+        "auth.password.hash",
+        "voyd.auth.password.hash"
+      ],
+      "operations": [
+        "voyd.auth.password.hash"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.password.verify",
+      "names": [
+        "auth.password.verify",
+        "voyd.auth.password.verify"
+      ],
+      "operations": [
+        "voyd.auth.password.verify"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.password.needs_rehash",
+      "names": [
+        "auth.password.needs_rehash",
+        "voyd.auth.password.needs_rehash"
+      ],
+      "operations": [
+        "voyd.auth.password.needs_rehash"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.password",
+      "names": [
+        "auth.password",
+        "voyd.auth.password"
+      ],
+      "operations": [
+        "voyd.auth.password.hash",
+        "voyd.auth.password.verify",
+        "voyd.auth.password.needs_rehash"
+      ],
+      "capabilities": [
+        "voyd.auth.password"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.random.generate",
+      "names": [
+        "auth.random.generate",
+        "voyd.auth.random.generate"
+      ],
+      "operations": [
+        "voyd.auth.random.generate"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.random",
+      "names": [
+        "auth.random",
+        "voyd.auth.random"
+      ],
+      "operations": [
+        "voyd.auth.random.generate"
+      ],
+      "capabilities": [
+        "voyd.auth.random"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.lookup.digest",
+      "names": [
+        "auth.lookup.digest",
+        "voyd.auth.lookup.digest"
+      ],
+      "operations": [
+        "voyd.auth.lookup.digest"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.lookup",
+      "names": [
+        "auth.lookup",
+        "voyd.auth.lookup"
+      ],
+      "operations": [
+        "voyd.auth.lookup.digest"
+      ],
+      "capabilities": [
+        "voyd.auth.lookup"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.codes.generate",
+      "names": [
+        "auth.codes.generate",
+        "voyd.auth.codes.generate"
+      ],
+      "operations": [
+        "voyd.auth.codes.generate"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.codes.verify",
+      "names": [
+        "auth.codes.verify",
+        "voyd.auth.codes.verify"
+      ],
+      "operations": [
+        "voyd.auth.codes.verify"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.codes",
+      "names": [
+        "auth.codes",
+        "voyd.auth.codes"
+      ],
+      "operations": [
+        "voyd.auth.codes.generate",
+        "voyd.auth.codes.verify"
+      ],
+      "capabilities": [
+        "voyd.auth.codes"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.totp.enroll",
+      "names": [
+        "auth.totp.enroll",
+        "voyd.auth.totp.enroll"
+      ],
+      "operations": [
+        "voyd.auth.totp.enroll"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.totp.match_step",
+      "names": [
+        "auth.totp.match_step",
+        "voyd.auth.totp.match_step"
+      ],
+      "operations": [
+        "voyd.auth.totp.match_step"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.totp",
+      "names": [
+        "auth.totp",
+        "voyd.auth.totp"
+      ],
+      "operations": [
+        "voyd.auth.totp.enroll",
+        "voyd.auth.totp.match_step"
+      ],
+      "capabilities": [
+        "voyd.auth.totp"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.token",
+      "names": [
+        "auth.token",
+        "voyd.auth.token"
+      ],
+      "operations": [
+        "voyd.auth.random.generate",
+        "voyd.auth.lookup.digest"
+      ],
+      "capabilities": [
+        "voyd.auth.random",
+        "voyd.auth.lookup"
       ],
       "request": true,
       "directory": false

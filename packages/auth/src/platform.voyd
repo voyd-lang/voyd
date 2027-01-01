@@ -1,0 +1,60 @@
+//! Stable, typed platform boundaries. A missing grant is a host error.
+//! Adapter failures never carry an underlying platform diagnostic or secret.
+
+pub union Error
+  Rejected
+  Forbidden
+  RateLimited
+  Unavailable
+  Cancelled
+  InvalidInput
+  InvalidRecord
+  Expired
+  Replayed
+
+/// A missing verifier must still perform the normal expensive derivation.
+@capability(id: "voyd.auth.password")
+pub trait Password
+  @operation(id: "voyd.auth.password.hash")
+  fn hash(self, secret: String) -> Result<String, Error>
+
+  @operation(id: "voyd.auth.password.verify")
+  fn verify(self, secret: String, encoded: Optional<String>) -> Result<bool, Error>
+
+  @operation(id: "voyd.auth.password.needs_rehash")
+  fn needs_rehash(self, encoded: String) -> Result<bool, Error>
+
+/// Exactly 32 random bytes, encoded as canonical unpadded base64url.
+@capability(id: "voyd.auth.random")
+pub trait Random
+  @operation(id: "voyd.auth.random.generate")
+  fn generate(self) -> Result<String, Error>
+
+/// Domain-separated digest of a canonical high-entropy credential.
+@capability(id: "voyd.auth.lookup")
+pub trait Lookup
+  @operation(id: "voyd.auth.lookup.digest")
+  fn digest(self, domain: String, credential: String) -> Result<String, Error>
+
+pub obj Code { value: String, verifier: String }
+
+/// A short code is bound to one random challenge key using a private key.
+@capability(id: "voyd.auth.codes")
+pub trait ShortCodes
+  @operation(id: "voyd.auth.codes.generate")
+  fn generate(self, key: String) -> Result<Code, Error>
+
+  @operation(id: "voyd.auth.codes.verify")
+  fn verify(self, key: String, verifier: String, candidate: String) -> Result<bool, Error>
+
+pub obj Seed { uri: String, sealed: String }
+
+/// Only setup returns provisioning material. The verifier returns a time
+/// step. Deciding whether that step is fresh belongs to the caller.
+@capability(id: "voyd.auth.totp")
+pub trait Totp
+  @operation(id: "voyd.auth.totp.enroll")
+  fn enroll(self, issuer: String, label: String, binding: String) -> Result<Seed, Error>
+
+  @operation(id: "voyd.auth.totp.match_step")
+  fn match_step(self, sealed: String, binding: String, code: String, now_ms: i64) -> Result<i64, Error>

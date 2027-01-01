@@ -1,0 +1,117 @@
+//! A numeric application repository with no built-in storage grant.
+use pkg::auth::{ session, web as browser }
+use std::time::Duration
+use pkg::auth::Error
+
+obj Principal { member_id: i64, workspace_id: i64 }
+obj DatabaseError {}
+type Failure = Error | DatabaseError
+
+trait Logins
+  fn insert(self, key: String, record: session::Record<Principal>) -> Result<Unit, DatabaseError>
+  fn find(self, key: String) -> Result<Optional<session::Record<Principal>>, DatabaseError>
+  fn remove(self, key: String) -> Result<Unit, DatabaseError>
+
+let cookie = browser::credential("__Host-workspace")
+
+fn establish(who: Principal) -> Result<Unit, Failure>
+  let issued = session::issue(who, ttl: Duration::from_secs(3600i64))?
+  Logins::insert(issued.key, issued.record)?
+  cookie.send(issued)?
+  Ok { value: Unit {} }
+
+fn current() -> Result<Optional<Principal>, Failure>
+  match cookie.lookup()?
+    None: Ok { value: None {} }
+    Some { value: key }:
+      let record = Logins::find(key)?
+      Ok { value: record.then((r) => session::validate(r)) }
+
+fn logout() -> Result<Unit, Failure>
+  browser::check_write()?
+  match cookie.lookup()?
+    None: void
+    Some { value: key }: Logins::remove(key)?
+  cookie.clear()?
+  Ok { value: Unit {} }
+
+use pkg::auth::platform
+use pkg::web::{ CredentialRead, CredentialWrite, RequestProtection, WebError, Authorization }
+use std::time::Clock
+
+type Row = { key: String, record: session::Record<Principal> }
+obj Repository { row: Ref<Optional<Row>> }
+
+impl Logins for Repository
+  fn insert(self, key: String, record: session::Record<Principal>) -> Result<Unit, DatabaseError>
+    if self.row.get() is Some:
+      return Err { error: DatabaseError {} }
+    self.row.update do(~r):
+      r = Some { value: { key, record } }
+    Ok { value: Unit {} }
+
+  fn find(self, key: String) -> Result<Optional<session::Record<Principal>>, DatabaseError>
+    let row = self.row.get().filter((r) => r.key == key)
+    Ok { value: row.map((r) => r.record) }
+
+  fn remove(self, key: String) -> Result<Unit, DatabaseError>
+    self.row.update do(~r):
+      r = r.filter((item) => item.key != key)
+    Ok { value: Unit {} }
+
+obj Device { jar: Ref<Optional<String>> }
+impl RequestProtection for Device
+  fn check_write(self) -> Result<Unit, WebError>
+    Ok { value: Unit {} }
+impl CredentialRead for Device
+  fn get(self, name: String) -> Result<Optional<String>, WebError>
+    assert(name == "__Host-workspace")
+    Ok { value: self.jar.get() }
+impl CredentialWrite for Device
+  fn check(self, name: String) -> Result<Unit, WebError>
+    assert(name == "__Host-workspace")
+    Ok { value: Unit {} }
+  fn set(self, name: String, value: String, max_age: i32) -> Result<Unit, WebError>
+    assert(name == "__Host-workspace" and max_age <= 3600 and max_age > 0)
+    self.jar.update do(~slot):
+      slot = Some { value }
+    Ok { value: Unit {} }
+  fn clear(self, name: String) -> Result<Unit, WebError>
+    assert(name == "__Host-workspace")
+    self.jar.update do(~slot):
+      slot = None {}
+    Ok { value: Unit {} }
+
+obj Client { header: String }
+impl Authorization for Client
+  fn get(self) -> Optional<String>
+    Some { value: self.header }
+
+pub fn main(): (platform::Random, platform::Lookup, Clock) -> bool
+  let device = Device { jar: Ref<Optional<String>>(None {}) }
+  let db = Repository { row: Ref<Optional<Row>>(None {}) }
+  with Logins = db
+    with CredentialRead = device
+      with CredentialWrite = device
+        with RequestProtection = device
+          let who = Principal { member_id: 37i64, workspace_id: 54i64 }
+          assert(establish(who) is Ok)
+          let row = db.row.get() ?? panic("no record")
+          let raw = device.jar.get() ?? panic("no credential")
+          assert(row.key != raw)
+          let member = (current() ?? panic("read")) ?? panic("missing")
+          assert(member.member_id == 37i64 and member.workspace_id == 54i64)
+          with Authorization = Client { header: "bEaReR " + raw }
+            let digest = browser::bearer().lookup() ?? panic("bearer")
+            assert((digest ?? "") == row.key)
+          with Authorization = Client { header: "Basic " + raw }
+            assert(browser::bearer().lookup() is Err)
+          assert(establish(who) is Err)
+          assert((device.jar.get() ?? "") == raw)
+          assert(logout() is Ok)
+          assert(db.row.get() is None and device.jar.get() is None)
+          device.jar.update do(~value):
+            value = Some { value: raw }
+          assert((current() ?? panic("read")) is None)
+          assert(logout() is Ok)
+          true

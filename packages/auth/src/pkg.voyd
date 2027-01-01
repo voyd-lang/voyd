@@ -1,8 +1,14 @@
-//! Client authentication, request-scoped identity and account management.
+//! Independent authentication primitives. An application supplies the subject,
+//! account policy, grants, store, routes and authorization decisions.
 
-pub use self::types::all
-pub use self::transport::{ AuthClient, AuthFailure, RequestIdentity, AuthService }
-pub use self::client::all
-pub use self::mfa
-pub use self::server
+pub use self::platform
+pub use self::platform::Error
+pub use self::password
+pub use self::token
+pub use self::session
 pub use self::web
+
+pub use self::challenge
+pub use self::totp
+pub use self::recovery
+pub use self::rate_limit

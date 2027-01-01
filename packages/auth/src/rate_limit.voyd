@@ -1,0 +1,45 @@
+//! Fixed-window throttling. Use separate keys for independent limits.
+//! Charge before expensive work. Conflicting requests never gain a free slot.
+
+use super::lifetime
+use super::platform::Error
+use std::time::{ Clock, Duration }
+use std::storage
+
+pub obj Window { started: i64, expires: i64, count: i32 }
+pub obj Limiter { priv windows: storage::Collection<Window>, priv limit: i32, priv interval: Duration }
+pub type Failure = Error | storage::StorageError
+
+pub fn collection(name: String, { limit: i32, interval: Duration }) -> Limiter
+  Limiter { windows: storage::collection<Window>(name), limit, interval }
+
+/// Pure transition for application-owned repositories.
+pub fn next(current: Optional<Window>, { now: i64, limit: i32, interval: Duration }) -> Result<Window, Error>
+  if limit <= 0:
+    return Err { error: Error::InvalidInput {} }
+  let expires = lifetime::expires(now, interval)?
+  match current
+    None: void
+    Some { value: old }:
+      if old.count < 1 or old.started >= old.expires:
+        return Err { error: Error::InvalidRecord {} }
+      if now < old.expires:
+        if now < old.started or old.count >= limit:
+          return Err { error: Error::RateLimited {} }
+        return Ok { value: Window { started: old.started, expires: old.expires, count: old.count + 1 } }
+  Ok { value: Window { started: now, expires, count: 1 } }
+
+impl Limiter
+  fn take(self, key: String): (Clock, storage::CollectionRead, storage::CollectionWrite) -> Result<Unit, Failure>
+    var retries = 0
+    while retries < 8:
+      let row = self.windows.get_versioned(key)?
+      let updated = next(row.map((r) => r.value), now: lifetime::now(), limit: self.limit, interval: self.interval)?
+      let result = match row
+        None: self.windows.insert(key, updated)
+        Some { value }: self.windows.set_if_revision(key, updated, revision: value.revision)
+      match result
+        Ok: return Ok { value: Unit {} }
+        Err { error: storage::StoreError::Conflict }: retries += 1
+        Err { error }: return Err { error }
+    Err { error: Error::RateLimited {} }

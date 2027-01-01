@@ -8,6 +8,7 @@ publish.workspace = true
 voyd-abi.workspace = true
 voyd-runtime.workspace = true
 voyd-storage = { path = "../storage" }
+voyd-auth-adapters = { path = "../auth-adapters", optional = true }
 voyd-wasmtime.workspace = true
 voyd-web.workspace = true
 anyhow.workspace = true
@@ -22,6 +23,7 @@ unicode-properties = { version = "=0.1.4", default-features = false, features = 
 rustix = { version = "1", features = ["fs"] }
 
 [features]
+auth-adapters = ["dep:voyd-auth-adapters"]
 components = ["voyd-wasmtime/components"]
 default = ["compiler", "components"]
 compiler = ["voyd-wasmtime/compiler"]

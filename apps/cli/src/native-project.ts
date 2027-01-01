@@ -20,6 +20,7 @@ const quote = (value: string | string[]) => JSON.stringify(value);
 type Project = {
   cache: string;
   image: boolean;
+  auth: boolean;
   aot?: boolean;
   providers: VoydNativePackageProvider[];
   storageAdapter?: { name: string; file: string };
@@ -30,6 +31,7 @@ type Project = {
 export async function linkedProject({
   cache,
   image,
+  auth,
   aot,
   providers,
   storageAdapter,
@@ -40,6 +42,7 @@ export async function linkedProject({
   const features = [
     aot ? "aot" : "compiler",
     ...(components ? ["components"] : []),
+    ...(auth ? ["auth-adapters"] : []),
   ];
   const bindings = await Promise.all(
     providers.map((provider, index) =>

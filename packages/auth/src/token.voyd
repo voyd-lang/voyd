@@ -1,0 +1,18 @@
+//! Opaque credentials and domain-separated database keys.
+//! Never use an unkeyed lookup for a password or a short numeric code.
+
+use super::platform::{ Error, Lookup, Random }
+
+pub fn generate(): Random -> Result<String, Error>
+  Random::generate()
+
+pub fn lookup(credential: String, { purpose: String = "token" }): Lookup -> Result<String, Error>
+  Lookup::digest(purpose, credential)
+
+/// A caller can deliver the credential once and persist only the key.
+pub obj Issued { credential: String, key: String }
+
+pub fn issue({ purpose: String = "token" }): (Random, Lookup) -> Result<Issued, Error>
+  let credential = generate()?
+  let key = lookup(credential, purpose: purpose)?
+  Ok { value: Issued { credential, key } }

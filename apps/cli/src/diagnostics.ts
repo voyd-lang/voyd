@@ -141,6 +141,8 @@ function describeDenial(
 export function providerHint(id: string, request: boolean) {
   if (id.startsWith("voyd.std.storage."))
     return "Choose a storage provider with --storage <file> at execution.";
+  if (/^voyd\.auth\.(codes|totp|oidc|passkey)\./.test(id))
+    return "Configure this adapter with --auth-adapters <file>.";
   if (!request) return;
   if (
     id.startsWith("voyd.web.authorization.") ||

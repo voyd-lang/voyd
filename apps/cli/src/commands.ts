@@ -28,6 +28,7 @@ export type ExecutionOptions = SourceOptions &
   PolicyOptions & {
     runtime: "native" | "node";
     storage?: string;
+    authAdapters?: string;
     debug?: boolean;
   };
 export type InvocationOptions = ExecutionOptions & {
@@ -180,6 +181,7 @@ export function createCli(): Command {
         "grants",
         "grant",
         "storage",
+        "authAdapters",
         "timeoutMs",
         "maxTasks",
         "maxOutputBytes",
@@ -331,6 +333,11 @@ function requestOptions(command: Command) {
 }
 function execution(command: Command) {
   return authority(source(command))
+    .option(
+      "--auth-adapters <file>",
+      "configure keys and protocol endpoints for selected auth adapters",
+      singleFile,
+    )
     .option(
       "--storage <file>",
       "select a storage provider for explicit grants such as storage.collection.read",

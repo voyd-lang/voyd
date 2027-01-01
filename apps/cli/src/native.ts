@@ -17,10 +17,16 @@ import {
   type TestCase,
   type VoydNativePackageProvider,
 } from "@voyd-lang/sdk";
+import { readArtifact } from "@voyd-lang/sdk/js-host";
 import { linkedProject } from "./native-project.js";
 import type { SourceOptions, InvocationOptions } from "./commands.js";
 import { storageConfig } from "./storage.js";
-import { nativePolicy, usesStorage, type ExecutionContext } from "./grants.js";
+import {
+  nativePolicy,
+  usesStorage,
+  authOperations,
+  type ExecutionContext,
+} from "./grants.js";
 import type { ListenerOptions } from "./serve.js";
 import { compileSource } from "./execute.js";
 import { entryFile } from "./files.js";
@@ -84,6 +90,9 @@ export const build = async (path: string, build: BuildOptions) => {
       aot: build.aot,
       providers,
       storageAdapter,
+      auth: readArtifact(module).sites.some(({ operation }) =>
+        operation?.id.startsWith("voyd.auth."),
+      ),
     });
     const staged = join(dir, "app" + executable);
     // Cargo can hard-link a cached product. The user owns a distinct copy.
@@ -131,12 +140,21 @@ export async function testNative(
 }
 
 async function withRunner<T>(
-  { input, wasm, module, plan, logLevel, storage }: ExecutionContext,
+  {
+    input,
+    wasm,
+    module,
+    plan,
+    logLevel,
+    storage,
+    authAdapters,
+  }: ExecutionContext,
   listener: ListenerOptions | undefined,
   invoke: (runner: string, args: string[]) => Promise<T>,
 ) {
   const args: string[] = [];
   if (logLevel) args.push("--log-level", logLevel);
+  if (authAdapters) args.push("--auth-adapters", resolve(authAdapters));
   if (storage) args.push("--storage", resolve(storage));
   if (listener) {
     args.push("--serve", "--host", listener.host);
@@ -179,7 +197,12 @@ async function withRunner<T>(
         : undefined;
     const runner =
       (!crates.length && !storageAdapter && process.env.VOYD_NATIVE_RUNNER) ||
-      (await cargo({ dir, providers: crates, storageAdapter }));
+      (await cargo({
+        dir,
+        providers: crates,
+        storageAdapter,
+        auth: authOperations(plan).length > 0,
+      }));
     return invoke(runner, [file, "--grants", permissions, ...args]);
   });
 }
@@ -197,7 +220,9 @@ const cargo = async ({
   aot,
   providers,
   storageAdapter,
+  auth,
 }: {
+  auth: boolean;
   storageAdapter?: { name: string; file: string };
   dir: string;
   artifact?: string;
@@ -213,6 +238,7 @@ const cargo = async ({
         aot,
         providers,
         storageAdapter,
+        auth,
       })
     : root;
   const name = linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-native";
@@ -226,6 +252,7 @@ const cargo = async ({
     name,
   ];
   if (aot && !linked) args.push("--no-default-features", "--features", "aot");
+  if (auth && !linked) args.push("--features", "auth-adapters");
   const target = join(dir, "target");
   const status = await command("cargo", args, {
     cwd,

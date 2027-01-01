@@ -33,7 +33,7 @@
     "file": "packages/auth/src/auth.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",
-    "rationale": "The public authentication API must preserve typed challenges, policy values and errors across its client and server operations."
+    "rationale": "Explicit effect handlers exercise password miss behavior, expiry, TOTP replay and rate windows independently of a particular host."
   },
   {
     "file": "packages/compiler/__tests__/aggregates.test.ts",

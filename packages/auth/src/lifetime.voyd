@@ -1,0 +1,15 @@
+use super::platform::Error
+use std::time::{ Clock, SystemTime, Duration }
+
+pub fn now(): Clock -> i64
+  SystemTime::now().unix_millis()
+
+pub fn expires(start: i64, ttl: Duration) -> Result<i64, Error>
+  let ms = ttl.as_millis()
+  if start < 0i64 or ms <= 0i64 or start > 9223372036854775807i64 - ms:
+    return Err { error: Error::InvalidInput {} }
+  Ok { value: start + ms }
+
+pub fn valid(start: i64, deadline: i64): Clock -> bool
+  let at = now()
+  start >= 0i64 and at >= start and at < deadline

@@ -1,0 +1,115 @@
+//! A purpose- and device-bound proof for verification, reset or MFA.
+//! Keep the device binding in a trusted cookie or the live session. Deliver
+//! the short code on the separate channel selected by the application.
+
+use super::{ lifetime, token }
+use super::platform::{ Error, Lookup, Random, ShortCodes }
+use std::time::{ Clock, Duration }
+use std::storage
+
+pub obj Record<T> {
+  subject: T,
+  purpose: String,
+  device: String,
+  started: i64,
+  expires: i64,
+  remaining: i32,
+  verifier: String
+}
+
+pub obj Issued<T> { ticket: String, key: String, code: String, record: Record<T> }
+pub obj Delivery { ticket: String, code: String }
+pub type Failure = Error | storage::StorageError
+pub type Issue = Random & Lookup & ShortCodes & Clock
+pub type Access = Lookup & Clock & storage::CollectionRead & storage::CollectionWrite
+
+pub fn issue<T>(subject: T, { purpose: String, device: String, ttl: Duration, attempts: i32 }): Issue -> Result<Issued<T>, Error>
+  if purpose.is_empty() or device.is_empty() or attempts <= 0:
+    return Err { error: Error::InvalidInput {} }
+  let started = lifetime::now()
+  let expires = lifetime::expires(started, ttl)?
+  let issued = token::issue(purpose: "challenge")?
+  let code = ShortCodes::generate(issued.key)?
+  let record = Record<T> {
+    subject, purpose, device, started, expires, remaining: attempts, verifier: code.verifier
+  }
+  Ok { value: Issued<T> { ticket: issued.credential, key: issued.key, code: code.value, record } }
+
+/// Charge an attempt using a conditional write BEFORE checking a short code.
+/// Concurrent guesses that lose a revision race must never reach verification.
+pub fn reserve<T>(record: Record<T>, { purpose: String, device: String }): Clock -> Result<Record<T>, Error>
+  if record.purpose != purpose or record.device != device or purpose.is_empty() or device.is_empty():
+    return Err { error: Error::Forbidden {} }
+  if not lifetime::valid(record.started, record.expires):
+    return Err { error: Error::Expired {} }
+  if record.remaining <= 0:
+    return Err { error: Error::RateLimited {} }
+  var next = record
+  next.remaining -= 1
+  Ok { value: next }
+
+pub obj Challenges<T> { priv records: storage::Collection<Record<T>> }
+pub obj Proof<T> {
+  subject: T,
+  priv records: storage::Collection<Record<T>>,
+  priv key: String,
+  priv revision: String,
+  priv started: i64,
+  priv expires: i64
+}
+
+pub fn collection<T>(name: String) -> Challenges<T>
+  Challenges<T> { records: storage::collection<Record<T>>(name) }
+
+impl<T> Proof<T>
+  /// Stage redemption alongside the protected changes. Do not grant access
+  /// to the subject until the batch has successfully committed.
+  fn redeem(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
+    if not lifetime::valid(self.started, self.expires):
+      return Err { error: Error::Expired {} }
+    batch.check_revision(self.records, self.key, self.revision)?
+    batch.remove(self.records, self.key)?
+    Ok { value: Unit {} }
+
+impl<T> Challenges<T>
+  fn start(self, subject: T, { purpose: String, device: String, ttl: Duration, attempts: i32 }): (Issue, storage::CollectionWrite) -> Result<Delivery, Failure>
+    let pending = issue(subject, purpose: purpose, device: device, ttl: ttl, attempts: attempts)?
+    self.records.insert(pending.key, pending.record)?
+    Ok { value: Delivery { ticket: pending.ticket, code: pending.code } }
+
+  priv fn load(self, key: String): storage::CollectionRead -> Result<storage::Versioned<Record<T>>, Failure>
+    match self.records.get_versioned(key)?
+      None: Err { error: Error::Rejected {} }
+      Some { value }: Ok { value }
+
+  fn verify(self, ticket: String, code: String, { purpose: String, device: String }): (Access, ShortCodes) -> Result<Proof<T>, Failure>
+    let key = token::lookup(ticket, purpose: "challenge")?
+    let row = self.load(key)?
+    let next = reserve(row.value, purpose: purpose, device: device)?
+    self.records.set_if_revision(key, next, revision: row.revision)?
+    if not ShortCodes::verify(key, next.verifier, code)?:
+      return Err { error: Error::Rejected {} }
+    let charged = self.load(key)?
+    if charged.value.remaining != next.remaining or charged.value.verifier != next.verifier:
+      return Err { error: storage::StoreError::Conflict {} }
+    if not lifetime::valid(next.started, next.expires):
+      return Err { error: Error::Expired {} }
+    Ok { value: Proof<T> {
+      subject: next.subject, records: self.records, key, revision: charged.revision,
+      started: next.started, expires: next.expires
+    } }
+
+  fn consume(self, ticket: String, code: String, { purpose: String, device: String }): (Access, ShortCodes) -> Result<T, Failure>
+    let proof = self.verify(ticket, code, purpose: purpose, device: device)?
+    var batch = storage::Batch()
+    proof.redeem(~batch)?
+    batch.commit()?
+    Ok { value: proof.subject }
+
+  fn cancel(self, ticket: String, { purpose: String, device: String }): (Lookup, storage::CollectionRead, storage::CollectionWrite) -> Result<Unit, Failure>
+    let key = token::lookup(ticket, purpose: "challenge")?
+    let row = self.load(key)?
+    if row.value.purpose != purpose or row.value.device != device:
+      return Err { error: Error::Forbidden {} }
+    self.records.remove_if_revision(key, revision: row.revision)?
+    Ok { value: Unit {} }
