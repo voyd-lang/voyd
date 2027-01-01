@@ -173,9 +173,10 @@ impl<M: Machine> Runtime<M> {
     async fn request_with(
         &self,
         handler: &M::Callback,
-        grants: Grants,
+        mut grants: Grants,
         begin: impl FnOnce(&mut M) -> Result<Outcome<M::Handle>>,
     ) -> Result<M::Handle> {
+        grants.request_scope = true;
         let runtime = self.scoped(&grants);
         let first = runtime.turn(begin).map_err(|err| {
             match err.downcast::<voyd_abi::data::DataError>() {
@@ -294,7 +295,12 @@ impl<M: Machine> Context<M> {
                     .output(text.as_str().context("Expected text")?.len())?;
             }
         }
-        let action = match grants.perform(&self.runtime.metadata, op, args)? {
+        let action = match grants.perform(
+            self.group.grants.request_scope,
+            &self.runtime.metadata,
+            op,
+            args,
+        )? {
             Response::Now(answer) => answer,
             Response::Later(pending) => {
                 let answer = pending.await;

@@ -1,0 +1,490 @@
+//! Staged, allowlisted response metadata. Generic headers cannot overwrite
+//! framing, redirect, cookie or credential policy.
+use crate::response::{Reply, bad};
+use anyhow::{Context, Result, ensure};
+use hyper::{
+    HeaderMap,
+    header::{CACHE_CONTROL, COOKIE, HeaderName, HeaderValue, LOCATION, SET_COOKIE},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{cell::RefCell, collections::HashSet, rc::Rc};
+use voyd_runtime::Grants;
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WebPolicy {
+    /// Names that can be read from the request and set on the response.
+    pub cookies: Vec<String>,
+    /// Response fields which may be supplied by the guest, case-insensitively.
+    pub headers: Vec<String>,
+    /// Permit redirects to local rooted paths.
+    pub redirects: bool,
+}
+
+/// Validated once per listener. Each request shares the name sets and
+/// owns only its incoming cookie values and pending response fields.
+pub(crate) struct Permissions {
+    cookies: Rc<HashSet<String>>,
+    headers: Rc<HashSet<String>>,
+    redirects: bool,
+}
+
+pub(crate) type Staged = Rc<RefCell<Fields>>;
+
+#[derive(Default)]
+pub(crate) struct Fields {
+    values: HeaderMap,
+    redirect: Option<u16>,
+    auth_redirect: bool,
+}
+
+type WebResult<T> = std::result::Result<T, &'static str>;
+
+fn outcome(result: WebResult<()>) -> Value {
+    match result {
+        Ok(()) => json!({"$variant":"Ok","value":{}}),
+        Err(code) => json!({"$variant":"Err","error":{"$variant":code}}),
+    }
+}
+
+impl WebPolicy {
+    pub fn validate(&self) -> Result<()> {
+        self.permissions().map(drop)
+    }
+
+    pub(crate) fn permissions(&self) -> Result<Permissions> {
+        let mut cookies = HashSet::new();
+        for name in &self.cookies {
+            ensure!(
+                cookie_name(name) && cookies.insert(name.clone()),
+                "Reserved, duplicate or invalid web cookie name"
+            );
+        }
+        let mut headers = HashSet::new();
+        for name in &self.headers {
+            ensure!(
+                field_name(name) && headers.insert(name.to_ascii_lowercase()),
+                "Reserved, duplicate or invalid web response header"
+            );
+        }
+        Ok(Permissions {
+            cookies: Rc::new(cookies),
+            headers: Rc::new(headers),
+            redirects: self.redirects,
+        })
+    }
+}
+
+impl Permissions {
+    pub(crate) fn enabled(&self) -> bool {
+        self.redirects || !self.headers.is_empty() || !self.cookies.is_empty()
+    }
+
+    pub(crate) fn bind(
+        &self,
+        headers: &HeaderMap,
+        stage: &Staged,
+        grants: &mut Grants,
+    ) -> Result<()> {
+        if !self.cookies.is_empty() {
+            let raw = single(headers, COOKIE.as_str(), 16384)?
+                .unwrap_or("")
+                .to_owned();
+            let permitted = self.cookies.clone();
+            grants.grant_sync("voyd.web.cookies.get", move |args| {
+                let name = string(&args, 0)?;
+                Ok(match read_cookie(&raw, name, &permitted) {
+                    Some(value) => json!({"$variant":"Some","value":value}),
+                    None => json!({"$variant":"None"}),
+                })
+            })?;
+            for (op, remove) in [
+                ("voyd.web.cookies.set", false),
+                ("voyd.web.cookies.remove", true),
+            ] {
+                let stage = stage.clone();
+                let names = self.cookies.clone();
+                grants.grant_sync(op, move |args| {
+                    let name = string(&args, 0)?;
+                    let value = if remove { "" } else { string(&args, 1)? };
+                    let opts = args.last().context("Missing cookie options")?;
+                    let result = cookie(name, value, opts, remove, &names)
+                        .and_then(|line| stage.borrow_mut().put(SET_COOKIE, &line, true));
+                    Ok(outcome(result))
+                })?;
+            }
+        }
+        if !self.headers.is_empty() {
+            for (op, append) in [
+                ("voyd.web.headers.set", false),
+                ("voyd.web.headers.append", true),
+            ] {
+                let stage = stage.clone();
+                let names = self.headers.clone();
+                grants.grant_sync(op, move |args| {
+                    let name = string(&args, 0)?;
+                    let value = string(&args, 1)?;
+                    let result = if !field_name(name) {
+                        Err("InvalidName")
+                    } else if !names.contains(&name.to_ascii_lowercase()) {
+                        Err("Denied")
+                    } else {
+                        stage.borrow_mut().put(
+                            HeaderName::from_bytes(name.as_bytes())?,
+                            value,
+                            append,
+                        )
+                    };
+                    Ok(outcome(result))
+                })?;
+            }
+        }
+        if self.redirects {
+            let stage = stage.clone();
+            grants.grant_sync("voyd.web.redirect", move |args| {
+                let status = args
+                    .get(1)
+                    .and_then(|n| u16::try_from(n.as_u64()?).ok())
+                    .context("Invalid redirect status")?;
+                stage
+                    .borrow_mut()
+                    .redirect(string(&args, 0)?, status, false)?;
+                Ok(Value::Null)
+            })?;
+        }
+        Ok(())
+    }
+}
+
+fn cookie_name(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    (1..=128).contains(&value.len())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        && !lower.starts_with("__host-")
+        && !lower.starts_with("__secure-")
+}
+
+fn field_name(value: &str) -> bool {
+    let lower = value.to_ascii_lowercase();
+    (1..=128).contains(&value.len())
+        && value.as_bytes()[0].is_ascii_alphabetic()
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        && !matches!(
+            lower.as_str(),
+            "connection"
+                | "keep-alive"
+                | "transfer-encoding"
+                | "te"
+                | "trailer"
+                | "upgrade"
+                | "host"
+                | "content-length"
+                | "content-type"
+                | "content-encoding"
+                | "set-cookie"
+                | "set-cookie2"
+                | "cookie"
+                | "cookie2"
+                | "location"
+                | "refresh"
+                | "authorization"
+                | "x-content-type-options"
+                | "cache-control"
+                | "x-sendfile"
+        )
+        && !["proxy-", "access-control-", "sec-", "x-accel-"]
+            .iter()
+            .any(|s| lower.starts_with(s))
+}
+
+pub(crate) fn single<'a>(
+    headers: &'a HeaderMap,
+    name: &str,
+    max: usize,
+) -> Result<Option<&'a str>> {
+    let mut values = headers.get_all(name).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let invalid = || bad("Invalid request headers");
+    if values.next().is_some() || value.len() > max {
+        return Err(invalid());
+    }
+    let text = value.to_str().map_err(|_| invalid())?;
+    if text.contains('\t') {
+        return Err(invalid());
+    }
+    Ok(Some(text))
+}
+
+pub(crate) fn string(args: &[Value], index: usize) -> Result<&str> {
+    args.get(index)
+        .and_then(Value::as_str)
+        .context("Expected web argument")
+}
+
+fn cookie_octets(text: &str) -> bool {
+    text.bytes()
+        .all(|c| matches!(c, 0x21 | 0x23..=0x2b | 0x2d..=0x3a | 0x3c..=0x5b | 0x5d..=0x7e))
+}
+
+fn read_cookie<'a>(raw: &'a str, name: &str, allowed: &HashSet<String>) -> Option<&'a str> {
+    if !allowed.contains(name) {
+        return None;
+    }
+    let mut matches = raw.split(';').filter_map(|part| {
+        let (key, value) = part.trim().split_once('=')?;
+        (key == name).then_some(value)
+    });
+    let value = matches.next()?;
+    (matches.next().is_none() && cookie_octets(value)).then_some(value)
+}
+
+fn cookie(
+    name: &str,
+    value: &str,
+    options: &Value,
+    remove: bool,
+    allowed: &HashSet<String>,
+) -> WebResult<String> {
+    if !cookie_name(name) {
+        return Err("InvalidName");
+    }
+    if !allowed.contains(name) {
+        return Err("Denied");
+    }
+
+    #[derive(Deserialize)]
+    struct CookieOptions<'a> {
+        path: &'a str,
+        secure: bool,
+        http_only: bool,
+        same_site: &'a str,
+        max_age: Option<i32>,
+    }
+    let opts = CookieOptions::deserialize(options).map_err(|_| "InvalidValue")?;
+    if !cookie_octets(value)
+        || !opts.path.starts_with('/')
+        || !opts
+            .path
+            .bytes()
+            .all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b'\\'))
+        || !(matches!(opts.same_site, "Strict" | "Lax") || opts.same_site == "None" && opts.secure)
+        || (!remove && opts.max_age.is_some_and(|n| n < 0))
+    {
+        return Err("InvalidValue");
+    }
+    let mut line = format!("{name}={value}; Path={}", opts.path);
+    if opts.secure {
+        line.push_str("; Secure");
+    }
+    if opts.http_only {
+        line.push_str("; HttpOnly");
+    }
+    line.push_str(&format!("; SameSite={}", opts.same_site));
+    if let Some(max_age) = if remove { Some(0) } else { opts.max_age } {
+        line.push_str(&format!("; Max-Age={max_age}"));
+    }
+    Ok(line)
+}
+
+impl Fields {
+    fn put(&mut self, name: HeaderName, text: &str, append: bool) -> WebResult<()> {
+        if !text.bytes().all(|c| (0x20..=0x7e).contains(&c)) {
+            return Err("InvalidValue");
+        }
+        if text.len() > 4096 {
+            return Err("LimitExceeded");
+        }
+        let mut count = 1;
+        let mut size = name.as_str().len() + text.len() + 4;
+        for (field, value) in &self.values {
+            if append || field != name {
+                count += 1;
+                size += field.as_str().len() + value.len() + 4;
+            }
+        }
+        if count > 64 || size > 16384 {
+            return Err("LimitExceeded");
+        }
+        let mut value = HeaderValue::from_str(text).map_err(|_| "InvalidValue")?;
+        value.set_sensitive(name == SET_COOKIE);
+        if append {
+            self.values.append(name, value);
+        } else {
+            self.values.insert(name, value);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn redirect(&mut self, path: &str, status: u16, auth: bool) -> Result<()> {
+        ensure!(
+            matches!(status, 301 | 302 | 303 | 307 | 308)
+                && path.len() <= 2048
+                && path.starts_with('/')
+                && !path.starts_with("//")
+                && path.bytes().all(|c| c.is_ascii_graphic() && c != b'\\'),
+            "Expected a local redirect"
+        );
+        ensure!(
+            self.redirect.is_none() || auth && !self.auth_redirect,
+            "Redirect already selected"
+        );
+        self.put(LOCATION, path, false)
+            .map_err(anyhow::Error::msg)?;
+        self.redirect = Some(status);
+        self.auth_redirect = auth;
+        Ok(())
+    }
+
+    pub(crate) fn private(&mut self) -> Result<()> {
+        self.put(CACHE_CONTROL, "no-store", false)
+            .map_err(anyhow::Error::msg)
+    }
+
+    pub(crate) fn session_cookie(&mut self, value: &str) -> Result<()> {
+        self.put(SET_COOKIE, value, true)
+            .map_err(anyhow::Error::msg)
+    }
+
+    pub(crate) fn apply(self, reply: &mut Reply) -> Result<()> {
+        if let Some(status) = self.redirect {
+            if self.auth_redirect {
+                *reply = Reply::text("", status);
+            } else {
+                ensure!(reply.status == status, "Unexpected status for redirect");
+            }
+        }
+        reply.headers = self.values;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn policy_rejects_sensitive_names_and_configuration_typos() {
+        for name in [
+            "Set-Cookie",
+            "LOCATION",
+            "cache-control",
+            "X-Sendfile",
+            "x-accel-redirect",
+            "Proxy-Authorization",
+            "access-control-allow-origin",
+            "transfer-encoding",
+            "foo_bar",
+        ] {
+            let policy: WebPolicy = serde_json::from_value(json!({"headers":[name]})).unwrap();
+            assert!(policy.validate().is_err(), "{name}");
+        }
+        for name in ["__HOST-voyd-session", "__Secure-app", "x; y", ""] {
+            let policy: WebPolicy = serde_json::from_value(json!({"cookies":[name]})).unwrap();
+            assert!(policy.validate().is_err(), "{name}");
+        }
+        assert!(serde_json::from_value::<WebPolicy>(json!({"redirect":true})).is_err());
+        assert!(serde_json::from_value::<WebPolicy>(json!({"cookies":"*"})).is_err());
+        for names in [
+            json!({"headers":["X-Foo","x-foo"]}),
+            json!({"cookies":["x","x"]}),
+        ] {
+            assert!(
+                serde_json::from_value::<WebPolicy>(names)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn cookie_access_checks_case_ambiguity_and_attribute_injection() {
+        let names = HashSet::from(["theme".into()]);
+        let raw = "theme=dark; __Host-voyd-session=secret";
+        assert_eq!(read_cookie(raw, "theme", &names), Some("dark"));
+        assert_eq!(read_cookie(raw, "__Host-voyd-session", &names), None);
+        assert_eq!(read_cookie("Theme=dark", "Theme", &names), None);
+        assert_eq!(read_cookie("theme=1; theme=2", "theme", &names), None);
+        let options = json!({"path":"/","secure":true,"http_only":true,"same_site":"Lax"});
+        assert_eq!(
+            cookie("theme", "", &options, true, &names).unwrap(),
+            "theme=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
+        );
+        assert_eq!(cookie("other", "x", &options, false, &names), Err("Denied"));
+        assert_eq!(
+            cookie("theme", "x;foo=1", &options, false, &names),
+            Err("InvalidValue")
+        );
+        for (field, value) in [
+            ("path", json!("/; Domain=example.org")),
+            ("max_age", json!(-1)),
+            ("same_site", json!("Lax\r\nSet-Cookie: another=1")),
+        ] {
+            let mut invalid = options.clone();
+            invalid[field] = value;
+            assert_eq!(
+                cookie("theme", "x", &invalid, false, &names),
+                Err("InvalidValue")
+            );
+        }
+        let options = json!({"path":"/","secure":false,"http_only":false,"same_site":"None"});
+        assert_eq!(
+            cookie("theme", "", &options, false, &names),
+            Err("InvalidValue")
+        );
+    }
+
+    #[test]
+    fn repeated_and_replaced_headers_are_bounded_even_on_empty_replies() -> Result<()> {
+        let mut fields = Fields::default();
+        let name = HeaderName::from_static("x-tags");
+        assert_eq!(
+            fields.put(name.clone(), "a\r\nX: b", false),
+            Err("InvalidValue")
+        );
+        assert_eq!(
+            fields.put(name.clone(), &"a".repeat(4097), false),
+            Err("LimitExceeded")
+        );
+        for _ in 0..64 {
+            fields.put(name.clone(), "old", true).unwrap();
+        }
+        assert_eq!(fields.put(name.clone(), "over", true), Err("LimitExceeded"));
+        fields.put(name.clone(), "new", false).unwrap();
+        fields.put(name.clone(), "latest", true).unwrap();
+        fields.session_cookie("a=one")?;
+        fields.session_cookie("b=two")?;
+        let mut reply = Reply::text("", 204);
+        fields.apply(&mut reply)?;
+        let reply = reply.http(false);
+        assert_eq!(reply.headers().get_all(name).iter().count(), 2);
+        assert_eq!(reply.headers().get_all(SET_COOKIE).iter().count(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn redirects_require_safe_local_destinations_and_matching_status() -> Result<()> {
+        let mut fields = Fields::default();
+        for path in [
+            "https://evil.test",
+            "//evil.test",
+            "/\\evil.test",
+            "/\t/evil",
+            "/x\r\nX: y",
+        ] {
+            assert!(fields.redirect(path, 303, false).is_err());
+        }
+        assert!(fields.redirect("/", 200, false).is_err());
+        fields.redirect("/p?x=1", 303, false)?;
+        assert!(fields.redirect("/again", 303, false).is_err());
+        assert!(fields.apply(&mut Reply::text("", 200)).is_err());
+        Ok(())
+    }
+}

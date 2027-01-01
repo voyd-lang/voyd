@@ -1,0 +1,156 @@
+//! Storage conversion and batching are independent of the selected host.
+
+use std::storage
+use std::storage::{ Change, RecordError, StoreError }
+use std::data::DecodeError
+use std::msgpack
+
+obj Preferences { stored: Ref<Optional<String>> }
+
+impl storage::PersistentRead for Preferences
+  fn get(self, key: String) -> Result<Optional<String>, StoreError>
+    if key == "denied":
+      return Err { error: StoreError::Denied {} }
+    Ok { value: self.stored.get() }
+
+impl storage::PersistentWrite for Preferences
+  fn set(self, key: String, value: String) -> Result<Unit, StoreError>
+    self.stored.update do(~stored):
+      stored = Some { value }
+    Ok { value: Unit {} }
+
+  fn remove(self, key: String) -> Result<Unit, StoreError>
+    self.stored.update do(~stored):
+      stored = None {}
+    Ok { value: Unit {} }
+
+let theme = storage::persistent<String>("theme")
+
+pub fn load_theme(): storage::PersistentRead -> Result<String, storage::StorageError>
+  let saved = theme.get()?
+  Ok { value: saved ?? "system" }
+
+pub fn replace_theme(next: String): storage::PersistentStorage -> Result<String, storage::StorageError>
+  let previous = load_theme()?
+  theme.set(next)?
+  Ok { value: previous }
+
+test "Typed keys preserve misses, empty values, invalid data and host errors"
+  let prefs = Preferences { stored: Ref<Optional<String>>(None {}) }
+  with storage::PersistentRead = prefs
+    with storage::PersistentWrite = prefs
+      assert((replace_theme("") ?? "error") == "system")
+      assert((load_theme() ?? "error") == "")
+      assert((prefs.stored.get() ?? "missing") == "\"\"")
+      match storage::persistent<i32>("theme").get()
+        Err { error: RecordError { key, cause: DecodeError { path } } }:
+          assert(key == "theme" and path == "$")
+        else: assert(false)
+      assert(theme.remove() is Ok)
+      assert((load_theme() ?? "error") == "system")
+      match storage::persistent<String>("denied").get()
+        Err { error: Denied }: assert(true)
+        else: assert(false)
+
+obj Records { submitted: Ref<Array<Change>> }
+
+impl storage::CollectionWrite for Records
+  fn commit(self, changes: Array<Change>) -> Result<Unit, StoreError>
+    self.submitted.update do(~submitted):
+      submitted = changes
+    Ok { value: Unit {} }
+
+impl storage::CollectionRead for Records
+  fn get(self, collection: String, key: String) -> Result<Optional<storage::Versioned<Bytes>>, StoreError>
+    if key != "one":
+      return Ok { value: None {} }
+    let row = storage::Versioned<Bytes> { value: "{\"n\":5}".to_bytes(), revision: "v1" }
+    Ok { value: Some { value: row } }
+
+  fn scan(self, collection: String, query: storage::Scan) -> Result<storage::Page<Bytes>, StoreError>
+    assert(query.reverse and query.limit == 50)
+    assert((query.prefix ?? "") == "p/")
+    let valid = storage::Entry<Bytes> { key: "p/one", value: "{\"n\":5}".to_bytes() }
+    let bad = storage::Entry<Bytes> { key: "p/two", value: "{\"n\":false}".to_bytes() }
+    if query.after is Some:
+      return Ok { value: storage::Page<Bytes> { entries: [valid, bad] } }
+    Ok { value: storage::Page<Bytes> { entries: [valid], next: "more" } }
+
+type Row = { n: i32 }
+let rows = storage::collection<Row>("rows", codec: storage::json<Row>())
+
+test "Scans preserve cursors and fail at the first invalid key with a field path"
+  with storage::CollectionRead = Records { submitted: Ref(Array<Change>()) }
+    assert((rows.get("missing") ?? Some { value: { n: 0 } }) is None)
+    let record = rows.get_versioned("one") ?? panic("read failed")
+    let row = record ?? panic("expected a value")
+    assert(row.revision == "v1" and row.value.n == 5)
+    let page = rows.scan(prefix: "p/", reverse: true) ?? panic("scan failed")
+    assert(page.entries.at(0).value.n == 5 and (page.next ?? "") == "more")
+    match rows.scan(prefix: "p/", after: page.next, reverse: true)
+      Err { error: RecordError { key, cause: DecodeError { path } } }:
+        assert(key == "p/two" and path == "$.n")
+      else: assert(false)
+
+test "A batch stages heterogeneous values and submits one ordered change list"
+  let store = Records { submitted: Ref(Array<Change>()) }
+  let ids = storage::collection<i64>("ids")
+  with storage::CollectionWrite = store
+    var batch = storage::Batch()
+    assert(batch.check_revision(rows, "one", "v1") is Ok)
+    assert(batch.set(rows, "one", { n: 7 }) is Ok)
+    assert(batch.insert(ids, "two", 42i64) is Ok)
+    assert(batch.remove(ids, "old") is Ok)
+    assert(store.submitted.get().is_empty())
+    assert(batch.commit() is Ok)
+    let changes = store.submitted.get()
+    assert(changes.len() == 4)
+    assert(changes.at(0) == Change::CheckRevision { collection: "rows", key: "one", revision: "v1" })
+    assert(changes.at(1) == Change::Put { collection: "rows", key: "one", value: "{\"n\":7}".to_bytes() })
+    let encoded = msgpack::encode(42i64) ?? panic("encode failed")
+    assert(changes.at(2) == Change::Insert { collection: "ids", key: "two", value: encoded })
+    assert(changes.at(3) == Change::Remove { collection: "ids", key: "old" })
+
+obj Local { priv code: String }
+
+test "A failed custom codec prevents a partial commit even if the error is ignored"
+  let codec = storage::Codec<Local> {
+    encode: (item) => Err { error: storage::CodecFailure { message: item.code } },
+    decode: (bytes) => Ok { value: Local { code: "demo" } }
+  }
+  let local = storage::collection<Local>("local", codec: codec)
+  let store = Records { submitted: Ref(Array<Change>()) }
+  with storage::CollectionWrite = store
+    var batch = storage::Batch()
+    batch.remove(rows, "old")
+    batch.insert(local, "key", Local { code: "bad" })
+    assert(batch.set(rows, "new", { n: 1 }) is Err)
+    match batch.commit()
+      Err { error: RecordError { key, cause: storage::CodecFailure { message } } }:
+        assert(key == "key" and message == "bad")
+      else: assert(false)
+    assert(store.submitted.get().is_empty())
+
+pub union StoredRow
+  Old { count: i32 }
+  Current { n: i32 }
+
+fn decode_row(bytes: Bytes) -> Result<Row, storage::CodecError>
+  let stored = storage::msgpack<StoredRow>().decode(bytes)?
+  match stored
+    Old { count }: Ok { value: { n: count } }
+    Current { n }: Ok { value: { n } }
+
+test "A migration codec reads a previous representation and writes the current one"
+  let wire = storage::msgpack<StoredRow>()
+  let codec = storage::Codec<Row> {
+    encode: (row) => wire.encode(StoredRow::Current { n: row.n }),
+    decode: decode_row
+  }
+  let old = wire.encode(StoredRow::Old { count: 5 }) ?? panic("encode failed")
+  let value = codec.decode(old) ?? panic("migration failed")
+  assert(value.n == 5)
+  let current = codec.encode(value) ?? panic("encode failed")
+  match wire.decode(current)
+    Ok { value: Current { n } }: assert(n == 5)
+    else: assert(false)

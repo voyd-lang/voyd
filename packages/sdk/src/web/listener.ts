@@ -29,6 +29,9 @@ export async function listen(options: ListenOptions): Promise<void> {
   signal.throwIfAborted();
   const requests = requestHandler(options);
   const server = createServer(requests.handle);
+  // Never truncate a later duplicate Cookie, Origin or CSRF header. Node's
+  // total request header byte limit remains in effect.
+  if (options.router.options.services) server.maxHeadersCount = 0;
   const stop = () => {
     server.close();
     server.closeAllConnections();
@@ -80,7 +83,13 @@ function requestHandler({ router, signal, onRequestError }: ListenOptions) {
         send(response, await router.respond(request, lifetime, match));
       } catch (error) {
         if (!signal.aborted && !lifetime?.aborted)
-          fail(response, error, onRequestError);
+          fail(
+            response,
+            router.options.services?.redact
+              ? new Error("Request failed")
+              : error,
+            onRequestError,
+          );
         if (!lifetime) request.resume();
       } finally {
         if (lifetime && state) {
@@ -119,22 +128,18 @@ function fail(
 function send(response: ServerResponse<IncomingMessage>, reply: Reply): void {
   if (response.destroyed) return;
   const { status, body, contentType, allow } = reply;
-  if (status === 204 || status === 205 || status === 304) {
-    response.statusCode = status;
-    response.setHeader("X-Content-Type-Options", "nosniff");
-    response.end();
-    return;
-  }
-  const headers = [
-    "X-Content-Type-Options",
-    "nosniff",
-    "Content-Type",
-    contentType,
-    "Content-Length",
-    String(Buffer.byteLength(body)),
-  ];
+  const headers = ["X-Content-Type-Options", "nosniff"];
+  for (const [key, value] of reply.headers ?? []) headers.push(key, value);
+  const empty = status === 204 || status === 205 || status === 304;
+  if (!empty)
+    headers.push(
+      "Content-Type",
+      contentType,
+      "Content-Length",
+      String(Buffer.byteLength(body)),
+    );
   if (status === 413) headers.push("Connection", "close");
   if (allow) headers.push("Allow", allow);
   response.writeHead(status, headers);
-  response.end(response.req.method === "HEAD" ? undefined : body);
+  response.end(empty || response.req.method === "HEAD" ? undefined : body);
 }

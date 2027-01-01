@@ -2,6 +2,11 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type CompileSuccessResult, grant } from "@voyd-lang/sdk";
 import {
+  browserAuth,
+  memoryStorage,
+  stepUpError,
+} from "@voyd-lang/sdk/browser";
+import {
   hydrateVxProgram,
   mountVxProgram,
   renderVxPage,
@@ -232,6 +237,226 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
   await vi.waitFor(() =>
     expect(container.textContent).toContain("First ferry"),
   );
+  await shutdown(app);
+});
+
+it("resumes after hydration and replaces stale viewer reads on auth invalidation", async () => {
+  const program = await compile(`
+use pkg::auth
+use pkg::auth::SignIn
+use std::storage
+use std::vx::all
+
+union Model
+  Viewer { text: String }
+  Pending { step: SignIn }
+
+union Msg
+  Refresh { initial: bool }
+  Loaded { text: String }
+
+fn subscriptions(model: Model) -> Sub<Msg>
+  sub::invalidations<Msg>("auth") do(initial):
+    Msg::Refresh { initial }
+
+fn viewer() -> String
+  match auth::current()
+    Err: "Retry"
+    Ok { value }:
+      match value
+        None: "Anonymous"
+        Some { value }:
+          let user = value.user_id
+          match storage::persistent<String>("theme").get()
+            Err: "Retry"
+            Ok { value }: user + " " + (value ?? "light")
+
+fn update(model: Model, msg: Msg) -> Model
+  match model
+    Pending: return model
+    Viewer: void
+  match msg
+    Refresh { initial }:
+      if initial:
+        match auth::resume()
+          Err: return Model::Viewer { text: "Retry" }
+          Ok { value }:
+            match value
+              None: void
+              Some { value }:
+                match value
+                  SignedIn: void
+                  else: return Model::Pending { step: value }
+      perform_latest<Msg>("viewer") do:
+        Msg::Loaded { text: viewer() }
+      Model::Viewer { text: "Loading" }
+    Loaded { text }: Model::Viewer { text }
+
+fn view(model: Model) -> Html
+  match model
+    Viewer { text }: <p>{text}</p>
+    Pending: <p>Complete sign in</p>
+
+pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::PersistentRead) -> void
+  run<Model, Msg>(init: () => Model::Viewer { text: seed }, update: update, view: view, subscriptions: subscriptions)
+`);
+  for (const isolation of [undefined, "worker"] as const) {
+    const { win, container } = host();
+    vi.stubGlobal("window", win);
+    const auth = browserAuth();
+    const db = memoryStorage();
+    const requests: Array<(reply?: object) => void> = [];
+    const fetch = vi.spyOn(win, "fetch").mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          requests.push((reply) => {
+            const value = reply
+              ? { $variant: "Some", value: reply }
+              : { $variant: "None" };
+            const result = JSON.stringify({ $variant: "Ok", value });
+            resolve(
+              new win.Response(JSON.stringify({ result }), {
+                headers: { "Content-Type": "application/json" },
+              }),
+            );
+          });
+        }),
+    );
+    const next = async (index: number, action: string) => {
+      await vi.waitFor(() => expect(requests).toHaveLength(index + 1));
+      expect(fetch.mock.calls[index][0]).toBe("https://vx.test/auth/" + action);
+      return requests[index];
+    };
+    container.innerHTML = "<p>Public</p>";
+    const original = container.firstChild;
+    const mismatch = vi.fn();
+    const options = {
+      container,
+      program,
+      isolation,
+      grants: [...auth.grants, db.persistent[0]],
+      invalidations: { auth },
+    };
+    let app = hydrateVxProgram({
+      ...options,
+      version: 1,
+      seed: { version: 1, value: "Public" },
+      onHydrationMismatch: mismatch,
+    });
+    try {
+      await app.ready;
+      const resume = await next(0, "resume");
+      expect(mismatch).not.toHaveBeenCalled();
+      expect(container.firstChild).toBe(original);
+      expect(container.textContent).toBe("Public");
+      resume();
+      const expires_at_ms = String(Date.now() + 60_000);
+      const session = { user_id: "Ada", expires_at_ms };
+      (await next(1, "current"))(session);
+      await vi.waitFor(() => expect(container.textContent).toBe("Ada light"));
+      win.dispatchEvent(new win.Event("focus"));
+      const stale = await next(2, "current");
+      expect(container.textContent).toBe("Loading");
+      auth.invalidate();
+      const fresh = await next(3, "current");
+      expect(fetch.mock.calls[2][1]?.signal?.aborted).toBe(true);
+      fresh();
+      await vi.waitFor(() => expect(container.textContent).toBe("Anonymous"));
+      stale(session);
+      await app.idle();
+      expect(container.textContent).toBe("Anonymous");
+      expect(app.stats().subscriptions).toBe(1);
+      await shutdown(app);
+
+      app = mountVxProgram({
+        ...options,
+        entryName: "restore",
+        args: ["Public"],
+      });
+      await app.ready;
+      (await next(4, "resume"))({
+        $variant: "VerifyFactor",
+        challenge: {
+          id: "pending",
+          methods: [{ $variant: "Totp" }],
+          expires_at_ms,
+        },
+      });
+      await app.idle();
+      auth.invalidate();
+      await Promise.resolve();
+      await app.idle();
+      expect(container.textContent).toBe("Complete sign in");
+      expect(fetch).toHaveBeenCalledTimes(5);
+      await shutdown(app);
+    } finally {
+      await app.dispose().finally(() => {
+        auth.dispose();
+        db.close();
+        vi.unstubAllGlobals();
+      });
+    }
+  }
+}, 15_000);
+
+it("gives the caller a validated step-up challenge without replaying the write", async () => {
+  const program = await compile(`
+use pkg::auth::AuthError
+use std::json
+use std::vx::all
+
+@derive(Messages)
+union Msg
+  Export
+
+fn update(model: String, msg: Msg) -> String
+  match browser::ApiWrite::post("/api/export", "{}")
+    Ok: "Saved"
+    Err { error }:
+      match json::decode<AuthError>(error)
+        Ok { value: StepUpRequired { challenge } }: "Verify " + challenge.id
+        else: "Denied"
+
+fn view(model: String) -> Html
+  <button on_click={() => Msg::export()}>{model}</button>
+
+pub fn main(): (AppRuntime, browser::ApiWrite) -> void
+  run(init: () => "Export", update: update, view: view)
+`);
+  const { win, container } = host();
+  const body = JSON.stringify({
+    $variant: "StepUpRequired",
+    challenge: {
+      id: "c2",
+      methods: [{ $variant: "Passkey" }],
+      expires_at_ms: String(Date.now() + 60_000),
+    },
+  });
+  const fetch = vi
+    .spyOn(win, "fetch")
+    .mockResolvedValueOnce(
+      new win.Response(body, {
+        status: 403,
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+      }),
+    )
+    .mockResolvedValueOnce(new win.Response(body, { status: 403 }));
+  const app = mountVxProgram({
+    program,
+    container,
+    services: ["api.write"],
+    onForbidden: stepUpError,
+  });
+  await app.ready;
+  const button = container.querySelector("button")!;
+  button.click();
+  await app.idle();
+  expect(button.textContent).toBe("Verify c2");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  button.click();
+  await app.idle();
+  expect(button.textContent).toBe("Denied");
+  expect(fetch).toHaveBeenCalledTimes(2);
   await shutdown(app);
 });
 
@@ -484,6 +709,7 @@ it("keeps the starter editable during loads, ignores stale answers and retries h
 
 async function tipStarter(write: boolean) {
   const { win, container } = host();
+  const onUnauthorized = vi.fn();
   const requests: Array<(body: string, status?: number) => void> = [];
   const fetch = vi.spyOn(win, "fetch").mockImplementation(
     () =>
@@ -498,6 +724,7 @@ async function tipStarter(write: boolean) {
     program: await starter(),
     entryName: "restore",
     args: [home],
+    onUnauthorized,
     services: write
       ? ["routing", "api.read", "api.write"]
       : ["routing", "api.read"],
@@ -524,11 +751,12 @@ async function tipStarter(write: boolean) {
   expect(container.querySelector("section button")).toBeNull();
   first(JSON.stringify({ text: "First", saved: false }));
   await vi.waitFor(() => expect(save().textContent).toBe("Save tip"));
-  return { container, app, ask, save, next, fetch };
+  return { container, app, ask, save, next, fetch, onUnauthorized };
 }
 
 it("confirms an optimistic save, rejects stale reads and rolls back HTTP and decoding errors", async () => {
-  const { container, app, ask, save, next, fetch } = await tipStarter(true);
+  const { container, app, ask, save, next, fetch, onUnauthorized } =
+    await tipStarter(true);
   ask();
   const stale = await next(2);
   save().click();
@@ -539,9 +767,11 @@ it("confirms an optimistic save, rejects stale reads and rolls back HTTP and dec
     {
       method: "POST",
       mode: "same-origin",
+      credentials: "same-origin",
+      cache: "no-store",
       redirect: "error",
       body: '{"saved":true}',
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", "X-Voyd-CSRF": "1" },
     },
   ]);
   expect(save().getAttribute("aria-pressed")).toBe("true");
@@ -556,6 +786,7 @@ it("confirms an optimistic save, rejects stale reads and rolls back HTTP and dec
   for (const [count, status, problem] of [
     [4, 403, "403"],
     [5, 200, "Unexpected API response"],
+    [6, 401, "401"],
   ] as const) {
     save().click();
     const fail = await next(count);
@@ -564,10 +795,18 @@ it("confirms an optimistic save, rejects stale reads and rolls back HTTP and dec
     await vi.waitFor(() => expect(container.textContent).toContain(problem));
     expect(save().textContent).toBe("Saved");
     expect(save().disabled).toBe(false);
+    expect(onUnauthorized).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
   }
   ask();
-  const recheck = await next(6);
-  expect(fetch.mock.calls[5][1]?.method).toBe("GET");
+  const recheck = await next(7);
+  expect(fetch.mock.calls[6][1]).toMatchObject({
+    method: "GET",
+    mode: "same-origin",
+    credentials: "same-origin",
+    cache: "no-store",
+    redirect: "error",
+  });
+  expect(fetch.mock.calls[6][1]?.headers).not.toHaveProperty("X-Voyd-CSRF");
   recheck(JSON.stringify({ text: "Revalidated", saved: false }));
   await vi.waitFor(() =>
     expect(container.textContent).toContain("Revalidated"),

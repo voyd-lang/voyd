@@ -74,3 +74,89 @@ pub fn html(markup: String, { status: i32 = 200 }) -> Response
 
 pub fn no_content() -> Response
   text("", status: 204)
+
+/// The host rejected a staged change. An ungranted capability fails at dispatch.
+pub union WebError
+  Denied
+  InvalidName
+  InvalidValue
+  LimitExceeded
+
+/// Host-only cookies with no Domain attribute. max_age is in seconds.
+pub obj CookieOptions {
+  path: String,
+  secure: bool,
+  http_only: bool,
+  same_site: String,
+  max_age?: i32
+}
+
+/// Read individual cookies explicitly exposed to this application.
+@capability(id: "voyd.web.cookies.read")
+pub trait CookieRead
+  @operation(id: "voyd.web.cookies.get")
+  fn get(self, name: String) -> Optional<String>
+
+/// Stage Set-Cookie fields on a successful response.
+@capability(id: "voyd.web.cookies.write")
+pub trait CookieWrite
+  @operation(id: "voyd.web.cookies.set")
+  fn set(self, name: String, value: String, options: CookieOptions) -> Result<Unit, WebError>
+
+  @operation(id: "voyd.web.cookies.remove")
+  fn remove(self, name: String, options: CookieOptions) -> Result<Unit, WebError>
+
+pub type Cookies = CookieRead & CookieWrite
+
+pub mod cookies
+  use super::{ CookieOptions, CookieRead, CookieWrite, WebError }
+
+  /// Use Strict, Lax or None. SameSite=None also requires Secure.
+  pub fn options({
+    path: String = "/",
+    secure: bool = true,
+    http_only: bool = true,
+    same_site: String = "Lax",
+    max_age?: i32
+  }) -> CookieOptions
+    CookieOptions { path, secure, http_only, same_site, max_age }
+
+  /// Missing, ambiguous and unapproved names all yield None.
+  pub fn get(name: String): CookieRead -> Optional<String>
+    CookieRead::get(name)
+
+  pub fn set(name: String, value: String, { options: CookieOptions = options() }): CookieWrite -> Result<Unit, WebError>
+    CookieWrite::set(name, value, options)
+
+  /// Expire a cookie at its original path.
+  pub fn remove(name: String, { options: CookieOptions = options() }): CookieWrite -> Result<Unit, WebError>
+    CookieWrite::remove(name, options)
+
+/// Write allowlisted response headers. Cookies and redirects have dedicated grants.
+@capability(id: "voyd.web.headers")
+pub trait ResponseHeaders
+  @operation(id: "voyd.web.headers.set")
+  fn set(self, name: String, value: String) -> Result<Unit, WebError>
+
+  @operation(id: "voyd.web.headers.append")
+  fn append(self, name: String, value: String) -> Result<Unit, WebError>
+
+pub mod headers
+  use super::{ ResponseHeaders, WebError }
+
+  pub fn set(name: String, value: String): ResponseHeaders -> Result<Unit, WebError>
+    ResponseHeaders::set(name, value)
+
+  pub fn append(name: String, value: String): ResponseHeaders -> Result<Unit, WebError>
+    ResponseHeaders::append(name, value)
+
+/// Permission to return a same-origin redirect.
+@capability(id: "voyd.web.redirects")
+pub trait Redirect
+  @operation(id: "voyd.web.redirect")
+  fn redirect(self, location: String, status: i32) -> void
+
+/// Redirect to a local path. The host rejects non-local destinations.
+pub fn redirect(location: String, { status: i32 = 303 }): Redirect -> Response
+  Redirect::redirect(location, status)
+  text("", status: status)

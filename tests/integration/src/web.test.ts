@@ -12,6 +12,7 @@ import {
   type ServeWebAppOptions,
   type ServeWebAppSuccessResult,
 } from "@voyd-lang/sdk";
+import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
 import { expect, it } from "vitest";
 
 const fixture = (name: string) =>
@@ -639,5 +640,285 @@ it("applies the DTO wire contract and body limit before running the handler", as
     await expect(app.closed).rejects.toMatchObject({
       name: "CancelledRunError",
     });
+  }
+});
+
+it("isolates per-request grants and commits validated fields after successful encoding", async () => {
+  const errors: unknown[] = [];
+  const paused = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  const app = await start({
+    source: `
+use pkg::web::all
+
+@capability(id: "voyd.test.scope")
+trait Scope
+  @operation(id: "voyd.test.scope.name")
+  fn name(self) -> String
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/view/:id") do(req: { params: { id: String } }):
+      let old = cookies::get("theme") ?? "missing"
+      let hidden = cookies::get("__Host-voyd-session") ?? "hidden"
+      cookies::set("theme", req.params.id)
+      headers::set("X-View", "replace")
+      let name = Scope::name()
+      headers::set("x-view", name)
+      headers::append("X-View", "end")
+      cookies::remove("legacy", options: cookies::options(path: "/view"))
+      json({ name, old, hidden })
+    get("/empty") do:
+      cookies::set("theme", "light", options: cookies::options(max_age: 90))
+      headers::set("x-view", "empty")
+      no_content()
+    get("/validate") do(req: { query: { value: String } }):
+      let a = cookies::set("theme", req.query.value)
+      let b = headers::set("X-View", req.query.value)
+      let c = cookies::set("__Host-voyd-session", "forged")
+      let d = headers::append("Set-Cookie", "forged=yes")
+      json({ a, b, c, d })
+    get("/go") do(req: { query: { to: String } }):
+      cookies::remove("legacy")
+      redirect(req.query.to)
+    get("/fail") do:
+      cookies::set("theme", "bad")
+      headers::set("x-view", "bad")
+      text("bad", status: 999)
+`,
+    web: { cookies: ["theme", "legacy"], headers: ["X-View"], redirects: true },
+    auth: {
+      async handle() {
+        throw new Error("unexpected auth call");
+      },
+    },
+    requestGrants({ method, path, route, params }) {
+      if (route !== "/view/:id") return [];
+      const id = params.get("id");
+      return [
+        grant.handler("voyd.test.scope.name", async (control) => {
+          if (id === "one") {
+            paused.resolve();
+            await release.promise;
+          }
+          return control.tail(method + " " + path);
+        }),
+      ];
+    },
+    onRequestError: (error) => errors.push(error),
+  });
+  try {
+    const view = async (id: string, cookie: string, old: string) => {
+      const response = await fetch(app.url + "/view/" + id + "?q=secret", {
+        headers: { cookie: cookie + "; __Host-voyd-session=secret" },
+      });
+      const name = "GET /view/" + id;
+      expect(await response.json()).toEqual({ name, old, hidden: "hidden" });
+      expect(response.headers.get("x-view")).toBe(name + ", end");
+      expect(response.headers.getSetCookie()).toEqual([
+        "theme=" + id + "; Path=/; Secure; HttpOnly; SameSite=Lax",
+        "legacy=; Path=/view; Secure; HttpOnly; SameSite=Lax; Max-Age=0",
+      ]);
+    };
+    const one = view("one", "theme=dark", "dark");
+    await Promise.race([paused.promise, one]);
+    await view("two", "theme=a; theme=b", "missing");
+    release.resolve();
+    await one;
+    const empty = await fetch(app.url + "/empty");
+    expect(empty.status).toBe(204);
+    expect(empty.headers.get("x-view")).toBe("empty");
+    expect(empty.headers.getSetCookie()).toEqual([
+      "theme=light; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=90",
+    ]);
+    const invalid = await fetch(app.url + "/validate?value=bad%0D%0AX%3Ayes");
+    const failure = (kind: string) => ({
+      $variant: "Err",
+      error: { $variant: kind },
+    });
+    expect(await invalid.json()).toEqual({
+      a: failure("InvalidValue"),
+      b: failure("InvalidValue"),
+      c: failure("InvalidName"),
+      d: failure("InvalidName"),
+    });
+    expect(invalid.headers.getSetCookie()).toEqual([]);
+    expect(invalid.headers.has("x-view")).toBe(false);
+    const go = await fetch(app.url + "/go?to=/ok", { redirect: "manual" });
+    expect(go.status).toBe(303);
+    expect(go.headers.get("location")).toBe("/ok");
+    expect(go.headers.getSetCookie()).toHaveLength(1);
+    for (const path of [
+      "/fail",
+      "/go?to=//evil",
+      "/go?to=/%5Cevil",
+      "/go?to=/hi%0A",
+    ]) {
+      const response = await fetch(app.url + path, { redirect: "manual" });
+      expect(response.status).toBe(500);
+      expect(response.headers.getSetCookie()).toEqual([]);
+      expect(response.headers.has("x-view")).toBe(false);
+      expect(response.headers.has("location")).toBe(false);
+    }
+    expect(errors.map(String)).toEqual(Array(4).fill("Error: Request failed"));
+    const duplicate = await new Promise<number | undefined>(
+      (resolve, reject) => {
+        httpRequest(
+          app.url + "/empty",
+          {
+            headers: { "X-Voyd-CSRF": ["1", "1"] },
+          },
+          (response) => {
+            response.resume();
+            resolve(response.statusCode);
+          },
+        )
+          .on("error", reject)
+          .end();
+      },
+    );
+    expect(duplicate).toBe(400);
+  } finally {
+    release.resolve();
+    await app.close();
+  }
+});
+
+it("rejects malformed or reserved web grants before serving", async () => {
+  for (const web of [
+    null,
+    [],
+    { cookie: ["theme"] },
+    { cookies: null },
+    { redirects: 1 },
+    { cookies: ["__HOST-secret"] },
+    { cookies: ["__Secure-foo"] },
+    { headers: ["Set-Cookie"] },
+    { headers: ["X-a", "x-A"] },
+    { headers: ["X-Accel-Redirect"] },
+    { headers: ["Location"] },
+  ]) {
+    await expect(
+      sdk.serveWebModule({
+        wasm: new Uint8Array(),
+        web: web as ServeWebAppOptions["web"],
+      }),
+    ).rejects.toThrow(TypeError);
+  }
+  await expect(
+    start({
+      web: { cookies: ["theme"] },
+      source: `
+use pkg::web::all
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/raw") do(req: { headers: { cookie: String } }):
+      req.headers.cookie
+`,
+    }),
+  ).rejects.toThrow(/Reserved request header cookie/);
+});
+
+it("keeps client credentials out of server grants and rejects malformed auth payloads before invoking the provider", async () => {
+  const client = grant.handler("voyd.auth.client.invoke", (control) =>
+    control.tail("private"),
+  );
+  const interfaceId = "tests:web/provider@1";
+  const adapter = defineVoydPackageAdapter(
+    {
+      abiVersion: 1,
+      packageName: "tests-web",
+      functions: [
+        {
+          kind: "sync",
+          interfaceId,
+          functionName: "read",
+          capabilities: [],
+          params: [],
+          result: { kind: "string" },
+        },
+      ],
+    },
+    { [interfaceId]: { read: () => "private" } },
+  );
+  for (const entry of [client, grant.adapter(adapter, { grants: [client] })]) {
+    await expect(
+      sdk.serveWebModule({
+        wasm: new Uint8Array(),
+        request: { grants: [entry] },
+      }),
+    ).rejects.toThrow(/AuthClient/);
+  }
+  const calls: unknown[] = [];
+  const app = await start({
+    source: `
+use pkg::web::all
+use pkg::auth::AuthService
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    post("/auth/current") do(req: { body: { payload: String } }):
+      AuthService::execute("current", req.body.payload, "closed", "required")
+    get("/client") do:
+      "public"
+`,
+    requestGrants: ({ route }) => (route === "/client" ? [client] : []),
+    auth: {
+      async handle(input) {
+        calls.push(input);
+        throw new Error("secret host error");
+      },
+    },
+  });
+  try {
+    expect((await fetch(app.url + "/client")).status).toBe(500);
+    const send = async (payload: string) => {
+      const response = await fetch(app.url + "/auth/current?q=secret", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          cookie: "__Host-voyd-session=abc",
+          origin: "https://example.com",
+          "x-voyd-csrf": "1",
+        },
+        body: JSON.stringify({ payload }),
+      });
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      return response.json();
+    };
+    for (const payload of [
+      "[]",
+      '{"x":1,"\\u0078":2}',
+      '{"x":{"\\ud800":1}}',
+      '{"x":["\\udfff"]}',
+      '{"x":1e999}',
+      '{"x":' + "[".repeat(120) + "0" + "]".repeat(120) + "}",
+      '{"x":"' + "z".repeat(128 * 1024) + '"}',
+    ])
+      expect(await send(payload)).toEqual({
+        $variant: "Err",
+        error: { $variant: "Forbidden" },
+      });
+    expect(calls).toHaveLength(0);
+    expect(await send('{"origin":"forged","value":"\\ud834\\udd1e"}')).toEqual({
+      $variant: "Err",
+      error: { $variant: "Unavailable" },
+    });
+    expect(calls).toMatchObject([
+      {
+        method: "POST",
+        path: "/auth/current",
+        cookie: "__Host-voyd-session=abc",
+        origin: "https://example.com",
+        csrf: "1",
+        registration: "closed",
+        mfa: "required",
+        action: "current",
+        payload: { origin: "forged", value: "𝄞" },
+      },
+    ]);
+  } finally {
+    await app.close();
   }
 });

@@ -85,5 +85,11 @@ pub fn location_changes<M>(key: String, decode: fn(Location): () -> M) -> Sub<M>
 pub fn storage_changes<M>(key: String, decode: fn(StorageChange): () -> M) -> Sub<M>
   source<M>(key, "storage", decode: (event) => decode(event.storage ?? panic("Missing storage change")))
 
+/// Observe a named host invalidation source. Receive true once after mounting
+/// or hydrating, then false whenever the host asks the app to read fresh data.
+/// The signal carries no data. Read values through explicitly granted effects.
+pub fn invalidations<M>(key: String, decode: fn(bool): () -> M) -> Sub<M>
+  source<M>(key, "invalidation", decode: (event) => decode(event.flag ?? false))
+
 pub fn broadcasts<M>(key: String, channel: String, decode: fn(String): () -> M) -> Sub<M>
   source<M>(key, "broadcast", config: channel, decode: (event) => decode(event.text ?? ""))

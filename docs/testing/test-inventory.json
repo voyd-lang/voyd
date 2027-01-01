@@ -30,6 +30,12 @@
     "rationale": "The playground owns preview state, output capture, source links and safe defaults for bundled examples."
   },
   {
+    "file": "packages/auth/src/auth.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "The public authentication API must preserve typed challenges, policy values and errors across its client and server operations."
+  },
+  {
     "file": "packages/compiler/__tests__/aggregates.test.ts",
     "owner": "compiler-implementation",
     "disposition": "compiler-local-with-portable-signal",
@@ -156,6 +162,12 @@
     "rationale": "The SDK separates installed metadata discovery from execution and rejects conflicting package providers."
   },
   {
+    "file": "packages/sdk/src/__tests__/auth-browser.test.ts",
+    "owner": "sdk-contract",
+    "disposition": "sdk-local",
+    "rationale": "The browser adapter must protect the session transport and handle sign-in, passkeys, invalidation and stale responses."
+  },
+  {
     "file": "packages/sdk/src/__tests__/browser-bundle.test.ts",
     "owner": "sdk-contract",
     "disposition": "sdk-local",
@@ -180,16 +192,34 @@
     "rationale": "SDK option normalization and virtual source isolation must agree between browser and Node entry points."
   },
   {
+    "file": "packages/sdk/src/storage/__tests__/providers.test.ts",
+    "owner": "sdk-contract",
+    "disposition": "sdk-local",
+    "rationale": "Browser and memory providers must agree on key lifetimes, ordered cursor paging, revision checks and atomic changes."
+  },
+  {
     "file": "packages/std/src/library.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",
     "rationale": "Native tests exercise library algorithms for text, numeric conversions, containers, typed JSON and local capability substitutions."
   },
   {
+    "file": "packages/std/src/storage.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "Typed storage must encode keys and collections, report damaged records and preserve failed batch preconditions."
+  },
+  {
     "file": "packages/std/src/vx.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",
     "rationale": "The static renderer owns document structure, metadata escaping, depth limits and separation from fragment rendering."
+  },
+  {
+    "file": "packages/storage-lmdb/src/__tests__/provider.test.ts",
+    "owner": "package-unit",
+    "disposition": "package-local",
+    "rationale": "The LMDB worker must preserve scoped records across restarts, enforce revisions and roll back conflicts."
   },
   {
     "file": "packages/voyd_semver/src/pkg.test.voyd",

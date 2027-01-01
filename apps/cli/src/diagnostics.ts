@@ -129,10 +129,27 @@ function describeDenial(
       lines.push(`Delegate ${grant.names[0]} only to ${via} in --grants.`);
     else if (grant)
       lines.push(`To grant this operation, use ${prefix} ${grant.names[0]}`);
-    else lines.push("This operation requires a host implementation.");
+    const provider = providerHint(operation.id, request);
+    if (provider) lines.push(provider);
+    else if (!grant)
+      lines.push("This operation requires a host implementation.");
   } else if (service === "web_serve")
     lines.push("Use voyd serve to grant an HTTP listener.");
   return lines.join("\n");
+}
+
+export function providerHint(id: string, request: boolean) {
+  if (id.startsWith("voyd.std.storage."))
+    return "Choose a storage provider with --storage <file> at execution.";
+  if (!request) return;
+  if (id.startsWith("voyd.auth.request.") || id === "voyd.auth.server.execute")
+    return "Bind the request authentication service with serve --auth <file>.";
+  if (
+    id.startsWith("voyd.web.cookies.") ||
+    id.startsWith("voyd.web.headers.") ||
+    id === "voyd.web.redirect"
+  )
+    return "Configure request permissions with serve --web <file>.";
 }
 
 export const runtimeSpan = (error: unknown): Span | undefined => {

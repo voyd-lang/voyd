@@ -48,6 +48,61 @@ Call `await app.dispose()` when the container leaves the page. `await app.outcom
 
 For [managed hydration](../reference/docs/language.md#hydrate-a-server-rendered-view), project a static tree in Voyd and call `renderVxPage` with the public seed. Use `hydrateVxProgram` with a matching schema version and a restore entry. The browser reconstructs local callbacks. Keep private fields out of the seed.
 
+### Session changes and typed storage
+
+Give the mount SDK grants for [`pkg::auth`](../auth/README.md) and [`std::storage`](../std/README.md). To receive a notice when the session may have changed, also register the auth client under a stable key. These options work with both mount and hydration, in the page or with worker isolation.
+
+```ts
+import { browserAuth, indexedDbStorage, stepUpError } from "@voyd-lang/sdk/browser"
+import { mountVxProgram } from "@voyd-lang/vx-dom/browser"
+
+const auth = browserAuth()
+const db = indexedDbStorage({ namespace: "reader" })
+const app = mountVxProgram({
+  container,
+  program,
+  grants: [...auth.grants, db.persistent[0]],
+  invalidations: { auth },
+  services: ["api.read"],
+  onUnauthorized: auth.invalidate,
+  onForbidden: stepUpError,
+})
+```
+
+Here the app can read persistent preferences. Spread `...db.persistent` to allow writes too. The separate VX `storage` service allows direct access to the origin's Web Storage. Leave it off when using only the typed provider. Keep credentials, recovery codes and enrollment secrets out of storage, public seeds and serialized views.
+
+At the root of the app, pass `subscriptions: subscriptions` to `run`. Add `Refresh { initial: bool }` to `Msg`.
+
+```voyd
+fn subscriptions(model: Model) -> Sub<Msg>
+  sub::invalidations<Msg>("auth") do(initial):
+    Msg::Refresh { initial }
+```
+
+VX sends `true` once when it installs the subscription after rendering or hydrating. Keep the subscription active across redraws. In `update`, call `auth::resume()` on that first message and wait for the result before starting cancellable reads. Preserve a pending email or MFA step in local state across invalidations. Finish it before loading the viewer.
+
+For a completed or absent flow, clear the old viewer and use `perform_latest<Msg>("viewer")` to run `auth::current()` and any dependent profile lookup together. A later `false` asks for the same fresh read and supersedes stale work. Only `Ok(None)` confirms an anonymous session. Offer a retry on errors. The signal carries no identity or credentials.
+
+Removing the subscription or calling `await app.dispose()` unsubscribes the listener. The host owns the providers. Call `auth.dispose()` and `db.close()` after their last mount finishes.
+
+### Protected API calls
+
+`api.read` grants GET access under `/api/`. Grant `api.write` only to code trusted to send authenticated JSON POST requests to **every** endpoint under that prefix. Both use same-origin credentials, bypass the browser's HTTP cache and reject redirects. Writes include `X-Voyd-CSRF: 1`. Keep the auth routes at `/auth` or another prefix outside `/api/` so that only the auth client grant provides access to those operations. Check identity and permissions on the server for each action.
+
+The optional `onUnauthorized` callback receives no data and runs on HTTP 401. With `onForbidden: stepUpError`, a 403 JSON response from `auth::web::require_recent_mfa` can deliver a validated challenge to the calling Voyd code. Use `ssr::post` for step-up, including sensitive reads. The service requires the configured Origin and CSRF header on every step-up request. Inspect the returned error string to distinguish a challenge from an ordinary denial.
+
+```voyd
+use pkg::auth::{ AuthError, Challenge }
+use std::json
+
+fn required_challenge(error: String) -> Optional<Challenge>
+  match json::decode<AuthError>(error)
+    Ok { value: StepUpRequired { challenge } }: Some { value: challenge }
+    else: None {}
+```
+
+Show the user the offered methods. Pass `challenge.id` to `auth::mfa::verify_totp` or `auth::mfa::verify_passkey` and wait for success. Let the user retry the action explicitly. VX never replays the rejected write.
+
 ## Portable views
 
 A static renderer, JavaScript-owned application or web server can use a portable tree where every message is serializable. For example, the following controls send one of two messages.

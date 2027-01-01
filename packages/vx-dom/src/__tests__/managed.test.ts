@@ -167,6 +167,94 @@ it("requires read access to observe location and storage changes", () => {
   }
 });
 
+it("allows only named invalidations and sends no host data to the guest", async () => {
+  const queue = createQueue(8);
+  const fail = vi.fn();
+  const unsubscribe = vi.fn();
+  const subscribe = vi.fn((notify: () => void) => {
+    notify();
+    return unsubscribe;
+  });
+  const signals = Object.create({ inherited: { subscribe } });
+  signals.auth = { subscribe };
+  const subs = createSubscriptions({
+    container: document.body,
+    queue,
+    services: new Set(),
+    invalidations: signals,
+    fail,
+  });
+  const auth = { ...source, key: "auth", kind: "invalidation", millis: 0 };
+  for (const key of ["inherited", "constructor", "missing"])
+    expect(() => subs.validate(frame(click, [{ ...auth, key }]))).toThrow(
+      /Missing VX invalidation source/,
+    );
+  expect(() =>
+    subs.validate(frame(click, [{ ...auth, config: "other" }])),
+  ).toThrow(/configuration/);
+  const initial = frame(click, [auth]);
+  subs.validate(initial);
+  queue.present(1);
+  subs.commit(initial);
+  expect(queue.stats().queued).toBe(1);
+  expect((await queue.receive()).event).toMatchObject({
+    frame: 1,
+    data: { flag: true },
+  });
+  queue.present(2);
+  subs.commit({ ...frame(click, [{ ...auth, slot: 2 }]), id: 2 });
+  expect(subscribe).toHaveBeenCalledOnce();
+  const notify = subscribe.mock.calls[0][0];
+  Reflect.apply(notify, undefined, ["private data"]);
+  expect((await queue.receive()).event).toEqual({
+    $variant: "Control",
+    frame: 2,
+    slot: 2,
+    data: {
+      input: { event: "invalidation", value: "", checked: false },
+      flag: false,
+    },
+  });
+  queue.present(3);
+  subs.commit({ ...frame(click, []), id: 3 });
+  notify();
+  subs.dispose();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+  expect(queue.stats().queued).toBe(0);
+  expect(fail).not.toHaveBeenCalled();
+});
+
+it("retires every invalidation listener if a provider fails during cleanup", () => {
+  const queue = createQueue(8);
+  const unsubscribe = vi.fn();
+  const subs = createSubscriptions({
+    container: document.body,
+    queue,
+    services: new Set(),
+    invalidations: {
+      broken: {
+        subscribe: () => () => {
+          throw new Error("Broken provider");
+        },
+      },
+      auth: { subscribe: () => unsubscribe },
+    },
+    fail: vi.fn(),
+  });
+  const event = { ...source, kind: "invalidation", millis: 0 };
+  const initial = frame(click, [
+    { ...event, key: "broken" },
+    { ...event, key: "auth", slot: 2 },
+  ]);
+  subs.validate(initial);
+  queue.present(1);
+  subs.commit(initial);
+  expect(() => subs.dispose()).toThrow(AggregateError);
+  expect(subs.size()).toBe(0);
+  subs.dispose();
+  expect(unsubscribe).toHaveBeenCalledOnce();
+});
+
 it("requires an ordered presentation with a complete tree and contiguous handler slots", () => {
   const valid = frame();
   expect(decodePresentation(valid, 0)).toMatchObject({

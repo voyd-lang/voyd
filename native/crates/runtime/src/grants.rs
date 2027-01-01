@@ -24,6 +24,7 @@ struct StandardOperation {
 #[derive(serde::Deserialize)]
 struct Standard {
     operations: Vec<StandardOperation>,
+    services: Vec<StandardOperation>,
     grants: Vec<StandardGrant>,
 }
 
@@ -66,6 +67,19 @@ pub struct Grants {
     pub delegated: bool,
 }
 impl Grants {
+    /// Share configured providers, while isolating a request's added grants
+    /// and cancellation from the server and its other requests.
+    pub fn for_request(&self) -> Self {
+        Self {
+            request_scope: true,
+            cancellation: self
+                .cancellation
+                .as_ref()
+                .map(CancellationToken::child_token),
+            ..self.clone()
+        }
+    }
+
     /// Signal cooperative cancellation without dropping the runtime future.
     /// Each run gets a child token so a guest exit cannot cancel another run.
     pub fn cancellation(&mut self) -> CancellationToken {
@@ -139,18 +153,22 @@ impl Grants {
 
     pub(crate) fn perform(
         &self,
+        request_group: bool,
         meta: &Metadata,
         op: &Operation,
         args: Vec<Value>,
     ) -> Result<Response> {
+        // An adapter can delegate to grants created before a request existed.
+        // The executing group's restrictions apply to those grants too.
+        let request = request_group || self.request_scope;
         let handler = self.handlers.get(&op.id).with_context(|| {
-            let prefix = if self.request_scope {
+            let prefix = if request {
                 "--request-grant"
             } else {
                 "--grant"
             };
             let alias = standard_grant(&op.id)
-                .filter(|grant| grant.id == op.id && (!self.request_scope || grant.request))
+                .filter(|grant| grant.id == op.id && (!request || grant.request))
                 .and_then(|grant| {
                     let name = grant.names.first()?;
                     if grant.directory {
@@ -166,22 +184,24 @@ impl Grants {
                 Some(name) => format!(". Use {prefix} {name}"),
                 None => String::new(),
             };
-            let scope = if self.request_scope {
-                "HTTP request"
-            } else {
-                "program"
-            };
+            let scope = if request { "HTTP request" } else { "program" };
             format!(
                 "No handler granted for {} ({}) in {scope}{hint}",
                 op.label, op.id
             )
         })?;
-        if op.id.starts_with("voyd.std.")
-            && let Some(expected) = STANDARD
-                .operations
-                .iter()
-                .find(|entry| entry.port.id == op.id)
-        {
+        // Services use the same checked wire ABI, but never imply a startup
+        // grant or allow one request to act on a host user's credentials.
+        ensure!(
+            !request || op.id != "voyd.auth.client.invoke",
+            "The host auth client is unavailable in HTTP requests"
+        );
+        let contracts = if op.id.starts_with("voyd.std.") {
+            &STANDARD.operations
+        } else {
+            &STANDARD.services
+        };
+        if let Some(expected) = contracts.iter().find(|entry| entry.port.id == op.id) {
             ensure!(
                 op.mode == expected.mode && Port::from_operation(meta, op)? == expected.port,
                 "Operation contract mismatch for {}",
@@ -294,4 +314,32 @@ impl Grants {
             }
         })
     }
+}
+
+#[test]
+fn copied_client_grants_cannot_use_host_credentials_in_a_request() -> Result<()> {
+    let meta = Metadata::parse(
+        br#"{"strings":[""],"types":{},"sites":[],"functions":{},"exports":{},"tests":[],"instrument":false}"#,
+    )?;
+    let mut op: Operation = serde_json::from_value(json!({
+        "id":"voyd.auth.client.invoke", "effect":"voyd.auth.client", "label":"invoke",
+        "mode":"tail", "params":["String","String"], "result":"String"
+    }))?;
+    let mut startup = Grants::default();
+    startup.grant_sync(&op.id, |_| Ok(json!("host identity")))?;
+    let args = || vec![json!("current"), json!("{}")];
+    assert!(startup.perform(false, &meta, &op, args()).is_ok());
+    let mut request = startup.clone();
+    request.request_scope = true;
+    assert!(request.perform(false, &meta, &op, args()).is_err());
+    let mut delegated = startup.clone();
+    delegated.delegated = true;
+    assert!(
+        delegated
+            .perform(request.request_scope, &meta, &op, args())
+            .is_err()
+    );
+    op.effect = "untrusted".into();
+    assert!(startup.perform(false, &meta, &op, args()).is_err());
+    Ok(())
 }

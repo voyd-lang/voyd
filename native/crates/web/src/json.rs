@@ -9,13 +9,19 @@ use std::{cell::Cell, fmt};
 use voyd_abi::data::MAX_DEPTH;
 
 pub fn parse(bytes: &[u8]) -> Result<Value> {
-    let mut decoder =
-        serde_json::Deserializer::from_slice(bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes));
+    parse_bounded(
+        bytes.strip_prefix(&[239, 187, 191]).unwrap_or(bytes),
+        MAX_DEPTH,
+    )
+}
+
+pub fn parse_bounded(bytes: &[u8], depth_limit: usize) -> Result<Value> {
+    let mut decoder = serde_json::Deserializer::from_slice(bytes);
     // Our visitor enforces the bound, including array depth.
     decoder.disable_recursion_limit();
     let issue = Cell::new("Invalid JSON at $.body");
     let seed = Node {
-        depth: 0,
+        depth: MAX_DEPTH.saturating_sub(depth_limit),
         issue: &issue,
     };
     let result = seed

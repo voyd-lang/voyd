@@ -1,5 +1,38 @@
 [
   {
+    "name": "storage operations and groups preserve separate listener and request scopes",
+    "serve": true,
+    "policy": {
+      "grants": ["storage.collection.get", "storage.temporary.write"],
+      "request": {
+        "grants": ["storage.collection", "voyd.std.storage.persistent.read"]
+      }
+    },
+    "expected": {
+      "operations": [
+        "voyd.std.storage.collection.get",
+        "voyd.std.storage.temporary.write"
+      ],
+      "selections": [],
+      "limits": {},
+      "request": {
+        "operations": [
+          "voyd.std.storage.collection",
+          "voyd.std.storage.persistent.read"
+        ],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
+    "name": "reject overlapping storage operations and groups",
+    "policy": {
+      "grants": ["storage.collection.scan", "storage.collection.read"]
+    },
+    "expected": null
+  },
+  {
     "name": "independent file scopes and groups",
     "policy": {
       "grants": [

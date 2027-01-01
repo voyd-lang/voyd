@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer};
 use std::{
     collections::{HashMap, HashSet},
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
 use voyd_runtime::{AdapterGrant, Grants, Registry, StandardGrant, standard_grant};
@@ -22,6 +22,9 @@ pub struct Permissions {
     /// fs.read_file:articles/*.md, fs:dist/**), adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
+    /// Select a memory or LMDB provider for explicit storage grants.
+    #[arg(long)]
+    storage: Option<PathBuf>,
     /// Minimum severity for granted logs.
     #[arg(long, value_enum, default_value = "info")]
     log_level: LogLevel,
@@ -155,6 +158,60 @@ fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(d: D) -> Result<Optio
     T::deserialize(d).map(Some)
 }
 
+pub(crate) fn read_object<T: serde::de::DeserializeOwned>(file: &Path) -> Result<T> {
+    let bytes = std::fs::read(file).with_context(|| format!("Cannot read {}", file.display()))?;
+    let mut reader = serde_json::Deserializer::from_slice(&bytes);
+    let config = object(&mut reader)?;
+    reader.end()?;
+    Ok(config)
+}
+
+fn open_storage(file: &Path, auth: Option<&Path>) -> Result<voyd_storage::Storage> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Config {
+        provider: String,
+        namespace: String,
+        collections: Vec<String>,
+        #[serde(default, deserialize_with = "present")]
+        path: Option<PathBuf>,
+    }
+    let Config {
+        provider,
+        namespace,
+        collections,
+        path,
+    } = read_object(file)?;
+    match (provider.as_str(), path) {
+        ("memory", None) => voyd_storage::Storage::memory(&namespace, &collections),
+        ("lmdb", Some(path)) if !path.as_os_str().is_empty() => {
+            let root = file.parent().context("Expected a storage file")?;
+            let path = root.join(path);
+            if let Some(auth) = auth {
+                ensure!(
+                    directory(&path)? != directory(auth)?,
+                    "Use separate directories for authentication and application storage"
+                );
+            }
+            voyd_storage::Storage::lmdb(&path, &namespace, &collections)
+        }
+        _ => anyhow::bail!("Use provider 'memory' without a path or 'lmdb' with a database path"),
+    }
+}
+
+fn directory(path: &Path) -> Result<PathBuf> {
+    // Resolve parent symlinks even before the database has been created.
+    let path = std::path::absolute(path)?;
+    for ancestor in path.ancestors() {
+        match ancestor.canonicalize() {
+            Ok(root) => return Ok(root.join(path.strip_prefix(ancestor)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e.into()),
+        }
+    }
+    anyhow::bail!("Invalid database directory")
+}
+
 pub struct Execution {
     pub run: Grants,
     pub request: Grants,
@@ -162,7 +219,13 @@ pub struct Execution {
 }
 
 impl Permissions {
-    pub fn resolve(self, registry: &Registry, serve: bool, measure: bool) -> Result<Execution> {
+    pub fn resolve(
+        self,
+        registry: &Registry,
+        serve: bool,
+        measure: bool,
+        auth: Option<&Path>,
+    ) -> Result<Execution> {
         let policy = if let Some(file) = self.grants {
             let selector = file.to_str().context("Expected file[#profile]")?;
             let (path, profile) = selector
@@ -197,6 +260,9 @@ impl Permissions {
             measure,
             standard: Grants::default(),
             log_level: self.log_level,
+            storage_file: self.storage,
+            auth,
+            storage: None,
         };
         Ok(Execution {
             deadline: run.limits.timeout_ms,
@@ -415,6 +481,9 @@ struct Host<'a> {
     registry: &'a Registry,
     standard: Grants,
     measure: bool,
+    storage_file: Option<PathBuf>,
+    auth: Option<&'a Path>,
+    storage: Option<voyd_storage::Storage>,
 }
 
 impl Host<'_> {
@@ -473,6 +542,19 @@ impl Host<'_> {
                         "voyd.std.time.monotonic_now" | "voyd.std.time.system_now" => {
                             self.standard.clock()?
                         }
+                        op if op.starts_with("voyd.std.storage.") => {
+                            if self.storage.is_none() {
+                                let file = self
+                                    .storage_file
+                                    .as_deref()
+                                    .context("Storage grants require --storage <file>")?;
+                                self.storage = Some(open_storage(file, self.auth)?);
+                            }
+                            self.storage
+                                .as_ref()
+                                .unwrap()
+                                .install(&mut self.standard, op)?;
+                        }
                         _ => anyhow::bail!("Unknown standard operation {id}"),
                     }
                 }
@@ -525,6 +607,23 @@ mod tests {
             "selections": selections,
             "limits": scope.limits,
         })
+    }
+
+    #[test]
+    fn authentication_configuration_has_one_interpretation() {
+        use crate::auth::Config;
+        let parsed = serde_json::from_str::<Config>(
+            r#"{"path":"db","mfa":"required","oidc":[{"enabled":true}]}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.path(), Path::new("db"));
+        for malformed in [
+            r#"{"oidc":[{"secret":"one","\u0073ecret":"two"}]}"#,
+            r#"{"sessionTtlSeconds":9007199254740992}"#,
+            r#"{"idleTtlSeconds":60.0}"#,
+        ] {
+            assert!(serde_json::from_str::<Config>(malformed).is_err());
+        }
     }
 
     #[test]

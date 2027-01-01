@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "@voyd-lang/sdk": "^0.3.1",
+    "@voyd-lang/storage-lmdb": "^0.3.1",
     "@voyd-lang/package-adapter": "^0.3.1",
     "commander": "^14.0.0"
   }

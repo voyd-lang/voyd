@@ -24,6 +24,7 @@ function npm(directory, settings = {}) {
 export const releaseTargets = {
   "@voyd-lang/std": npm("packages/std", { tsRoot: null, voyd: true }),
   "@voyd-lang/web": npm("packages/web", { tsRoot: null, voyd: true }),
+  "@voyd-lang/auth": npm("packages/auth", { tsRoot: null, voyd: true }),
   "@voyd-lang/package-adapter": npm("packages/package-adapter"),
   "@voyd-lang/markdown": npm("packages/markdown", {
     tsRoot: ".",
@@ -62,6 +63,7 @@ export const releaseTargets = {
       "dist/selfhost/runtime-instrumented.wasm",
     ],
   }),
+  "@voyd-lang/storage-lmdb": npm("packages/storage-lmdb"),
   "@voyd-lang/language-server": npm("packages/language-server"),
   "@voyd-lang/reference": npm("packages/reference", {
     tsRoot: null,

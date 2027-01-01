@@ -535,6 +535,62 @@ for package layout, platform implementations and component bindings.
 
 The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses the same grants and limits. `voyd run app.wasm --grant output` installs a standard output grant. `voyd inspect app.wasm --entry main --json` reports possible requests without running the application. An HTTP entry can have a separate `request` report for its route handlers. Pass startup and request grants separately when serving.
 
+## Storage and authentication
+
+Use the [storage API](../std/README.md#typed-storage) from Voyd. Select providers and permissions in the host. The SDK exports `memoryStorage`, `indexedDbStorage`, `webPersistentStorage` and `webTemporaryStorage` from the browser and Node entry points. The latter two return individual read and write grants for localStorage and sessionStorage. The browser services require the corresponding platform API.
+
+```ts
+import { indexedDbStorage, CollectionRead, CollectionWrite, grant } from "@voyd-lang/sdk/browser"
+
+const db = indexedDbStorage({ namespace: "social", collections: ["drafts"] })
+const grants = [
+  ...db.persistent,
+  ...db.temporary,
+  grant.capability(CollectionRead, db.read),
+  grant.capability(CollectionWrite, db.write),
+]
+```
+
+Pass `grants` to a run or managed VX mount. Omit any unneeded grant. For example, `db.persistent[0]` grants only durable key reads. The collection allowlist defaults to empty. Close the provider when the last client is done. For server persistence, use [LMDB](../storage-lmdb/README.md) with a dedicated application directory.
+
+The web server accepts startup grants in `run`, shared request grants in `request` and a synchronous `requestGrants(info)` callback for grants specific to one request. The callback receives the method, encoded path, matched route, path parameters and cancellation signal. Duplicating a shared operation is an error. Use `web` for [cookie and response permissions](../web/README.md) and `auth` for the trusted account service.
+
+```ts
+import { createSdk, openAuthService, CollectionRead, CollectionWrite, grant } from "@voyd-lang/sdk"
+import { openLmdbCollections } from "@voyd-lang/storage-lmdb"
+
+export async function serve(binary: string, config: unknown) {
+  const db = await openLmdbCollections({
+    path: "./data/node-app",
+    collections: ["profiles", "handles", "posts"],
+  })
+  try {
+    const auth = openAuthService({ binary, config })
+    try {
+      await auth.ready
+      const server = await createSdk().serveWebApp({
+        entryPath: "src/main.voyd",
+        auth,
+        request: { grants: [
+          grant.capability(CollectionRead, db.read),
+          grant.capability(CollectionWrite, db.write),
+        ] },
+      })
+      if (!server.success) throw new Error("Could not compile the server")
+      await server.closed
+    } finally {
+      await auth.close()
+    }
+  } finally {
+    await db.close()
+  }
+}
+```
+
+Supply the absolute path to a trusted `voyd-auth` executable and the [service configuration](../../native/crates/auth/README.md). The executable must match the SDK. Build it with `cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-auth --bin voyd-auth`. The CLI can build it automatically. The SDK sends the configuration over private pipes. Start one provider per private auth directory and keep the configuration and database outside guest filesystem grants.
+
+A custom `AuthProvider.handle` is trusted server code. The web host binds both identity and account operations to requests. It supplies the method, path and security headers. The provider must check the actual path against the requested operation, enforce origin and CSRF policy, validate sessions, apply registration and MFA settings, and authorize account changes. Never take identity from guest arguments. Return only public results to the guest. The built-in service allows one account operation per request at the canonical [route](../auth/API.md#http-routes). Keep the user’s `AuthClient` grant on the client. HTTP server request policies reject it, including delegated grants.
+
 ## Other entry points
 
 - Node's `sdk.serveWebApp({ entryPath, port: 0 })` starts a loopback listener

@@ -221,6 +221,91 @@ after many deletions to release excess capacity before repeated traversals.
 It may reorder entries. Sets compare by membership, dictionaries by keys and
 their corresponding values. Values must support equality.
 
+## Typed storage
+
+Use [`std::storage`](src/storage.voyd) for small typed values or collections
+of records. Declare a narrow read capability to load a preference. Use
+`PersistentStorage` for both reading and writing.
+
+```voyd
+use std::storage
+
+let theme = storage::persistent<String>("theme")
+
+pub fn load_theme(): storage::PersistentRead -> Result<String, storage::StorageError>
+  let saved = theme.get()?
+  Ok { value: saved ?? "system" }
+
+pub fn replace_theme(next: String): storage::PersistentStorage -> Result<String, storage::StorageError>
+  let previous = load_theme()?
+  theme.set(next)?
+  Ok { value: previous }
+```
+
+`temporary<T>(name)` has the same `get`, `set` and `remove` methods with
+`TemporaryRead`, `TemporaryWrite` and `TemporaryStorage`. The host chooses
+the namespace and session lifetime. Use these keys for small JSON values,
+such as a tab's draft. Keep credentials in the auth provider. On a missing
+key, a read returns `Ok` with `None` and removal succeeds. The read and
+write in `replace_theme` are independent operations.
+
+### Conditional writes and ordered scans
+
+Use a collection to check that the value you read is still current before
+writing it back. `check_revision` checks the initial database snapshot.
+`insert` requires an absent key. Both return `Conflict` at commit if their
+precondition fails. A failed commit leaves every participating collection
+unchanged. For example, two clients updating the same note can reread
+the winner's revision after a conflict.
+
+```voyd
+use std::storage
+
+type Note = { text: String }
+let notes = storage::collection<Note>("notes")
+
+pub fn save(key: String, note: Note): storage::Collections -> Result<Unit, storage::StorageError>
+  let current = notes.get_versioned(key)?
+  var batch = storage::Batch()
+  match current
+    None: batch.insert(notes, key, note)?
+    Some { value: row }:
+      batch.check_revision(notes, key, row.revision)?
+      batch.set(notes, key, note)?
+  batch.commit()
+
+pub fn recent({ after?: String }): storage::CollectionRead -> Result<storage::Page<Note>, storage::StorageError>
+  notes.scan(prefix: "work/", reverse: true, limit: 20, after: after)
+```
+
+Use sortable keys such as `work/2027-01-05/001`. A scan intersects the
+prefix with the inclusive `start` and exclusive `end`, then returns entries
+in ascending UTF-8 byte order unless `reverse` is true. The default limit is
+50 entries. Pass a present `page.next` to the same query as `after` to
+continue. Each page is a separate read. Concurrent writes can affect the
+remaining pages.
+
+Stage changes across collections in one database, including secondary
+index entries, with `Batch.set`, `insert` and `remove`. Only `commit` uses
+`CollectionWrite`. A staging error invalidates the batch. The one-record
+methods on a collection commit immediately.
+
+### Value formats
+
+Collections use `storage::msgpack<T>()` by default. Pass
+`codec: storage::json<T>()` for typed UTF-8 JSON. Both use the same
+[DTO representation](../../docs/architecture/data-interop.md#wire-values).
+Use `storage::Codec<T>` to provide pure `encode` and `decode` callbacks
+between `T` and `Bytes`. For example, a migration reader can accept old
+and new record variants while its writer emits only the new variant.
+Reading never rewrites a record. Use a conditional write to migrate it.
+
+A `storage::StorageError` is a provider `StoreError` or a `RecordError`
+with the offending key and codec failure. A malformed record fails the
+whole page, retaining the field path for structural errors. Creating a
+key or collection requires no grant. Supply grants for the operations
+your program uses, independently of the database provider.
+
 ## Other contracts
 
 - [String and StringSlice](src/string.voyd) use UTF-8 byte

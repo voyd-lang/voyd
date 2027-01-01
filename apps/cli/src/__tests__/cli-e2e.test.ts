@@ -175,6 +175,74 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(JSON.parse(result.stdout)).toEqual(packet);
   });
 
+  it("selects storage separately from operation grants and keeps secrets out of parser errors", () => {
+    const source = join(cwd, "storage.voyd");
+    const binary = join(cwd, "storage.wasm");
+    const store = join(cwd, "storage.json");
+    writeFileSync(
+      source,
+      `use std::storage
+pub fn main(): storage::PersistentStorage -> Result<Optional<String>, storage::StorageError>
+  let theme = storage::persistent<String>("theme")
+  let _ = theme.set("dark")?
+  theme.get()
+
+test "write a preference"
+  match main()
+    Ok { value }: assert((value ?? "") == "dark")
+    Err: assert(false)
+
+test "start with fresh memory"
+  match storage::persistent<String>("theme").get()
+    Ok { value }: assert((value ?? "") == "")
+    Err: assert(false)
+`,
+    );
+    cli(["build", source, "--out", binary]);
+    const read = ["--grant", "storage.persistent.read"];
+    const use = ["--grant", "storage.persistent"];
+    const run = ["run", binary, "--storage", store];
+    expect(cli(["inspect", binary, ...use]).stdout).toContain(
+      "GRANTED  voyd.std.storage.persistent.get",
+    );
+    expect(cli(["run", binary, ...use], 1).stderr).toContain("--storage");
+    writeFileSync(
+      store,
+      '{"provider":"memory","namespace":"app","collections":[]}',
+    );
+    expect(cli([...run, ...read], 1).stderr).toContain(
+      "--grant storage.persistent.set",
+    );
+    expect(JSON.parse(cli([...run, ...use]).stdout)).toEqual({
+      $variant: "Ok",
+      value: { $variant: "Some", value: "dark" },
+    });
+    expect(cli(["test", source, "--storage", store, ...use]).stdout).toContain(
+      "passed 2, failed 0",
+    );
+    const config = join(cwd, "auth.json");
+    writeFileSync(
+      config,
+      '{"path":"db","oidc":{"secret":"PRIVATE","secret":"PRIVATE"}}',
+    );
+    const denied = cli(["serve", binary, "--auth", config, "--debug"], 1);
+    expect(denied.stderr).toContain("Invalid authentication configuration");
+    expect(denied.stderr).not.toContain("PRIVATE");
+    writeFileSync(
+      store,
+      '{"provider":"lmdb","namespace":"app","collections":[],"path":"./db"}',
+    );
+    writeFileSync(config, '{"path":"db"}');
+    const overlap = cli(
+      ["serve", binary, "--auth", config, "--storage", store, ...use],
+      1,
+    );
+    expect(overlap.stderr).toContain("separate directories");
+    const web = join(cwd, "web.json");
+    writeFileSync(web, '{"headers":["Set-Cookie"]}');
+    expect(cli(["serve", binary, "--web", web], 1).stderr).toMatch(/reserved/i);
+  });
+
   it("prevents implicit adapter grants and supports source-root package search paths", () => {
     const root = join(cwd, "reader");
     const provider = join(root, "node_modules", "lowercase");

@@ -19,6 +19,7 @@ pub struct Reply {
     pub body: Bytes,
     pub media: header::HeaderValue,
     pub allow: Option<String>,
+    pub headers: header::HeaderMap,
 }
 impl Reply {
     pub fn new(body: impl Into<Bytes>, media: &'static str, status: u16) -> Self {
@@ -27,6 +28,7 @@ impl Reply {
             body: body.into(),
             media: header::HeaderValue::from_static(media),
             allow: None,
+            headers: header::HeaderMap::new(),
         }
     }
     pub fn text(body: &'static str, status: u16) -> Self {
@@ -50,6 +52,9 @@ impl Reply {
         }
         if self.status == 413 {
             builder = builder.header(header::CONNECTION, "close")
+        }
+        for (name, field) in &self.headers {
+            builder = builder.header(name, field);
         }
         let body = if head || no_content {
             Bytes::new()
@@ -83,14 +88,18 @@ pub fn reject(status: u16, message: impl Into<String>) -> anyhow::Error {
 pub fn bad(message: impl Into<String>) -> anyhow::Error {
     reject(400, message)
 }
-pub fn failure(error: anyhow::Error) -> Reply {
+pub fn failure(error: anyhow::Error, private: bool) -> Reply {
     if let Some(err) = error.downcast_ref::<Rejection>() {
         return Reply::json(&json!({"error":err.message}), err.status).expect("string");
     }
     if let Some(err) = error.downcast_ref::<voyd_runtime::InvalidInput>() {
         return Reply::json(&json!({"error":err.to_string()}), 400).expect("string");
     }
-    eprintln!("Voyd request failed: {error:#}");
+    if private {
+        eprintln!("Voyd request failed (details redacted)");
+    } else {
+        eprintln!("Voyd request failed: {error:#}");
+    }
     Reply::text("Internal server error", 500)
 }
 
@@ -210,7 +219,11 @@ impl Output {
                     let media = header::HeaderValue::from_str(
                         data["content_type"]
                             .as_str()
-                            .context("Missing content type")?,
+                            .filter(|value| {
+                                (1..=4096).contains(&value.len())
+                                    && value.bytes().all(|b| (0x20..=0x7e).contains(&b))
+                            })
+                            .context("Invalid content type")?,
                     )?;
                     Ok(Reply {
                         media,
