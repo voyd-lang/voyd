@@ -1,6 +1,7 @@
 //! Transactions own their cursors and copy out only the requested page.
 use super::{
-    Batch, Failure, MAX_COLLECTION, MAX_KEY, MAX_NAMESPACE, MAX_VALUE, Outcome, REVISION, record,
+    Batch, Failure, MAX_COLLECTION, MAX_KEY, MAX_NAMESPACE, MAX_VALUE, Outcome, REVISION,
+    check_revision,
 };
 use anyhow::{Result, ensure};
 use heed::{
@@ -76,8 +77,10 @@ impl Backend {
             .unwrap_commit();
         Ok(Self::Lmdb { env, db })
     }
+}
 
-    pub fn get(&self, key: &[u8]) -> Outcome<Option<Vec<u8>>> {
+impl super::Database for Backend {
+    fn get(&self, key: &[u8]) -> Outcome<Option<Vec<u8>>> {
         match self {
             Self::Memory(state) => Ok(state.lock().map_err(|_| Failure::Failed)?.get(key).cloned()),
             Self::Lmdb { env, db } => {
@@ -93,12 +96,12 @@ impl Backend {
 
     /// Visit each row of [low, high) until the page is full. Always seek
     /// directly to the start of the requested page in either direction.
-    pub fn scan(
+    fn scan(
         &self,
         low: &[u8],
         high: &[u8],
         reverse: bool,
-        mut visit: impl FnMut(&[u8], &[u8]) -> Outcome<bool>,
+        visit: &mut super::Visitor<'_>,
     ) -> Outcome<()> {
         if low >= high {
             return Ok(());
@@ -130,12 +133,12 @@ impl Backend {
         Ok(())
     }
 
-    pub fn commit(&self, batch: Batch) -> Outcome<()> {
+    fn commit(&self, batch: Batch) -> Outcome<()> {
         match self {
             Self::Memory(state) => {
                 let mut state = state.lock().map_err(|_| Failure::Failed)?;
                 for (key, expected) in &batch.checks {
-                    check(state.get(key).map(Vec::as_slice), expected)?;
+                    check_revision(state.get(key).map(Vec::as_slice), expected)?;
                 }
                 // Simulate insert preconditions in order before first mutation.
                 // Only touched keys need staging, even for a large database.
@@ -159,7 +162,7 @@ impl Backend {
             Self::Lmdb { env, db } => {
                 let mut txn = env.write_txn()?;
                 for (key, expected) in &batch.checks {
-                    check(db.get(&txn, key)?, expected)?;
+                    check_revision(db.get(&txn, key)?, expected)?;
                 }
                 for write in batch.writes {
                     if let Some(data) = write.data {
@@ -191,14 +194,6 @@ fn visit_range<'a>(
         }
     }
     Ok(())
-}
-
-fn check(bytes: Option<&[u8]>, expected: &str) -> Outcome<()> {
-    if super::revision_hex(record(bytes.ok_or(Failure::Conflict)?)?.0) == expected {
-        Ok(())
-    } else {
-        Err(Failure::Conflict)
-    }
 }
 
 impl From<heed::Error> for Failure {

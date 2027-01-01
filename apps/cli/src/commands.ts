@@ -338,7 +338,7 @@ function execution(command: Command) {
   return authority(source(command))
     .option(
       "--storage <file>",
-      "select memory or LMDB for explicit grants such as storage.collection.read",
+      "select a storage provider for explicit grants such as storage.collection.read",
       singleFile,
     )
     .option(
@@ -380,6 +380,11 @@ function addBuildCommand(cli: Command) {
     )
     .option("--instrument", "include counters for run --measure")
     .option(
+      "--include-storage <package>",
+      "link a trusted storage package into a native image without granting it",
+      singleFile,
+    )
+    .option(
       "--include-adapter <id>",
       "link a trusted adapter into a native image without granting it (repeatable)",
       append,
@@ -412,6 +417,7 @@ function addBuildCommand(cli: Command) {
         "aot",
         "instrument",
         "includeAdapter",
+        "includeStorage",
         "pkgDir",
       ])
         if (build.getOptionValueSource(key) === "cli")

@@ -1,10 +1,5 @@
-import {
-  attempt,
-  keyGrants,
-  webKeys,
-  type StorageOptions,
-  type StorageProvider,
-} from "./keys.js";
+import { defineStorageProvider, type StorageProvider } from "./provider.js";
+import { attempt, keyGrants, webKeys, type StorageOptions } from "./keys.js";
 import {
   applyChange,
   collectionNames,
@@ -50,7 +45,7 @@ export function indexedDbStorage({
     return transact(db.transaction(name, mode), name, start);
   }
 
-  return {
+  return defineStorageProvider({
     persistent: keyGrants("persistent", {
       async get(key) {
         const request = await run("keys", "readonly", (store) =>
@@ -69,93 +64,88 @@ export function indexedDbStorage({
       checkOpen();
       return globalThis.sessionStorage;
     }),
-    read: {
-      get: (collection, key) =>
-        attempt(async () => {
-          validateCollection(collection, allowed);
-          const index = [collection, validateKey(key)];
-          const request = await run("rows", "readonly", (store) =>
-            store.get(index),
+    get: (collection, key) =>
+      attempt(async () => {
+        validateCollection(collection, allowed);
+        const index = [collection, validateKey(key)];
+        const request = await run("rows", "readonly", (store) =>
+          store.get(index),
+        );
+        return optional(
+          request.result === undefined ? undefined : record(request.result),
+        );
+      }),
+    scanVersioned: (collection, query) =>
+      attempt(async () => {
+        checkOpen();
+        validateCollection(collection, allowed);
+        const scan = prepareScan({ namespace, collection, query });
+        if (scan.empty) return scan.finishVersioned();
+        await run("rows", "readonly", (store, read) => {
+          // [name] sorts before [name, binary], and an array subkey
+          // sorts after every binary key. An empty interval needs no cursor.
+          const range = IDBKeyRange.bound(
+            scan.lower.length ? [collection, scan.lower] : [collection],
+            [collection, scan.upper ?? []],
+            scan.lowerOpen,
+            true,
           );
-          return optional(
-            request.result === undefined ? undefined : record(request.result),
+          read(
+            store.openCursor(range, scan.reverse ? "prev" : "next"),
+            (cursor) => {
+              if (!cursor) return;
+              const key = cursor.key;
+              if (
+                !Array.isArray(key) ||
+                key.length !== 2 ||
+                key[0] !== collection ||
+                !(key[1] instanceof ArrayBuffer) ||
+                !key[1].byteLength ||
+                key[1].byteLength > maxKeyBytes
+              )
+                fail("Failed");
+              const row = record(cursor.value);
+              if (scan.add(new Uint8Array(key[1]), row.value, row.revision))
+                cursor.continue();
+            },
           );
-        }),
-      scan: (collection, query) =>
-        attempt(async () => {
-          checkOpen();
-          validateCollection(collection, allowed);
-          const scan = prepareScan({ namespace, collection, query });
-          if (scan.empty) return scan.finish();
-          await run("rows", "readonly", (store, read) => {
-            // [name] sorts before [name, binary], and an array subkey
-            // sorts after every binary key. An empty interval needs no cursor.
-            const range = IDBKeyRange.bound(
-              scan.lower.length ? [collection, scan.lower] : [collection],
-              [collection, scan.upper ?? []],
-              scan.lowerOpen,
-              true,
-            );
-            read(
-              store.openCursor(range, scan.reverse ? "prev" : "next"),
-              (cursor) => {
-                if (!cursor) return;
-                const key = cursor.key;
-                if (
-                  !Array.isArray(key) ||
-                  key.length !== 2 ||
-                  key[0] !== collection ||
-                  !(key[1] instanceof ArrayBuffer) ||
-                  !key[1].byteLength ||
-                  key[1].byteLength > maxKeyBytes
-                )
-                  fail("Failed");
-                if (
-                  scan.add(new Uint8Array(key[1]), record(cursor.value).value)
-                )
-                  cursor.continue();
-              },
-            );
-          });
-          return scan.finish();
-        }),
-    },
-    write: {
-      commit: (changes) =>
-        attempt(async () => {
-          validateChanges(changes, allowed);
-          // Snapshot all parameters and binary data before awaiting open().
-          const batch = changes.map((change) => ({
-            key: [change.collection, validateKey(change.key)],
-            op: change.$variant,
-            expected:
-              change.$variant === "CheckRevision" ? { ...change } : undefined,
-            row:
-              change.$variant === "CheckRevision"
-                ? undefined
-                : applyChange(change, undefined),
-          }));
-          await run("rows", "readwrite", (store, read) => {
-            // Queue every precondition before any mutation within this
-            // transaction. A failed precondition or add aborts the entire batch.
-            for (const { key, expected } of batch) {
-              if (expected)
-                read(store.get(key), (value) => {
-                  applyChange(
-                    expected,
-                    value === undefined ? undefined : record(value),
-                  );
-                });
-            }
-            for (const { key, op, row } of batch) {
-              if (op === "Insert") store.add(row, key);
-              if (op === "Put") store.put(row, key);
-              if (op === "Remove") store.delete(key);
-            }
-          });
-          return {};
-        }),
-    },
+        });
+        return scan.finishVersioned();
+      }),
+    commit: (changes) =>
+      attempt(async () => {
+        validateChanges(changes, allowed);
+        // Snapshot all parameters and binary data before awaiting open().
+        const batch = changes.map((change) => ({
+          key: [change.collection, validateKey(change.key)],
+          op: change.$variant,
+          expected:
+            change.$variant === "CheckRevision" ? { ...change } : undefined,
+          row:
+            change.$variant === "CheckRevision"
+              ? undefined
+              : applyChange(change, undefined),
+        }));
+        await run("rows", "readwrite", (store, read) => {
+          // Queue every precondition before any mutation within this
+          // transaction. A failed precondition or add aborts the entire batch.
+          for (const { key, expected } of batch) {
+            if (expected)
+              read(store.get(key), (value) => {
+                applyChange(
+                  expected,
+                  value === undefined ? undefined : record(value),
+                );
+              });
+          }
+          for (const { key, op, row } of batch) {
+            if (op === "Insert") store.add(row, key);
+            if (op === "Put") store.put(row, key);
+            if (op === "Remove") store.delete(key);
+          }
+        });
+        return {};
+      }),
     close() {
       closed = true;
       void connection?.then(
@@ -163,7 +153,7 @@ export function indexedDbStorage({
         () => {},
       );
     },
-  };
+  });
 }
 
 function record(value: Versioned): Versioned {

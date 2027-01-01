@@ -897,6 +897,164 @@
       }
     },
     {
+      "id": "voyd.std.storage.collection.scan_versioned",
+      "effect": "voyd.std.storage.collection.versions",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "prefix",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "start",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "end",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "after",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "reverse",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "limit",
+              "schema": {
+                "kind": "i32"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "entries",
+                      "schema": {
+                        "kind": "array",
+                        "element": {
+                          "kind": "record",
+                          "fields": [
+                            {
+                              "name": "key",
+                              "schema": {
+                                "kind": "string"
+                              }
+                            },
+                            {
+                              "name": "value",
+                              "schema": {
+                                "kind": "bytes"
+                              }
+                            },
+                            {
+                              "name": "revision",
+                              "schema": {
+                                "kind": "string"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "name": "next",
+                      "schema": {
+                        "kind": "string"
+                      },
+                      "optional": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "voyd.std.storage.collection.commit",
       "effect": "voyd.std.storage.collection.write",
       "mode": "tail",
@@ -2007,6 +2165,19 @@
       "directory": false
     },
     {
+      "id": "voyd.std.storage.collection.scan_versioned",
+      "names": [
+        "storage.collection.scan_versioned",
+        "voyd.std.storage.collection.scan_versioned"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.scan_versioned"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
       "id": "voyd.std.storage.collection.read",
       "names": [
         "storage.collection.read",
@@ -2014,10 +2185,12 @@
       ],
       "operations": [
         "voyd.std.storage.collection.get",
-        "voyd.std.storage.collection.scan"
+        "voyd.std.storage.collection.scan",
+        "voyd.std.storage.collection.scan_versioned"
       ],
       "capabilities": [
-        "voyd.std.storage.collection.read"
+        "voyd.std.storage.collection.read",
+        "voyd.std.storage.collection.versions"
       ],
       "request": true,
       "directory": false
@@ -2059,10 +2232,12 @@
       "operations": [
         "voyd.std.storage.collection.get",
         "voyd.std.storage.collection.scan",
+        "voyd.std.storage.collection.scan_versioned",
         "voyd.std.storage.collection.commit"
       ],
       "capabilities": [
         "voyd.std.storage.collection.read",
+        "voyd.std.storage.collection.versions",
         "voyd.std.storage.collection.write"
       ],
       "request": true,

@@ -6,13 +6,43 @@ use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
 use std::{path::PathBuf, process::ExitCode};
-pub use voyd_runtime::{
-    Action, Adapter, AdapterGrant, Adapters, Grants, Registry, Runtime, VoydExit,
-};
+pub use voyd_runtime::{Action, Adapter, AdapterGrant, Adapters, Grants, Runtime, VoydExit};
 #[cfg(feature = "components")]
 pub use voyd_wasmtime::Portable;
 pub use voyd_wasmtime::{Collection, Guest, Program};
 pub use voyd_web::{Options as WebOptions, Web};
+
+type StorageFactory = fn(Option<&std::path::Path>) -> Result<Box<dyn voyd_storage::Database>>;
+
+/// Linked factories are inert until explicitly selected by a host config
+/// and at least one matching grant. Application code cannot register them.
+#[derive(Default)]
+pub struct Registry {
+    adapters: voyd_runtime::Registry,
+    storage: std::collections::HashMap<String, StorageFactory>,
+}
+
+impl Registry {
+    pub fn link_storage(&mut self, package: &str, open: StorageFactory) -> Result<()> {
+        ensure!(
+            !package.is_empty() && !self.storage.contains_key(package),
+            "Duplicate or empty storage provider"
+        );
+        self.storage.insert(package.to_owned(), open);
+        Ok(())
+    }
+}
+impl std::ops::Deref for Registry {
+    type Target = voyd_runtime::Registry;
+    fn deref(&self) -> &Self::Target {
+        &self.adapters
+    }
+}
+impl std::ops::DerefMut for Registry {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.adapters
+    }
+}
 
 #[derive(Parser)]
 #[command(about = "Run the embedded Voyd application")]

@@ -17,7 +17,8 @@ export type LmdbStorage = Omit<StorageProvider, "close"> & {
   close(): Promise<void>;
 };
 
-export type Handlers = StorageProvider["read"] &
+export type Handlers = Pick<StorageProvider["read"], "get"> &
+  StorageProvider["versions"] &
   StorageProvider["write"] & {
     persistentGet: PersistentReadHandlers["get"];
     persistentSet: PersistentWriteHandlers["set"];

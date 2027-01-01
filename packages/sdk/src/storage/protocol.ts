@@ -1,5 +1,6 @@
 import type {
   CollectionReadHandlers,
+  VersionedScanHandlers,
   CollectionWriteHandlers,
 } from "@voyd-lang/js-host";
 
@@ -16,6 +17,10 @@ export type StoreErrorCode = Extract<
 export type Versioned = Extract<
   Extract<Get, { $variant: "Ok" }>["value"],
   { $variant: "Some" }
+>["value"];
+export type VersionedPage = Extract<
+  Awaited<ReturnType<VersionedScanHandlers["scanVersioned"]>>,
+  { $variant: "Ok" }
 >["value"];
 export type Page = Extract<ScanResult, { $variant: "Ok" }>["value"];
 
@@ -86,6 +91,8 @@ export function collectionNames(names: readonly string[]): ReadonlySet<string> {
   if (!Array.isArray(names))
     throw new TypeError("Expected an array of storage collections");
   const allowed = new Set(names);
+  if (allowed.size !== names.length)
+    throw new TypeError("Expected distinct storage collections");
   for (const name of allowed) {
     if (!identifier(name, 64))
       throw new TypeError(

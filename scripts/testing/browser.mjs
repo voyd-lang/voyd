@@ -6,6 +6,12 @@ run("turbo", [
   "--output-logs=errors-only",
 ]);
 run("npm", ["-w", "voyd.dev", "run", "test:browser"]);
+run("node", [
+  "--conditions=voyd-source",
+  "--import",
+  "tsx",
+  "scripts/testing/storage-browser.mjs",
+]);
 run("node", ["--import", "tsx", "examples/reading-room/check-browser.mjs"], {
   NODE_ENV: "production",
 });

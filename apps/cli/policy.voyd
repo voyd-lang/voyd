@@ -129,7 +129,7 @@ fn standard_grants() -> Array<StandardGrant>
   ]
   for group in ["storage.persistent", "storage.temporary"]:
     add_storage(~grants, group, reads: ["get"], writes: ["set", "remove"])
-  add_storage(~grants, "storage.collection", reads: ["get", "scan"], writes: ["commit"])
+  add_storage(~grants, "storage.collection", reads: ["get", "scan", "scan_versioned"], writes: ["commit"])
   grants
 
 fn add_storage(~grants: Array<StandardGrant>, name: String, { reads: Array<String>, writes: Array<String> }) -> void
@@ -137,9 +137,11 @@ fn add_storage(~grants: Array<StandardGrant>, name: String, { reads: Array<Strin
   let write = storage_group(~grants, name, suffix: ".write", members: writes)
   var operations = read.operations
   operations.extend(write.operations)
+  var capabilities = read.capabilities
+  capabilities.push(write.id)
   grants.push(StandardGrant {
     id: qualified(name), names: [name, qualified(name)], operations,
-    capabilities: [read.id, write.id], request: true, directory: false
+    capabilities, request: true, directory: false
   })
 
 fn storage_group(~grants: Array<StandardGrant>, name: String, { suffix: String, members: Array<String> }) -> StandardGrant
@@ -149,8 +151,11 @@ fn storage_group(~grants: Array<StandardGrant>, name: String, { suffix: String, 
     grants.push(method)
     operations.push(method.id)
   let id = qualified(name + suffix)
+  var capabilities = [id]
+  if name == "storage.collection" and suffix == ".read":
+    capabilities.push(qualified("storage.collection.versions"))
   let group = StandardGrant {
-    id, names: [name + suffix, id], operations, capabilities: [id], request: true, directory: false
+    id, names: [name + suffix, id], operations, capabilities, request: true, directory: false
   }
   grants.push(group)
   group

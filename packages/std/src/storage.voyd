@@ -14,6 +14,11 @@ pub obj Entry<T> { key: String, value: T }
 /// Resume with the same query and the supplied cursor when next is present.
 pub obj Page<T> { entries: Array<Entry<T>>, next?: String }
 
+/// A key, value and revision observed in the same scan snapshot.
+pub obj VersionedEntry<T> { key: String, value: T, revision: String }
+
+pub obj VersionedPage<T> { entries: Array<VersionedEntry<T>>, next?: String }
+
 /// Scan a prefix within [start, end), in unsigned UTF-8 order or its reverse.
 pub obj Scan {
   prefix?: String,
@@ -89,6 +94,13 @@ pub trait CollectionRead
   @operation(id: "voyd.std.storage.collection.scan")
   fn scan(self, collection: String, query: Scan) -> Result<Page<Bytes>, StoreError>
 
+/// Read revisions without a second, possibly inconsistent, lookup.
+/// This separate operation keeps existing CollectionRead implementations valid.
+@capability(id: "voyd.std.storage.collection.versions")
+pub trait VersionedScan
+  @operation(id: "voyd.std.storage.collection.scan_versioned")
+  fn scan_versioned(self, collection: String, query: Scan) -> Result<VersionedPage<Bytes>, StoreError>
+
 /// Commit all the changes to one backing database atomically.
 @capability(id: "voyd.std.storage.collection.write")
 pub trait CollectionWrite
@@ -96,7 +108,7 @@ pub trait CollectionWrite
   fn commit(self, changes: Array<Change>) -> Result<Unit, StoreError>
 
 /// Read and modify collections.
-pub type Collections = CollectionRead & CollectionWrite
+pub type Collections = CollectionRead & VersionedScan & CollectionWrite
 
 /// A user-defined codec can reject a representation before any write.
 pub obj CodecFailure { message: String }
@@ -242,6 +254,33 @@ impl<T> Collection<T>
       let value = self.decode(row.key, row.value)?
       entries.push(Entry<T> { key: row.key, value })
     Ok { value: Page<T> { entries, next: page.next } }
+
+  /// Read a page including the revision to use for each subsequent edit.
+  fn scan_versioned(self, {
+    prefix?: String, start?: String, end?: String, after?: String,
+    reverse: bool = false, limit: i32 = 50
+  }): VersionedScan -> Result<VersionedPage<T>, StorageError>
+    let query = Scan { prefix, start, end, after, reverse, limit }
+    let page = VersionedScan::scan_versioned(self.name, query)?
+    var entries = Array<VersionedEntry<T>>(capacity: page.entries.len())
+    for row in page.entries:
+      let value = self.decode(row.key, row.value)?
+      entries.push(VersionedEntry<T> { key: row.key, value, revision: row.revision })
+    Ok { value: VersionedPage<T> { entries, next: page.next } }
+
+  /// Replace only the version the editor originally saw. Missing rows conflict.
+  fn set_if_revision(self, key: String, value: T, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.check_revision(self, key, revision)?
+    batch.set(self, key, value)?
+    batch.commit()
+
+  /// Remove only the version the editor originally saw. Missing rows conflict.
+  fn remove_if_revision(self, key: String, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.check_revision(self, key, revision)?
+    batch.remove(self, key)?
+    batch.commit()
 
   /// Insert or replace a record.
   fn set(self, key: String, value: T): CollectionWrite -> Result<Unit, StorageError>

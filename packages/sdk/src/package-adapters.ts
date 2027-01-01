@@ -2,6 +2,7 @@ import { readdir, readFile, realpath } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { moduleResolve } from "import-meta-resolve";
+import type { StorageFactory } from "./storage/index.js";
 import { providerFile } from "./provider-files.js";
 import {
   createPortableVoydPackageAdapter,
@@ -234,6 +235,16 @@ const loadAdapter = async (
     );
     return grantedAdapter(adapter, provider, file);
   }
+  const { entry, loaded } = await loadNodeProvider(provider, startDir);
+  if (!isVoydPackageAdapter(loaded)) {
+    throw new Error(
+      `Expected ${entry} to default-export a Voyd package adapter`,
+    );
+  }
+  return grantedAdapter(loaded, provider, entry);
+};
+
+async function loadNodeProvider(provider: Provider, startDir: string) {
   const entry = specifier(provider, "node");
   const parent = pathToFileURL(path.resolve(startDir, "__voyd__.mjs"));
   const url = resolveEntry(entry, parent);
@@ -247,14 +258,44 @@ const loadAdapter = async (
       `Adapter entry ${entry} must resolve inside its provider package`,
     );
   }
-  const loaded = (await import(url.href)).default;
-  if (!isVoydPackageAdapter(loaded)) {
-    throw new Error(
-      `Expected ${entry} to default-export a Voyd package adapter`,
-    );
+  return { entry, loaded: (await import(url.href)).default as unknown };
+}
+
+/** Storage uses the same package boundaries as external adapters. Only the
+ * named, host-selected package is considered. A nearer installation shadows
+ * every outer installation, even if the nearer declaration is invalid. */
+export async function findStorageAdapter(name: string, startDir: string) {
+  if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name))
+    throw new Error("Expected an installed storage package name");
+  for (const directory of collectNodeModulesDirs(startDir)) {
+    const root = path.join(directory, name);
+    let manifest;
+    try {
+      manifest = JSON.parse(
+        await readFile(path.join(root, "package.json"), "utf8"),
+      );
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") continue;
+      throw error;
+    }
+    const metadata = manifest?.voyd?.storage;
+    if (manifest?.name !== name || metadata?.abi !== 1)
+      throw new Error("Expected voyd.storage ABI 1 in " + name);
+    const provider = { name, root, metadata, grants: [] };
+    return {
+      async node(): Promise<StorageFactory> {
+        if (typeof metadata.node !== "string")
+          throw new Error("No Node storage adapter in " + name);
+        const { loaded } = await loadNodeProvider(provider, startDir);
+        if (typeof loaded !== "function")
+          throw new Error("Expected a storage factory in " + name);
+        return loaded as StorageFactory;
+      },
+      native: () => providerFile(provider, "native"),
+    };
   }
-  return grantedAdapter(loaded, provider, entry);
-};
+  throw new Error("Missing installed storage package " + name);
+}
 
 const grantedAdapter = (
   loaded: VoydPackageAdapter,

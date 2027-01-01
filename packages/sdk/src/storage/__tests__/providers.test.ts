@@ -19,6 +19,7 @@ import {
   indexedDbStorage,
   maxValueBytes,
   memoryStorage,
+  storageRegistry,
   webPersistentStorage,
   webTemporaryStorage,
   type Change,
@@ -64,6 +65,7 @@ pub fn first(): (storage::CollectionRead, storage::CollectionWrite) -> Result<Po
   posts.set("01", { id: 9007199254740993i64, text: "Hi" })?
   let page = posts.scan(limit: 1)?
   Ok { value: page.entries.at(0).value }
+
 `,
   });
   if (!result.success) throw Error(JSON.stringify(result.diagnostics));
@@ -120,6 +122,28 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
           ],
         }),
       ).toEqual(ok({ id: 9007199254740993n, text: "Hi" }));
+    });
+
+    it("grants versioned pages independently of writes", async () => {
+      expect(db.grants({})).toEqual([]);
+      expect(db.grants({ temporary: "write" })).toEqual([db.temporary[1]]);
+      expect(
+        db
+          .grants({ collections: "read" })
+          .flatMap((g) => g.operations)
+          .map((op) => op.id),
+      ).toEqual([
+        "voyd.std.storage.collection.get",
+        "voyd.std.storage.collection.scan",
+        "voyd.std.storage.collection.scan_versioned",
+      ]);
+      await db.write.commit([write("a", 1)]);
+      const initial = await db.read.get("posts", "a");
+      if (initial.$variant !== "Ok" || initial.value.$variant !== "Some")
+        throw Error("Missing row");
+      expect(await db.versions.scanVersioned("posts", scan)).toEqual(
+        ok({ entries: [{ key: "a", ...initial.value.value }] }),
+      );
     });
 
     it("rejects forbidden collections, oversized requests and invalid keys before mutation", async () => {
@@ -283,6 +307,22 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
     });
   });
 }
+
+it("limits factory selection to the host registry and snapshots allowed names", async () => {
+  const registry = storageRegistry();
+  const names = ["posts"];
+  const config = { provider: "local", namespace, collections: names };
+  await expect(registry.open(config)).rejects.toThrow(/Unknown storage/);
+  registry.register("local", memoryStorage);
+  expect(() => registry.register("local", indexedDbStorage)).toThrow(/unique/);
+  await expect(
+    registry.open({ ...config, collections: ["posts", "posts"] }),
+  ).rejects.toThrow(/distinct/);
+  const db = await registry.open(config);
+  names.push("users");
+  expect(await db.versions.scanVersioned("users", scan)).toEqual(err("Denied"));
+  await db.close();
+});
 
 it("retries an unavailable IndexedDB connection without substituting memory", async () => {
   vi.stubGlobal("indexedDB", undefined);

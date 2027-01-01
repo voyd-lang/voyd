@@ -1,0 +1,28 @@
+//! Two editors open the same row. The second cannot update or remove it.
+use std::storage
+
+let notes = storage::collection<String>("notes")
+
+pub fn main(): storage::Collections -> Result<String, storage::StorageError>
+  notes.set("work/1", "initial")?
+  let page = notes.scan_versioned(prefix: "work/", reverse: true)?
+  let original = page.entries.at(0)
+  notes.set_if_revision(original.key, "winner", revision: original.revision)?
+  match notes.set_if_revision(original.key, "lost", revision: original.revision)
+    Err { error: storage::StoreError::Conflict }: void
+    else: panic("stale edit")
+  match notes.remove_if_revision(original.key, revision: original.revision)
+    Err { error: storage::StoreError::Conflict }: void
+    else: panic("stale removal")
+  let latest = notes.get_versioned(original.key)? ?? panic("missing row")
+  notes.remove_if_revision(original.key, revision: latest.revision)?
+  Ok { value: latest.value }
+
+pub fn preferences(): (storage::PersistentStorage, storage::TemporaryStorage) -> Result<String, storage::StorageError>
+  let durable = storage::persistent<String>("theme")
+  let draft = storage::temporary<String>("theme")
+  durable.set("day")?
+  draft.set("night")?
+  let left = durable.get()? ?? panic("missing persistent value")
+  let right = draft.get()? ?? panic("missing temporary value")
+  Ok { value: left + "/" + right }

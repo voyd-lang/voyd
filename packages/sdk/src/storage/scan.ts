@@ -4,6 +4,7 @@ import {
   maxValueBytes,
   validateKey,
   type Page,
+  type VersionedPage,
   type Scan,
 } from "./protocol.js";
 
@@ -54,6 +55,7 @@ export function prepareScan({ namespace, collection, query }: ScanOptions) {
   }
 
   const entries: { key: string; value: Uint8Array }[] = [];
+  const revisions: string[] = [];
   let size = 0;
   let next: string | undefined;
   return {
@@ -62,15 +64,24 @@ export function prepareScan({ namespace, collection, query }: ScanOptions) {
     lowerOpen,
     upper,
     reverse,
-    add(key: Uint8Array, value: Uint8Array): boolean {
+    add(key: Uint8Array, value: Uint8Array, revision?: string): boolean {
       if (entries.length === limit || size + value.byteLength > maxValueBytes) {
         if (!entries.length) fail("LimitExceeded");
         next = token(entries[entries.length - 1].key);
         return false;
       }
       size += value.byteLength;
+      if (revision !== undefined) revisions.push(revision);
       entries.push({ key: decoder.decode(key), value: Uint8Array.from(value) });
       return true;
+    },
+    finishVersioned(): VersionedPage {
+      if (entries.length !== revisions.length) fail("Failed");
+      const rows = entries.map((row, index) => ({
+        ...row,
+        revision: revisions[index],
+      }));
+      return next === undefined ? { entries: rows } : { entries: rows, next };
     },
     finish(): Page {
       return next === undefined ? { entries } : { entries, next };

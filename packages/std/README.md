@@ -245,7 +245,7 @@ pub fn replace_theme(next: String): storage::PersistentStorage -> Result<String,
 `temporary<T>(name)` has the same `get`, `set` and `remove` methods with
 `TemporaryRead`, `TemporaryWrite` and `TemporaryStorage`. The host chooses
 the namespace and session lifetime. Use these keys for small JSON values,
-such as a tab's draft. Keep credentials in the auth provider. On a missing
+such as a tab's draft. Keep credentials out of browser storage. On a missing
 key, a read returns `Ok` with `None` and removal succeeds. The read and
 write in `replace_theme` are independent operations.
 
@@ -255,8 +255,9 @@ Use a collection to check that the value you read is still current before
 writing it back. `check_revision` checks the initial database snapshot.
 `insert` requires an absent key. Both return `Conflict` at commit if their
 precondition fails. A failed commit leaves every participating collection
-unchanged. For example, two clients updating the same note can reread
-the winner's revision after a conflict.
+unchanged. Keep the revision from when editing began. If another writer
+changed or deleted the note, present the conflict to the editor and reload
+before merging. Reading a fresh revision at save time loses this protection.
 
 ```voyd
 use std::storage
@@ -264,19 +265,24 @@ use std::storage
 type Note = { text: String }
 let notes = storage::collection<Note>("notes")
 
-pub fn save(key: String, note: Note): storage::Collections -> Result<Unit, storage::StorageError>
-  let current = notes.get_versioned(key)?
-  var batch = storage::Batch()
-  match current
-    None: batch.insert(notes, key, note)?
-    Some { value: row }:
-      batch.check_revision(notes, key, row.revision)?
-      batch.set(notes, key, note)?
-  batch.commit()
+pub fn create(key: String, note: Note): storage::CollectionWrite -> Result<Unit, storage::StorageError>
+  notes.insert(key, note)
 
-pub fn recent({ after?: String }): storage::CollectionRead -> Result<storage::Page<Note>, storage::StorageError>
-  notes.scan(prefix: "work/", reverse: true, limit: 20, after: after)
+pub fn save(key: String, note: Note, { revision: String }): storage::CollectionWrite -> Result<Unit, storage::StorageError>
+  notes.set_if_revision(key, note, revision: revision)
+
+pub fn discard(key: String, { revision: String }): storage::CollectionWrite -> Result<Unit, storage::StorageError>
+  notes.remove_if_revision(key, revision: revision)
+
+pub fn recent({ after?: String }): storage::VersionedScan -> Result<storage::VersionedPage<Note>, storage::StorageError>
+  notes.scan_versioned(prefix: "work/", reverse: true, limit: 20, after: after)
 ```
+
+Each entry from `recent` includes `key`, `value` and `revision` from the same
+snapshot. Pass the entry's original revision to `save` or `discard`. A single
+`get_versioned(key)` also returns a value and revision. Use `scan` with
+`CollectionRead` when the page needs only keys and values. The two page
+formats accept the same cursors and have separate host operations.
 
 Use sortable keys such as `work/2027-01-05/001`. A scan intersects the
 prefix with the inclusive `start` and exclusive `end`, then returns entries

@@ -189,11 +189,23 @@ voyd serve src --storage storage.json --request-grant storage.collection.read
 voyd inspect src --request-grant storage.collection.scan
 ```
 
-Each of `storage.persistent`, `storage.temporary` and `storage.collection` grants its read and write groups together. For a single operation append `.get`, `.set` or `.remove` for keys, or `.get`, `.scan` or `.commit` for collections. The collection list restricts every read and write, including all changes in a batch. Use `[]` to allow only key storage. Key grants apply throughout the namespace.
+Each of `storage.persistent`, `storage.temporary` and `storage.collection` grants its read and write groups together. For a single operation append `.get`, `.set` or `.remove` for keys, or `.get`, `.scan`, `.scan_versioned` or `.commit` for collections. The collection list restricts every read and write, including all changes in a batch. Use `[]` to allow only key storage. Key grants apply throughout the namespace.
 
 The LMDB directory is relative to the configuration file unless absolute. Give Node and native application storage separate local directories. The LMDB engines use incompatible formats. Keep database directories outside guest filesystem grants. For an isolated in-memory store use `{"provider":"memory","namespace":"journal","collections":["posts"]}`. Omit `path` for memory.
 
 Both providers keep temporary keys in memory. Each run and each test gets a fresh temporary store. A listener shares one store across startup and all its requests. Use request authentication for user sessions. Never put session credentials in application storage.
+
+For an installed adapter, set `"provider": "package:@example/store"` in a **trusted** storage file. Package lookup starts beside that file. Only a selected storage grant opens the provider. Declare supported targets in the package manifest, for example
+
+```json
+{
+  "name": "@example/store",
+  "exports": { "./storage": "./dist/storage.js" },
+  "voyd": { "storage": { "abi": 1, "node": "./storage", "native": "./host/Cargo.toml" } }
+}
+```
+
+The Node export is a default [SDK storage factory](../../packages/sdk/README.md#storage-and-authentication). It receives the namespace, collection names and optional resolved path. A native crate uses the same [voyd-storage crate](../../native/crates/storage/src/lib.rs) as the runner and exports `pub fn storage(path: Option<&std::path::Path>) -> anyhow::Result<Box<dyn voyd_storage::Database>>`. The host partitions keys, creates revisions and runs the backend's snapshot reads and atomic commits on blocking workers. [The cross-host fixture](../../scripts/native/storage.mjs) shows a working implementation. Use `--include-storage @example/store` to link the package at native image build time. Select the same package and grant operations separately at run time. Both JavaScript and Rust providers, including build scripts, execute with host privileges. Review them before selecting them. Unsupported targets fail without falling back to another database.
 
 ### Streams, logging and exit status
 

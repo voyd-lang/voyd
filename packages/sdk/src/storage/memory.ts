@@ -1,9 +1,5 @@
-import {
-  attempt,
-  keyGrants,
-  type StorageOptions,
-  type StorageProvider,
-} from "./keys.js";
+import { defineStorageProvider, type StorageProvider } from "./provider.js";
+import { attempt, type StorageOptions } from "./keys.js";
 import {
   applyChange,
   collectionNames,
@@ -48,84 +44,77 @@ export function memoryStorage({
     },
   });
 
-  return {
-    persistent: keyGrants("persistent", keys(persistent)),
-    temporary: keyGrants("temporary", keys(temporary)),
-    read: {
-      get: (collection, key) =>
-        attempt(() => {
-          checkOpen();
-          validateCollection(collection, allowed);
-          validateKey(key);
-          const row = rows.get(collection)!.get(key);
-          return optional(
-            row && { revision: row.revision, value: row.value.slice() },
+  return defineStorageProvider({
+    persistent: keys(persistent),
+    temporary: keys(temporary),
+    get: (collection, key) =>
+      attempt(() => {
+        checkOpen();
+        validateCollection(collection, allowed);
+        validateKey(key);
+        const row = rows.get(collection)!.get(key);
+        return optional(
+          row && { revision: row.revision, value: row.value.slice() },
+        );
+      }),
+    scanVersioned: (collection, query) =>
+      attempt(() => {
+        checkOpen();
+        validateCollection(collection, allowed);
+        const scan = prepareScan({ namespace, collection, query });
+        if (scan.empty) return scan.finishVersioned();
+        const sorted = [];
+        for (const [key, row] of rows.get(collection)!) {
+          const bytes = validateKey(key);
+          const lower = compareBytes(bytes, scan.lower);
+          if (lower < 0 || (lower === 0 && scan.lowerOpen)) continue;
+          if (scan.upper && compareBytes(bytes, scan.upper) >= 0) continue;
+          sorted.push({ bytes, row });
+        }
+        sorted.sort((a, b) => compareBytes(a.bytes, b.bytes));
+        if (scan.reverse) sorted.reverse();
+        for (const { bytes, row } of sorted)
+          if (!scan.add(bytes, row.value, row.revision)) break;
+        return scan.finishVersioned();
+      }),
+    commit: (changes) =>
+      attempt(() => {
+        checkOpen();
+        validateChanges(changes, allowed);
+        // Stage only touched rows. CheckRevision always sees the original
+        // snapshot, while Insert sees any earlier writes in the batch.
+        const staged = new Map<string, Map<string, Versioned | undefined>>();
+        for (const change of changes) {
+          const { collection, key } = change;
+          const initial = rows.get(collection)!.get(key);
+          if (change.$variant === "CheckRevision") {
+            applyChange(change, initial);
+            continue;
+          }
+          let pending = staged.get(collection);
+          if (!pending) {
+            pending = new Map();
+            staged.set(collection, pending);
+          }
+          pending.set(
+            key,
+            applyChange(change, pending.has(key) ? pending.get(key) : initial),
           );
-        }),
-      scan: (collection, query) =>
-        attempt(() => {
-          checkOpen();
-          validateCollection(collection, allowed);
-          const scan = prepareScan({ namespace, collection, query });
-          if (scan.empty) return scan.finish();
-          const sorted = [];
-          for (const [key, row] of rows.get(collection)!) {
-            const bytes = validateKey(key);
-            const lower = compareBytes(bytes, scan.lower);
-            if (lower < 0 || (lower === 0 && scan.lowerOpen)) continue;
-            if (scan.upper && compareBytes(bytes, scan.upper) >= 0) continue;
-            sorted.push({ bytes, value: row.value });
+        }
+        for (const [collection, writes] of staged) {
+          const target = rows.get(collection)!;
+          for (const [key, value] of writes) {
+            if (value) target.set(key, value);
+            else target.delete(key);
           }
-          sorted.sort((a, b) => compareBytes(a.bytes, b.bytes));
-          if (scan.reverse) sorted.reverse();
-          for (const { bytes, value } of sorted)
-            if (!scan.add(bytes, value)) break;
-          return scan.finish();
-        }),
-    },
-    write: {
-      commit: (changes) =>
-        attempt(() => {
-          checkOpen();
-          validateChanges(changes, allowed);
-          // Stage only touched rows. CheckRevision always sees the original
-          // snapshot, while Insert sees any earlier writes in the batch.
-          const staged = new Map<string, Map<string, Versioned | undefined>>();
-          for (const change of changes) {
-            const { collection, key } = change;
-            const initial = rows.get(collection)!.get(key);
-            if (change.$variant === "CheckRevision") {
-              applyChange(change, initial);
-              continue;
-            }
-            let pending = staged.get(collection);
-            if (!pending) {
-              pending = new Map();
-              staged.set(collection, pending);
-            }
-            pending.set(
-              key,
-              applyChange(
-                change,
-                pending.has(key) ? pending.get(key) : initial,
-              ),
-            );
-          }
-          for (const [collection, writes] of staged) {
-            const target = rows.get(collection)!;
-            for (const [key, value] of writes) {
-              if (value) target.set(key, value);
-              else target.delete(key);
-            }
-          }
-          return {};
-        }),
-    },
+        }
+        return {};
+      }),
     close() {
       closed = true;
       persistent.clear();
       temporary.clear();
       rows.clear();
     },
-  };
+  });
 }

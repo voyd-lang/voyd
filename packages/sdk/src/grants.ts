@@ -90,12 +90,14 @@ export {
   TemporaryRead,
   TemporaryWrite,
   CollectionRead,
+  VersionedScan,
   CollectionWrite,
   type PersistentReadHandlers,
   type PersistentWriteHandlers,
   type TemporaryReadHandlers,
   type TemporaryWriteHandlers,
   type CollectionReadHandlers,
+  type VersionedScanHandlers,
   type CollectionWriteHandlers,
 } from "@voyd-lang/js-host";
 

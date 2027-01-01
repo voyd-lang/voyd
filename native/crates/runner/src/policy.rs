@@ -3,6 +3,7 @@
 mod filesystem;
 mod wire;
 
+use crate::Registry;
 use anyhow::{Context, Result, ensure};
 use clap::{Args, ValueEnum};
 use serde::de::{MapAccess, Visitor, value::MapAccessDeserializer};
@@ -13,7 +14,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory};
-use voyd_runtime::{AdapterGrant, Grants, Registry, StandardGrant, standard_grant};
+use voyd_runtime::{AdapterGrant, Grants, StandardGrant, standard_grant};
 use wire::{ExecutionLimits, Grant, Policy, Request, Selection};
 
 #[derive(Args)]
@@ -22,7 +23,7 @@ pub struct Permissions {
     /// fs.read_file:articles/*.md, fs:dist/**), adapter:<id> or external:<id>::<method>.
     #[arg(long)]
     grant: Vec<String>,
-    /// Select a memory or LMDB provider for explicit storage grants.
+    /// Select a memory, LMDB or linked package provider for explicit storage grants.
     #[arg(long)]
     storage: Option<PathBuf>,
     /// Minimum severity for granted logs.
@@ -166,7 +167,11 @@ pub(crate) fn read_object<T: serde::de::DeserializeOwned>(file: &Path) -> Result
     Ok(config)
 }
 
-fn open_storage(file: &Path, auth: Option<&Path>) -> Result<voyd_storage::Storage> {
+fn open_storage(
+    registry: &Registry,
+    file: &Path,
+    auth: Option<&Path>,
+) -> Result<voyd_storage::Storage> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Config {
@@ -195,7 +200,24 @@ fn open_storage(file: &Path, auth: Option<&Path>) -> Result<voyd_storage::Storag
             }
             voyd_storage::Storage::lmdb(&path, &namespace, &collections)
         }
-        _ => anyhow::bail!("Use provider 'memory' without a path or 'lmdb' with a database path"),
+        (name, path) if name.starts_with("package:") => {
+            let open = registry
+                .storage
+                .get(&name[8..])
+                .context("Missing storage adapter. Rebuild with --include-storage <package>")?;
+            ensure!(
+                path.as_ref().is_none_or(
+                    |p| !p.as_os_str().is_empty() && !p.to_string_lossy().contains('\0')
+                ),
+                "Invalid storage path"
+            );
+            let root = std::path::absolute(file.parent().context("Expected a storage file")?)?;
+            let path = path.map(|p| root.join(p));
+            voyd_storage::Storage::custom(&namespace, &collections, || open(path.as_deref()))
+        }
+        _ => anyhow::bail!(
+            "Use provider 'memory' without a path, 'lmdb' with a database path, or package:<name>"
+        ),
     }
 }
 
@@ -548,7 +570,7 @@ impl Host<'_> {
                                     .storage_file
                                     .as_deref()
                                     .context("Storage grants require --storage <file>")?;
-                                self.storage = Some(open_storage(file, self.auth)?);
+                                self.storage = Some(open_storage(self.registry, file, self.auth)?);
                             }
                             self.storage
                                 .as_ref()

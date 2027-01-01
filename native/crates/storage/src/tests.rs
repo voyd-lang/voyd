@@ -129,6 +129,32 @@ fn checks_use_the_initial_snapshot_and_rollback_inserts() {
 }
 
 #[test]
+fn versioned_scan_supplies_the_original_revision_and_ordinary_cursor() {
+    both(|db| {
+        commit(db, vec![put("posts", "a", b"A"), put("posts", "b", b"B")]).unwrap();
+        let query = json!({"limit":1, "reverse":false});
+        let page = db
+            .run(
+                "collection.scan_versioned",
+                &[json!("posts"), query.clone()],
+            )
+            .unwrap();
+        assert_eq!(
+            page["next"],
+            db.scan("posts", &query, false).unwrap()["next"]
+        );
+        let row = &page["entries"][0];
+        assert_eq!(row["revision"], get(db, "a")["value"]["revision"]);
+        assert_eq!(row["value"], "QQ==");
+        let check = json!({"$variant":"CheckRevision","collection":"posts","key":"a","revision":row["revision"]});
+        commit(db, vec![check.clone(), put("posts", "a", b"winner")]).unwrap();
+        let remove = json!({"$variant":"Remove","collection":"posts","key":"a"});
+        assert_eq!(commit(db, vec![check, remove]), Err(Failure::Conflict));
+        assert_eq!(get(db, "a")["value"]["value"], STANDARD.encode(b"winner"));
+    });
+}
+
+#[test]
 fn one_winner_when_two_threads_claim_a_handle() {
     both(|db| {
         let start = Barrier::new(2);
@@ -166,7 +192,7 @@ fn pages_intersect_limits_and_prefix_in_unsigned_utf8_order() {
                 order.reverse();
             }
             for (i, key) in order.iter().enumerate() {
-                let page = db.scan("posts", &query).unwrap();
+                let page = db.scan("posts", &query, false).unwrap();
                 assert_eq!(
                     page["entries"],
                     json!([{"key":key, "value":STANDARD.encode(key)}])
@@ -175,20 +201,29 @@ fn pages_intersect_limits_and_prefix_in_unsigned_utf8_order() {
                     assert!(page.get("next").is_none());
                 } else {
                     query["after"] = page["next"].clone();
-                    assert_eq!(db.scan("profiles", &query), Err(Failure::InvalidCursor));
+                    assert_eq!(
+                        db.scan("profiles", &query, false),
+                        Err(Failure::InvalidCursor)
+                    );
                     let mut changed = query.clone();
                     changed["reverse"] = json!(!reverse);
-                    assert_eq!(db.scan("posts", &changed), Err(Failure::InvalidCursor));
+                    assert_eq!(
+                        db.scan("posts", &changed, false),
+                        Err(Failure::InvalidCursor)
+                    );
                 }
             }
         }
         let mut query =
             json!({"start":"a\u{e000}", "end":"a\u{10000}", "limit":20, "reverse":true});
-        let page = db.scan("posts", &query).unwrap();
+        let page = db.scan("posts", &query, false).unwrap();
         assert_eq!(page["entries"].as_array().unwrap().len(), 1);
         assert_eq!(page["entries"][0]["key"], keys[2]);
         query["prefix"] = json!("b");
-        assert_eq!(db.scan("posts", &query).unwrap(), json!({"entries":[]}));
+        assert_eq!(
+            db.scan("posts", &query, false).unwrap(),
+            json!({"entries":[]})
+        );
     });
 }
 
@@ -205,10 +240,10 @@ fn value_byte_limit_yields_a_continuation_even_below_the_row_limit() {
         )
         .unwrap();
         let mut query = json!({"limit":2, "reverse":false});
-        let first = db.scan("posts", &query).unwrap();
+        let first = db.scan("posts", &query, false).unwrap();
         assert_eq!(first["entries"], json!([{"key":"a", "value":"MQ=="}]));
         query["after"] = first["next"].clone();
-        let last = db.scan("posts", &query).unwrap();
+        let last = db.scan("posts", &query, false).unwrap();
         assert_eq!(last["entries"][0]["key"], "b");
         assert!(last.get("next").is_none());
     });
@@ -218,14 +253,14 @@ fn value_byte_limit_yields_a_continuation_even_below_the_row_limit() {
 fn rejects_forged_positions_and_unauthorized_or_oversized_batches() {
     both(|db| {
         let mut query = json!({"limit":50, "reverse":false, "prefix":"a", "after":"not-a-token"});
-        assert_eq!(db.scan("posts", &query), Err(Failure::InvalidCursor));
+        assert_eq!(db.scan("posts", &query, false), Err(Failure::InvalidCursor));
         let foreign = json!([1, "app", "posts", "a", null, null, false, "b"]);
         query["after"] =
             json!(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(foreign.to_string()));
-        assert_eq!(db.scan("posts", &query), Err(Failure::InvalidCursor));
-        assert_eq!(db.scan("private", &query), Err(Failure::Denied));
+        assert_eq!(db.scan("posts", &query, false), Err(Failure::InvalidCursor));
+        assert_eq!(db.scan("private", &query, false), Err(Failure::Denied));
         query["limit"] = json!(1001);
-        assert_eq!(db.scan("posts", &query), Err(Failure::InvalidRange));
+        assert_eq!(db.scan("posts", &query, false), Err(Failure::InvalidRange));
         let put_x = put("posts", "x", b"");
         assert_eq!(
             commit(db, vec![put_x.clone(), put("private", "x", b"")]),

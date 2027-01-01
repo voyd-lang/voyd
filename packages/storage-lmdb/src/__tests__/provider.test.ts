@@ -74,6 +74,13 @@ it("rolls back a uniqueness conflict in a second collection and checks the origi
   const original = await db.read.get("posts", "a");
   if (original.$variant !== "Ok" || original.value.$variant !== "Some")
     throw new Error("Expected the committed row");
+  const page = await db.versions.scanVersioned("posts", {
+    limit: 1,
+    reverse: false,
+  });
+  expect(page).toEqual(
+    ok({ entries: [{ key: "a", ...original.value.value }] }),
+  );
   const check = {
     $variant: "CheckRevision",
     collection: "posts",

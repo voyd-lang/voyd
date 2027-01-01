@@ -220,6 +220,49 @@ test "start with fresh memory"
     expect(cli(["test", source, "--storage", store, ...use]).stdout).toContain(
       "passed 2, failed 0",
     );
+    const provider = join(cwd, "node_modules", "demo-db");
+    mkdirSync(provider, { recursive: true });
+    symlinkSync(
+      join(repo, "node_modules", "@voyd-lang"),
+      join(cwd, "node_modules", "@voyd-lang"),
+      "junction",
+    );
+    writeFileSync(
+      join(provider, "package.json"),
+      JSON.stringify({
+        name: "demo-db",
+        type: "module",
+        exports: { "./backend": "./backend.js" },
+        voyd: { storage: { abi: 1, node: "./backend" } },
+      }),
+    );
+    writeFileSync(
+      join(provider, "backend.js"),
+      `
+      import { memoryStorage } from "@voyd-lang/sdk/storage";
+      export default function open(options) {
+        if (options.namespace !== "app") throw new Error("Wrong storage namespace");
+        return memoryStorage(options);
+      }
+    `,
+    );
+    writeFileSync(
+      store,
+      '{"provider":"package:demo-db","namespace":"app","collections":[]}',
+    );
+    expect(JSON.parse(cli([...run, ...use]).stdout)).toMatchObject({
+      value: { value: "dark" },
+    });
+    expect(cli([...run, ...read], 1).stderr).toContain(
+      "--grant storage.persistent.set",
+    );
+    writeFileSync(
+      store,
+      '{"provider":"package:../demo-db","namespace":"app","collections":[]}',
+    );
+    expect(cli([...run, ...use], 1).stderr).toContain(
+      "installed storage package name",
+    );
     const config = join(cwd, "auth.json");
     writeFileSync(
       config,

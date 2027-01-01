@@ -12,13 +12,15 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   findVoydNativePackageProviders,
+  findStorageAdapter,
   runTestCases,
   type TestCase,
   type VoydNativePackageProvider,
 } from "@voyd-lang/sdk";
 import { linkedProject } from "./native-project.js";
 import type { SourceOptions, InvocationOptions } from "./commands.js";
-import { nativePolicy, type ExecutionContext } from "./grants.js";
+import { storageConfig } from "./storage.js";
+import { nativePolicy, usesStorage, type ExecutionContext } from "./grants.js";
 import type { ListenerOptions } from "./serve.js";
 import { compileSource } from "./execute.js";
 import { entryFile } from "./files.js";
@@ -29,12 +31,15 @@ type BuildOptions = SourceOptions & {
   aot?: boolean;
   out?: string;
   includeAdapter: string[];
+  includeStorage?: string;
 };
 const executable = process.platform === "win32" ? ".exe" : "";
 
 export const build = async (path: string, build: BuildOptions) => {
   const native = build.target === "native";
   if (build.aot && !native) throw new Error("--aot requires --target native");
+  if (build.includeStorage && !native)
+    throw new Error("--include-storage requires --target native");
   if (build.includeAdapter.length && !native)
     throw new Error("--include-adapter requires --target native");
   const input = entryFile(path);
@@ -70,7 +75,16 @@ export const build = async (path: string, build: BuildOptions) => {
           `No compiled external declaration for --include-adapter ${id}`,
         );
     }
-    const image = await cargo({ dir, artifact, aot: build.aot, providers });
+    const storageAdapter = build.includeStorage
+      ? await nativeStorage(build.includeStorage, dirname(input))
+      : undefined;
+    const image = await cargo({
+      dir,
+      artifact,
+      aot: build.aot,
+      providers,
+      storageAdapter,
+    });
     const staged = join(dir, "app" + executable);
     // Cargo can hard-link a cached product. The user owns a distinct copy.
     await copyFile(image, staged);
@@ -155,11 +169,25 @@ async function withRunner<T>(
       for (const id of provider.interfaces)
         args.push("--portable-adapter", id, provider.file);
     }
+    const config =
+      storage && usesStorage(plan) ? await storageConfig(storage) : undefined;
+    const storageAdapter =
+      storage && config?.provider.startsWith("package:")
+        ? await nativeStorage(
+            config.provider.slice(8),
+            dirname(resolve(storage)),
+          )
+        : undefined;
     const runner =
-      (!crates.length && process.env.VOYD_NATIVE_RUNNER) ||
-      (await cargo({ dir, providers: crates }));
+      (!crates.length && !storageAdapter && process.env.VOYD_NATIVE_RUNNER) ||
+      (await cargo({ dir, providers: crates, storageAdapter }));
     return invoke(runner, [file, "--grants", permissions, ...args]);
   });
+}
+
+async function nativeStorage(name: string, startDir: string) {
+  const provider = await findStorageAdapter(name, startDir);
+  return { name, file: await provider.native() };
 }
 
 // Cargo owns dependency locking and reuse. Give each build a private final
@@ -169,16 +197,24 @@ const cargo = async ({
   artifact,
   aot,
   providers,
+  storageAdapter,
 }: {
+  storageAdapter?: { name: string; file: string };
   dir: string;
   artifact?: string;
   aot?: boolean;
   providers: VoydNativePackageProvider[];
 }) => {
   const cache = await nativeCache();
-  const linked = providers.length > 0;
+  const linked = providers.length > 0 || !!storageAdapter;
   const cwd = linked
-    ? await linkedProject({ cache, image: !!artifact, aot, providers })
+    ? await linkedProject({
+        cache,
+        image: !!artifact,
+        aot,
+        providers,
+        storageAdapter,
+      })
     : root;
   const name = linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-native";
   const args = [

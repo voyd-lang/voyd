@@ -23,35 +23,50 @@ struct Scan<'a> {
 }
 
 impl Provider {
-    pub(super) fn scan(&self, name: &str, query: &Value) -> Outcome<Value> {
+    pub(super) fn scan(&self, name: &str, query: &Value, versioned: bool) -> Outcome<Value> {
         let scope = self.prefix(Some(name))?;
         let query = Scan::deserialize(query).map_err(|_| Failure::InvalidRange)?;
         let (low, high) = query.bounds(&self.namespace, name, &scope)?;
         let mut entries = Vec::new();
         let mut remaining = MAX_VALUE;
         let mut more = false;
-        self.durable.scan(&low, &high, query.reverse, |key, raw| {
-            let tail = key.strip_prefix(&*scope).ok_or(Failure::Failed)?;
-            let key = std::str::from_utf8(tail).map_err(|_| Failure::Failed)?;
-            let (_, value) = record(raw)?;
-            if entries.len() == query.limit as usize || value.len() > remaining {
-                more = true;
-                return Ok(false);
-            }
-            remaining -= value.len();
-            entries.push((key.to_owned(), value.to_vec()));
-            Ok(true)
-        })?;
+        if low < high {
+            self.durable
+                .scan(&low, &high, query.reverse, &mut |key, raw| {
+                    if key < low.as_slice() || key >= high.as_slice() {
+                        return Err(Failure::Failed);
+                    }
+                    let tail = key.strip_prefix(&*scope).ok_or(Failure::Failed)?;
+                    if !(1..=MAX_KEY).contains(&tail.len()) {
+                        return Err(Failure::Failed);
+                    }
+                    let key = std::str::from_utf8(tail).map_err(|_| Failure::Failed)?;
+                    let (revision, value) = record(raw)?;
+                    if entries.len() == query.limit as usize || value.len() > remaining {
+                        more = true;
+                        return Ok(false);
+                    }
+                    remaining -= value.len();
+                    entries.push((key.to_owned(), value.to_vec(), *revision));
+                    Ok(true)
+                })?;
+        }
         let mut page = json!({});
         if more {
-            let (last, _) = entries.last().ok_or(Failure::LimitExceeded)?;
+            let (last, _, _) = entries.last().ok_or(Failure::LimitExceeded)?;
             let cursor = query.cursor(&self.namespace, name, last);
             page["next"] = Value::String(URL_SAFE_NO_PAD.encode(cursor.to_string()));
         }
         page["entries"] = Value::Array(
             entries
                 .into_iter()
-                .map(|(key, value)| json!({"key": key, "value": STANDARD.encode(value)}))
+                .map(|(key, value, revision)| {
+                    let mut row = json!({"key": key, "value": STANDARD.encode(value)});
+                    if versioned {
+                        row["revision"] = Value::String(super::revision_hex(&revision));
+                    }
+                    row
+                })
                 .collect(),
         );
         Ok(page)

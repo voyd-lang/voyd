@@ -5,8 +5,6 @@ import {
   TemporaryWrite,
   grant,
   type CapabilityGrant,
-  type CollectionReadHandlers,
-  type CollectionWriteHandlers,
 } from "@voyd-lang/js-host";
 import {
   fail,
@@ -25,15 +23,6 @@ export type StorageOptions = {
   collections?: readonly string[];
 };
 
-export type StorageProvider = {
-  /** Grant either operation group separately, or spread both into grants. */
-  persistent: [CapabilityGrant, CapabilityGrant];
-  temporary: [CapabilityGrant, CapabilityGrant];
-  read: CollectionReadHandlers;
-  write: CollectionWriteHandlers;
-  close(): void;
-};
-
 /** A lazy localStorage binding. No storage access occurs at import or setup. */
 export function webPersistentStorage({ namespace }: WebOptions) {
   return webKeys("persistent", namespace, () => globalThis.localStorage);
@@ -47,7 +36,7 @@ export function webTemporaryStorage({ namespace }: WebOptions) {
 type WebOptions = Pick<StorageOptions, "namespace">;
 type Lifetime = "persistent" | "temporary";
 type MaybePromise<T> = T | Promise<T>;
-type KeyStore = {
+export type KeyStore = {
   get(key: string): MaybePromise<string | undefined>;
   set(key: string, value: string): MaybePromise<void>;
   remove(key: string): MaybePromise<void>;

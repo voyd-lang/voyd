@@ -274,13 +274,7 @@ export async function withGrants<T>(
       reportError(error, { debug, sources, wasm, request });
     },
   });
-  const needsStorage = [plan.run, plan.request].some(
-    ({ operations, bindings }) =>
-      operations.some(isStorageGrant) ||
-      [...bindings.values()].some(({ selection }) =>
-        selection.grants.some(isStorageGrant),
-      ),
-  );
+  const needsStorage = usesStorage(plan);
   const provider = needsStorage
     ? await openStorage(storage, authPath)
     : undefined;
@@ -292,6 +286,16 @@ export async function withGrants<T>(
     lines?.close();
     await provider?.close();
   }
+}
+
+export function usesStorage(plan: Plan) {
+  return [plan.run, plan.request].some(
+    ({ operations, bindings }) =>
+      operations.some(isStorageGrant) ||
+      [...bindings.values()].some(({ selection }) =>
+        selection.grants.some(isStorageGrant),
+      ),
+  );
 }
 
 const isStorageGrant = (name: string) => name.startsWith("voyd.std.storage.");

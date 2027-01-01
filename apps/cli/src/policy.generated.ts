@@ -415,13 +415,28 @@ export const standardGrants: readonly StandardGrant[] = [
     directory: false,
   },
   {
+    id: "voyd.std.storage.collection.scan_versioned",
+    names: [
+      "storage.collection.scan_versioned",
+      "voyd.std.storage.collection.scan_versioned",
+    ],
+    operations: ["voyd.std.storage.collection.scan_versioned"],
+    capabilities: [],
+    request: true,
+    directory: false,
+  },
+  {
     id: "voyd.std.storage.collection.read",
     names: ["storage.collection.read", "voyd.std.storage.collection.read"],
     operations: [
       "voyd.std.storage.collection.get",
       "voyd.std.storage.collection.scan",
+      "voyd.std.storage.collection.scan_versioned",
     ],
-    capabilities: ["voyd.std.storage.collection.read"],
+    capabilities: [
+      "voyd.std.storage.collection.read",
+      "voyd.std.storage.collection.versions",
+    ],
     request: true,
     directory: false,
   },
@@ -447,10 +462,12 @@ export const standardGrants: readonly StandardGrant[] = [
     operations: [
       "voyd.std.storage.collection.get",
       "voyd.std.storage.collection.scan",
+      "voyd.std.storage.collection.scan_versioned",
       "voyd.std.storage.collection.commit",
     ],
     capabilities: [
       "voyd.std.storage.collection.read",
+      "voyd.std.storage.collection.versions",
       "voyd.std.storage.collection.write",
     ],
     request: true,

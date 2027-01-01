@@ -7,7 +7,6 @@ guest needs no filesystem grant.
 
 ```ts
 import { createSdk } from "@voyd-lang/sdk";
-import { CollectionRead, CollectionWrite, grant } from "@voyd-lang/sdk/grants";
 import { openLmdbCollections } from "@voyd-lang/storage-lmdb";
 
 const db = await openLmdbCollections({
@@ -17,11 +16,7 @@ const db = await openLmdbCollections({
 });
 
 try {
-  const grants = [
-    grant.capability(CollectionRead, db.read),
-    grant.capability(CollectionWrite, db.write),
-    ...db.persistent,
-  ];
+  const grants = db.grants({ collections: "readwrite", persistent: "readwrite" });
   await createSdk().run({ wasm, entryName: "main", grants });
 } finally {
   await db.close();
@@ -37,8 +32,8 @@ key storage and collections.
   text values. Voyd encodes typed keys as JSON.
 - `db.temporary` has the same grant layout and lives in memory until close.
   Requests sharing a provider also share its temporary keys. Keep credentials,
-  session tokens and the private auth database separate from application data.
-- `db.read` and `db.write` operate on opaque bytes. Scans seek directly to
+  session tokens and other secrets out of temporary keys.
+- `db.read`, `db.versions` and `db.write` operate on opaque bytes. Scans seek directly to
   the requested range in UTF-8 byte order, forward or backward. Each page
   has its own snapshot. A commit checks all revisions against the initial
   snapshot, then applies changes in order in one write transaction. An

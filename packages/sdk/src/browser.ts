@@ -36,6 +36,8 @@ export * from "./grants.js";
 export { generateBindings } from "./bindings.js";
 export {
   memoryStorage,
+  defineStorageProvider,
+  storageRegistry,
   indexedDbStorage,
   webPersistentStorage,
   webTemporaryStorage,
