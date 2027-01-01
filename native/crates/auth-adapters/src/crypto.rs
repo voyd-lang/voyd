@@ -31,7 +31,7 @@ pub(super) fn generate(_: [String; 0]) -> Outcome<String> {
     Ok(URL_SAFE_NO_PAD.encode(random::<32>()?))
 }
 
-fn valid(value: &str, max: usize) -> bool {
+pub(super) fn valid(value: &str, max: usize) -> bool {
     (1..=max).contains(&value.len()) && !value.bytes().any(|b| b.is_ascii_control())
 }
 

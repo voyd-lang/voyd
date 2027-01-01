@@ -136,6 +136,10 @@ export function standardGrant(operation: string) {
   return grant?.id === operation ? grant : undefined;
 }
 
+export function isOidc(id: string) {
+  return id === "voyd.auth.oidc" || id.startsWith("voyd.auth.oidc.");
+}
+
 function standard(
   value: string,
   seen: Set<string>,
@@ -144,6 +148,8 @@ function standard(
   const [name, directory, ...extra] = value.split(":");
   const grant = aliases.get(name);
   if (!grant) throw new Error("Unknown host grant " + value);
+  if (isOidc(grant.id) && (!request || delegated))
+    throw new Error("OIDC operations require direct request grants");
   if (grant.directory) {
     if (request || delegated)
       throw new Error(

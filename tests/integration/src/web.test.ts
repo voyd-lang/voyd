@@ -797,6 +797,18 @@ it("rejects malformed or reserved web grants before serving", async () => {
     { origin: "https://app.test/", credentialCookies: ["session"] },
     { origin: "http://example.com" },
     { origin: "https://app.test", credentialCookies: ["x"], cookies: ["x"] },
+    { navigationCookies: ["__Host-flow"] },
+    { origin: "https://app.test", navigationCookies: ["ordinary"] },
+    {
+      origin: "https://app.test",
+      navigationCookies: ["__Host-flow"],
+      cookies: ["__Host-flow"],
+    },
+    {
+      origin: "https://app.test",
+      navigationCookies: ["__Host-flow"],
+      credentialCookies: ["__Host-flow"],
+    },
     { authorization: 1 },
     { headers: ["Set-Cookie"] },
     { headers: ["X-a", "x-A"] },

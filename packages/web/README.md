@@ -141,6 +141,8 @@ Each entry in `credentialCookies` is isolated from `cookies`. Overlap is an erro
 
 Grant `origin` to use `RequestProtection::check_write()`. It permits POST, PUT, PATCH and DELETE with an exact matching Origin and `X-Voyd-CSRF: 1`. If present, Sec-Fetch-Site must be same-origin. Supply a canonical HTTPS origin without a path, or HTTP localhost for development. Credential cookie accesses on unsafe methods enforce these checks even if the application omits the explicit call. GET and HEAD can read credentials. Never use a GET route for ordinary state changes. The application must authenticate and authorize each request separately.
 
+`navigationCookies` reserves exact `__Host-` names for a trusted request adapter. They must be disjoint from both cookie lists and require a pinned origin. Only the host's `requestGrants` callback receives a navigation object. On GET it can stage a binding and HTTPS redirect, or verify the original binding and allow credential delivery on that callback. Verification never satisfies `check_write`. A protected write can cancel the binding. The application cannot use the local redirect helper to redirect to an external origin. See [OpenID Connect](../auth/API.md#openid-connect) for the adapter that validates the provider and browser.
+
 ## Node host grants and diagnostics
 
 ```ts

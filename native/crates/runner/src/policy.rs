@@ -217,6 +217,7 @@ fn open_storage(registry: &Registry, file: &Path) -> Result<voyd_storage::Storag
 pub struct Execution {
     pub run: Grants,
     pub request: Grants,
+    pub request_grants: Option<voyd_web::RequestGrants>,
     pub deadline: Option<usize>,
 }
 
@@ -259,6 +260,8 @@ impl Permissions {
             storage_file: self.storage,
             storage: None,
             #[cfg(feature = "auth-adapters")]
+            request_operations: Vec::new(),
+            #[cfg(feature = "auth-adapters")]
             adapters: voyd_auth_adapters::Adapters::new(
                 self.auth_adapters
                     .as_deref()
@@ -271,6 +274,10 @@ impl Permissions {
             deadline: run.limits.timeout_ms,
             run: host.scope(run, false)?,
             request: host.scope(request, true)?,
+            #[cfg(feature = "auth-adapters")]
+            request_grants: host.adapters.request_grants(host.request_operations)?,
+            #[cfg(not(feature = "auth-adapters"))]
+            request_grants: None,
         })
     }
 }
@@ -414,6 +421,16 @@ fn operations(names: Vec<String>, request: bool, delegated: bool) -> Result<Oper
             .split_once(':')
             .map_or((name.as_str(), None), |(alias, path)| (alias, Some(path)));
         let grant = standard_grant(alias).with_context(|| format!("Unknown host grant {name}"))?;
+        if grant
+            .operations
+            .iter()
+            .any(|id| id.starts_with("voyd.auth.oidc."))
+        {
+            ensure!(
+                request && !delegated,
+                "OIDC operations require direct request grants"
+            );
+        }
         if grant.directory {
             ensure!(
                 !request && !delegated,
@@ -487,6 +504,8 @@ struct Host<'a> {
     storage_file: Option<PathBuf>,
     storage: Option<voyd_storage::Storage>,
     #[cfg(feature = "auth-adapters")]
+    request_operations: Vec<String>,
+    #[cfg(feature = "auth-adapters")]
     adapters: voyd_auth_adapters::Adapters,
 }
 
@@ -531,6 +550,11 @@ impl Host<'_> {
                 continue;
             }
             for id in &grant.operations {
+                #[cfg(feature = "auth-adapters")]
+                if id.starts_with("voyd.auth.oidc.") {
+                    self.request_operations.push(id.to_owned());
+                    continue;
+                }
                 if !self.standard.has(id) {
                     match id.as_str() {
                         "voyd.std.input.read_line" => self.standard.input()?,

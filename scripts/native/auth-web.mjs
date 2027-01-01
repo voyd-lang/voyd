@@ -34,8 +34,9 @@ for (const runtime of ["node", "native"]) {
 }
 
 function device({ request, origin }) {
-  const post = (path, data = {}, cookie = "", extra = {}) =>
+  const post = (path, data = {}, cookie = "", extra = {}, signal) =>
     request(path, {
+      ...(signal && { signal }),
       method: "POST",
       body: JSON.stringify(data),
       headers: {
@@ -138,6 +139,19 @@ async function exercise(host) {
     }
     throw new Error("Write never suspended");
   }
+  const abort = new AbortController();
+  const cancelled = post(
+    "/fixture/write",
+    { key: "cancelled" },
+    rotated,
+    {},
+    abort.signal,
+  );
+  await started("cancelled");
+  abort.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  await delay(320);
+  assert.equal((await read("cancelled")).$variant, "None");
   const write = post("/fixture/write", { key: "logout" }, rotated);
   await started("logout");
   const ended = await post("/api/logout", {}, rotated);

@@ -19,6 +19,7 @@ pub struct RequestInfo<'a> {
     pub route: &'a str,
     pub params: HashMap<&'a str, &'a str>,
     pub signal: CancellationToken,
+    pub navigation: Option<fields::Navigation>,
 }
 
 pub type RequestGrants = Box<dyn Fn(RequestInfo<'_>, &mut Grants) -> Result<()>>;
@@ -47,6 +48,7 @@ pub fn bind(
     let signal = grants.cancellation();
     scope.signal = Some(signal.clone());
     scope.check()?;
+    let fields = fields::Staged::default();
     if let Some(bind) = &options.request_grants {
         let params = pattern
             .positions
@@ -60,13 +62,13 @@ pub fn bind(
                 route: &pattern.source,
                 params,
                 signal,
+                navigation: permissions.navigation(parts, &fields)?,
             },
             &mut grants,
         )?;
         scope.check()?;
     }
     if metadata {
-        let fields = fields::Staged::default();
         permissions.bind(parts, &fields, &mut grants)?;
         scope.fields = Some(fields);
     }

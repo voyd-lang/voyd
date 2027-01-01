@@ -159,6 +159,53 @@ try {
     );
     assert.match(stderr, /Invalid auth adapter configuration/);
     assert.doesNotMatch(stderr, /PRIVATE/);
+    const company = {
+      name: "company",
+      issuer: "https://issuer.test",
+      clientId: "application",
+      clientSecret: "PRIVATE",
+      authorizationUrl: "https://issuer.test/authorize",
+      tokenUrl: "https://issuer.test/token",
+      jwksUrl: "https://issuer.test/keys",
+      redirectUri: "https://app.test/callback",
+    };
+    for (const providers of [
+      [{ ...company, tokenUrl: "http://issuer.test/token" }],
+      [{ ...company, issuer: "https://user@issuer.test" }],
+      [{ ...company, authorizationUrl: "https://issuer.test/login#fragment" }],
+      [
+        {
+          ...company,
+          jwksUrl: "https://issuer.test/keys?redirect=https://other.test",
+        },
+      ],
+      [{ ...company, redirectUri: "https://app.test/a/../b" }],
+      [company, { ...company, name: "other" }],
+      [company, { ...company, redirectUri: "https://app.test/other" }],
+    ]) {
+      writeFileSync(invalid, JSON.stringify({ key, providers }), {
+        mode: 0o600,
+      });
+      const diagnostic = run(
+        [
+          "run",
+          wasm,
+          "--runtime",
+          runtime,
+          "--entry",
+          "enroll",
+          "--grant",
+          "auth.totp",
+          "--auth-adapters",
+          invalid,
+          "--debug",
+        ],
+        1,
+      );
+      assert.match(diagnostic, /Invalid auth adapter configuration/);
+      assert.doesNotMatch(diagnostic, /PRIVATE/);
+      assert.ok(!diagnostic.includes(key));
+    }
     assert.match(
       run(
         ["run", wasm, "--runtime", runtime, "--entry", "enroll", ...selected],

@@ -44,6 +44,43 @@ For discoverable sign-in return `keys.begin()` to the client. Send the result of
 
 The server capability `platform::Passkeys` can also verify caller-supplied records. Keep state on the server, terminate each challenge once and use conditional updates for credential state. The serialized protocol material carries a format marker and is specific to the verifier library. Keep a deployment on one verifier implementation or provide a reviewed migration before switching. [WebAuthn verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
 
+## OpenID Connect
+
+Use a confidential authorization-code client with a distinct registered callback per provider. The host pins all endpoints and the public application origin. Set `--request-grant auth.oidc`, `auth.token`, `time.clock` and your collection grants. OIDC grants are available only directly on HTTP requests. In the web policy, include `"origin": "https://journal.example"` and `"navigationCookies": ["__Host-company-oidc"]`. Grant `redirects` for your local success redirect and a separate session cookie in `credentialCookies` if needed. The navigation cookie name uses the configured provider name between `__Host-` and `-oidc`.
+
+In the private adapter file supply a random `key` as described below and a `providers` array. Replace each placeholder with a value registered with the issuer. Never grant guest filesystem access to this file.
+
+```json
+{
+  "key": "<32 random bytes in unpadded base64url>",
+  "providers": [{
+    "name": "company",
+    "issuer": "https://login.example",
+    "clientId": "journal",
+    "clientSecret": "<client secret>",
+    "authorizationUrl": "https://login.example/authorize",
+    "tokenUrl": "https://login.example/token",
+    "jwksUrl": "https://login.example/keys",
+    "redirectUri": "https://journal.example/login/company/return"
+  }]
+}
+```
+
+```voyd
+use pkg::auth::oidc
+use std::storage
+
+let company = oidc::provider("company")
+let flows = storage::collection<oidc::Flow>("pending_sso", codec: oidc::flow_codec())
+let directory = storage::collection<String>("company_members")
+```
+
+On a GET, return the successful response from `company.begin(flows, callback: "/login/company/return")` unchanged. The callback GET takes `req: { query: oidc::Callback }`. Call `let identity = company.finish(flows, req.query)?`, then look up `directory.get(identity.key())?`. The key is unpadded base64url of SHA-256 over the UTF-8 bytes of `voyd.auth.identity.v2`, a zero byte, the exact verified issuer, a zero byte and the subject. Use only the verified issuer and subject when linking, with fresh proof of the existing account. Never link by an email claim. Apply membership, authorization and any issuer-specific MFA requirements to the verified identity. `auth_time_ms`, optional `acr` and the `amr` array are evidence, with no built-in definition of MFA. The [callback fixture](../../tests/integration/fixtures/auth/oidc.voyd) demonstrates prelinked accounts. Its directory setup route is strictly test-only.
+
+A flow lasts five minutes. The adapter seals state, nonce and the PKCE verifier and binds the callback to a Secure, HttpOnly, SameSite=Lax cookie. Starting another flow in that browser for the same provider invalidates the earlier one. The helper spends the verifier before the network exchange. On a protected logout call `company.cancel(flows)?` before `sessions.end()` to cancel pending or in-flight sign-in. A cancelled caller or a failed exchange must start again. Purge expired flow records, including spent markers left by disconnects. If policy changes while a request is in flight, recheck the current policy and any account revisions before admission.
+
+The supported profile uses HTTPS, query response mode, `openid` scope, S256 PKCE, `client_secret_basic`, RS256 and one audience. The provider must honor `max_age=300` and supply a recent `auth_time`. No endpoint discovery, redirect following or arbitrary network access is granted. Provider URLs cannot include credentials, query strings or fragments. A private issuer may specify its own PEM trust root as `caPem`. HTTP localhost is allowed only for the application callback in development. See [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) and [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+
 ## Host access
 
 Select only needed grants. A configuration file alone grants nothing.
@@ -52,12 +89,13 @@ Select only needed grants. A configuration file alone grants nothing.
 | --- | --- |
 | `auth.password` | Hash, verify and check for upgrade. Individual suffixes are `.hash`, `.verify` and `.needs_rehash`. |
 | `auth.random`, `auth.lookup`, `auth.token` | Generate, digest or both |
+| `auth.oidc` | Request-local bound authorization code flow and verified identity |
 | `auth.passkey` | Discoverable WebAuthn registration and verification |
 | `auth.codes`, `auth.totp` | Keyed codes and sealed authenticator credentials |
 | `time.clock` | Wall and monotonic clocks |
 | `storage.collection` | Selected rows in the application store |
 
-For keyed operations pass `--auth-adapters /private/adapters.json` with a `key` field holding exactly 32 random bytes encoded as unpadded base64url. Keep it outside application files and filesystem grants. Store the key separately from backups of encrypted data and retain it through restores. Changing the root key invalidates outstanding verifiers and sealed credentials. Use separate keys for separate deployments. The CLI links the optional native adapters when selected. For Node embedding import `passwordGrant`, `tokenGrants`, `codeGrant` and `totpGrant` from `@voyd-lang/sdk/auth`. Each is independent.
+For keyed operations pass `--auth-adapters /private/adapters.json` with a `key` field holding exactly 32 random bytes encoded as unpadded base64url. Keep it outside application files and filesystem grants. Store the key separately from backups of encrypted data and retain it through restores. Changing the root key invalidates outstanding verifiers and sealed credentials. Use separate keys for separate deployments. The CLI links the optional native adapters when selected. For Node embedding import `passwordGrant`, `tokenGrants`, `codeGrant`, `totpGrant` and `passkeyGrant` from `@voyd-lang/sdk/auth`. Pass `oidcGrants(key, providers)` from the same entry point as the SDK's `requestGrants` callback. Each adapter is independent.
 
 ## Errors
 

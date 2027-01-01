@@ -100,3 +100,50 @@ pub trait Passkeys
 
   @operation(id: "voyd.auth.passkey.verify")
   fn verify(self, party: String, state: String, credential: Credential, proof: Assertion) -> Result<Credential, Error>
+
+/// A code flow with an opaque authenticated envelope. Only state is public.
+pub obj Opening { state: String, sealed: String, previous?: String }
+
+/// Standard authorization-code response fields. The adapter also checks
+/// the actual request target and original browser binding.
+pub obj Callback {
+  state: String,
+  code?: String,
+  iss?: String,
+  error?: String,
+  error_description?: String,
+  error_uri?: String,
+  session_state?: String,
+  scope?: String,
+  authuser?: String,
+  prompt?: String,
+  hd?: String
+}
+
+pub obj Claims {
+  issuer: String,
+  subject: String,
+  lookup_key: String,
+  auth_time_ms: i64,
+  acr?: String,
+  amr: Array<String>
+}
+
+/// These operations require a trusted, request-local navigation adapter.
+/// Only configured endpoints are eligible for redirects and token exchange.
+@capability(id: "voyd.auth.oidc")
+pub trait OpenId
+  @operation(id: "voyd.auth.oidc.prepare")
+  fn prepare(self, provider: String, callback: String) -> Result<Opening, Error>
+
+  @operation(id: "voyd.auth.oidc.navigate")
+  fn navigate(self, provider: String, sealed: String) -> Result<Unit, Error>
+
+  @operation(id: "voyd.auth.oidc.check")
+  fn check(self, provider: String, response: Callback) -> Result<Unit, Error>
+
+  @operation(id: "voyd.auth.oidc.redeem")
+  fn redeem(self, provider: String, sealed: String, response: Callback) -> Result<Claims, Error>
+
+  @operation(id: "voyd.auth.oidc.cancel")
+  fn cancel(self, provider: String) -> Result<Optional<String>, Error>

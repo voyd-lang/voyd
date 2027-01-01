@@ -23,6 +23,9 @@ pub struct WebPolicy {
     pub origin: Option<String>,
     #[serde(rename = "credentialCookies")]
     pub credential_cookies: Vec<String>,
+    /// Names reserved for explicitly selected, trusted navigation adapters.
+    #[serde(rename = "navigationCookies")]
+    pub navigation_cookies: Vec<String>,
     /// Response fields which may be supplied by the guest, case-insensitively.
     pub headers: Vec<String>,
     /// Permit redirects to local rooted paths.
@@ -34,6 +37,7 @@ pub struct WebPolicy {
 pub(crate) struct Permissions {
     cookies: Rc<HashSet<String>>,
     credentials: Rc<HashSet<String>>,
+    navigation: Rc<HashSet<String>>,
     pub(crate) authorization: bool,
     origin: Option<String>,
     headers: Rc<HashSet<String>>,
@@ -49,6 +53,7 @@ pub(crate) struct Fields {
     private: bool,
     credential_fields: HashSet<String>,
     verified_navigation: bool,
+    navigation_used: bool,
 }
 
 type WebResult<T> = std::result::Result<T, &'static str>;
@@ -86,6 +91,17 @@ impl WebPolicy {
                 "Invalid, duplicate or overlapping credential cookie grant"
             );
         }
+        let mut navigation = HashSet::new();
+        for name in &self.navigation_cookies {
+            ensure!(
+                cookie_name(name)
+                    && name.starts_with("__Host-")
+                    && !cookies.contains(name)
+                    && !credentials.contains(name)
+                    && navigation.insert(name.clone()),
+                "Invalid, duplicate or overlapping navigation cookie grant"
+            );
+        }
         if let Some(origin) = &self.origin {
             let url = url::Url::parse(origin)?;
             ensure!(
@@ -97,7 +113,7 @@ impl WebPolicy {
             );
         } else {
             ensure!(
-                credentials.is_empty(),
+                credentials.is_empty() && navigation.is_empty(),
                 "Credential cookies require a public origin"
             );
         }
@@ -111,6 +127,7 @@ impl WebPolicy {
         Ok(Permissions {
             cookies: Rc::new(cookies),
             credentials: Rc::new(credentials),
+            navigation: Rc::new(navigation),
             authorization: self.authorization,
             origin: self.origin.clone(),
             headers: Rc::new(headers),
@@ -119,7 +136,132 @@ impl WebPolicy {
     }
 }
 
+/// Restricted host-only binding. Never passed to a guest. Only a trusted
+/// adapter may authorize credential delivery on the current GET callback.
+#[derive(Clone)]
+pub struct Navigation {
+    pub origin: String,
+    pub get: bool,
+    raw: String,
+    query: String,
+    names: Rc<HashSet<String>>,
+    fields: Staged,
+}
+
+impl Navigation {
+    pub fn allowed(&self, name: &str) -> bool {
+        let mut fields = self.fields.borrow_mut();
+        fields.private = true;
+        !fields.navigation_used && self.names.contains(name)
+    }
+    pub fn read(&self, name: &str) -> Option<&str> {
+        if !self.allowed(name) {
+            return None;
+        }
+        parse_cookie(&self.raw, name)
+            .ok()
+            .flatten()
+            .filter(|v| !v.is_empty())
+    }
+    pub fn parameter(&self, name: &str) -> Result<Option<String>> {
+        let mut found =
+            url::form_urlencoded::parse(self.query.as_bytes()).filter(|(key, _)| key == name);
+        let value = found.next().map(|(_, v)| v.into_owned());
+        ensure!(found.next().is_none(), "Ambiguous navigation parameter");
+        Ok(value)
+    }
+    pub fn cancel(&self, name: &str) -> Result<()> {
+        ensure!(
+            !self.get && self.allowed(name),
+            "Invalid navigation cancellation"
+        );
+        let mut fields = self.fields.borrow_mut();
+        fields.credential(name, "", 0).map_err(anyhow::Error::msg)?;
+        fields.navigation_used = true;
+        Ok(())
+    }
+
+    pub fn begin(&self, name: &str, value: &str, age: i32, destination: &str) -> Result<()> {
+        let target = url::Url::parse(destination)?;
+        ensure!(
+            self.get
+                && self.allowed(name)
+                && age > 0
+                && target.scheme() == "https"
+                && target.username().is_empty()
+                && target.password().is_none()
+                && target.fragment().is_none()
+                && target.as_str() == destination
+                && destination
+                    .bytes()
+                    .all(|c| c.is_ascii_graphic() && c != b'\\'),
+            "Invalid navigation"
+        );
+        let mut fields = self.fields.borrow_mut();
+        ensure!(fields.redirect.is_none(), "Duplicate navigation");
+        fields
+            .put(LOCATION, destination, false)
+            .map_err(anyhow::Error::msg)?;
+        if let Err(e) = fields.credential(name, value, age) {
+            fields.values.remove(LOCATION);
+            anyhow::bail!(e);
+        }
+        fields.redirect = Some(303);
+        fields.navigation_used = true;
+        Ok(())
+    }
+    pub fn verified(&self, name: &str) -> Result<()> {
+        ensure!(
+            self.get && self.read(name).is_some(),
+            "Missing navigation binding"
+        );
+        let mut fields = self.fields.borrow_mut();
+        fields.credential(name, "", 0).map_err(anyhow::Error::msg)?;
+        fields.verified_navigation = true;
+        fields.navigation_used = true;
+        Ok(())
+    }
+}
+
+fn protected_request(parts: &hyper::http::request::Parts, origin: &str) -> Result<bool> {
+    let headers = &parts.headers;
+    let supplied = single(headers, "origin", 2048)?;
+    let csrf = single(headers, "x-voyd-csrf", 128)?;
+    let site = single(headers, "sec-fetch-site", 128)?;
+    Ok(
+        matches!(parts.method.as_str(), "POST" | "PUT" | "PATCH" | "DELETE")
+            && supplied == Some(origin)
+            && csrf == Some("1")
+            && site.is_none_or(|v| v == "same-origin"),
+    )
+}
+
 impl Permissions {
+    pub(crate) fn navigation(
+        &self,
+        parts: &hyper::http::request::Parts,
+        fields: &Staged,
+    ) -> Result<Option<Navigation>> {
+        if self.navigation.is_empty() {
+            return Ok(None);
+        }
+        let origin = self.origin.clone().context("Missing public origin")?;
+        let get = parts.method == hyper::Method::GET;
+        if !get && !protected_request(parts, &origin)? {
+            return Ok(None);
+        }
+        Ok(Some(Navigation {
+            origin,
+            get,
+            raw: single(&parts.headers, "cookie", 16384)?
+                .unwrap_or("")
+                .to_owned(),
+            query: parts.uri.query().unwrap_or("").to_owned(),
+            names: self.navigation.clone(),
+            fields: fields.clone(),
+        }))
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.redirects || !self.headers.is_empty() || self.sensitive()
     }
@@ -146,16 +288,10 @@ impl Permissions {
             })?;
         }
         if let Some(origin) = &self.origin {
-            let supplied = single(headers, "origin", 2048)?;
-            let csrf = single(headers, "x-voyd-csrf", 128)?;
-            let site = single(headers, "sec-fetch-site", 128)?;
             let method = parts.method.as_str();
             let get = method == "GET";
             let safe = get || method == "HEAD";
-            let protected = matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
-                && supplied == Some(origin.as_str())
-                && csrf == Some("1")
-                && site.is_none_or(|v| v == "same-origin");
+            let protected = protected_request(parts, origin)?;
             let fields = stage.clone();
             grants.grant_sync("voyd.web.protection.check_write", move |_| {
                 fields.borrow_mut().private = true;
@@ -604,6 +740,10 @@ mod tests {
             .unwrap();
         for invalid in [
             json!({"credentialCookies":["__Host-session"]}),
+            json!({"navigationCookies":["__Host-flow"]}),
+            json!({"origin":"https://app.test","navigationCookies":["ordinary"]}),
+            json!({"origin":"https://app.test","navigationCookies":["__Host-flow"],"cookies":["__Host-flow"]}),
+            json!({"origin":"https://app.test","navigationCookies":["__Host-flow"],"credentialCookies":["__Host-flow"]}),
             json!({"origin":"http://remote.test"}),
             json!({"origin":"https://app.test/path"}),
             json!({"origin":"https://app.test","cookies":["a"],"credentialCookies":["a"]}),

@@ -11,10 +11,16 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 
 const bin = resolve("apps/cli/bin/vt.js");
-const source = resolve("tests/integration/fixtures/auth/http.voyd");
+const fixture = resolve("tests/integration/fixtures/auth/http.voyd");
 
 export async function withAuthHost(
-  { runtime, provider = "memory", denySessions = false, extra },
+  {
+    runtime,
+    provider = "memory",
+    denySessions = false,
+    extra,
+    source = fixture,
+  },
   exercise,
 ) {
   const dir = mkdtempSync(join(tmpdir(), "voyd-credential-test-"));
@@ -59,7 +65,7 @@ export async function withAuthHost(
       cwd: dir,
       timeout: 300000,
     });
-    const grants = [
+    const grants = extension.operations ?? [
       "time",
       "storage.collection",
       "auth.token",

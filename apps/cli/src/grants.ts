@@ -32,6 +32,7 @@ import {
   type VoydExternalFunctionContract,
 } from "@voyd-lang/package-adapter";
 import {
+  isOidc,
   standardGrant,
   type Policy,
   type Scope,
@@ -45,6 +46,7 @@ import type {
 import { logLevels, type LogLevel } from "./commands.js";
 import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
+import type { ServeWebModuleOptions } from "@voyd-lang/sdk/web";
 import { openStorage, inspectStorage } from "./storage.js";
 import { inspectAuthAdapters, openAuthAdapters } from "./auth-adapters.js";
 
@@ -216,6 +218,7 @@ export type ExecutionContext = {
 };
 
 export type Authority = SandboxOptions & {
+  requestGrants?: ServeWebModuleOptions["requestGrants"];
   onDetachedFailure(error: unknown): void;
 };
 
@@ -265,7 +268,10 @@ export async function withGrants<T>(
     request: boolean,
   ): Authority => ({
     grants: [
-      ...standard(operations, io),
+      ...standard(
+        operations.filter((name) => !isOidc(name)),
+        io,
+      ),
       ...[...bindings.values()].map((binding) =>
         authorize(binding, adapters, io),
       ),
@@ -281,9 +287,19 @@ export async function withGrants<T>(
   try {
     io.storage = provider?.grants;
     const selected = authOperations(plan);
-    if (selected.length)
-      io.auth = await openAuthAdapters(selected, authAdapters);
-    return await execute(scope(plan.run, false), scope(plan.request, true));
+    const auth = selected.length
+      ? await openAuthAdapters(selected, authAdapters)
+      : undefined;
+    io.auth = auth?.providers;
+    const request = scope(plan.request, true);
+    const dynamic = plan.request.operations.filter(isOidc);
+    if (dynamic.length) {
+      const bind = auth?.navigation;
+      if (!bind) throw new Error("Missing OIDC adapter");
+      request.requestGrants = (info) =>
+        standard(dynamic, { ...io, auth: bind(info) });
+    }
+    return await execute(scope(plan.run, false), request);
   } finally {
     io.filesystem.close();
     lines?.close();

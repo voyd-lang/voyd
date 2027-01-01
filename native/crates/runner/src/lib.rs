@@ -198,7 +198,7 @@ fn execute_with(
                 port: opts.port,
                 client,
                 request,
-                request_grants: None,
+                request_grants: policy.request_grants,
                 web,
                 max_body_bytes: opts.max_body_bytes,
                 expose_openapi: opts.openapi,

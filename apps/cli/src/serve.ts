@@ -42,6 +42,7 @@ export async function serve({
     client: listener.client ? await readFile(listener.client) : undefined,
     run: { ...serverScope(run), args: call.args, argsFormat: call.argsFormat },
     request: serverScope(request),
+    requestGrants: request.requestGrants,
     web,
     onRequestError(error, { method, path }) {
       console.error(`${method} ${path} failed`);

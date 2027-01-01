@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import {
+  OpenId,
   Password,
   Passkeys,
   Random,
@@ -9,23 +10,31 @@ import {
   grant,
   type CapabilityGrant,
 } from "@voyd-lang/sdk/grants";
-import { parseFile } from "./policy.js";
+import { parseFile, isOidc } from "./policy.js";
 
 /** Selection never opens a database and the inspector never reads secret files. */
 export async function openAuthAdapters(
   names: readonly string[],
   path?: string,
-): Promise<CapabilityGrant[]> {
-  const { passwordGrant, tokenGrants, codeGrant, totpGrant, passkeyGrant } =
-    await import("@voyd-lang/sdk/auth");
-  const providers = [passwordGrant(), ...tokenGrants()];
+) {
+  const {
+    passwordGrant,
+    tokenGrants,
+    codeGrant,
+    totpGrant,
+    passkeyGrant,
+    oidcGrants,
+  } = await import("@voyd-lang/sdk/auth");
+  const providers: CapabilityGrant[] = [passwordGrant(), ...tokenGrants()];
+  const oidc = names.some(isOidc);
+  let navigation: ReturnType<typeof oidcGrants> | undefined;
   const keyed = names.some((name) =>
     /^voyd\.auth\.(codes|totp)(\.|$)/.test(name),
   );
   const passkeys = names.some((name) =>
     /^voyd\.auth\.passkey(\.|$)/.test(name),
   );
-  if ((keyed || passkeys) && !path)
+  if ((keyed || passkeys || oidc) && !path)
     throw new Error(
       "Configure the selected operations with --auth-adapters <file>",
     );
@@ -36,7 +45,9 @@ export async function openAuthAdapters(
         !input ||
         typeof input !== "object" ||
         Array.isArray(input) ||
-        Object.keys(input).some((k) => k !== "key" && k !== "relyingParties")
+        Object.keys(input).some(
+          (k) => !["key", "relyingParties", "providers"].includes(k),
+        )
       )
         throw new TypeError();
       if (Object.hasOwn(input, "key")) {
@@ -52,11 +63,21 @@ export async function openAuthAdapters(
           throw new TypeError();
         providers.push(passkeyGrant(input.relyingParties));
       } else if (passkeys) throw new TypeError();
+      if (Object.hasOwn(input, "providers")) {
+        if (
+          !("providers" in input) ||
+          !Array.isArray(input.providers) ||
+          !("key" in input) ||
+          typeof input.key !== "string"
+        )
+          throw new TypeError();
+        navigation = oidcGrants(input.key, input.providers);
+      } else if (oidc) throw new TypeError();
     } catch {
       throw new Error("Invalid auth adapter configuration");
     }
   }
-  return providers;
+  return { providers, navigation };
 }
 
 export function inspectAuthAdapters() {
@@ -76,6 +97,13 @@ export function inspectAuthAdapters() {
       verify: unavailable,
     }),
     grant.capability(Totp, { enroll: unavailable, matchStep: unavailable }),
+    grant.capability(OpenId, {
+      prepare: unavailable,
+      navigate: unavailable,
+      check: unavailable,
+      redeem: unavailable,
+      cancel: unavailable,
+    }),
     grant.capability(Passkeys, {
       register: unavailable,
       enroll: unavailable,

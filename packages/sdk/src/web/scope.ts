@@ -20,6 +20,8 @@ export type RequestInfo = {
   route: string;
   params: ReadonlyMap<string, string>;
   signal: AbortSignal;
+  /** Available only with explicit host-only navigation cookie permissions. */
+  navigation?: ReturnType<ResponseMetadata["navigation"]>;
 };
 
 export type RequestServices = {
@@ -65,6 +67,7 @@ export function requestServices({ web, requestGrants }: RequestServices) {
           route,
           params: new Map(params),
           signal,
+          navigation: permissions && metadata.navigation(permissions, request),
         });
         if (!Array.isArray(entries))
           throw new TypeError("Expected a request grant list");

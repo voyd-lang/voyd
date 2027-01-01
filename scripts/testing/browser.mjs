@@ -18,6 +18,7 @@ run("node", [
   "tsx",
   "scripts/testing/auth-browser.mjs",
 ]);
+run("node", ["scripts/native/auth-oidc.mjs", "--browser", "--node-only"]);
 run("node", ["--import", "tsx", "examples/reading-room/check-browser.mjs"], {
   NODE_ENV: "production",
 });

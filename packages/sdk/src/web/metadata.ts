@@ -23,6 +23,9 @@ export type WebPolicy = {
   origin?: string;
   /** Names isolated from ordinary cookies. Requires a pinned public origin. */
   credentialCookies?: readonly string[];
+  /** Reserved for trusted navigation adapters. Initiate and verify on GET,
+   * cancel on a protected write. Never accessible as ordinary cookies. */
+  navigationCookies?: readonly string[];
   headers?: readonly string[];
   redirects?: boolean;
 };
@@ -41,6 +44,7 @@ export function webPermissions(policy: WebPolicy = {}) {
           "redirects",
           "authorization",
           "credentialCookies",
+          "navigationCookies",
           "origin",
         ].includes(k),
     ) ||
@@ -59,10 +63,23 @@ export function webPermissions(policy: WebPolicy = {}) {
       : undefined,
     false,
   );
+  const navigation = allowlist(
+    Object.hasOwn(policy, "navigationCookies")
+      ? policy.navigationCookies
+      : undefined,
+    false,
+  );
+  for (const name of navigation)
+    if (
+      !name.startsWith("__Host-") ||
+      cookies.has(name) ||
+      credentials.has(name)
+    )
+      throw new TypeError("Overlapping or invalid navigation cookie grants");
   const authorization =
     Object.hasOwn(policy, "authorization") && policy.authorization === true;
   const origin = Object.hasOwn(policy, "origin") ? policy.origin : undefined;
-  if (origin !== undefined || credentials.size) {
+  if (origin !== undefined || credentials.size || navigation.size) {
     if (typeof origin !== "string" || origin.length > 2048)
       throw new TypeError("Expected a public origin");
     const url = new URL(origin);
@@ -82,7 +99,15 @@ export function webPermissions(policy: WebPolicy = {}) {
   );
   const redirects = Object.hasOwn(policy, "redirects") && policy.redirects;
   if (cookies.size || headers.size || redirects || authorization || origin) {
-    return { cookies, headers, redirects, credentials, authorization, origin };
+    return {
+      cookies,
+      headers,
+      redirects,
+      credentials,
+      navigation,
+      authorization,
+      origin,
+    };
   }
 }
 
@@ -135,6 +160,18 @@ function readCookie(header: string, name: string): string | undefined | null {
   return found;
 }
 
+function protectedRequest(request: IncomingMessage, origin: string) {
+  const supplied = singleHeader(request, "origin", 2048);
+  const csrf = singleHeader(request, "x-voyd-csrf", 128);
+  const site = singleHeader(request, "sec-fetch-site", 128);
+  return (
+    ["POST", "PUT", "PATCH", "DELETE"].includes(request.method ?? "") &&
+    supplied === origin &&
+    csrf === "1" &&
+    (site === undefined || site === "same-origin")
+  );
+}
+
 /** Metadata stays here until the handler, children and reply encoder succeed.
  * No response object or request cookie jar is ever passed into guest code. */
 export class ResponseMetadata {
@@ -143,6 +180,98 @@ export class ResponseMetadata {
   #private = false;
   #credentialFields = new Set<string>();
   #verifiedNavigation = false;
+
+  /** This object is given only to trusted host code, never to a guest. An
+   * adapter supplies its verified HTTPS destination and authenticates the
+   * returning browser before allowing a credential on this one GET. */
+  navigation(policy: Permissions, request: IncomingMessage) {
+    if (!policy.origin || !policy.navigation.size) return;
+    const get = request.method === "GET";
+    if (!get && !protectedRequest(request, policy.origin)) return;
+    const raw = singleHeader(request, "cookie", 16384) ?? "";
+    const url = request.url ?? "";
+    const parameters = new URLSearchParams(
+      url.includes("?") ? url.slice(url.indexOf("?") + 1) : "",
+    );
+    let used = false;
+    const allowed = (name: string) => {
+      this.#private = true;
+      return !used && policy.navigation.has(name);
+    };
+    return {
+      origin: policy.origin,
+      get,
+      parameter(name: string) {
+        const fields = parameters.getAll(name);
+        if (fields.length > 1)
+          throw new Error("Ambiguous navigation parameter");
+        return fields[0] as string | undefined;
+      },
+      allowed,
+      read: (name: string) =>
+        allowed(name) ? (readCookie(raw, name) ?? undefined) : undefined,
+      cancel: (name: string) => {
+        if (
+          get ||
+          !allowed(name) ||
+          this.#credential(name, "", 0).$variant !== "Ok"
+        )
+          return false;
+        used = true;
+        return true;
+      },
+      begin: ({
+        name,
+        value,
+        age,
+        destination,
+      }: {
+        name: string;
+        value: string;
+        age: number;
+        destination: string;
+      }) => {
+        const target = new URL(destination);
+        if (
+          !get ||
+          !allowed(name) ||
+          target.protocol !== "https:" ||
+          target.username ||
+          target.password ||
+          target.hash ||
+          target.href !== destination ||
+          invalidPath.test(destination) ||
+          !Number.isSafeInteger(age) ||
+          age < 1 ||
+          age > 2147483647 ||
+          this.#redirect !== undefined
+        )
+          return false;
+        const count = this.#fields.length;
+        if (this.#stage("location", destination, false).$variant !== "Ok")
+          return false;
+        if (this.#credential(name, value, age).$variant !== "Ok") {
+          this.#fields.length = count;
+          return false;
+        }
+        this.#redirect = 303;
+        used = true;
+        return true;
+      },
+      verified: (name: string) => {
+        if (
+          !get ||
+          !allowed(name) ||
+          !readCookie(raw, name) ||
+          this.#credential(name, "", 0).$variant !== "Ok"
+        )
+          return false;
+        this.#verifiedNavigation = true;
+        used = true;
+        return true;
+      },
+    };
+  }
 
   grants(policy: Permissions, request: IncomingMessage): OperationGrant[] {
     const cookie =
@@ -163,15 +292,8 @@ export class ResponseMetadata {
     }
     if (policy.origin) {
       const method = request.method ?? "";
-      const origin = singleHeader(request, "origin", 2048);
-      const csrf = singleHeader(request, "x-voyd-csrf", 128);
-      const site = singleHeader(request, "sec-fetch-site", 128);
       const safe = method === "GET" || method === "HEAD";
-      const protectedWrite =
-        ["POST", "PUT", "PATCH", "DELETE"].includes(method) &&
-        origin === policy.origin &&
-        csrf === "1" &&
-        (site === undefined || site === "same-origin");
+      const protectedWrite = protectedRequest(request, policy.origin);
       const canIssue = () =>
         protectedWrite || (method === "GET" && this.#verifiedNavigation);
       grants.push(

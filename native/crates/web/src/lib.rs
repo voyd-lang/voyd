@@ -11,7 +11,7 @@ mod router;
 mod schema;
 mod scope;
 mod vx;
-pub use fields::WebPolicy;
+pub use fields::{Navigation, WebPolicy};
 pub use scope::{RequestGrants, RequestInfo};
 pub use vx::grant_vx_renderer;
 

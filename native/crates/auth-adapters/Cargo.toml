@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 voyd-runtime.workspace = true
+voyd-web.workspace = true
+subtle = "2"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -21,7 +23,7 @@ rand = "0.8"
 argon2 = { version = "0.5", features = ["std"] }
 totp-rs = { version = "5.7", features = ["otpauth", "zeroize"] }
 aes-gcm = "0.10"
-openidconnect = { version = "4.1.1", features = ["reqwest-blocking"] }
+openidconnect = "4.1.1"
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
 uuid = { version = "1", features = ["v4"] }
 

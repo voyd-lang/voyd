@@ -2,6 +2,7 @@
 //! No account model, repository, server, route, or lifecycle is installed.
 
 mod crypto;
+mod oidc;
 mod passkey;
 mod password;
 
@@ -20,6 +21,8 @@ pub struct Config {
     key: Option<String>,
     #[serde(default, rename = "relyingParties", deserialize_with = "present")]
     relying_parties: Option<Vec<passkey::RelyingParty>>,
+    #[serde(default, deserialize_with = "present")]
+    providers: Option<Vec<oidc::Provider>>,
 }
 
 fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
@@ -32,10 +35,12 @@ fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
 pub struct Adapters {
     key: Option<Zeroizing<[u8; 32]>>,
     parties: Option<passkey::Parties>,
+    providers: Option<oidc::Providers>,
 }
 
 #[derive(Clone, Copy, Serialize)]
 enum Error {
+    Cancelled,
     Forbidden,
     InvalidInput,
     InvalidRecord,
@@ -65,7 +70,33 @@ impl Adapters {
             .map(passkey::Parties::new)
             .transpose()
             .map_err(|_| anyhow::anyhow!("Invalid auth adapter configuration"))?;
-        Ok(Self { key, parties })
+        let providers = config
+            .providers
+            .map(|values| {
+                let root = key.as_ref().context("Expected a private key")?;
+                oidc::Providers::new(crypto::derive(root, "oidc")?, values)
+            })
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("Invalid auth adapter configuration"))?;
+        Ok(Self {
+            key,
+            parties,
+            providers,
+        })
+    }
+
+    /// Install only on a live request. There is no shared browser state.
+    pub fn request_grants(
+        self,
+        operations: Vec<String>,
+    ) -> Result<Option<voyd_web::RequestGrants>> {
+        if operations.is_empty() {
+            return Ok(None);
+        }
+        let providers = self
+            .providers
+            .context("OIDC requires configured providers in --auth-adapters")?;
+        Ok(Some(providers.request_grants(operations)))
     }
 
     fn secret(&self, purpose: &str) -> Result<Zeroizing<[u8; 32]>> {

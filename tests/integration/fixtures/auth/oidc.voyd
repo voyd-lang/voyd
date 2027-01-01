@@ -1,0 +1,66 @@
+//! Loopback protocol fixture. Only the test harness populates this directory.
+use pkg::web::all
+use pkg::auth::{ Error, oidc, session }
+use pkg::auth::web as browser
+use std::storage
+use std::time::Duration
+
+type Failure = Error | storage::StorageError
+let company = oidc::provider("company")
+let flows = storage::collection<oidc::Flow>("pending_sso", codec: oidc::flow_codec())
+let directory = storage::collection<String>("company_members")
+let callback = "/login/company/return"
+pub obj Subject { member: String, authenticated: i64, methods: Array<String>, context?: String }
+let sessions = browser::cookie(session::collection<Subject>("sessions"),
+  name: "__Host-journal", ttl: Duration::from_secs(1800i64))
+
+fn complete(query: oidc::Callback) -> Result<Response, Failure>
+  let identity = company.finish(flows, query)?
+  match directory.get(identity.key())?
+    None: Err { error: Error::Rejected {} }
+    Some { value: member }:
+      sessions.start(Subject {
+        member, authenticated: identity.auth_time_ms,
+        methods: identity.amr, context: identity.acr
+      })?
+      Ok { value: redirect("/inbox") }
+
+fn navigation(result: Result<Response, Failure>) -> Response
+  match result
+    Ok { value }: value
+    Err { error: Rejected }: text("Sign-in failed", status: 401)
+    Err { error: Forbidden }: text("Forbidden", status: 403)
+    Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
+    Err: text("Sign-in unavailable", status: 503)
+
+fn insert(key: String) -> Result<Response, Failure>
+  browser::check_write()?
+  directory.insert(key, "employee-47")?
+  Ok { value: text("linked") }
+
+fn logout() -> Result<Response, Failure>
+  browser::check_write()?
+  company.cancel(flows)?
+  sessions.end()?
+  Ok { value: text("signed out") }
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/health") do:
+      text("alive")
+    post("/logout") do:
+      navigation(logout())
+    post("/fixture/link") do(req: { body: { key: String } }):
+      navigation(insert(req.body.key))
+    get("/login/company") do:
+      navigation(company.begin(flows, callback: callback))
+    get("/fixture/wrong") do:
+      navigation(company.begin(flows, callback: "/other"))
+    get("/fixture/unknown") do:
+      navigation(oidc::provider("other").begin(flows, callback: callback))
+    get(callback) do(req: { query: oidc::Callback }):
+      navigation(complete(req.query))
+    get("/fixture/forged") do(req: { query: oidc::Callback }):
+      navigation(complete(req.query))
+    get("/inbox") do:
+      json(sessions.current() ?? None {})
