@@ -89,7 +89,9 @@ function grant(ctx: Invocation, site: Site) {
   const { expected } = link;
   const operation = site.operation!;
   const key = externalFunctionKey(expected.interfaceId, expected.functionName);
-  const approval = ctx.scope.grants.policy?.externals.get(key);
+  const { policy } = ctx.scope.grants;
+  policy?.checkSite?.(operation);
+  const approval = policy?.externals.get(key);
   if (!approval)
     throw new UnhandledCapabilityError(
       `Expected exactly one granted adapter for ${key}`,

@@ -22,7 +22,7 @@ import { listen, type RequestErrorHandler } from "./web/listener.js";
 import { Router, type WebRoute, type WebStats } from "./web/router.js";
 import type { OpenApiDocument } from "./web/schema.js";
 import {
-  assertRequestPolicy,
+  resolveRequestPolicy,
   requestServices,
   type RequestServices,
 } from "./web/scope.js";
@@ -107,9 +107,10 @@ function serverGrants({ run = {}, request = {}, ...options }: ServerOptions) {
         "Worker limits cannot be enforced on an in-process HTTP listener",
       );
     const { signal, onDetachedFailure } = options;
-    const policy = resolvePolicy(options);
+    const policy = startup
+      ? resolvePolicy(options)
+      : resolveRequestPolicy(options);
     assertHttpLimits(policy.limits);
-    if (!startup) assertRequestPolicy(policy);
     if (!startup && services?.redact && onDetachedFailure)
       return {
         signal,

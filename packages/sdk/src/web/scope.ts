@@ -4,6 +4,7 @@ import {
   type Grant,
   type OperationTable,
   type ResolvedPolicy,
+  type SandboxOptions,
 } from "@voyd-lang/js-host";
 import { clientOnly } from "./client-only.generated.js";
 import {
@@ -73,8 +74,7 @@ export function requestServices({ web, requestGrants }: RequestServices) {
           throw new TypeError("Expected a request grant list");
         grants.push(...entries);
       }
-      const additions = resolvePolicy({ grants });
-      assertRequestPolicy(additions);
+      const additions = resolveRequestPolicy({ grants });
       return { metadata, policy: extend(policy, additions) };
     },
   };
@@ -82,13 +82,8 @@ export function requestServices({ web, requestGrants }: RequestServices) {
 
 /** Client credentials belong to one browser or native app. Sharing its
  * transport across callers would let any request use that session. */
-export function assertRequestPolicy(policy: ResolvedPolicy) {
-  const blocked = (id: string) => clientOnly.includes(id);
-  const reject = () => {
-    throw new TypeError(
-      "Client-only operations cannot be granted to a web request",
-    );
-  };
+export function resolveRequestPolicy(options: SandboxOptions): ResolvedPolicy {
+  const policy = resolvePolicy(options);
   const check = (operations: OperationTable) => {
     for (const op of operations.values()) {
       if (blocked(op.id) || (op.contract && blocked(op.contract.effect)))
@@ -100,10 +95,32 @@ export function assertRequestPolicy(policy: ResolvedPolicy) {
     check(operations);
     if (
       external.capabilities.some(blocked) ||
-      external.operations?.some((op) => blocked(op.id) || blocked(op.effect))
+      external.operations?.some(clientOperation)
     )
       reject();
   }
+  return { ...policy, checkSite };
+}
+
+const blocked = (id: string) => clientOnly.includes(id);
+const clientOperation = (op: { id: string; effect: string }) =>
+  blocked(op.id) || blocked(op.effect);
+
+// A linked adapter need not consume the caller's portable ports. An
+// exact-ID handler may have no declared effect. Check both at dispatch.
+const checkSite: NonNullable<ResolvedPolicy["checkSite"]> = (op) => {
+  if (
+    clientOperation(op) ||
+    op.effects?.some(blocked) ||
+    op.ports?.some(clientOperation)
+  )
+    reject();
+};
+
+function reject(): never {
+  throw new TypeError(
+    "Client-only operations cannot be granted to a web request",
+  );
 }
 
 export function checkHeader(name: string, authorization = false) {
@@ -151,6 +168,7 @@ function extend(
   return {
     operations,
     externals,
+    checkSite,
     limits: base.limits,
     yieldTask: base.yieldTask ?? next.yieldTask,
   };

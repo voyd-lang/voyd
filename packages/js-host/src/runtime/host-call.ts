@@ -65,7 +65,9 @@ function dispatch({
 }) {
   const op = site.operation!;
   const portable = delegated !== undefined;
-  const grant = (delegated ?? ctx.scope.grants.policy?.operations)?.get(op.id);
+  const { policy } = ctx.scope.grants;
+  policy?.checkSite?.(op);
+  const grant = (delegated ?? policy?.operations)?.get(op.id);
   if (!grant)
     throw new UnhandledCapabilityError(
       `No handler granted for ${op.label} (${op.id})`,

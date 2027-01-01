@@ -892,6 +892,95 @@ pub fn main(): HttpServer -> void
   }
 });
 
+it("checks client-only declarations at the actual HTTP call site", async () => {
+  const interfaceId = "tests:web/provider@1";
+  const calls: string[] = [];
+  const adapter = defineVoydPackageAdapter(
+    {
+      abiVersion: 1,
+      packageName: "tests-web",
+      functions: [
+        {
+          kind: "async",
+          interfaceId,
+          functionName: "read",
+          capabilities: ["test.device"],
+          operations: [
+            {
+              id: "test.device.read",
+              effect: "test.device",
+              params: [],
+              result: { kind: "string" },
+            },
+          ],
+          params: [],
+          result: { kind: "string" },
+        },
+      ],
+    },
+    {
+      [interfaceId]: {
+        read: async () => {
+          calls.push("adapter");
+          return "private";
+        },
+      },
+    },
+  );
+  // A linked provider uses the same effect and signature, but does not
+  // consume portable ports. An untyped handler has no effect to inspect.
+  const grants = [
+    grant.external("read", adapter, { capabilities: ["test.device"] }),
+    grant.handler("test.device.custom", (control) => {
+      calls.push("direct");
+      return control.tail("private");
+    }),
+  ];
+  const source = `
+use pkg::web::all
+
+@capability(id: "test.device")
+trait Device
+  @operation(id: "voyd.auth.client.invoke")
+  fn invoke(self) -> String
+
+@capability(id: "voyd.auth.authenticator")
+trait Custom
+  @operation(id: "test.device.custom")
+  fn custom(self) -> String
+
+@external(id: "tests:web/provider@1")
+pub fn read(): Device -> String
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/adapter") do:
+      read()
+    get("/direct") do:
+      Custom::custom()
+`;
+  for (const options of [
+    { request: { grants } },
+    { requestGrants: () => grants },
+  ]) {
+    const errors: unknown[] = [];
+    const app = await start({
+      source,
+      ...options,
+      onRequestError: (error) => errors.push(error),
+    });
+    try {
+      for (const path of ["/adapter", "/direct"])
+        expect((await fetch(app.url + path)).status).toBe(500);
+      expect(calls).toEqual([]);
+      expect(errors).toHaveLength(2);
+      for (const error of errors) expect(String(error)).toMatch(/Client-only/);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
 it("requires the same explicit authorization grant with and without unrelated permissions", async () => {
   const source = fixture("credentials");
   for (const web of [undefined, { redirects: true }, { headers: ["x-view"] }]) {

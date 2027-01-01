@@ -6,6 +6,7 @@ import {
   type VoydExternalFunctionContract,
 } from "@voyd-lang/package-adapter";
 import { isVerifiedAdapter } from "@voyd-lang/package-adapter/runtime";
+import type { Operation } from "@voyd-lang/lib/abi.js";
 import type { Clock } from "../runtime/clock.js";
 import { approvals, select } from "./adapters.js";
 import { Sleep } from "./standard.generated.js";
@@ -26,6 +27,9 @@ export type ApprovedExternal = {
   readonly operations: OperationTable;
 };
 export type ResolvedPolicy = {
+  /** Scope restrictions apply to the actual call site as well as the
+   * installed descriptors, even with cached links or delegated handlers. */
+  readonly checkSite?: (operation: Operation) => void;
   readonly operations: OperationTable;
   readonly externals: ReadonlyMap<string, ApprovedExternal>;
   readonly limits: ExecutionLimits;
