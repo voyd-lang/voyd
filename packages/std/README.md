@@ -283,6 +283,9 @@ snapshot. Pass the entry's original revision to `save` or `discard`. A single
 `get_versioned(key)` also returns a value and revision. Use `scan` with
 `CollectionRead` when the page needs only keys and values. The two page
 formats accept the same cursors and have separate host operations.
+The original `Collections` alias still requires only `CollectionRead` and
+`CollectionWrite`. Use `VersionedCollections` when you also need
+`VersionedScan`, or request that effect alone for a read-only page.
 
 Use sortable keys such as `work/2027-01-05/001`. A scan intersects the
 prefix with the inclusive `start` and exclusive `end`, then returns entries

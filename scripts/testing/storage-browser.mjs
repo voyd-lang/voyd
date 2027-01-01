@@ -20,7 +20,10 @@ const { outputFiles } = await build({
           return [
             await run("main",db.grants({collections:"readwrite"})),
             await run("preferences",db.grants({persistent:"readwrite", temporary:"readwrite"})),
-            await run("preferences",[...webPersistentStorage(options),...webTemporaryStorage(options)]),
+            await run("preferences",[
+              ...webPersistentStorage(options).grants({persistent:"readwrite"}),
+              ...webTemporaryStorage(options).grants({temporary:"readwrite"}),
+            ]),
           ];
         } finally { await db.close(); }
       }`,

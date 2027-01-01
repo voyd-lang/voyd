@@ -8,6 +8,8 @@ import {
   type CollectionWriteHandlers,
   type VersionedScanHandlers,
 } from "@voyd-lang/js-host";
+import { storageGrants, type StorageAccess } from "./access.js";
+export type { StorageAccess } from "./access.js";
 import { keyGrants, type KeyStore, type StorageOptions } from "./keys.js";
 import { collectionNames, ok, validateNamespace } from "./protocol.js";
 
@@ -54,31 +56,11 @@ export function defineStorageProvider<C extends () => void | Promise<void>>({
     write,
     versions,
     close,
-    grants(access) {
-      const result: CapabilityGrant[] = [];
-      const select = (mode: Access | undefined, groups: CapabilityGrant[]) => {
-        if (mode === undefined) return;
-        if (mode !== "read" && mode !== "write" && mode !== "readwrite")
-          throw new TypeError("Unknown storage access mode");
-        if (mode !== "write") result.push(...groups.slice(0, -1));
-        if (mode !== "read") result.push(groups[groups.length - 1]);
-      };
-      select(access.persistent, keys.persistent);
-      select(access.temporary, keys.temporary);
-      select(access.collections, collections);
-      return result;
-    },
+    grants: storageGrants({ ...keys, collections }),
   };
 }
 
-type Access = "read" | "write" | "readwrite";
 type KeyGrants = [CapabilityGrant, CapabilityGrant];
-export type StorageAccess = {
-  persistent?: Access;
-  temporary?: Access;
-  collections?: Access;
-};
-
 export type StorageAdapter = {
   persistent: KeyStore | KeyGrants;
   temporary: KeyStore | KeyGrants;

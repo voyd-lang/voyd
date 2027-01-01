@@ -3,7 +3,7 @@ use std::storage
 
 let notes = storage::collection<String>("notes")
 
-pub fn main(): storage::Collections -> Result<String, storage::StorageError>
+pub fn main(): storage::VersionedCollections -> Result<String, storage::StorageError>
   notes.set("work/1", "initial")?
   let page = notes.scan_versioned(prefix: "work/", reverse: true)?
   let original = page.entries.at(0)

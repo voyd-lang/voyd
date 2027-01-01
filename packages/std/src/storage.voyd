@@ -107,8 +107,11 @@ pub trait CollectionWrite
   @operation(id: "voyd.std.storage.collection.commit")
   fn commit(self, changes: Array<Change>) -> Result<Unit, StoreError>
 
-/// Read and modify collections.
-pub type Collections = CollectionRead & VersionedScan & CollectionWrite
+/// Preserve the original read/write row for existing handlers.
+pub type Collections = CollectionRead & CollectionWrite
+
+/// Also read a revision and value from the same page snapshot.
+pub type VersionedCollections = Collections & VersionedScan
 
 /// A user-defined codec can reject a representation before any write.
 pub obj CodecFailure { message: String }

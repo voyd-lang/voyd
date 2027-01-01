@@ -1,3 +1,4 @@
+import { storageGrants } from "./access.js";
 import {
   PersistentRead,
   PersistentWrite,
@@ -25,12 +26,28 @@ export type StorageOptions = {
 
 /** A lazy localStorage binding. No storage access occurs at import or setup. */
 export function webPersistentStorage({ namespace }: WebOptions) {
-  return webKeys("persistent", namespace, () => globalThis.localStorage);
+  const persistent = webKeys(
+    "persistent",
+    namespace,
+    () => globalThis.localStorage,
+  );
+  return Object.assign(persistent, {
+    grants: storageGrants({ persistent }),
+    close() {},
+  });
 }
 
 /** Use a tab's page session. Access from a worker yields Unavailable. */
 export function webTemporaryStorage({ namespace }: WebOptions) {
-  return webKeys("temporary", namespace, () => globalThis.sessionStorage);
+  const temporary = webKeys(
+    "temporary",
+    namespace,
+    () => globalThis.sessionStorage,
+  );
+  return Object.assign(temporary, {
+    grants: storageGrants({ temporary }),
+    close() {},
+  });
 }
 
 type WebOptions = Pick<StorageOptions, "namespace">;

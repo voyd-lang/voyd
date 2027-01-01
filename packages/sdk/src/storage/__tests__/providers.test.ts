@@ -324,6 +324,26 @@ it("limits factory selection to the host registry and snapshots allowed names", 
   await db.close();
 });
 
+it("selects narrow Web Storage grants and isolates the legacy tuple", () => {
+  const local = webPersistentStorage({ namespace });
+  const tab = webTemporaryStorage({ namespace });
+  const [read, write] = local;
+  expect(local.grants({ persistent: "read" })).toEqual([read]);
+  expect(local.grants({ persistent: "write" })).toEqual([write]);
+  expect(tab.grants({ temporary: "readwrite" })).toEqual([...tab]);
+  expect(tab.grants({})).toEqual([]);
+  local.reverse();
+  expect(local.grants({ persistent: "read" })).toEqual([read]);
+  expect(() => local.grants({ temporary: "write" } as never)).toThrow(
+    /lifetime/,
+  );
+  expect(() => tab.grants(Object.create({ temporary: "write" }))).toThrow(
+    /lifetime/,
+  );
+  local.close();
+  tab.close();
+});
+
 it("retries an unavailable IndexedDB connection without substituting memory", async () => {
   vi.stubGlobal("indexedDB", undefined);
   const db = indexedDbStorage(options);

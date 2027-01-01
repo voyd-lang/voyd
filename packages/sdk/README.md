@@ -537,7 +537,7 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
 
 ## Storage and authentication
 
-Use the [storage API](../std/README.md#typed-storage) from Voyd. Select providers and permissions in the host. The SDK exports `memoryStorage`, `indexedDbStorage`, `webPersistentStorage` and `webTemporaryStorage` from the browser and Node entry points. The latter two return individual read and write grants for localStorage and sessionStorage. The browser services require the corresponding platform API.
+Use the [storage API](../std/README.md#typed-storage) from Voyd. Select providers and permissions in the host. The SDK exports `memoryStorage`, `indexedDbStorage`, `webPersistentStorage` and `webTemporaryStorage` from the browser and Node entry points. Select localStorage with `webPersistentStorage({ namespace }).grants({ persistent: "readwrite" })` and sessionStorage with `webTemporaryStorage({ namespace }).grants({ temporary: "readwrite" })`. Both still support destructuring the original pair of grants. The browser services require the corresponding platform API.
 
 ```ts
 import { indexedDbStorage } from "@voyd-lang/sdk/browser"
