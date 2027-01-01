@@ -30,3 +30,9 @@ uuid = { version = "1", features = ["v4"] }
 webauthn-authenticator-rs = { version = "0.6.3", features = ["softpasskey"] }
 ed25519-dalek = "2"
 tempfile = "3"
+
+# Parallel tests open dozens of independent, disposable databases. Darwin
+# defaults to ten SysV semaphore undo entries per process (heed issue 135).
+# Keep production's crash-recoverable locks on persistent environments.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+heed = { version = "0.23.1", default-features = false, features = ["posix-sem"] }
