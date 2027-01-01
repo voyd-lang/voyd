@@ -261,7 +261,11 @@ function validate(value: OidcProvider): Provider {
   endpoint(provider.tokenUrl);
   endpoint(provider.jwksUrl);
   const { origin, pathname: path } = endpoint(provider.redirectUri, "redirect");
-  if (!/^\/[a-zA-Z0-9._~/-]*$/.test(path) || path.includes("//"))
+  if (
+    !/^\/[a-zA-Z0-9._~/-]*$/.test(path) ||
+    path.includes("//") ||
+    (path !== "/" && path.endsWith("/"))
+  )
     throw invalid();
   const binding = [
     provider.name,

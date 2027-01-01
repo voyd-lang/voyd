@@ -201,6 +201,7 @@ try {
         },
       ],
       [{ ...company, redirectUri: "https://app.test/a/../b" }],
+      [{ ...company, redirectUri: "https://app.test/return/" }],
       [company, { ...company, name: "other" }],
       [company, { ...company, redirectUri: "https://app.test/other" }],
     ]) {

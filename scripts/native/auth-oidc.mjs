@@ -306,12 +306,17 @@ await withIssuer(
           assert.equal(counters.keys, keys);
           await deny(await interrupt.finish());
 
+          // Rotation with other signing, encryption-only and legacy keys in the set.
+          const rotated = await start({ kid: "two" });
+          assert.equal((await rotated.finish()).status, 303);
           const future = Math.floor(Date.now() / 1000) + 3600;
           for (const options of [
             { tamper: true },
             { alg: "HS256" },
             { alg: "none" },
             { kid: "unknown" },
+            { kid: "encryption" },
+            { kid: "legacy" },
             { invalid: true },
             { oversized: true },
             { redirect: true },

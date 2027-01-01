@@ -83,6 +83,40 @@ async fn limited(request: reqwest::RequestBuilder, token: bool) -> io::Result<Ht
     Ok(response)
 }
 
+// openidconnect verifies the JWS, issuer and audience but does not
+// enforce key_ops or the RS256 minimum key size. Apply the same eligibility
+// checks as the Node verifier before it selects a key by kid. Ignore other
+// keys in a rotating issuer set (RFC 7517 §4.3, RFC 7518 §3.3).
+fn verification_keys(body: &[u8]) -> Outcome<CoreJsonWebKeySet> {
+    let mut jwks: Value = serde_json::from_slice(body).map_err(|_| Error::Rejected)?;
+    let keys = jwks
+        .get_mut("keys")
+        .and_then(Value::as_array_mut)
+        .ok_or(Error::Rejected)?;
+    keys.retain(|key| {
+        if key["kty"] != "RSA"
+            || key.get("use").is_some_and(|v| v != "sig")
+            || key.get("alg").is_some_and(|v| v != "RS256")
+            || key.get("key_ops").is_some_and(|v| {
+                !v.as_array()
+                    .is_some_and(|ops| ops.iter().any(|op| op == "verify"))
+            })
+        {
+            return false;
+        }
+        // The JWK modulus is a minimal, unsigned, big-endian integer.
+        // A 256-byte modulus is 2048 bits only if its high bit is set.
+        key["n"]
+            .as_str()
+            .and_then(|n| URL_SAFE_NO_PAD.decode(n).ok())
+            .is_some_and(|n| match n.as_slice() {
+                [first, ..] if *first != 0 => n.len() > 256 || n.len() == 256 && *first >= 0x80,
+                _ => false,
+            })
+    });
+    serde_json::from_value(jwks).map_err(|_| Error::Rejected)
+}
+
 pub(super) async fn redeem(
     registered: &Registered,
     flow: &Pending,
@@ -127,7 +161,7 @@ pub(super) async fn redeem(
     let jwks = limited(registered.http.get(&provider.jwks_url), false)
         .await
         .map_err(|_| Error::Unavailable)?;
-    let keys = serde_json::from_slice(jwks.body()).map_err(|_| Error::Rejected)?;
+    let keys = verification_keys(jwks.body())?;
     let client = client(provider, keys).map_err(|_| Error::Unavailable)?;
     let verifier = client
         .id_token_verifier()

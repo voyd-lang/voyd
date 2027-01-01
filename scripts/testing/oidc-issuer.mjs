@@ -17,13 +17,21 @@ import { join } from "node:path";
 export async function withIssuer(exercise) {
   const tls = certificates();
   const codes = new Map();
-  const keys = generateKeyPairSync("rsa", { modulusLength: 2048 });
-  const jwk = {
-    ...keys.publicKey.export({ format: "jwk" }),
-    use: "sig",
-    kid: "one",
-    alg: "RS256",
+  const signingKey = (kid, modulusLength = 2048) => {
+    const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+      modulusLength,
+    });
+    return { jwk: { ...publicKey.export({ format: "jwk" }), kid }, privateKey };
   };
+  const first = signingKey("one");
+  const next = signingKey("two");
+  const restricted = signingKey("encryption");
+  const small = signingKey("legacy", 1024);
+  const keys = [
+    { ...first.jwk, use: "sig", alg: "RS256" },
+    { ...restricted.jwk, key_ops: ["encrypt"] },
+    { ...small.jwk, use: "sig", alg: "RS256" },
+  ];
   const clientId = "journal";
   const clientSecret = randomBytes(32).toString("hex");
   const server = createServer(tls, (req, res) => {
@@ -85,7 +93,7 @@ export async function withIssuer(exercise) {
       counters.keys++;
       assert.equal(req.method, "GET");
       assert.equal(req.headers.authorization, undefined);
-      return res.end(JSON.stringify({ keys: [jwk] }));
+      return res.end(JSON.stringify({ keys }));
     }
     assert.equal(req.method, "POST");
     assert.equal(req.url, "/token");
@@ -152,7 +160,12 @@ export async function withIssuer(exercise) {
       }) +
       "." +
       part(claims);
-    const signature = sign("RSA-SHA256", Buffer.from(data), keys.privateKey);
+    const signer =
+      [next, restricted, small].find((key) => key.jwk.kid === options.kid) ??
+      first;
+    if (signer === next && !keys.some((key) => key.kid === "two"))
+      keys.push({ ...next.jwk, key_ops: ["verify"] });
+    const signature = sign("RSA-SHA256", Buffer.from(data), signer.privateKey);
     if (options.tamper) signature[0] ^= 1;
     res.end(
       JSON.stringify({

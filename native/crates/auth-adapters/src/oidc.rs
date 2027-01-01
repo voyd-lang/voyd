@@ -128,6 +128,7 @@ impl Registered {
                 && crypto::valid(&provider.client_id, 256)
                 && crypto::valid(&provider.client_secret, 4096)
                 && !redirect.path().contains("//")
+                && (redirect.path() == "/" || !redirect.path().ends_with('/'))
                 && redirect
                     .path()
                     .bytes()
