@@ -46,6 +46,10 @@ pub fn main(): (Proofs, Database) -> Result<bool, Failure>
   assert(challenges.consume(ticket, first.code, purpose: "reset", device: "b") is Err)
   assert(challenges.consume(ticket, "invalid", purpose: "reset", device: "a") is Err)
   let proof = challenges.verify(ticket, first.code, purpose: "reset", device: "a")?
+  var duplicate = storage::Batch()
+  proof.redeem(~duplicate)?
+  assert(proof.redeem(~duplicate) is Err)
+  assert(duplicate.commit() is Err)
   var batch = storage::Batch()
   proof.redeem(~batch)?
   batch.insert(actions, "reset", proof.subject)?
@@ -63,6 +67,16 @@ pub fn main(): (Proofs, Database) -> Result<bool, Failure>
   let issued = backup.replace("user", count: 3)?
   let old = backup.load("user")? ?? panic("missing codes")
   assert(issued.len() == 3 and not old.value.keys.any((key) => key == issued.at(0)))
+  // Every reservation reads the same snapshot. Staging two writes to the
+  // same set must never restore a spent code or double-spend a proof.
+  for second in [0, 1]:
+    var duplicate = storage::Batch()
+    backup.redeem(~duplicate, "user", issued.at(0))?
+    duplicate.insert(actions, "duplicate", 42i64)?
+    assert(backup.redeem(~duplicate, "user", issued.at(second)) is Err)
+    assert(duplicate.commit() is Err)
+    assert(actions.get("duplicate")? is None)
+    assert((backup.load("user")? ?? panic("codes")).revision == old.revision)
   var loser = storage::Batch()
   backup.redeem(~loser, "user", issued.at(0))?
   loser.insert(actions, "lost", 1i64)?

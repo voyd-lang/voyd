@@ -130,8 +130,7 @@ impl<T> Keys<T>
 
   fn revoke(self, ~batch: storage::Batch, id: String, { revision: String }): Passkeys -> Result<Unit, Failure>
     let key = Passkeys::key(self.party, id)?
-    batch.check_revision(self.registered, key, revision)?
-    batch.remove(self.registered, key)?
+    batch.remove_if_revision(self.registered, key, revision: revision)?
     Ok { value: Unit {} }
 
   /// For a second factor or sensitive action, pass a binding scoped to the
@@ -148,8 +147,8 @@ impl<T> Keys<T>
     if not lifetime::valid(flow.started, flow.expires):
       return Err { error: Error::Expired {} }
     let subject = row.value.subject
-    batch.check_revision(self.registered, key, row.revision)?
-    batch.set(self.registered, key, Registered<T> { subject, party: self.party, credential })?
+    batch.set_if_revision(self.registered, key,
+      Registered<T> { subject, party: self.party, credential }, revision: row.revision)?
     Ok { value: subject }
 
   fn finish(self, proof: Assertion, { binding: String = "" }): Access -> Result<T, Failure>

@@ -274,15 +274,13 @@ impl<T> Collection<T>
   /// Replace only the version the editor originally saw. Missing rows conflict.
   fn set_if_revision(self, key: String, value: T, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
     var batch = Batch()
-    batch.check_revision(self, key, revision)?
-    batch.set(self, key, value)?
+    batch.set_if_revision(self, key, value, revision: revision)?
     batch.commit()
 
   /// Remove only the version the editor originally saw. Missing rows conflict.
   fn remove_if_revision(self, key: String, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
     var batch = Batch()
-    batch.check_revision(self, key, revision)?
-    batch.remove(self, key)?
+    batch.remove_if_revision(self, key, revision: revision)?
     batch.commit()
 
   /// Insert or replace a record.
@@ -303,15 +301,35 @@ impl<T> Collection<T>
     batch.remove(self, key)?
     batch.commit()
 
+type RowKey = { collection: String, key: String }
+
+fn writes(change: Change, name: String, id: String) -> bool
+  match change
+    CheckRevision: false
+    Put { collection, key }: collection == name and key == id
+    Insert { collection, key }: collection == name and key == id
+    Remove { collection, key }: collection == name and key == id
+
 /// Collect heterogeneous changes without performing I/O. A staging failure
 /// prevents commit even if its caller ignored the error.
-pub obj Batch { priv changes: Array<Change>, priv status: Result<Unit, StorageError> }
+pub obj Batch {
+  priv changes: Array<Change>,
+  priv exclusive: Array<RowKey>,
+  priv status: Result<Unit, StorageError>
+}
 
 impl Batch
-  fn init() -> Batch = Batch { changes: [], status: Ok { value: Unit {} } }
+  fn init() -> Batch = Batch { changes: [], exclusive: [], status: Ok { value: Unit {} } }
+
+  priv fn writable(~self, name: String, id: String, { exclusive: bool = false }) -> Result<Unit, StorageError>
+    self.status?
+    if self.exclusive.any((row) => row.collection == name and row.key == id) or
+      (exclusive and self.changes.any((change) => writes(change, name, id))):
+      self.status = Err { error: StoreError::Conflict {} }
+    self.status
 
   priv fn store<T>(~self, table: Collection<T>, key: String, value: T, { insert: bool }) -> Result<Unit, StorageError>
-    self.status?
+    self.writable(table.name, key)?
     let collection = table.name
     match table.codec.encode(value)
       Err { error: cause }:
@@ -334,8 +352,25 @@ impl Batch
 
   /// Stage the removal of a record if present.
   fn remove<T>(~self, table: Collection<T>, key: String) -> Result<Unit, StorageError>
-    self.status?
+    self.writable(table.name, key)?
     self.changes.push(Change::Remove { collection: table.name, key })
+    self.status
+
+  /// Conditional writes reserve this row for the whole batch. A second
+  /// write would overwrite a change derived from the same original snapshot.
+  fn set_if_revision<T>(~self, table: Collection<T>, key: String, value: T, { revision: String }) -> Result<Unit, StorageError>
+    self.writable(table.name, key, exclusive: true)?
+    self.check_revision(table, key, revision)?
+    self.set(table, key, value)?
+    self.exclusive.push({ collection: table.name, key })
+    self.status
+
+  /// Consume the observed row once, even when composing several helpers.
+  fn remove_if_revision<T>(~self, table: Collection<T>, key: String, { revision: String }) -> Result<Unit, StorageError>
+    self.writable(table.name, key, exclusive: true)?
+    self.check_revision(table, key, revision)?
+    self.remove(table, key)?
+    self.exclusive.push({ collection: table.name, key })
     self.status
 
   /// Compare the record's revision before any change in this batch.

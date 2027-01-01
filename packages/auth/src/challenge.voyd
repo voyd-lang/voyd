@@ -67,8 +67,7 @@ impl<T> Proof<T>
   fn redeem(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
     if not lifetime::valid(self.started, self.expires):
       return Err { error: Error::Expired {} }
-    batch.check_revision(self.records, self.key, self.revision)?
-    batch.remove(self.records, self.key)?
+    batch.remove_if_revision(self.records, self.key, revision: self.revision)?
     Ok { value: Unit {} }
 
 impl<T> Challenges<T>

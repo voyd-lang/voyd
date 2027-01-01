@@ -278,6 +278,13 @@ pub fn recent({ after?: String }): storage::VersionedScan -> Result<storage::Ver
   notes.scan_versioned(prefix: "work/", reverse: true, limit: 20, after: after)
 ```
 
+For transactions, `batch.set_if_revision(table, key, value, revision: original)`
+and `batch.remove_if_revision(table, key, revision: original)` reserve one
+mutation of the row for the whole batch. A second write to that row, in either
+order, returns `Conflict` and prevents commit. Combine dependent changes in
+memory and stage their final value once. For deliberately ordered writes, use
+`batch.check_revision(table, key, original)` and ordinary batch mutations.
+
 Each entry from `recent` includes `key`, `value` and `revision` from the same
 snapshot. Pass the entry's original revision to `save` or `discard`. A single
 `get_versioned(key)` also returns a value and revision. Use `scan` with

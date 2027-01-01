@@ -111,6 +111,35 @@ test "A batch stages heterogeneous values and submits one ordered change list"
     assert(changes.at(2) == Change::Insert { collection: "ids", key: "two", value: encoded })
     assert(changes.at(3) == Change::Remove { collection: "ids", key: "old" })
 
+test "An exclusive conditional mutation cannot be overwritten in either staging order"
+  let store = Records { submitted: Ref(Array<Change>()) }
+  let same = storage::collection<String>("rows")
+  let other = storage::collection<String>("other")
+  with storage::CollectionWrite = store
+    var first = storage::Batch()
+    assert(first.set_if_revision(rows, "one", { n: 7 }, revision: "v1") is Ok)
+    assert(first.check_revision(rows, "one", "v1") is Ok)
+    assert(first.set(other, "one", "independent") is Ok)
+    assert(first.insert(same, "two", "different key") is Ok)
+    assert(first.remove(same, "one") is Err)
+    assert(first.commit() is Err)
+    var second = storage::Batch()
+    assert(second.set(same, "one", "earlier") is Ok)
+    assert(second.remove_if_revision(rows, "one", revision: "v1") is Err)
+    assert(second.commit() is Err)
+    var third = storage::Batch()
+    assert(third.remove_if_revision(rows, "one", revision: "v1") is Ok)
+    assert(third.insert(same, "one", "later") is Err)
+    assert(third.commit() is Err)
+    assert(store.submitted.get().is_empty())
+    // Ordinary snapshot checks continue to permit ordered mutations.
+    var ordered = storage::Batch()
+    assert(ordered.check_revision(rows, "one", "v1") is Ok)
+    assert(ordered.remove(rows, "one") is Ok)
+    assert(ordered.insert(rows, "one", { n: 8 }) is Ok)
+    assert(ordered.commit() is Ok)
+    assert(store.submitted.get().len() == 3)
+
 obj Local { priv code: String }
 
 test "A failed custom codec prevents a partial commit even if the error is ignored"

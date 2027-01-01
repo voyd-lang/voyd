@@ -40,8 +40,7 @@ impl Recovery
     match revision
       None: batch.insert(self.records, owner, record)
       Some { value }:
-        batch.check_revision(self.records, owner, value)?
-        batch.set(self.records, owner, record)
+        batch.set_if_revision(self.records, owner, record, revision: value)
 
   fn load(self, owner: String): storage::CollectionRead -> Result<Optional<storage::Versioned<Record>>, storage::StorageError>
     self.records.get_versioned(owner)

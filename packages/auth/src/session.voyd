@@ -129,8 +129,9 @@ impl<T> Active<T>
   /// End exactly the observed login as part of a caller-owned transaction.
   /// Clear its transport after commit when it will not be replaced.
   fn revoke(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
-    self.check(~batch)?
-    batch.remove(self.records, self.key)?
+    if not lifetime::valid(self.issued_at_ms, self.expires_at_ms):
+      return Err { error: Error::Expired {} }
+    batch.remove_if_revision(self.records, self.key, revision: self.revision)?
     Ok { value: Unit {} }
 
 impl<T> Sessions<T>
@@ -164,8 +165,7 @@ impl<T> Sessions<T>
         match self.records.get_versioned(key)?
           None: void
           Some { value: row }:
-            batch.check_revision(self.records, key, row.revision)?
-            batch.remove(self.records, key)?
+            batch.remove_if_revision(self.records, key, revision: row.revision)?
     if validate(next.record) is None:
       return Err { error: Error::Expired {} }
     batch.commit()?
