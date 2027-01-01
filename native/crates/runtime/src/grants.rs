@@ -25,6 +25,7 @@ struct StandardOperation {
 struct Standard {
     operations: Vec<StandardOperation>,
     services: Vec<StandardOperation>,
+    client_only: Vec<String>,
     grants: Vec<StandardGrant>,
 }
 
@@ -193,15 +194,17 @@ impl Grants {
         // Services use the same checked wire ABI, but never imply a startup
         // grant or allow one request to act on a host user's credentials.
         ensure!(
-            !request || op.id != "voyd.auth.client.invoke",
-            "The host auth client is unavailable in HTTP requests"
+            !request
+                || (!STANDARD.client_only.contains(&op.id)
+                    && !STANDARD.client_only.contains(&op.effect)),
+            "Client-only operation unavailable in HTTP requests"
         );
-        let contracts = if op.id.starts_with("voyd.std.") {
-            &STANDARD.operations
-        } else {
-            &STANDARD.services
-        };
-        if let Some(expected) = contracts.iter().find(|entry| entry.port.id == op.id) {
+        if let Some(expected) = STANDARD
+            .operations
+            .iter()
+            .chain(&STANDARD.services)
+            .find(|entry| entry.port.id == op.id)
+        {
             ensure!(
                 op.mode == expected.mode && Port::from_operation(meta, op)? == expected.port,
                 "Operation contract mismatch for {}",

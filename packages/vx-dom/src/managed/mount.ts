@@ -17,7 +17,7 @@ import { createBarrier, createQueue } from "./queue.js";
 import {
   expandServices,
   browserGrants,
-  type ApiErrorHandlers,
+  type ApiOptions,
   type Service,
 } from "./services.js";
 import {
@@ -27,7 +27,7 @@ import {
 
 export type VxProgram = { runManaged(options: RunOptions): ManagedRun };
 export type MountVxProgramOptions = Omit<RunOptions, "entryName"> &
-  ApiErrorHandlers & {
+  ApiOptions & {
     container: Element;
     program: VxProgram | Uint8Array | WebAssembly.Module;
     entryName?: string;
@@ -171,8 +171,7 @@ function start(
       container,
       services,
       changed: subscriptions.changed,
-      onUnauthorized: options.onUnauthorized,
-      onForbidden: options.onForbidden,
+      api: options.api,
       clock: options.clock,
     }),
     ...(options.grants ?? []),

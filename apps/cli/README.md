@@ -354,18 +354,9 @@ Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limi
 {"cookies":["theme"],"headers":["X-Request-ID"],"redirects":true}
 ```
 
-This lets handlers read, set and remove the `theme` cookie, set or append the named response header and redirect to a local path. The host reserves authentication cookies, `Set-Cookie`, `Location` and transport headers.
+This lets handlers read, set and remove the `theme` cookie, write the named response header and redirect to a local path. `Set-Cookie`, `Location` and transport headers have separate protections.
 
-```sh
-voyd serve build/server.wasm --web web.json --auth /private/config/auth.json \
-  --storage storage.json --request-grant storage.collection
-```
-
-`--auth` binds the [authentication service](../../native/crates/auth/README.md) to HTTP requests. Mount the auth routes in the application and match the service's registration and MFA policies. No `--web` cookie grant is needed for session management.
-
-Keep the private service configuration and its dedicated database outside the application tree, guest filesystem grants and application storage. Use absolute paths for the private database and trusted mailer. The native server runs the service in process. Node builds a helper with Cargo or uses the absolute path of a trusted executable supplied via `VOYD_AUTH_BINARY`.
-
-For a trusted native client, install [`voyd_auth_client::AuthClient`](../../native/crates/auth-client/src/lib.rs) into its own grants. Use `AuthClient::system(base_url, profile)` for the OS credential store or `AuthClient::open` to supply application interaction for passkeys and OIDC. The CLI never grants access to a user's OS credentials.
+For [credential grants](../../packages/web/README.md#credential-permissions) add `"authorization": true` for the Authorization header or set `"origin": "https://journal.example"` and `"credentialCookies": ["__Host-journal"]` for a protected session cookie. Neither option creates routes, chooses a database or supplies account logic. See [the auth package](../../packages/auth/README.md) for application-level session handling. The former `--auth` service configuration is incompatible.
 
 ## Trust boundary
 

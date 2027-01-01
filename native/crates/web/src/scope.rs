@@ -1,7 +1,7 @@
 //! Each matched route owns its grants and response fields until encoding succeeds.
 //! Dropping the request discards its fields and cancels any host-owned work.
 use crate::{
-    Options, auth, fields,
+    Options, fields,
     path::{Pattern, Target},
     response::Reply,
 };
@@ -40,7 +40,7 @@ pub fn bind(
         signal: None,
         fields: None,
     };
-    let metadata = permissions.enabled() || options.auth.is_some();
+    let metadata = permissions.enabled();
     if !metadata && options.request_grants.is_none() {
         return Ok((scope, grants));
     }
@@ -67,10 +67,7 @@ pub fn bind(
     }
     if metadata {
         let fields = fields::Staged::default();
-        permissions.bind(&parts.headers, &fields, &mut grants)?;
-        if let Some(service) = &options.auth {
-            auth::bind(service, parts, &fields, &mut grants)?;
-        }
+        permissions.bind(parts, &fields, &mut grants)?;
         scope.fields = Some(fields);
     }
     Ok((scope, grants))

@@ -3,31 +3,7 @@
 use std::json
 use super::types::AuthError
 
-/// Authentication through a configured browser or native client.
-@capability(id: "voyd.auth.client")
-pub trait AuthClient
-  @operation(id: "voyd.auth.client.invoke")
-  fn invoke(self, action: String, payload: String) -> String
-
-/// A transport or policy failure while checking the caller.
-pub union AuthFailure
-  Unavailable
-  Forbidden
-
-/// Only the current request can supply its principal and freshness check.
-@capability(id: "voyd.auth.request")
-pub trait RequestIdentity
-  @operation(id: "voyd.auth.request.user_id")
-  fn user_id(self) -> Result<Optional<String>, AuthFailure>
-
-  @operation(id: "voyd.auth.request.recent_mfa")
-  fn recent_mfa(self, action: String) -> String
-
-/// Server-side operations use the host's session and response context.
-@capability(id: "voyd.auth.server")
-pub trait AuthService
-  @operation(id: "voyd.auth.server.execute")
-  fn execute(self, action: String, payload: String, registration: String, mfa: String) -> String
+pub use super::legacy::{ AuthClient, AuthFailure, AuthService, RequestIdentity }
 
 /// Malformed provider data is a service failure, never a signed-out session.
 pub fn decode<T>(wire: String) -> Result<T, AuthError>

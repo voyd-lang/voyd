@@ -44,9 +44,4 @@ export {
   type StorageProvider,
   type StorageOptions,
 } from "./storage/index.js";
-export {
-  browserAuth,
-  stepUpError,
-  type BrowserAuth,
-  type BrowserAuthOptions,
-} from "./auth/browser.js";
+export { browserInvalidations } from "./invalidations.js";

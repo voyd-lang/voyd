@@ -1,11 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { type CompileSuccessResult, grant } from "@voyd-lang/sdk";
-import {
-  browserAuth,
-  memoryStorage,
-  stepUpError,
-} from "@voyd-lang/sdk/browser";
+import { browserInvalidations, memoryStorage } from "@voyd-lang/sdk/browser";
 import {
   hydrateVxProgram,
   mountVxProgram,
@@ -240,72 +236,50 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
   await shutdown(app);
 });
 
-it("resumes after hydration and replaces stale viewer reads on auth invalidation", async () => {
+it("revalidates after hydration and replaces stale reads on a named invalidation", async () => {
   const program = await compile(`
-use pkg::auth
-use pkg::auth::SignIn
 use std::storage
 use std::vx::all
 
-union Model
-  Viewer { text: String }
-  Pending { step: SignIn }
-
 union Msg
-  Refresh { initial: bool }
+  Refresh
   Loaded { text: String }
 
-fn subscriptions(model: Model) -> Sub<Msg>
-  sub::invalidations<Msg>("auth") do(initial):
-    Msg::Refresh { initial }
+fn subscriptions(model: String) -> Sub<Msg>
+  sub::invalidations<Msg>("viewer") do(initial):
+    Msg::Refresh {}
 
 fn viewer() -> String
-  match auth::current()
+  match ssr::get<Optional<String>>("/api/me")
     Err: "Retry"
     Ok { value }:
       match value
         None: "Anonymous"
-        Some { value }:
-          let user = value.user_id
+        Some { value: user }:
           match storage::persistent<String>("theme").get()
             Err: "Retry"
             Ok { value }: user + " " + (value ?? "light")
 
-fn update(model: Model, msg: Msg) -> Model
-  match model
-    Pending: return model
-    Viewer: void
+fn update(model: String, msg: Msg) -> String
   match msg
-    Refresh { initial }:
-      if initial:
-        match auth::resume()
-          Err: return Model::Viewer { text: "Retry" }
-          Ok { value }:
-            match value
-              None: void
-              Some { value }:
-                match value
-                  SignedIn: void
-                  else: return Model::Pending { step: value }
+    Refresh:
       perform_latest<Msg>("viewer") do:
         Msg::Loaded { text: viewer() }
-      Model::Viewer { text: "Loading" }
-    Loaded { text }: Model::Viewer { text }
+      "Loading"
+    Loaded { text }: text
 
-fn view(model: Model) -> Html
-  match model
-    Viewer { text }: <p>{text}</p>
-    Pending: <p>Complete sign in</p>
+fn view(model: String) -> Html
+  <p>{model}</p>
 
-pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::PersistentRead) -> void
-  run<Model, Msg>(init: () => Model::Viewer { text: seed }, update: update, view: view, subscriptions: subscriptions)
+pub fn restore(seed: String): (AppRuntime, browser::ApiRead, storage::PersistentRead) -> void
+  run<String, Msg>(init: () => seed, update: update, view: view, subscriptions: subscriptions)
 `);
   for (const isolation of [undefined, "worker"] as const) {
     const { win, container } = host();
     vi.stubGlobal("window", win);
-    const auth = browserAuth();
+    const viewer = browserInvalidations("journal");
     const db = memoryStorage();
-    const requests: Array<(reply?: object) => void> = [];
+    const requests: Array<(reply?: string) => void> = [];
     const fetch = vi.spyOn(win, "fetch").mockImplementation(
       () =>
         new Promise((resolve) => {
@@ -313,18 +287,17 @@ pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::Persistent
             const value = reply
               ? { $variant: "Some", value: reply }
               : { $variant: "None" };
-            const result = JSON.stringify({ $variant: "Ok", value });
             resolve(
-              new win.Response(JSON.stringify({ result }), {
+              new win.Response(JSON.stringify(value), {
                 headers: { "Content-Type": "application/json" },
               }),
             );
           });
         }),
     );
-    const next = async (index: number, action: string) => {
+    const next = async (index: number) => {
       await vi.waitFor(() => expect(requests).toHaveLength(index + 1));
-      expect(fetch.mock.calls[index][0]).toBe("https://vx.test/auth/" + action);
+      expect(fetch.mock.calls[index][0]).toBe("https://vx.test/api/me");
       return requests[index];
     };
     container.innerHTML = "<p>Public</p>";
@@ -334,10 +307,11 @@ pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::Persistent
       container,
       program,
       isolation,
-      grants: [...auth.grants, db.persistent[0]],
-      invalidations: { auth },
+      grants: [db.persistent[0]],
+      services: ["api.read"] as const,
+      invalidations: { viewer },
     };
-    let app = hydrateVxProgram({
+    const app = hydrateVxProgram({
       ...options,
       version: 1,
       seed: { version: 1, value: "Public" },
@@ -345,53 +319,32 @@ pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::Persistent
     });
     try {
       await app.ready;
-      const resume = await next(0, "resume");
+      const initial = await next(0);
       expect(mismatch).not.toHaveBeenCalled();
       expect(container.firstChild).toBe(original);
-      expect(container.textContent).toBe("Public");
-      resume();
-      const expires_at_ms = String(Date.now() + 60_000);
-      const session = { user_id: "Ada", expires_at_ms };
-      (await next(1, "current"))(session);
+      expect(fetch.mock.calls[0][1]).not.toHaveProperty("cache");
+      initial("Ada");
       await vi.waitFor(() => expect(container.textContent).toBe("Ada light"));
       win.dispatchEvent(new win.Event("focus"));
-      const stale = await next(2, "current");
+      const stale = await next(1);
       expect(container.textContent).toBe("Loading");
-      auth.invalidate();
-      const fresh = await next(3, "current");
-      expect(fetch.mock.calls[2][1]?.signal?.aborted).toBe(true);
+      viewer.invalidate();
+      const fresh = await next(2);
+      expect(fetch.mock.calls[1][1]?.signal?.aborted).toBe(true);
       fresh();
       await vi.waitFor(() => expect(container.textContent).toBe("Anonymous"));
-      stale(session);
+      stale("Ada");
       await app.idle();
       expect(container.textContent).toBe("Anonymous");
       expect(app.stats().subscriptions).toBe(1);
       await shutdown(app);
 
-      app = mountVxProgram({
-        ...options,
-        entryName: "restore",
-        args: ["Public"],
-      });
-      await app.ready;
-      (await next(4, "resume"))({
-        $variant: "VerifyFactor",
-        challenge: {
-          id: "pending",
-          methods: [{ $variant: "Totp" }],
-          expires_at_ms,
-        },
-      });
-      await app.idle();
-      auth.invalidate();
+      viewer.invalidate();
       await Promise.resolve();
-      await app.idle();
-      expect(container.textContent).toBe("Complete sign in");
-      expect(fetch).toHaveBeenCalledTimes(5);
-      await shutdown(app);
+      expect(fetch).toHaveBeenCalledTimes(3);
     } finally {
       await app.dispose().finally(() => {
-        auth.dispose();
+        viewer.dispose();
         db.close();
         vi.unstubAllGlobals();
       });
@@ -401,7 +354,8 @@ pub fn restore(seed: String): (AppRuntime, auth::AuthClient, storage::Persistent
 
 it("gives the caller a validated step-up challenge without replaying the write", async () => {
   const program = await compile(`
-use pkg::auth::AuthError
+pub union ChallengeReply
+  StepUpRequired { challenge: { id: String } }
 use std::json
 use std::vx::all
 
@@ -413,7 +367,7 @@ fn update(model: String, msg: Msg) -> String
   match browser::ApiWrite::post("/api/export", "{}")
     Ok: "Saved"
     Err { error }:
-      match json::decode<AuthError>(error)
+      match json::decode<ChallengeReply>(error)
         Ok { value: StepUpRequired { challenge } }: "Verify " + challenge.id
         else: "Denied"
 
@@ -445,7 +399,28 @@ pub fn main(): (AppRuntime, browser::ApiWrite) -> void
     program,
     container,
     services: ["api.write"],
-    onForbidden: stepUpError,
+    api: {
+      onError(status, body) {
+        if (
+          status !== 403 ||
+          !body ||
+          typeof body !== "object" ||
+          !("challenge" in body)
+        )
+          return;
+        const challenge = body.challenge;
+        if (
+          challenge &&
+          typeof challenge === "object" &&
+          "id" in challenge &&
+          typeof challenge.id === "string"
+        )
+          return JSON.stringify({
+            $variant: "StepUpRequired",
+            challenge: { id: challenge.id },
+          });
+      },
+    },
   });
   await app.ready;
   const button = container.querySelector("button")!;
@@ -724,7 +699,14 @@ async function tipStarter(write: boolean) {
     program: await starter(),
     entryName: "restore",
     args: [home],
-    onUnauthorized,
+    api: {
+      cache: "no-store",
+      writeHeaders: { "X-Voyd-CSRF": "1" },
+      onError(status) {
+        if (status === 401) onUnauthorized();
+        return undefined;
+      },
+    },
     services: write
       ? ["routing", "api.read", "api.write"]
       : ["routing", "api.read"],

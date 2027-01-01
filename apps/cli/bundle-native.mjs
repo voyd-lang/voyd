@@ -22,7 +22,6 @@ export function nativeFiles() {
       "crates/*/Cargo.toml",
       "crates/*/build.rs",
       "crates/*/src/**/*.rs",
-      "crates/auth-client/README.md",
       "crates/runtime/src/standard.generated.json",
     ],
     { cwd: source },

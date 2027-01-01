@@ -146,7 +146,6 @@ async function withRunner<T>(
     if (listener.openapi) args.push("--openapi");
     if (listener.client) args.push("--client", resolve(listener.client));
     if (listener.web) args.push("--web", resolve(listener.web));
-    if (listener.auth) args.push("--auth", resolve(listener.auth));
   }
   return temporary(tmpdir(), async (dir) => {
     // Execute the bytes we inspected even if the original file changes.

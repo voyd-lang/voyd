@@ -72,9 +72,3 @@ export {
   type StorageProvider,
   type StorageOptions,
 } from "./storage/index.js";
-export { openAuthService, type ManagedAuthService } from "./auth/process.js";
-export type {
-  AuthService as AuthProvider,
-  AuthRequest,
-  AuthResponse,
-} from "./auth/service.js";

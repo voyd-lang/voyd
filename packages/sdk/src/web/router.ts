@@ -27,7 +27,7 @@ import {
   type ScalarRoute,
 } from "./scalar-route.js";
 import { OpenApi } from "./schema.js";
-import type { requestServices } from "./scope.js";
+import { checkHeader, type requestServices } from "./scope.js";
 
 export type WebRoute = {
   method: string;
@@ -319,11 +319,9 @@ export class Router {
       method,
       stats: this.stats,
     });
-    if (this.options.services) {
-      for (const parameter of request.parameters) {
-        if (parameter.in === "header")
-          this.options.services.checkHeader(parameter.name);
-      }
+    for (const parameter of request.parameters) {
+      if (parameter.in === "header")
+        checkHeader(parameter.name, this.options.services?.authorization);
     }
     const response = prepareResponse({
       ctx,

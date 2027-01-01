@@ -1,8 +1,7 @@
 import { readFile } from "node:fs/promises";
-import { openAuthService, type InvocationOptions } from "@voyd-lang/sdk";
+import type { InvocationOptions } from "@voyd-lang/sdk";
 import { assertHttpLimits } from "@voyd-lang/sdk/js-host";
 import { serveWebModule, type ServeWebModuleOptions } from "@voyd-lang/sdk/web";
-import { authBinary } from "./auth-binary.js";
 import { reportError } from "./diagnostics.js";
 import type { Authority, ExecutionContext } from "./grants.js";
 import { parseFile } from "./policy.js";
@@ -13,7 +12,6 @@ export type ListenerOptions = {
   host: string;
   client?: string;
   web?: string;
-  auth?: string;
   port?: number;
 };
 
@@ -23,14 +21,12 @@ export async function serve({
   call,
   run,
   request,
-  auth: config,
 }: {
   context: ExecutionContext;
   listener: ListenerOptions;
   call: InvocationOptions;
   run: Authority;
   request: Authority;
-  auth?: { path: string };
 }) {
   const { wasm, module, sources, debug } = context;
   const web = listener.web
@@ -52,14 +48,7 @@ export async function serve({
       reportError(error, { debug, request: true, wasm, sources });
     },
   };
-  if (!config) return listen(options);
-  const auth = openAuthService({ binary: await authBinary(), config });
-  try {
-    await auth.ready;
-    await listen({ ...options, auth });
-  } finally {
-    await auth.close();
-  }
+  return listen(options);
 }
 
 async function listen(options: ServeWebModuleOptions) {

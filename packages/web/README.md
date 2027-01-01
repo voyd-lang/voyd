@@ -125,7 +125,21 @@ Use `headers::set("X-View", "profile")` to replace a field and `headers::append(
 
 `redirect("/theme")` uses status 303. Pass `status:` for 301, 302, 307 or 308. The host accepts a local path starting with a single slash and rejects backslashes, spaces and control characters. All metadata is staged per request and applied after the handler and response encoder succeed, including for JSON, HTML and empty bodies. Cancellation and unhandled errors discard pending changes.
 
-With auth or any web grant enabled, the host rejects request records that read raw cookie or authorization headers. Cookie names beginning with `__Host-` or `__Secure-` are reserved. Configure the [auth service](../auth/README.md) separately for sessions. The service receives the original request method, path, origin, CSRF header and cookies. Voyd receives the typed result. Auth operations mark the reply `Cache-Control: no-store`.
+### Credential permissions
+
+The server rejects raw cookie and proxy authorization headers in request records. To read the Authorization field, grant `authorization` and use `Authorization::get()` or a typed `headers: { authorization: String }` field. A redirect grant or another response header has no effect on that permission. Duplicate security headers fail closed. Ordinary cookies can use the `__Host-` and `__Secure-` prefixes under their exact names. The host enforces their Secure and root-path requirements and the HttpOnly requirement for `__Http-` and `__Host-Http-`.
+
+```json
+{
+  "origin": "https://journal.example",
+  "credentialCookies": ["__Host-journal"],
+  "authorization": true
+}
+```
+
+Each entry in `credentialCookies` is isolated from `cookies`. Overlap is an error. Use `CredentialRead::get(name)` for an optional value. A duplicate or malformed value is denied. Use `CredentialWrite::check(name)` before changing persistent state, then `CredentialWrite::set(name, value, max_age)` or `CredentialWrite::clear(name)` after commit. Cookies always use Secure, HttpOnly, SameSite=Lax and Path=/. An HTTP error response discards staged credentials. Responses involving credentials receive `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`.
+
+Grant `origin` to use `RequestProtection::check_write()`. It permits POST, PUT, PATCH and DELETE with an exact matching Origin and `X-Voyd-CSRF: 1`. If present, Sec-Fetch-Site must be same-origin. Supply a canonical HTTPS origin without a path, or HTTP localhost for development. Credential cookie accesses on unsafe methods enforce these checks even if the application omits the explicit call. GET and HEAD can read credentials. Never use a GET route for ordinary state changes. The application must authenticate and authorize each request separately.
 
 ## Node host grants and diagnostics
 
@@ -152,7 +166,7 @@ try {
 
 `serveWebApp` explicitly grants the HTTP listener. A plain SDK `run` has no listener. Requests run with the capabilities supplied in `request`. Any handler that can observe a task or capability runs in a fresh request task, as do custom conversions and view rendering. The SDK can read and validate a plain typed body before allocating a task. Each request owns its data across waits. Startup grants in `run` stay at startup. Import `grant` from `@voyd-lang/sdk` and pass `request: { grants: [grant.handler("app.read", (control, id) => control.tail(id))] }` for a handler invoking an operation identified by `app.read`. A missing operation, panic or unexpected host error yields a generic 500 response. The host can inspect the cause with `onRequestError`. The CLI reports causes and accepts separate `--request-grant output`, `--request-grant time.sleep` and `--request-grant adapter:<interface>` grants.
 
-The optional `requestGrants({ method, path, route, params, signal })` callback returns additional grants for one matched request. It receives the encoded path without query parameters, the route pattern, decoded path parameters and a cancellation signal. Share a database pool across calls and capture request-local values inside each grant. A callback cannot override a static operation, replace an existing adapter or weaken limits. The host rejects `AuthClient` in request grants because a client transport can hold another caller's credentials. Use the `auth` option for a trusted server provider. With this option enabled, request errors and detached failures are redacted before reporting.
+The optional `requestGrants({ method, path, route, params, signal })` callback returns additional grants for one matched request. It receives the encoded path without query parameters, the route pattern, decoded path parameters and a cancellation signal. Share a database pool across calls and capture request-local values inside each grant. A callback cannot override a static operation, replace an existing adapter or weaken limits. The host rejects client-only capabilities in request grants, including grants delegated to a package adapter. Requests with sensitive web grants redact errors and detached failures before reporting.
 
 `app.routes` lists each callback's effects. `app.openapi` is available locally. Only `exposeOpenApi: true` publishes the HTTP document. `app.stats` reports prepared request decoders, started callbacks and rejected inputs. The SDK accepts `maxBodyBytes` and `client` with the bundled ES module bytes or text. The CLI option `--client <path>` reads the module explicitly. No directory is served. Each listener uses the host's Node process, so isolate untrusted workloads and provision authentication, transport security and resource limits at the deployment boundary.
 

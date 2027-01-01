@@ -23,18 +23,24 @@ export const Redirect = defineCapability("voyd.web.redirects", {
 });
 export type RedirectHandlers = CapabilityImplementation<typeof Redirect.operations>;
 
-export const AuthClient = defineCapability("voyd.auth.client", {
-  ["invoke"]: defineOperation<[action: string, payload: string], string>({"id":"voyd.auth.client.invoke","effect":"voyd.auth.client","mode":"tail","params":[{"kind":"string"},{"kind":"string"}],"result":{"kind":"string"}}),
+export const Authorization = defineCapability("voyd.web.authorization", {
+  ["get"]: defineOperation<[], { $variant: "Some"; "value": string } | { $variant: "None" }>({"id":"voyd.web.authorization.get","effect":"voyd.web.authorization","mode":"tail","params":[],"result":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"None","fields":[]}]}}),
 });
-export type AuthClientHandlers = CapabilityImplementation<typeof AuthClient.operations>;
+export type AuthorizationHandlers = CapabilityImplementation<typeof Authorization.operations>;
 
-export const AuthService = defineCapability("voyd.auth.server", {
-  ["execute"]: defineOperation<[action: string, payload: string, registration: string, mfa: string], string>({"id":"voyd.auth.server.execute","effect":"voyd.auth.server","mode":"tail","params":[{"kind":"string"},{"kind":"string"},{"kind":"string"},{"kind":"string"}],"result":{"kind":"string"}}),
+export const RequestProtection = defineCapability("voyd.web.protection", {
+  ["checkWrite"]: defineOperation<[], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { $variant: "Denied" } | { $variant: "InvalidName" } | { $variant: "InvalidValue" } | { $variant: "LimitExceeded" } }>({"id":"voyd.web.protection.check_write","effect":"voyd.web.protection","mode":"tail","params":[],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Denied","fields":[]},{"name":"InvalidName","fields":[]},{"name":"InvalidValue","fields":[]},{"name":"LimitExceeded","fields":[]}]}}]}]}}),
 });
-export type AuthServiceHandlers = CapabilityImplementation<typeof AuthService.operations>;
+export type RequestProtectionHandlers = CapabilityImplementation<typeof RequestProtection.operations>;
 
-export const RequestIdentity = defineCapability("voyd.auth.request", {
-  ["userId"]: defineOperation<[], { $variant: "Ok"; "value": { $variant: "Some"; "value": string } | { $variant: "None" } } | { $variant: "Err"; "error": { $variant: "Unavailable" } | { $variant: "Forbidden" } }>({"id":"voyd.auth.request.user_id","effect":"voyd.auth.request","mode":"tail","params":[],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Unavailable","fields":[]},{"name":"Forbidden","fields":[]}]}}]}]}}),
-  ["recentMfa"]: defineOperation<[action: string], string>({"id":"voyd.auth.request.recent_mfa","effect":"voyd.auth.request","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"string"}}),
+export const CredentialRead = defineCapability("voyd.web.credentials.read", {
+  ["get"]: defineOperation<[name: string], { $variant: "Ok"; "value": { $variant: "Some"; "value": string } | { $variant: "None" } } | { $variant: "Err"; "error": { $variant: "Denied" } | { $variant: "InvalidName" } | { $variant: "InvalidValue" } | { $variant: "LimitExceeded" } }>({"id":"voyd.web.credentials.get","effect":"voyd.web.credentials.read","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Denied","fields":[]},{"name":"InvalidName","fields":[]},{"name":"InvalidValue","fields":[]},{"name":"LimitExceeded","fields":[]}]}}]}]}}),
 });
-export type RequestIdentityHandlers = CapabilityImplementation<typeof RequestIdentity.operations>;
+export type CredentialReadHandlers = CapabilityImplementation<typeof CredentialRead.operations>;
+
+export const CredentialWrite = defineCapability("voyd.web.credentials.write", {
+  ["check"]: defineOperation<[name: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { $variant: "Denied" } | { $variant: "InvalidName" } | { $variant: "InvalidValue" } | { $variant: "LimitExceeded" } }>({"id":"voyd.web.credentials.check","effect":"voyd.web.credentials.write","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Denied","fields":[]},{"name":"InvalidName","fields":[]},{"name":"InvalidValue","fields":[]},{"name":"LimitExceeded","fields":[]}]}}]}]}}),
+  ["set"]: defineOperation<[name: string, value: string, maxAge: number], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { $variant: "Denied" } | { $variant: "InvalidName" } | { $variant: "InvalidValue" } | { $variant: "LimitExceeded" } }>({"id":"voyd.web.credentials.set","effect":"voyd.web.credentials.write","mode":"tail","params":[{"kind":"string"},{"kind":"string"},{"kind":"i32"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Denied","fields":[]},{"name":"InvalidName","fields":[]},{"name":"InvalidValue","fields":[]},{"name":"LimitExceeded","fields":[]}]}}]}]}}),
+  ["clear"]: defineOperation<[name: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { $variant: "Denied" } | { $variant: "InvalidName" } | { $variant: "InvalidValue" } | { $variant: "LimitExceeded" } }>({"id":"voyd.web.credentials.clear","effect":"voyd.web.credentials.write","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"union","variants":[{"name":"Denied","fields":[]},{"name":"InvalidName","fields":[]},{"name":"InvalidValue","fields":[]},{"name":"LimitExceeded","fields":[]}]}}]}]}}),
+});
+export type CredentialWriteHandlers = CapabilityImplementation<typeof CredentialWrite.operations>;

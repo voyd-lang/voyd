@@ -142,9 +142,10 @@ export function providerHint(id: string, request: boolean) {
   if (id.startsWith("voyd.std.storage."))
     return "Choose a storage provider with --storage <file> at execution.";
   if (!request) return;
-  if (id.startsWith("voyd.auth.request.") || id === "voyd.auth.server.execute")
-    return "Bind the request authentication service with serve --auth <file>.";
   if (
+    id.startsWith("voyd.web.authorization.") ||
+    id.startsWith("voyd.web.protection.") ||
+    id.startsWith("voyd.web.credentials.") ||
     id.startsWith("voyd.web.cookies.") ||
     id.startsWith("voyd.web.headers.") ||
     id === "voyd.web.redirect"

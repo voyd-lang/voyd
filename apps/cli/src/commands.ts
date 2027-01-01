@@ -101,11 +101,6 @@ export function createCli(): Command {
       singleFile,
     )
     .option(
-      "--auth <file>",
-      "bind an authentication service to HTTP requests",
-      singleFile,
-    )
-    .option(
       "--port <number>",
       "override the program's port (0 selects a free port)",
       parsePort,

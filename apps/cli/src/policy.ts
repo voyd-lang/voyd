@@ -209,26 +209,6 @@ async function policyFile(selector: string) {
   return (profiles as Record<string, unknown>)[profile];
 }
 
-export async function readAuthConfig(file: string) {
-  const bytes = await readFile(file);
-  try {
-    const config = parseFile(bytes);
-    if (
-      config &&
-      typeof config === "object" &&
-      !Array.isArray(config) &&
-      "path" in config &&
-      typeof config.path === "string" &&
-      config.path &&
-      !config.path.includes("\0")
-    )
-      return config as { path: string };
-  } catch {
-    // JSON parser diagnostics can contain snippets of secrets.
-  }
-  throw new Error("Invalid authentication configuration");
-}
-
 export function parseFile(bytes: Uint8Array): unknown {
   const text = new TextDecoder("utf-8", {
     fatal: true,

@@ -41,7 +41,6 @@ try {
     "--include-ignored",
   ]);
   fixture("scripts/native/storage.mjs");
-  fixture("scripts/native/auth.mjs");
   run(process.execPath, ["scripts/native/cli.mjs", dir]);
 } finally {
   rmSync(dir, { recursive: true, force: true });

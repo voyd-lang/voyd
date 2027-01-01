@@ -132,6 +132,41 @@ pub mod cookies
   pub fn remove(name: String, { options: CookieOptions = options() }): CookieWrite -> Result<Unit, WebError>
     CookieWrite::remove(name, options)
 
+/// Read exactly one Authorization field, with duplicate rejection at the host.
+@capability(id: "voyd.web.authorization")
+pub trait Authorization
+  @operation(id: "voyd.web.authorization.get")
+  fn get(self) -> Optional<String>
+
+/// Check the actual method, pinned origin, anti-CSRF header and fetch context.
+/// This never trusts fields supplied by a handler.
+@capability(id: "voyd.web.protection")
+pub trait RequestProtection
+  @operation(id: "voyd.web.protection.check_write")
+  fn check_write(self) -> Result<Unit, WebError>
+
+/// Credential cookies have separate grants and never share a name with
+/// ordinary application cookies. Unsafe requests must pass write protection.
+@capability(id: "voyd.web.credentials.read")
+pub trait CredentialRead
+  @operation(id: "voyd.web.credentials.get")
+  fn get(self, name: String) -> Result<Optional<String>, WebError>
+
+/// Only Secure, HttpOnly, SameSite=Lax cookies at Path=/ are permitted.
+/// Call check before committing a change, even when no cookie was presented.
+@capability(id: "voyd.web.credentials.write")
+pub trait CredentialWrite
+  @operation(id: "voyd.web.credentials.check")
+  fn check(self, name: String) -> Result<Unit, WebError>
+
+  @operation(id: "voyd.web.credentials.set")
+  fn set(self, name: String, value: String, max_age: i32) -> Result<Unit, WebError>
+
+  @operation(id: "voyd.web.credentials.clear")
+  fn clear(self, name: String) -> Result<Unit, WebError>
+
+pub type Credentials = CredentialRead & CredentialWrite
+
 /// Write allowlisted response headers. Cookies and redirects have dedicated grants.
 @capability(id: "voyd.web.headers")
 pub trait ResponseHeaders

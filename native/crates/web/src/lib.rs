@@ -1,7 +1,6 @@
 //! Native implementation of the web package's host primitives. A web
 //! service lives for one application, registration is scoped to serve,
 //! and each request gets its own runtime group.
-mod auth;
 mod fields;
 mod generated;
 mod json;
@@ -14,7 +13,6 @@ mod scope;
 mod vx;
 pub use fields::WebPolicy;
 pub use scope::{RequestGrants, RequestInfo};
-pub use voyd_auth::AuthService;
 pub use vx::grant_vx_renderer;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -45,7 +43,6 @@ pub struct Options {
     /// Adds grants to each matched request independently of startup grants.
     pub request_grants: Option<RequestGrants>,
     pub web: WebPolicy,
-    pub auth: Option<AuthService>,
     pub listening: Box<dyn Fn(SocketAddr)>,
 }
 impl Default for Options {
@@ -59,7 +56,6 @@ impl Default for Options {
             request: Grants::default(),
             request_grants: None,
             web: WebPolicy::default(),
-            auth: None,
             listening: Box::new(|_| {}),
         }
     }

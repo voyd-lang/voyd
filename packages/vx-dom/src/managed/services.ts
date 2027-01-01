@@ -68,15 +68,17 @@ export function expandServices(services: readonly Service[] = []) {
   return result;
 }
 
-export type ApiErrorHandlers = {
-  /** Revalidate when an active api.read or api.write request returns HTTP 401. */
-  onUnauthorized?: () => void;
-  /** Validate 403 JSON and return a safe error string for the caller, or
-   * undefined to keep the ordinary HTTP error. The request is never replayed. */
-  onForbidden?: (body: unknown) => string | undefined;
+export type ApiOptions = {
+  api?: {
+    cache?: RequestCache;
+    /** Host-supplied headers on same-origin JSON writes only. */
+    writeHeaders?: Readonly<Record<string, string>>;
+    /** An explicit application translation. Never replay a failed mutation. */
+    onError?: (status: number, json: unknown) => string | undefined;
+  };
 };
 
-type Context = ApiErrorHandlers & {
+type Context = ApiOptions & {
   container: Element;
   services: ReadonlySet<IndividualService>;
   changed: () => void;
@@ -89,8 +91,7 @@ export function browserGrants({
   container,
   services,
   changed,
-  onUnauthorized,
-  onForbidden,
+  api,
   clock,
 }: Context): CapabilityGrant[] {
   const win = browserWindow(container);
@@ -107,8 +108,7 @@ export function browserGrants({
           control.resume(
             await apiRequest(win, path, {
               signal: control.signal,
-              onUnauthorized,
-              onForbidden,
+              api,
             }),
           ),
         ),
@@ -124,8 +124,7 @@ export function browserGrants({
             await apiRequest(win, path, {
               signal: control.signal,
               body,
-              onUnauthorized,
-              onForbidden,
+              api,
             }),
           ),
         ),
@@ -297,9 +296,8 @@ async function apiRequest(
   {
     signal,
     body,
-    onUnauthorized,
-    onForbidden,
-  }: ApiErrorHandlers & {
+    api,
+  }: ApiOptions & {
     signal: AbortSignal;
     body?: string;
   },
@@ -312,46 +310,39 @@ async function apiRequest(
       method: body === undefined ? "GET" : "POST",
       mode: "same-origin",
       credentials: "same-origin",
-      // A viewer read after an account switch must reach the server again.
-      cache: "no-store",
+      ...(api?.cache && { cache: api.cache }),
       redirect: "error",
       signal,
       headers: {
         Accept: "application/json",
         ...(body === undefined
           ? {}
-          : { "Content-Type": "application/json", "X-Voyd-CSRF": "1" }),
+          : { ...api?.writeHeaders, "Content-Type": "application/json" }),
       },
       body,
     });
-    if (response.status === 401 && !signal.aborted) {
-      try {
-        onUnauthorized?.();
-      } catch {
-        // Never expose a host callback's exception to the guest.
-        throw new Error("VX unauthorized handler failed");
-      }
-    }
     if (
-      response.status === 403 &&
-      onForbidden &&
+      !response.ok &&
+      api?.onError &&
       !signal.aborted &&
-      !response.redirected &&
-      response.headers
-        .get("content-type")
-        ?.split(";")[0]
-        .trim()
-        .toLowerCase() === "application/json"
+      !response.redirected
     ) {
-      try {
-        const json: unknown = await response.json();
-        if (!signal.aborted) {
-          const error = onForbidden(json);
+      const json =
+        response.headers
+          .get("content-type")
+          ?.split(";")[0]
+          .trim()
+          .toLowerCase() === "application/json"
+          ? await response.json().catch(() => undefined)
+          : undefined;
+      if (!signal.aborted) {
+        try {
+          const error = api.onError(response.status, json);
           if (typeof error === "string")
             return { $variant: "Err" as const, error };
+        } catch {
+          // A host translation failure keeps the standard status error.
         }
-      } catch {
-        // Keep the standard 403 on malformed JSON or a host validation failure.
       }
     }
     if (!response.ok)

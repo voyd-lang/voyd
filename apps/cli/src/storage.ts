@@ -1,5 +1,5 @@
-import { readFile, realpath } from "node:fs/promises";
-import { basename, dirname, resolve } from "node:path";
+import { readFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import {
   CollectionRead,
   VersionedScan,
@@ -17,17 +17,9 @@ import { parseFile } from "./policy.js";
 
 /** One provider per invocation. Only explicitly selected operations reach
  * the program, its HTTP handlers or a delegated package operation. */
-export async function openStorage(file?: string, authPath?: string) {
+export async function openStorage(file?: string) {
   if (!file) throw new Error("Storage grants require --storage <file>");
   const config = await storageConfig(file);
-  if (
-    authPath &&
-    config.provider === "lmdb" &&
-    (await directory(config.path!)) === (await directory(authPath))
-  )
-    throw new Error(
-      "Use separate directories for authentication and application storage",
-    );
   const registry = storageRegistry();
   registry.register("memory", memoryStorage);
   registry.register("lmdb", async ({ path, ...options }) => {
@@ -50,22 +42,6 @@ export async function openStorage(file?: string, authPath?: string) {
     }),
     close: () => db.close(),
   };
-}
-
-async function directory(path: string) {
-  // Resolve parent symlinks even before the database has been created.
-  const missing: string[] = [];
-  for (;;) {
-    try {
-      return resolve(await realpath(path), ...missing.reverse());
-    } catch (error) {
-      const parent = dirname(path);
-      if (parent === path || (error as NodeJS.ErrnoException).code !== "ENOENT")
-        throw error;
-      missing.push(basename(path));
-      path = parent;
-    }
-  }
 }
 
 /** Keep inspect and adapter planning independent of provider code and data. */

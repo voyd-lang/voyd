@@ -9,7 +9,6 @@ export function librarySources() {
   for (const [pkg, prefix] of [
     ["std", "std"],
     ["web", "pkg::web"],
-    ["auth", "pkg::auth"],
   ]) {
     const dir = join(root, pkg, "src");
     for (const path of readdirSync(dir, { recursive: true }).sort()) {

@@ -16,6 +16,13 @@ use voyd_runtime::Grants;
 pub struct WebPolicy {
     /// Names that can be read from the request and set on the response.
     pub cookies: Vec<String>,
+    /// Typed Authorization header and the dedicated Authorization operation.
+    pub authorization: bool,
+    /// Exact public origin for protected writes. Never inferred from Host.
+    #[serde(default, deserialize_with = "public_origin")]
+    pub origin: Option<String>,
+    #[serde(rename = "credentialCookies")]
+    pub credential_cookies: Vec<String>,
     /// Response fields which may be supplied by the guest, case-insensitively.
     pub headers: Vec<String>,
     /// Permit redirects to local rooted paths.
@@ -26,6 +33,9 @@ pub struct WebPolicy {
 /// owns only its incoming cookie values and pending response fields.
 pub(crate) struct Permissions {
     cookies: Rc<HashSet<String>>,
+    credentials: Rc<HashSet<String>>,
+    pub(crate) authorization: bool,
+    origin: Option<String>,
     headers: Rc<HashSet<String>>,
     redirects: bool,
 }
@@ -36,7 +46,9 @@ pub(crate) type Staged = Rc<RefCell<Fields>>;
 pub(crate) struct Fields {
     values: HeaderMap,
     redirect: Option<u16>,
-    auth_redirect: bool,
+    private: bool,
+    credential_fields: HashSet<String>,
+    verified_navigation: bool,
 }
 
 type WebResult<T> = std::result::Result<T, &'static str>;
@@ -46,6 +58,12 @@ fn outcome(result: WebResult<()>) -> Value {
         Ok(()) => json!({"$variant":"Ok","value":{}}),
         Err(code) => json!({"$variant":"Err","error":{"$variant":code}}),
     }
+}
+
+fn public_origin<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
 }
 
 impl WebPolicy {
@@ -61,6 +79,28 @@ impl WebPolicy {
                 "Reserved, duplicate or invalid web cookie name"
             );
         }
+        let mut credentials = HashSet::new();
+        for name in &self.credential_cookies {
+            ensure!(
+                cookie_name(name) && !cookies.contains(name) && credentials.insert(name.clone()),
+                "Invalid, duplicate or overlapping credential cookie grant"
+            );
+        }
+        if let Some(origin) = &self.origin {
+            let url = url::Url::parse(origin)?;
+            ensure!(
+                origin.len() <= 2048
+                    && url.origin().ascii_serialization() == *origin
+                    && (url.scheme() == "https"
+                        || url.scheme() == "http" && url.host_str() == Some("localhost")),
+                "Expected an exact HTTPS origin or http://localhost"
+            );
+        } else {
+            ensure!(
+                credentials.is_empty(),
+                "Credential cookies require a public origin"
+            );
+        }
         let mut headers = HashSet::new();
         for name in &self.headers {
             ensure!(
@@ -70,6 +110,9 @@ impl WebPolicy {
         }
         Ok(Permissions {
             cookies: Rc::new(cookies),
+            credentials: Rc::new(credentials),
+            authorization: self.authorization,
+            origin: self.origin.clone(),
             headers: Rc::new(headers),
             redirects: self.redirects,
         })
@@ -78,15 +121,102 @@ impl WebPolicy {
 
 impl Permissions {
     pub(crate) fn enabled(&self) -> bool {
-        self.redirects || !self.headers.is_empty() || !self.cookies.is_empty()
+        self.redirects || !self.headers.is_empty() || self.sensitive()
+    }
+
+    pub(crate) fn sensitive(&self) -> bool {
+        self.authorization || self.origin.is_some() || !self.cookies.is_empty()
     }
 
     pub(crate) fn bind(
         &self,
-        headers: &HeaderMap,
+        parts: &hyper::http::request::Parts,
         stage: &Staged,
         grants: &mut Grants,
     ) -> Result<()> {
+        let headers = &parts.headers;
+        if self.authorization {
+            let value = single(headers, "authorization", 8192)?.map(str::to_owned);
+            stage.borrow_mut().private = true;
+            grants.grant_sync("voyd.web.authorization.get", move |_| {
+                Ok(match &value {
+                    Some(value) => json!({"$variant":"Some","value":value}),
+                    None => json!({"$variant":"None"}),
+                })
+            })?;
+        }
+        if let Some(origin) = &self.origin {
+            let supplied = single(headers, "origin", 2048)?;
+            let csrf = single(headers, "x-voyd-csrf", 128)?;
+            let site = single(headers, "sec-fetch-site", 128)?;
+            let method = parts.method.as_str();
+            let get = method == "GET";
+            let safe = get || method == "HEAD";
+            let protected = matches!(method, "POST" | "PUT" | "PATCH" | "DELETE")
+                && supplied == Some(origin.as_str())
+                && csrf == Some("1")
+                && site.is_none_or(|v| v == "same-origin");
+            let fields = stage.clone();
+            grants.grant_sync("voyd.web.protection.check_write", move |_| {
+                fields.borrow_mut().private = true;
+                Ok(outcome(protected.then_some(()).ok_or("Denied")))
+            })?;
+            if !self.credentials.is_empty() {
+                let raw = single(headers, COOKIE.as_str(), 16384)?
+                    .unwrap_or("")
+                    .to_owned();
+                let names = self.credentials.clone();
+                let fields = stage.clone();
+                grants.grant_sync("voyd.web.credentials.get", move |args| {
+                    fields.borrow_mut().private = true;
+                    let name = string(&args, 0)?;
+                    if !names.contains(name) || !(safe || protected) {
+                        return Ok(outcome(Err("Denied")));
+                    }
+                    let value = match parse_cookie(&raw, name) {
+                        Ok(Some("")) | Err(_) => return Ok(outcome(Err("Denied"))),
+                        Ok(Some(value)) => json!({"$variant":"Some","value":value}),
+                        Ok(None) => json!({"$variant":"None"}),
+                    };
+                    Ok(json!({"$variant":"Ok","value":value}))
+                })?;
+                for op in [
+                    "voyd.web.credentials.check",
+                    "voyd.web.credentials.set",
+                    "voyd.web.credentials.clear",
+                ] {
+                    let names = self.credentials.clone();
+                    let fields = stage.clone();
+                    grants.grant_sync(op, move |args| {
+                        let mut fields = fields.borrow_mut();
+                        fields.private = true;
+                        let name = string(&args, 0)?;
+                        if !names.contains(name)
+                            || !(protected || get && fields.verified_navigation)
+                        {
+                            return Ok(outcome(Err("Denied")));
+                        }
+                        let result = match op {
+                            "voyd.web.credentials.check" => Ok(()),
+                            "voyd.web.credentials.set" => {
+                                let age = args
+                                    .get(2)
+                                    .and_then(Value::as_i64)
+                                    .and_then(|n| i32::try_from(n).ok())
+                                    .context("Expected a cookie lifetime")?;
+                                if age > 0 {
+                                    fields.credential(name, string(&args, 1)?, age)
+                                } else {
+                                    Err("InvalidValue")
+                                }
+                            }
+                            _ => fields.credential(name, "", 0),
+                        };
+                        Ok(outcome(result))
+                    })?;
+                }
+            }
+        }
         if !self.cookies.is_empty() {
             let raw = single(headers, COOKIE.as_str(), 16384)?
                 .unwrap_or("")
@@ -147,9 +277,7 @@ impl Permissions {
                     .get(1)
                     .and_then(|n| u16::try_from(n.as_u64()?).ok())
                     .context("Invalid redirect status")?;
-                stage
-                    .borrow_mut()
-                    .redirect(string(&args, 0)?, status, false)?;
+                stage.borrow_mut().redirect(string(&args, 0)?, status)?;
                 Ok(Value::Null)
             })?;
         }
@@ -158,13 +286,10 @@ impl Permissions {
 }
 
 fn cookie_name(value: &str) -> bool {
-    let lower = value.to_ascii_lowercase();
     (1..=128).contains(&value.len())
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-        && !lower.starts_with("__host-")
-        && !lower.starts_with("__secure-")
 }
 
 fn field_name(value: &str) -> bool {
@@ -195,6 +320,7 @@ fn field_name(value: &str) -> bool {
                 | "authorization"
                 | "x-content-type-options"
                 | "cache-control"
+                | "referrer-policy"
                 | "x-sendfile"
         )
         && !["proxy-", "access-control-", "sec-", "x-accel-"]
@@ -237,12 +363,18 @@ fn read_cookie<'a>(raw: &'a str, name: &str, allowed: &HashSet<String>) -> Optio
     if !allowed.contains(name) {
         return None;
     }
+    parse_cookie(raw, name).ok().flatten()
+}
+
+fn parse_cookie<'a>(raw: &'a str, name: &str) -> WebResult<Option<&'a str>> {
     let mut matches = raw.split(';').filter_map(|part| {
         let (key, value) = part.trim().split_once('=')?;
         (key == name).then_some(value)
     });
-    let value = matches.next()?;
-    (matches.next().is_none() && cookie_octets(value)).then_some(value)
+    match matches.next() {
+        Some(value) if matches.next().is_some() || !cookie_octets(value) => Err("Denied"),
+        value => Ok(value),
+    }
 }
 
 fn cookie(
@@ -268,14 +400,21 @@ fn cookie(
         max_age: Option<i32>,
     }
     let opts = CookieOptions::deserialize(options).map_err(|_| "InvalidValue")?;
+    let lower = name.to_ascii_lowercase();
     if !cookie_octets(value)
+        || (!opts.secure
+            && ["__host-", "__secure-", "__http-"]
+                .iter()
+                .any(|p| lower.starts_with(p)))
+        || (lower.starts_with("__host-") && opts.path != "/")
+        || ((lower.starts_with("__http-") || lower.starts_with("__host-http-")) && !opts.http_only)
         || !opts.path.starts_with('/')
         || !opts
             .path
             .bytes()
             .all(|b| b.is_ascii_graphic() && !matches!(b, b';' | b'\\'))
         || !(matches!(opts.same_site, "Strict" | "Lax") || opts.same_site == "None" && opts.secure)
-        || (!remove && opts.max_age.is_some_and(|n| n < 0))
+        || opts.max_age.is_some_and(|n| n < 0)
     {
         return Err("InvalidValue");
     }
@@ -322,7 +461,7 @@ impl Fields {
         Ok(())
     }
 
-    pub(crate) fn redirect(&mut self, path: &str, status: u16, auth: bool) -> Result<()> {
+    pub(crate) fn redirect(&mut self, path: &str, status: u16) -> Result<()> {
         ensure!(
             matches!(status, 301 | 302 | 303 | 307 | 308)
                 && path.len() <= 2048
@@ -331,34 +470,49 @@ impl Fields {
                 && path.bytes().all(|c| c.is_ascii_graphic() && c != b'\\'),
             "Expected a local redirect"
         );
-        ensure!(
-            self.redirect.is_none() || auth && !self.auth_redirect,
-            "Redirect already selected"
-        );
+        ensure!(self.redirect.is_none(), "Redirect already selected");
         self.put(LOCATION, path, false)
             .map_err(anyhow::Error::msg)?;
         self.redirect = Some(status);
-        self.auth_redirect = auth;
         Ok(())
     }
 
-    pub(crate) fn private(&mut self) -> Result<()> {
-        self.put(CACHE_CONTROL, "no-store", false)
-            .map_err(anyhow::Error::msg)
+    fn credential(&mut self, name: &str, value: &str, age: i32) -> WebResult<()> {
+        if !cookie_octets(value) || age < 0 || value.is_empty() != (age == 0) {
+            return Err("InvalidValue");
+        }
+        let field =
+            format!("{name}={value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age={age}");
+        self.put(SET_COOKIE, &field, true)?;
+        self.credential_fields.insert(field);
+        Ok(())
     }
 
-    pub(crate) fn session_cookie(&mut self, value: &str) -> Result<()> {
-        self.put(SET_COOKIE, value, true)
-            .map_err(anyhow::Error::msg)
-    }
-
-    pub(crate) fn apply(self, reply: &mut Reply) -> Result<()> {
+    pub(crate) fn apply(mut self, reply: &mut Reply) -> Result<()> {
         if let Some(status) = self.redirect {
-            if self.auth_redirect {
-                *reply = Reply::text("", status);
-            } else {
-                ensure!(reply.status == status, "Unexpected status for redirect");
+            ensure!(reply.status == status, "Unexpected status for redirect");
+        }
+        if reply.status >= 400 && !self.credential_fields.is_empty() {
+            let keep = self
+                .values
+                .get_all(SET_COOKIE)
+                .iter()
+                .filter(|v| {
+                    v.to_str()
+                        .is_ok_and(|v| !self.credential_fields.contains(v))
+                })
+                .cloned()
+                .collect::<Vec<_>>();
+            self.values.remove(SET_COOKIE);
+            for value in keep {
+                self.values.append(SET_COOKIE, value);
             }
+        }
+        if self.private {
+            self.values
+                .insert(CACHE_CONTROL, HeaderValue::from_static("private, no-store"));
+            self.values
+                .insert("referrer-policy", HeaderValue::from_static("no-referrer"));
         }
         reply.headers = self.values;
         Ok(())
@@ -385,7 +539,7 @@ mod tests {
             let policy: WebPolicy = serde_json::from_value(json!({"headers":[name]})).unwrap();
             assert!(policy.validate().is_err(), "{name}");
         }
-        for name in ["__HOST-voyd-session", "__Secure-app", "x; y", ""] {
+        for name in ["x; y", ""] {
             let policy: WebPolicy = serde_json::from_value(json!({"cookies":[name]})).unwrap();
             assert!(policy.validate().is_err(), "{name}");
         }
@@ -442,6 +596,49 @@ mod tests {
     }
 
     #[test]
+    fn prefixed_cookie_rules_and_private_grants_are_independent() {
+        let good = json!({"origin":"https://app.test", "credentialCookies":["__Host-session"], "authorization":true, "cookies":["__Host-theme","__Secure-foo"]});
+        serde_json::from_value::<WebPolicy>(good)
+            .unwrap()
+            .validate()
+            .unwrap();
+        for invalid in [
+            json!({"credentialCookies":["__Host-session"]}),
+            json!({"origin":"http://remote.test"}),
+            json!({"origin":"https://app.test/path"}),
+            json!({"origin":"https://app.test","cookies":["a"],"credentialCookies":["a"]}),
+        ] {
+            assert!(
+                serde_json::from_value::<WebPolicy>(invalid)
+                    .unwrap()
+                    .validate()
+                    .is_err()
+            );
+        }
+        let names: HashSet<String> =
+            HashSet::from(["__Host-a".into(), "__Secure-b".into(), "__Http-c".into()]);
+        let mut options = json!({"secure":false,"http_only":false,"same_site":"Lax","path":"/"});
+        for name in &names {
+            assert_eq!(
+                cookie(name, "x", &options, false, &names),
+                Err("InvalidValue")
+            );
+        }
+        options["secure"] = json!(true);
+        assert!(cookie("__Host-a", "x", &options, false, &names).is_ok());
+        assert_eq!(
+            cookie("__Http-c", "x", &options, false, &names),
+            Err("InvalidValue")
+        );
+        options["path"] = json!("/some");
+        assert_eq!(
+            cookie("__Host-a", "x", &options, false, &names),
+            Err("InvalidValue")
+        );
+        assert!(cookie("__Secure-b", "x", &options, false, &names).is_ok());
+    }
+
+    #[test]
     fn repeated_and_replaced_headers_are_bounded_even_on_empty_replies() -> Result<()> {
         let mut fields = Fields::default();
         let name = HeaderName::from_static("x-tags");
@@ -459,8 +656,8 @@ mod tests {
         assert_eq!(fields.put(name.clone(), "over", true), Err("LimitExceeded"));
         fields.put(name.clone(), "new", false).unwrap();
         fields.put(name.clone(), "latest", true).unwrap();
-        fields.session_cookie("a=one")?;
-        fields.session_cookie("b=two")?;
+        fields.credential("a", "one", 10).unwrap();
+        fields.credential("b", "two", 10).unwrap();
         let mut reply = Reply::text("", 204);
         fields.apply(&mut reply)?;
         let reply = reply.http(false);
@@ -479,11 +676,11 @@ mod tests {
             "/\t/evil",
             "/x\r\nX: y",
         ] {
-            assert!(fields.redirect(path, 303, false).is_err());
+            assert!(fields.redirect(path, 303).is_err());
         }
-        assert!(fields.redirect("/", 200, false).is_err());
-        fields.redirect("/p?x=1", 303, false)?;
-        assert!(fields.redirect("/again", 303, false).is_err());
+        assert!(fields.redirect("/", 200).is_err());
+        fields.redirect("/p?x=1", 303)?;
+        assert!(fields.redirect("/again", 303).is_err());
         assert!(fields.apply(&mut Reply::text("", 200)).is_err());
         Ok(())
     }

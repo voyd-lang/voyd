@@ -1,7 +1,7 @@
 /** Cross-tab messages are hints to check the server. They never carry user
  * identities, deadlines or credentials, and are never forwarded again. */
-export function authInvalidations(endpoint: string) {
-  const channelName = "voyd.auth:" + endpoint;
+export function browserInvalidations(name: string) {
+  const channelName = "voyd.invalidations:" + name;
   const listeners = new Set<() => void>();
   let channel: BroadcastChannel | undefined;
   let timer: number | undefined;
@@ -21,7 +21,7 @@ export function authInvalidations(endpoint: string) {
 
   function notify() {
     for (const listener of listeners) {
-      // A subscriber's exception must not change a completed auth operation.
+      // A subscriber's exception must not change a completed operation.
       queueMicrotask(() => {
         if (listeners.has(listener)) listener();
       });
@@ -32,7 +32,8 @@ export function authInvalidations(endpoint: string) {
     if (timer !== undefined) window.clearTimeout(timer);
     timer = undefined;
     expiresAt = deadline;
-    if (deadline === undefined || !listeners.size) return;
+    if (deadline === undefined || !Number.isFinite(deadline) || !listeners.size)
+      return;
     const delay = deadline - Date.now();
     // Avoid a revalidation loop when the client clock is ahead of the server.
     if (delay <= 0) return;
@@ -56,7 +57,7 @@ export function authInvalidations(endpoint: string) {
     try {
       sender?.postMessage("invalidate");
     } catch {
-      // A blocked cross-tab notification cannot undo a completed sign-in.
+      // A blocked cross-tab notification cannot undo a completed change.
     } finally {
       if (sender !== channel) sender?.close();
     }
@@ -80,7 +81,7 @@ export function authInvalidations(endpoint: string) {
     },
     expiry,
     subscribe(listener: () => void) {
-      if (disposed) throw new Error("Authentication client disposed");
+      if (disposed) throw new Error("Invalidation source disposed");
       const emit = () => listener();
       listeners.add(emit);
       if (listeners.size === 1) {
@@ -100,13 +101,6 @@ export function authInvalidations(endpoint: string) {
     invalidate() {
       if (disposed) return;
       received();
-      publish();
-    },
-    signedIn(deadline: number, resumed: boolean) {
-      if (disposed) return;
-      version++;
-      expiry(deadline);
-      if (!resumed) notify();
       publish();
     },
     dispose() {

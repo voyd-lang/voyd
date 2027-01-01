@@ -175,7 +175,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(JSON.parse(result.stdout)).toEqual(packet);
   });
 
-  it("selects storage separately from operation grants and keeps secrets out of parser errors", () => {
+  it("selects storage separately from operation grants and resolves trusted providers", () => {
     const source = join(cwd, "storage.voyd");
     const binary = join(cwd, "storage.wasm");
     const store = join(cwd, "storage.json");
@@ -263,24 +263,6 @@ test "start with fresh memory"
     expect(cli([...run, ...use], 1).stderr).toContain(
       "installed storage package name",
     );
-    const config = join(cwd, "auth.json");
-    writeFileSync(
-      config,
-      '{"path":"db","oidc":{"secret":"PRIVATE","secret":"PRIVATE"}}',
-    );
-    const denied = cli(["serve", binary, "--auth", config, "--debug"], 1);
-    expect(denied.stderr).toContain("Invalid authentication configuration");
-    expect(denied.stderr).not.toContain("PRIVATE");
-    writeFileSync(
-      store,
-      '{"provider":"lmdb","namespace":"app","collections":[],"path":"./db"}',
-    );
-    writeFileSync(config, '{"path":"db"}');
-    const overlap = cli(
-      ["serve", binary, "--auth", config, "--storage", store, ...use],
-      1,
-    );
-    expect(overlap.stderr).toContain("separate directories");
     const web = join(cwd, "web.json");
     writeFileSync(web, '{"headers":["Set-Cookie"]}');
     expect(cli(["serve", binary, "--web", web], 1).stderr).toMatch(/reserved/i);

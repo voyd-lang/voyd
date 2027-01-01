@@ -226,10 +226,9 @@ export async function withGrants<T>(
     machineOutput,
     logLevel = "info",
     storage,
-    authPath,
     debug,
     sources,
-  }: ExecutionContext & { authPath?: string },
+  }: ExecutionContext,
   execute: (run: Authority, request: Authority) => Promise<T>,
 ): Promise<T> {
   const adapters = plan.providers.size
@@ -275,9 +274,7 @@ export async function withGrants<T>(
     },
   });
   const needsStorage = usesStorage(plan);
-  const provider = needsStorage
-    ? await openStorage(storage, authPath)
-    : undefined;
+  const provider = needsStorage ? await openStorage(storage) : undefined;
   try {
     io.storage = provider?.grants;
     return await execute(scope(plan.run, false), scope(plan.request, true));

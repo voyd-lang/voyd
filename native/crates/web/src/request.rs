@@ -41,19 +41,20 @@ struct Member {
 impl Request {
     /// A direct typed header read must never bypass the cookie allowlist
     /// or expose a service-owned credential, including on a scalar route.
-    pub fn check_credentials(&self) -> Result<()> {
+    pub fn check_credentials(&self, authorization: bool) -> Result<()> {
         for group in self.groups.iter().filter(|group| group.name == "headers") {
             for member in &group.members {
                 ensure!(
-                    !matches!(
-                        member.key.as_str(),
-                        "cookie"
-                            | "cookie2"
-                            | "set-cookie"
-                            | "set-cookie2"
-                            | "authorization"
-                            | "proxy-authorization"
-                    ),
+                    (authorization && member.key == "authorization")
+                        || !matches!(
+                            member.key.as_str(),
+                            "cookie"
+                                | "cookie2"
+                                | "set-cookie"
+                                | "set-cookie2"
+                                | "authorization"
+                                | "proxy-authorization"
+                        ),
                     "Restricted request header: {}",
                     member.key
                 );

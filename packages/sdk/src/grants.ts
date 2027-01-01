@@ -102,3 +102,5 @@ export {
 } from "@voyd-lang/js-host";
 
 export * from "./web/grants.generated.js";
+
+export * from "./auth/legacy.generated.js";

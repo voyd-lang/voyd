@@ -2597,24 +2597,214 @@
       }
     },
     {
-      "id": "voyd.auth.client.invoke",
-      "effect": "voyd.auth.client",
+      "id": "voyd.web.authorization.get",
+      "effect": "voyd.web.authorization",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Some",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "None",
+            "fields": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.protection.check_write",
+      "effect": "voyd.web.protection",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.credentials.get",
+      "effect": "voyd.web.credentials.read",
       "mode": "tail",
       "params": [
-        {
-          "kind": "string"
-        },
         {
           "kind": "string"
         }
       ],
       "result": {
-        "kind": "string"
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "string"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
       }
     },
     {
-      "id": "voyd.auth.server.execute",
-      "effect": "voyd.auth.server",
+      "id": "voyd.web.credentials.check",
+      "effect": "voyd.web.credentials.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.credentials.set",
+      "effect": "voyd.web.credentials.write",
       "mode": "tail",
       "params": [
         {
@@ -2623,6 +2813,118 @@
         {
           "kind": "string"
         },
+        {
+          "kind": "i32"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.credentials.clear",
+      "effect": "voyd.web.credentials.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.client.invoke",
+      "effect": "voyd.auth.client",
+      "mode": "tail",
+      "params": [
         {
           "kind": "string"
         },
@@ -2706,6 +3008,32 @@
       "result": {
         "kind": "string"
       }
+    },
+    {
+      "id": "voyd.auth.server.execute",
+      "effect": "voyd.auth.server",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "string"
+      }
     }
+  ],
+  "client_only": [
+    "voyd.auth.client.invoke",
+    "voyd.auth.client"
   ]
 }
