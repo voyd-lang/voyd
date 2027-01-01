@@ -139,6 +139,14 @@ async function checkGlobalCli() {
   cli("voyd", ["bootstrap", "pages", "--template", "vx-ssr"]);
   const pages = join(root, "pages");
   const bootstrap = readJson(join(pages, "package.json"));
+  for (const name of ["auth", "storage-lmdb"]) {
+    const path = fileURLToPath(bootstrap.devDependencies["@voyd-lang/" + name]);
+    assert(path.startsWith(prefix));
+    assert.equal(
+      readJson(join(path, "package.json")).name,
+      "@voyd-lang/" + name,
+    );
+  }
   const sdk = fileURLToPath(bootstrap.devDependencies["@voyd-lang/sdk"]);
   const entry = join(sdk, "dist/vx-ssr.js");
   const { compileVxSite } = await import(pathToFileURL(entry).href);

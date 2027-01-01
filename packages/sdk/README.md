@@ -209,7 +209,7 @@ diagnostic can point directly to the denied file.
 
 ## Serve VX pages with Vite
 
-The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxSsr()` from `@voyd-lang/sdk/vx-ssr`. Its optional `root` defaults to the working directory. The plugin compiles two programs and serves the browser assets from `client/`.
+The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxSsr(options)` from `@voyd-lang/sdk/vx-ssr`. Its optional `root` defaults to the working directory. The plugin compiles two programs and serves the browser assets from `client/`.
 
 | Request | Entry in `src/server.voyd` | Additional grants |
 | --- | --- | --- |
@@ -220,6 +220,8 @@ The [SSR starter](../../apps/cli/templates/vx-ssr/vite.config.js) registers `vxS
 Both page requests pass `ssr::PageLocation` with a pathname, the search string including `?` when present and ordered, decoded `params`. The shared site matches the pathname and installs `ssr::CurrentLocation` for the loaders and views. The response contains only the public data of the selected branch. See [nested pages](../reference/docs/language.md#compose-the-screen).
 
 Both grant lists default to empty. Supply an array of SDK grants for each boundary, for example `vxSsr({ loaders: [catalogRead], api: [catalogRead, catalogWrite] })`. The browser services `api.read` and `api.write` are independent of both lists. Any client can call a page or API URL directly. Enforce authorization and CSRF protection in server code.
+
+Pass `web` to set the API's [HTTP permissions](../web/README.md#credential-permissions), for example `vxSsr({ web: { origin: "http://localhost:5173", credentialCookies: ["__Host-session"] } })`. The plugin forwards this policy to `serveWebModule` in development, after each rebuild and in preview. It grants no HTTP permissions by default. Use the exact origin visible to the browser.
 
 `compileVxSite({ root, optimize })` applies the exported `publicVxSources` policy to `src/browser.voyd`. It rejects transitive imports through a `server/` directory or `server.voyd`. It writes `client/generated/app.wasm` and `pages.ts`, returns the compiled server module and, when optimized, writes `dist/server.wasm`. The browser transport uses a generated `Pages` binding with the same seed shape as the server. Keep the exact `<div id="app"></div>` mount in the HTML shell.
 
