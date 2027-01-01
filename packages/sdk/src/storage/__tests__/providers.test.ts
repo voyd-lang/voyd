@@ -16,6 +16,7 @@ import {
   type CompileSuccessResult,
 } from "@voyd-lang/sdk/browser";
 import {
+  defineStorageProvider,
   indexedDbStorage,
   maxValueBytes,
   memoryStorage,
@@ -24,6 +25,7 @@ import {
   webTemporaryStorage,
   type Change,
   type Scan,
+  type StorageAdapter,
   type StorageProvider,
 } from "@voyd-lang/sdk/storage";
 
@@ -307,6 +309,44 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
     });
   });
 }
+
+it("keeps each provider method bound to its stateful adapter", async () => {
+  class Provider implements StorageAdapter {
+    #db = memoryStorage(options);
+    persistent = this.#db.persistent;
+    temporary = this.#db.temporary;
+    get(collection: string, key: string) {
+      return this.#db.read.get(collection, key);
+    }
+    scanVersioned(collection: string, query: Scan) {
+      return this.#db.versions.scanVersioned(collection, query);
+    }
+    commit(changes: readonly Change[]) {
+      return this.#db.write.commit(changes);
+    }
+    close() {
+      this.#db.close();
+    }
+  }
+  const db = defineStorageProvider(new Provider());
+  const { commit } = db.write;
+  const { get, scan: page } = db.read;
+  const { scanVersioned } = db.versions;
+  const { close } = db;
+  expect(await commit([write("one", 7)])).toEqual(ok({}));
+  const row = await get("posts", "one");
+  if (row.$variant !== "Ok" || row.value.$variant !== "Some")
+    throw Error("row");
+  const entry = { key: "one", value: Uint8Array.of(7) };
+  expect(await page("posts", scan)).toEqual(ok({ entries: [entry] }));
+  expect(await scanVersioned("posts", scan)).toEqual(
+    ok({
+      entries: [{ ...entry, revision: row.value.value.revision }],
+    }),
+  );
+  close();
+  expect(await get("posts", "one")).toEqual(err("Unavailable"));
+});
 
 it("limits factory selection to the host registry and snapshots allowed names", async () => {
   const registry = storageRegistry();

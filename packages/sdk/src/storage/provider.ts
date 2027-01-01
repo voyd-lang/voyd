@@ -15,14 +15,14 @@ import { collectionNames, ok, validateNamespace } from "./protocol.js";
 
 /** One adapter implements one snapshot scan. The old page type is a projection
  * of that snapshot, never a second lookup per row. No operations are implicit. */
-export function defineStorageProvider<C extends () => void | Promise<void>>({
-  persistent,
-  temporary,
-  get,
-  scanVersioned,
-  commit,
-  close,
-}: StorageAdapter & { close: C }): StorageProvider & { close: C } {
+export function defineStorageProvider<T extends void | Promise<void>>(
+  adapter: Omit<StorageAdapter, "close"> & { close(): T },
+): Omit<StorageProvider, "close"> & { close(): T } {
+  const { persistent, temporary } = adapter;
+  const get = adapter.get.bind(adapter);
+  const scanVersioned = adapter.scanVersioned.bind(adapter);
+  const commit = adapter.commit.bind(adapter);
+  const close = adapter.close.bind(adapter);
   const keys = {
     persistent: Array.isArray(persistent)
       ? persistent
