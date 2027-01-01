@@ -126,11 +126,11 @@ impl<V> Router<V> {
         Ok(())
     }
     pub fn finish(&mut self, options: &Options) -> Result<()> {
-        if options.auth.is_some() || self.permissions.enabled() {
-            for (_, handler) in self.resources.iter().flat_map(|r| &r.handlers) {
-                if let Handler::Application(route) = handler {
-                    route.input.check_credentials()?;
-                }
+        for (_, handler) in self.resources.iter().flat_map(|r| &r.handlers) {
+            if let Handler::Application(route) = handler {
+                route
+                    .input
+                    .check_credentials(self.permissions.authorization)?;
             }
         }
         if options.expose_openapi {
@@ -155,7 +155,7 @@ impl<V> Router<V> {
         let head = req.method() == Method::HEAD;
         self.dispatch(runtime, options, req)
             .await
-            .unwrap_or_else(|err| response::failure(err, options.auth.is_some()))
+            .unwrap_or_else(|err| response::failure(err, self.permissions.sensitive()))
             .http(head)
     }
     async fn dispatch<M: Machine<Callback = V>>(

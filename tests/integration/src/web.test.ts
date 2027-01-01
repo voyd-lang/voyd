@@ -12,6 +12,7 @@ import {
   type ServeWebAppOptions,
   type ServeWebAppSuccessResult,
 } from "@voyd-lang/sdk";
+import { browserAuthenticator } from "@voyd-lang/sdk/auth/browser";
 import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
 import { expect, it } from "vitest";
 
@@ -686,11 +687,11 @@ pub fn main(): HttpServer -> void
       headers::set("x-view", "bad")
       text("bad", status: 999)
 `,
-    web: { cookies: ["theme", "legacy"], headers: ["X-View"], redirects: true },
-    auth: {
-      async handle() {
-        throw new Error("unexpected auth call");
-      },
+    web: {
+      cookies: ["theme", "legacy"],
+      headers: ["X-View"],
+      redirects: true,
+      origin: "https://app.test",
     },
     requestGrants({ method, path, route, params }) {
       if (route !== "/view/:id") return [];
@@ -739,7 +740,7 @@ pub fn main(): HttpServer -> void
     expect(await invalid.json()).toEqual({
       a: failure("InvalidValue"),
       b: failure("InvalidValue"),
-      c: failure("InvalidName"),
+      c: failure("Denied"),
       d: failure("InvalidName"),
     });
     expect(invalid.headers.getSetCookie()).toEqual([]);
@@ -791,8 +792,24 @@ it("rejects malformed or reserved web grants before serving", async () => {
     { cookie: ["theme"] },
     { cookies: null },
     { redirects: 1 },
-    { cookies: ["__HOST-secret"] },
-    { cookies: ["__Secure-foo"] },
+    { cookies: ["__Host-secret", "__Host-secret"] },
+    { credentialCookies: ["__Secure-foo"] },
+    { origin: "https://app.test/", credentialCookies: ["session"] },
+    { origin: "http://example.com" },
+    { origin: "https://app.test", credentialCookies: ["x"], cookies: ["x"] },
+    { navigationCookies: ["__Host-flow"] },
+    { origin: "https://app.test", navigationCookies: ["ordinary"] },
+    {
+      origin: "https://app.test",
+      navigationCookies: ["__Host-flow"],
+      cookies: ["__Host-flow"],
+    },
+    {
+      origin: "https://app.test",
+      navigationCookies: ["__Host-flow"],
+      credentialCookies: ["__Host-flow"],
+    },
+    { authorization: 1 },
     { headers: ["Set-Cookie"] },
     { headers: ["X-a", "x-A"] },
     { headers: ["X-Accel-Redirect"] },
@@ -820,7 +837,7 @@ pub fn main(): HttpServer -> void
   ).rejects.toThrow(/Reserved request header cookie/);
 });
 
-it("keeps client credentials out of server grants and rejects malformed auth payloads before invoking the provider", async () => {
+it("keeps client credentials out of static, delegated and per-request server grants", async () => {
   const client = grant.handler("voyd.auth.client.invoke", (control) =>
     control.tail("private"),
   );
@@ -842,82 +859,164 @@ it("keeps client credentials out of server grants and rejects malformed auth pay
     },
     { [interfaceId]: { read: () => "private" } },
   );
-  for (const entry of [client, grant.adapter(adapter, { grants: [client] })]) {
+  const authenticator = browserAuthenticator();
+  for (const entry of [
+    client,
+    authenticator,
+    ...authenticator.operations,
+    grant.adapter(adapter, { grants: [client] }),
+    grant.adapter(adapter, { grants: [authenticator] }),
+  ]) {
     await expect(
       sdk.serveWebModule({
         wasm: new Uint8Array(),
         request: { grants: [entry] },
       }),
-    ).rejects.toThrow(/AuthClient/);
+    ).rejects.toThrow(/Client-only/);
   }
-  const calls: unknown[] = [];
   const app = await start({
     source: `
 use pkg::web::all
-use pkg::auth::AuthService
 
 pub fn main(): HttpServer -> void
   serve(port: 0) do:
-    post("/auth/current") do(req: { body: { payload: String } }):
-      AuthService::execute("current", req.body.payload, "closed", "required")
     get("/client") do:
       "public"
 `,
-    requestGrants: ({ route }) => (route === "/client" ? [client] : []),
-    auth: {
-      async handle(input) {
-        calls.push(input);
-        throw new Error("secret host error");
-      },
-    },
+    requestGrants: () => [client],
   });
   try {
     expect((await fetch(app.url + "/client")).status).toBe(500);
-    const send = async (payload: string) => {
-      const response = await fetch(app.url + "/auth/current?q=secret", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          cookie: "__Host-voyd-session=abc",
-          origin: "https://example.com",
-          "x-voyd-csrf": "1",
+  } finally {
+    await app.close();
+  }
+});
+
+it("checks client-only declarations at the actual HTTP call site", async () => {
+  const interfaceId = "tests:web/provider@1";
+  const calls: string[] = [];
+  const adapter = defineVoydPackageAdapter(
+    {
+      abiVersion: 1,
+      packageName: "tests-web",
+      functions: [
+        {
+          kind: "async",
+          interfaceId,
+          functionName: "read",
+          capabilities: ["test.device"],
+          operations: [
+            {
+              id: "test.device.read",
+              effect: "test.device",
+              params: [],
+              result: { kind: "string" },
+            },
+          ],
+          params: [],
+          result: { kind: "string" },
         },
-        body: JSON.stringify({ payload }),
-      });
-      expect(response.headers.get("cache-control")).toBe("no-store");
-      return response.json();
-    };
-    for (const payload of [
-      "[]",
-      '{"x":1,"\\u0078":2}',
-      '{"x":{"\\ud800":1}}',
-      '{"x":["\\udfff"]}',
-      '{"x":1e999}',
-      '{"x":' + "[".repeat(120) + "0" + "]".repeat(120) + "}",
-      '{"x":"' + "z".repeat(128 * 1024) + '"}',
-    ])
-      expect(await send(payload)).toEqual({
-        $variant: "Err",
-        error: { $variant: "Forbidden" },
-      });
-    expect(calls).toHaveLength(0);
-    expect(await send('{"origin":"forged","value":"\\ud834\\udd1e"}')).toEqual({
-      $variant: "Err",
-      error: { $variant: "Unavailable" },
-    });
-    expect(calls).toMatchObject([
-      {
-        method: "POST",
-        path: "/auth/current",
-        cookie: "__Host-voyd-session=abc",
-        origin: "https://example.com",
-        csrf: "1",
-        registration: "closed",
-        mfa: "required",
-        action: "current",
-        payload: { origin: "forged", value: "𝄞" },
+      ],
+    },
+    {
+      [interfaceId]: {
+        read: async () => {
+          calls.push("adapter");
+          return "private";
+        },
       },
-    ]);
+    },
+  );
+  // A linked provider uses the same effect and signature, but does not
+  // consume portable ports. An untyped handler has no effect to inspect.
+  const grants = [
+    grant.external("read", adapter, { capabilities: ["test.device"] }),
+    grant.handler("test.device.custom", (control) => {
+      calls.push("direct");
+      return control.tail("private");
+    }),
+  ];
+  const source = `
+use pkg::web::all
+
+@capability(id: "test.device")
+trait Device
+  @operation(id: "voyd.auth.client.invoke")
+  fn invoke(self) -> String
+
+@capability(id: "voyd.auth.authenticator")
+trait Custom
+  @operation(id: "test.device.custom")
+  fn custom(self) -> String
+
+@external(id: "tests:web/provider@1")
+pub fn read(): Device -> String
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/adapter") do:
+      read()
+    get("/direct") do:
+      Custom::custom()
+`;
+  for (const options of [
+    { request: { grants } },
+    { requestGrants: () => grants },
+  ]) {
+    const errors: unknown[] = [];
+    const app = await start({
+      source,
+      ...options,
+      onRequestError: (error) => errors.push(error),
+    });
+    try {
+      for (const path of ["/adapter", "/direct"])
+        expect((await fetch(app.url + path)).status).toBe(500);
+      expect(calls).toEqual([]);
+      expect(errors).toHaveLength(2);
+      for (const error of errors) expect(String(error)).toMatch(/Client-only/);
+    } finally {
+      await app.close();
+    }
+  }
+});
+
+it("requires the same explicit authorization grant with and without unrelated permissions", async () => {
+  const source = fixture("credentials");
+  for (const web of [undefined, { redirects: true }, { headers: ["x-view"] }]) {
+    await expect(start({ web, source })).rejects.toThrow(
+      /Reserved request header authorization/i,
+    );
+  }
+  const app = await start({
+    web: { redirects: true, authorization: true },
+    source,
+  });
+  try {
+    const response = await fetch(app.url + "/header", {
+      headers: { Authorization: "Bearer x" },
+    });
+    expect(await response.json()).toEqual({
+      header: "Bearer x",
+      operation: "Bearer x",
+    });
+    const duplicate = await new Promise<number | undefined>(
+      (resolve, reject) => {
+        httpRequest(
+          app.url + "/header",
+          {
+            headers: { Authorization: ["Bearer x", "Bearer y"] },
+          },
+          (res) => {
+            res.resume();
+            resolve(res.statusCode);
+          },
+        )
+          .on("error", reject)
+          .end();
+      },
+    );
+    expect(duplicate).toBe(400);
   } finally {
     await app.close();
   }

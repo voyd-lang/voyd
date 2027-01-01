@@ -41,6 +41,7 @@ export {
   describeVoydPackageAdapters,
   findVoydPackageAdapterSpecifiers,
   findVoydNativePackageProviders,
+  findStorageAdapter,
   findVoydBrowserPackageProviders,
   type VoydNativePackageProvider,
   loadVoydPackageAdapters,
@@ -63,15 +64,11 @@ export * from "./grants.js";
 export { generateBindings } from "./bindings.js";
 export {
   memoryStorage,
+  defineStorageProvider,
+  storageRegistry,
   indexedDbStorage,
   webPersistentStorage,
   webTemporaryStorage,
   type StorageProvider,
   type StorageOptions,
 } from "./storage/index.js";
-export { openAuthService, type ManagedAuthService } from "./auth/process.js";
-export type {
-  AuthService as AuthProvider,
-  AuthRequest,
-  AuthResponse,
-} from "./auth/service.js";

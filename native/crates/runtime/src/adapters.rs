@@ -1,6 +1,6 @@
 //! Providers, installation and per-invocation grants are separate. A
 //! package can provide several interfaces without exposing all of them.
-use crate::Grants;
+use crate::{Grants, grants::client_only};
 use anyhow::{Context, Result, ensure};
 use futures::future::LocalBoxFuture;
 use serde_json::Value;
@@ -311,7 +311,14 @@ impl Registry {
     }
 }
 
-fn resolve<'a>(methods: &'a Methods, expected: &Function) -> Result<&'a Handler> {
+fn needs_client(f: &Function) -> bool {
+    f.capabilities.iter().any(|id| client_only(id))
+        || f.operations
+            .iter()
+            .any(|op| client_only(&op.id) || client_only(&op.effect))
+}
+
+fn resolve<'a>(methods: &'a Methods, expected: &Function) -> Result<&'a Entry> {
     let name = &expected.function_name;
     let id = &expected.interface_id;
     let entry = methods
@@ -329,7 +336,7 @@ fn resolve<'a>(methods: &'a Methods, expected: &Function) -> Result<&'a Handler>
                 || actual.operations == expected.operations),
         "Adapter contract mismatch for {id}::{name}"
     );
-    Ok(&entry.handler)
+    Ok(entry)
 }
 
 #[derive(Clone)]
@@ -348,7 +355,7 @@ impl Adapters {
     pub(crate) fn scoped(&self, request: bool) -> Self {
         Self {
             granted: self.granted.clone(),
-            request,
+            request: request || self.request,
         }
     }
 
@@ -386,7 +393,18 @@ impl Adapters {
             .functions
             .get(name)
             .with_context(|| self.denial(expected, "External function denied:"))?;
-        Ok((resolve(&provider.methods, expected)?, delegated))
+        let entry = resolve(&provider.methods, expected)?;
+        // Even linked callbacks which perform their own I/O must observe
+        // request restrictions. Check both sides of a linked ABI, including
+        // grants approved before the request scope was created.
+        ensure!(
+            !self.request
+                || (!needs_client(expected)
+                    && !needs_client(&entry.contract)
+                    && !delegated.grants_client_access()),
+            "Client-only operation unavailable in HTTP requests"
+        );
+        Ok((&entry.handler, delegated))
     }
     pub fn synchronous<T: 'static>(&self, f: &Function) -> Result<Synchronous<'_, T>> {
         ensure!(f.kind == Kind::Sync, "Expected synchronous adapter");
@@ -408,4 +426,126 @@ impl Adapters {
             Handler::Sync(_) => anyhow::bail!("Invalid asynchronous adapter invocation"),
         }
     }
+}
+
+#[test]
+fn linked_client_operations_are_never_invoked_in_request_scope() -> Result<()> {
+    use std::cell::Cell;
+    use voyd_abi::adapter::{Port, Schema};
+
+    // A linked callback owns its I/O and does not pass through Grants::perform.
+    // Linked operation tables may differ even when the capability row agrees.
+    let id = "tests:device/credentials@1";
+    let called = Rc::new(Cell::new(0));
+    let function = |effect: &str, operation: &str| Function {
+        kind: Kind::Async,
+        interface_id: id.into(),
+        function_name: "read".into(),
+        capabilities: vec![effect.into()],
+        operations: vec![Port {
+            id: operation.into(),
+            effect: effect.into(),
+            params: vec![],
+            result: Schema::Void,
+        }],
+        params: vec![],
+        result: Schema::Void,
+    };
+    for (effect, installed, expected, allowed) in [
+        ("voyd.auth.client", "device.read", "device.read", false),
+        (
+            "voyd.auth.authenticator",
+            "device.read",
+            "device.read",
+            false,
+        ),
+        (
+            "test.device",
+            "voyd.auth.authenticator.get",
+            "device.read",
+            false,
+        ),
+        (
+            "test.device",
+            "device.read",
+            "voyd.auth.client.invoke",
+            false,
+        ),
+        ("test.delegated", "device.read", "device.read", false),
+        ("test.device", "device.read", "device.read", true),
+    ] {
+        let sync = Function {
+            kind: Kind::Sync,
+            function_name: "inspect".into(),
+            capabilities: vec![],
+            operations: vec![],
+            ..function(effect, installed)
+        };
+        let contract = Contract {
+            abi_version: 1,
+            package_name: "test-device".into(),
+            interfaces: vec![],
+            functions: vec![function(effect, installed), sync.clone()],
+        };
+        let adapter = Adapter::checked(contract, |f| {
+            let calls = called.clone();
+            if f.kind == Kind::Sync {
+                return Some(Handler::Sync(Box::new(move |_| {
+                    calls.set(calls.get() + 1);
+                    Ok(Value::Null)
+                })));
+            }
+            Some(Handler::Async(Box::new(move |_| {
+                calls.set(calls.get() + 1);
+                Box::pin(async { Ok(Value::Null) })
+            })))
+        })?;
+        let mut registry = Registry::default();
+        registry.install(adapter, &[id])?;
+        let mut startup = Grants::default();
+        let mut delegated = Grants::default();
+        if effect == "test.delegated" {
+            delegated.grant_sync("voyd.auth.authenticator.get", |_| Ok(Value::Null))?;
+        }
+        registry.grant(
+            &mut startup.adapters,
+            id,
+            AdapterGrant {
+                capabilities: &[effect.into()],
+                delegated,
+                ..Default::default()
+            },
+        )?;
+        let invoke = |grants: &Grants| -> Result<()> {
+            let access = grants.adapters.scoped(grants.request_scope);
+            let Asynchronous::Host(callback) = access.asynchronous(&function(effect, expected))?
+            else {
+                panic!("Expected linked provider")
+            };
+            drop(callback(vec![]));
+            Ok(())
+        };
+        called.set(0);
+        invoke(&startup)?;
+        assert_eq!(called.get(), 1);
+        let result = invoke(&startup.for_request());
+        assert_eq!(result.is_ok(), allowed, "{effect} {installed} {expected}");
+        assert_eq!(called.get(), if allowed { 2 } else { 1 });
+        // Sync methods have no capability row, but even an otherwise
+        // innocuous method must reject a delegated client-only grant.
+        let invoke_sync = |grants: &Grants| -> Result<()> {
+            let Synchronous::Host(callback) = grants.adapters.synchronous::<()>(&sync)? else {
+                panic!("Expected linked provider")
+            };
+            callback(vec![])?;
+            Ok(())
+        };
+        called.set(0);
+        invoke_sync(&startup)?;
+        let result = invoke_sync(&startup.for_request());
+        let sync_allowed = effect != "test.delegated";
+        assert_eq!(result.is_ok(), sync_allowed);
+        assert_eq!(called.get(), if sync_allowed { 2 } else { 1 });
+    }
+    Ok(())
 }

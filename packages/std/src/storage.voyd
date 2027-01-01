@@ -14,6 +14,11 @@ pub obj Entry<T> { key: String, value: T }
 /// Resume with the same query and the supplied cursor when next is present.
 pub obj Page<T> { entries: Array<Entry<T>>, next?: String }
 
+/// A key, value and revision observed in the same scan snapshot.
+pub obj VersionedEntry<T> { key: String, value: T, revision: String }
+
+pub obj VersionedPage<T> { entries: Array<VersionedEntry<T>>, next?: String }
+
 /// Scan a prefix within [start, end), in unsigned UTF-8 order or its reverse.
 pub obj Scan {
   prefix?: String,
@@ -89,14 +94,24 @@ pub trait CollectionRead
   @operation(id: "voyd.std.storage.collection.scan")
   fn scan(self, collection: String, query: Scan) -> Result<Page<Bytes>, StoreError>
 
+/// Read revisions without a second, possibly inconsistent, lookup.
+/// This separate operation keeps existing CollectionRead implementations valid.
+@capability(id: "voyd.std.storage.collection.versions")
+pub trait VersionedScan
+  @operation(id: "voyd.std.storage.collection.scan_versioned")
+  fn scan_versioned(self, collection: String, query: Scan) -> Result<VersionedPage<Bytes>, StoreError>
+
 /// Commit all the changes to one backing database atomically.
 @capability(id: "voyd.std.storage.collection.write")
 pub trait CollectionWrite
   @operation(id: "voyd.std.storage.collection.commit")
   fn commit(self, changes: Array<Change>) -> Result<Unit, StoreError>
 
-/// Read and modify collections.
+/// Preserve the original read/write row for existing handlers.
 pub type Collections = CollectionRead & CollectionWrite
+
+/// Also read a revision and value from the same page snapshot.
+pub type VersionedCollections = Collections & VersionedScan
 
 /// A user-defined codec can reject a representation before any write.
 pub obj CodecFailure { message: String }
@@ -243,6 +258,31 @@ impl<T> Collection<T>
       entries.push(Entry<T> { key: row.key, value })
     Ok { value: Page<T> { entries, next: page.next } }
 
+  /// Read a page including the revision to use for each subsequent edit.
+  fn scan_versioned(self, {
+    prefix?: String, start?: String, end?: String, after?: String,
+    reverse: bool = false, limit: i32 = 50
+  }): VersionedScan -> Result<VersionedPage<T>, StorageError>
+    let query = Scan { prefix, start, end, after, reverse, limit }
+    let page = VersionedScan::scan_versioned(self.name, query)?
+    var entries = Array<VersionedEntry<T>>(capacity: page.entries.len())
+    for row in page.entries:
+      let value = self.decode(row.key, row.value)?
+      entries.push(VersionedEntry<T> { key: row.key, value, revision: row.revision })
+    Ok { value: VersionedPage<T> { entries, next: page.next } }
+
+  /// Replace only the version the editor originally saw. Missing rows conflict.
+  fn set_if_revision(self, key: String, value: T, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.set_if_revision(self, key, value, revision: revision)?
+    batch.commit()
+
+  /// Remove only the version the editor originally saw. Missing rows conflict.
+  fn remove_if_revision(self, key: String, { revision: String }): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.remove_if_revision(self, key, revision: revision)?
+    batch.commit()
+
   /// Insert or replace a record.
   fn set(self, key: String, value: T): CollectionWrite -> Result<Unit, StorageError>
     var batch = Batch()
@@ -261,15 +301,35 @@ impl<T> Collection<T>
     batch.remove(self, key)?
     batch.commit()
 
+type RowKey = { collection: String, key: String }
+
+fn writes(change: Change, name: String, id: String) -> bool
+  match change
+    CheckRevision: false
+    Put { collection, key }: collection == name and key == id
+    Insert { collection, key }: collection == name and key == id
+    Remove { collection, key }: collection == name and key == id
+
 /// Collect heterogeneous changes without performing I/O. A staging failure
 /// prevents commit even if its caller ignored the error.
-pub obj Batch { priv changes: Array<Change>, priv status: Result<Unit, StorageError> }
+pub obj Batch {
+  priv changes: Array<Change>,
+  priv exclusive: Array<RowKey>,
+  priv status: Result<Unit, StorageError>
+}
 
 impl Batch
-  fn init() -> Batch = Batch { changes: [], status: Ok { value: Unit {} } }
+  fn init() -> Batch = Batch { changes: [], exclusive: [], status: Ok { value: Unit {} } }
+
+  priv fn writable(~self, name: String, id: String, { exclusive: bool = false }) -> Result<Unit, StorageError>
+    self.status?
+    if self.exclusive.any((row) => row.collection == name and row.key == id) or
+      (exclusive and self.changes.any((change) => writes(change, name, id))):
+      self.status = Err { error: StoreError::Conflict {} }
+    self.status
 
   priv fn store<T>(~self, table: Collection<T>, key: String, value: T, { insert: bool }) -> Result<Unit, StorageError>
-    self.status?
+    self.writable(table.name, key)?
     let collection = table.name
     match table.codec.encode(value)
       Err { error: cause }:
@@ -292,8 +352,25 @@ impl Batch
 
   /// Stage the removal of a record if present.
   fn remove<T>(~self, table: Collection<T>, key: String) -> Result<Unit, StorageError>
-    self.status?
+    self.writable(table.name, key)?
     self.changes.push(Change::Remove { collection: table.name, key })
+    self.status
+
+  /// Conditional writes reserve this row for the whole batch. A second
+  /// write would overwrite a change derived from the same original snapshot.
+  fn set_if_revision<T>(~self, table: Collection<T>, key: String, value: T, { revision: String }) -> Result<Unit, StorageError>
+    self.writable(table.name, key, exclusive: true)?
+    self.check_revision(table, key, revision)?
+    self.set(table, key, value)?
+    self.exclusive.push({ collection: table.name, key })
+    self.status
+
+  /// Consume the observed row once, even when composing several helpers.
+  fn remove_if_revision<T>(~self, table: Collection<T>, key: String, { revision: String }) -> Result<Unit, StorageError>
+    self.writable(table.name, key, exclusive: true)?
+    self.check_revision(table, key, revision)?
+    self.remove(table, key)?
+    self.exclusive.push({ collection: table.name, key })
     self.status
 
   /// Compare the record's revision before any change in this batch.

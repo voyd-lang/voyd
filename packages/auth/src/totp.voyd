@@ -1,0 +1,62 @@
+//! Enroll from an authorized account. Show the URI once. Persist only the
+//! pending record until confirmation and commit each successful step once.
+
+use super::lifetime
+use super::platform::{ Error, Totp }
+use std::time::{ Clock, Duration }
+use std::storage
+
+pub obj Enrollment { uri: String, pending: Pending }
+pub obj Pending { priv data: Setup }
+pub obj Factor { priv data: Stored }
+type Setup = { binding: String, sealed: String, started: i64, expires: i64 }
+type Stored = { binding: String, sealed: String, last_step: i64 }
+
+pub fn begin({ issuer: String, label: String, binding: String, ttl: Duration }): (Totp, Clock) -> Result<Enrollment, Error>
+  let started = lifetime::now()
+  let expires = lifetime::expires(started, ttl)?
+  let seed = Totp::enroll(issuer, label, binding)?
+  let pending = Pending { data: { binding, sealed: seed.sealed, started, expires } }
+  Ok { value: Enrollment { uri: seed.uri, pending } }
+
+/// Require the authorization context that initiated setup. Consume pending
+/// with its original revision when inserting the resulting factor.
+pub fn confirm(pending: Pending, code: String, { binding: String }): (Totp, Clock) -> Result<Factor, Error>
+  let setup = pending.data
+  if setup.binding != binding:
+    return Err { error: Error::Forbidden {} }
+  if not lifetime::valid(setup.started, setup.expires):
+    return Err { error: Error::Expired {} }
+  let last_step = Totp::match_step(setup.sealed, binding, code, lifetime::now())?
+  Ok { value: Factor { data: { binding, sealed: setup.sealed, last_step } } }
+
+/// The returned record must replace the observed revision atomically with
+/// the action. Merely verifying the code does not consume it in storage.
+pub fn verify(factor: Factor, code: String): (Totp, Clock) -> Result<Factor, Error>
+  let stored = factor.data
+  let last_step = Totp::match_step(stored.sealed, stored.binding, code, lifetime::now())?
+  if last_step <= stored.last_step:
+    return Err { error: Error::Replayed {} }
+  Ok { value: Factor { data: { binding: stored.binding, sealed: stored.sealed, last_step } } }
+
+impl Factor
+  fn bound_to(self, binding: String) -> bool
+    self.data.binding == binding
+
+pub fn codec() -> storage::Codec<Factor>
+  storage::Codec<Factor> {
+    encode: (factor) => storage::msgpack<Stored>().encode(factor.data),
+    decode: (bytes) => decode_factor(bytes)
+  }
+
+fn decode_factor(bytes: Bytes) -> Result<Factor, storage::CodecError>
+  let data = storage::msgpack<Stored>().decode(bytes)?
+  if data.last_step < 0i64 or data.binding.is_empty() or data.sealed.is_empty():
+    return Err { error: storage::CodecFailure { message: "Invalid factor" } }
+  Ok { value: Factor { data } }
+
+pub fn pending_codec() -> storage::Codec<Pending>
+  storage::Codec<Pending> {
+    encode: (pending) => storage::msgpack<Setup>().encode(pending.data),
+    decode: (bytes) => storage::msgpack<Setup>().decode(bytes).map((data) => Pending { data })
+  }

@@ -136,6 +136,10 @@ export function standardGrant(operation: string) {
   return grant?.id === operation ? grant : undefined;
 }
 
+export function isOidc(id: string) {
+  return id === "voyd.auth.oidc" || id.startsWith("voyd.auth.oidc.");
+}
+
 function standard(
   value: string,
   seen: Set<string>,
@@ -144,6 +148,8 @@ function standard(
   const [name, directory, ...extra] = value.split(":");
   const grant = aliases.get(name);
   if (!grant) throw new Error("Unknown host grant " + value);
+  if (isOidc(grant.id) && (!request || delegated))
+    throw new Error("OIDC operations require direct request grants");
   if (grant.directory) {
     if (request || delegated)
       throw new Error(
@@ -207,26 +213,6 @@ async function policyFile(selector: string) {
   if (!Object.hasOwn(profiles, profile))
     throw new Error("Unknown grants profile " + profile);
   return (profiles as Record<string, unknown>)[profile];
-}
-
-export async function readAuthConfig(file: string) {
-  const bytes = await readFile(file);
-  try {
-    const config = parseFile(bytes);
-    if (
-      config &&
-      typeof config === "object" &&
-      !Array.isArray(config) &&
-      "path" in config &&
-      typeof config.path === "string" &&
-      config.path &&
-      !config.path.includes("\0")
-    )
-      return config as { path: string };
-  } catch {
-    // JSON parser diagnostics can contain snippets of secrets.
-  }
-  throw new Error("Invalid authentication configuration");
 }
 
 export function parseFile(bytes: Uint8Array): unknown {

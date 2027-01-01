@@ -12,7 +12,7 @@ import {
 } from "node:fs";
 import { resolve, join } from "node:path";
 import { createInterface } from "node:readline";
-import { checkAuth } from "./auth.mjs";
+import { checkCredentials } from "./web-credentials.mjs";
 
 const dir = process.argv[2];
 const bin = resolve("apps/cli/bin/vt.js");
@@ -598,7 +598,7 @@ for (const runtime of ["native", "node"]) {
     process.env,
   );
 }
-await checkAuth({ dir, bin, cli, check });
+await checkCredentials({ dir, bin, cli, check });
 await adapters();
 console.log(
   "Native CLI, linked adapters, portable artifact and standalone images passed",
@@ -841,11 +841,7 @@ async function check(cmd, args, environment, cleanup, verify) {
   const ended = once(proc, "exit");
   const drained = once(proc, "close");
   const reader = createInterface({ input: proc.stdout });
-  // The Node auth server can build the service with Cargo on first use.
-  const timeout = setTimeout(
-    () => proc.kill("SIGTERM"),
-    args.includes("--auth") ? 300000 : 30000,
-  );
+  const timeout = setTimeout(() => proc.kill("SIGTERM"), 30000);
   try {
     const [line] = await Promise.race([once(reader, "line"), ended]);
     assert.match(line, /^Listening on http:\/\/127\.0\.0\.1:\d+$/);

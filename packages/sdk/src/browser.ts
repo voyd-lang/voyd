@@ -36,15 +36,13 @@ export * from "./grants.js";
 export { generateBindings } from "./bindings.js";
 export {
   memoryStorage,
+  defineStorageProvider,
+  storageRegistry,
   indexedDbStorage,
   webPersistentStorage,
   webTemporaryStorage,
   type StorageProvider,
   type StorageOptions,
 } from "./storage/index.js";
-export {
-  browserAuth,
-  stepUpError,
-  type BrowserAuth,
-  type BrowserAuthOptions,
-} from "./auth/browser.js";
+export { browserInvalidations } from "./invalidations.js";
+export { browserAuthenticator } from "./auth/browser.js";

@@ -33,7 +33,7 @@
     "file": "packages/auth/src/auth.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",
-    "rationale": "The public authentication API must preserve typed challenges, policy values and errors across its client and server operations."
+    "rationale": "Explicit effect handlers exercise password miss behavior, expiry, TOTP replay and rate windows independently of a particular host."
   },
   {
     "file": "packages/compiler/__tests__/aggregates.test.ts",
@@ -162,12 +162,6 @@
     "rationale": "The SDK separates installed metadata discovery from execution and rejects conflicting package providers."
   },
   {
-    "file": "packages/sdk/src/__tests__/auth-browser.test.ts",
-    "owner": "sdk-contract",
-    "disposition": "sdk-local",
-    "rationale": "The browser adapter must protect the session transport and handle sign-in, passkeys, invalidation and stale responses."
-  },
-  {
     "file": "packages/sdk/src/__tests__/browser-bundle.test.ts",
     "owner": "sdk-contract",
     "disposition": "sdk-local",
@@ -178,6 +172,12 @@
     "owner": "sdk-contract",
     "disposition": "sdk-local",
     "rationale": "The SDK documentation API must retain reachable exports and comments and reject incomplete source resolution."
+  },
+  {
+    "file": "packages/sdk/src/__tests__/invalidations.test.ts",
+    "owner": "sdk-contract",
+    "disposition": "sdk-local",
+    "rationale": "Browser invalidations must revalidate on focus, expiry and peer changes without disclosing data or feeding back into other tabs."
   },
   {
     "file": "packages/sdk/src/__tests__/sdk.test.ts",

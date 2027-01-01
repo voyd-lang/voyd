@@ -28,6 +28,7 @@ export type ExecutionOptions = SourceOptions &
   PolicyOptions & {
     runtime: "native" | "node";
     storage?: string;
+    authAdapters?: string;
     debug?: boolean;
   };
 export type InvocationOptions = ExecutionOptions & {
@@ -98,11 +99,6 @@ export function createCli(): Command {
     .option(
       "--web <file>",
       "allow request cookies, response headers and redirects by policy",
-      singleFile,
-    )
-    .option(
-      "--auth <file>",
-      "bind an authentication service to HTTP requests",
       singleFile,
     )
     .option(
@@ -185,6 +181,7 @@ export function createCli(): Command {
         "grants",
         "grant",
         "storage",
+        "authAdapters",
         "timeoutMs",
         "maxTasks",
         "maxOutputBytes",
@@ -337,8 +334,13 @@ function requestOptions(command: Command) {
 function execution(command: Command) {
   return authority(source(command))
     .option(
+      "--auth-adapters <file>",
+      "configure keys and protocol endpoints for selected auth adapters",
+      singleFile,
+    )
+    .option(
       "--storage <file>",
-      "select memory or LMDB for explicit grants such as storage.collection.read",
+      "select a storage provider for explicit grants such as storage.collection.read",
       singleFile,
     )
     .option(
@@ -380,6 +382,11 @@ function addBuildCommand(cli: Command) {
     )
     .option("--instrument", "include counters for run --measure")
     .option(
+      "--include-storage <package>",
+      "link a trusted storage package into a native image without granting it",
+      singleFile,
+    )
+    .option(
       "--include-adapter <id>",
       "link a trusted adapter into a native image without granting it (repeatable)",
       append,
@@ -412,6 +419,7 @@ function addBuildCommand(cli: Command) {
         "aot",
         "instrument",
         "includeAdapter",
+        "includeStorage",
         "pkgDir",
       ])
         if (build.getOptionValueSource(key) === "cli")

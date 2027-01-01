@@ -1,0 +1,67 @@
+//! Deliver the plaintext codes once. Keep only the digests in the repository.
+//! Commit redemption or replacement together with application changes.
+
+use super::token
+use super::platform::{ Error, Random, Lookup }
+use std::storage
+
+pub obj Codes { values: Array<String>, record: Record }
+pub obj Record { keys: Array<String> }
+pub type Failure = Error | storage::StorageError
+
+pub fn generate({ count: i32 }): (Random, Lookup) -> Result<Codes, Error>
+  if count < 1 or count > 128:
+    return Err { error: Error::InvalidInput {} }
+  var values = Array<String>()
+  var keys = Array<String>()
+  while keys.len() < count:
+    let issued = token::issue(purpose: "recovery")?
+    if keys.any((key) => key == issued.key):
+      return Err { error: Error::Unavailable {} }
+    values.push(issued.credential)
+    keys.push(issued.key)
+  Ok { value: Codes { values, record: Record { keys } } }
+
+pub fn verify(record: Record, candidate: String): Lookup -> Result<Record, Error>
+  let key = token::lookup(candidate, purpose: "recovery")?
+  let keys = record.keys.filter((item) => item != key)
+  if keys.len() == record.keys.len():
+    return Err { error: Error::Rejected {} }
+  Ok { value: Record { keys } }
+
+pub obj Recovery { priv records: storage::Collection<Record> }
+
+pub fn collection(name: String) -> Recovery
+  Recovery { records: storage::collection<Record>(name) }
+
+impl Recovery
+  /// A first set uses insert. A replacement requires the observed revision.
+  fn stage(self, ~batch: storage::Batch, owner: String, record: Record, { revision?: String }) -> Result<Unit, storage::StorageError>
+    match revision
+      None: batch.insert(self.records, owner, record)
+      Some { value }:
+        batch.set_if_revision(self.records, owner, record, revision: value)
+
+  fn load(self, owner: String): storage::CollectionRead -> Result<Optional<storage::Versioned<Record>>, storage::StorageError>
+    self.records.get_versioned(owner)
+
+  fn redeem(self, ~batch: storage::Batch, owner: String, candidate: String): (Lookup, storage::CollectionRead) -> Result<Unit, Failure>
+    match self.load(owner)?
+      None: Err { error: Error::Rejected {} }
+      Some { value: row }:
+        let updated = verify(row.value, candidate)?
+        self.stage(~batch, owner, updated, revision: row.revision)?
+        Ok { value: Unit {} }
+
+  fn consume(self, owner: String, candidate: String): (Lookup, storage::CollectionRead, storage::CollectionWrite) -> Result<Unit, Failure>
+    var batch = storage::Batch()
+    self.redeem(~batch, owner, candidate)?
+    batch.commit()?
+    Ok { value: Unit {} }
+
+  fn replace(self, owner: String, { count: i32, revision?: String }): (Random, Lookup, storage::CollectionWrite) -> Result<Array<String>, Failure>
+    let next = generate(count: count)?
+    var batch = storage::Batch()
+    self.stage(~batch, owner, next.record, revision: revision)?
+    batch.commit()?
+    Ok { value: next.values }

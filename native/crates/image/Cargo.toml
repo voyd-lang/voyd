@@ -9,6 +9,7 @@ voyd-runner.workspace = true
 anyhow.workspace = true
 
 [features]
+auth-adapters = ["voyd-runner/auth-adapters"]
 components = ["voyd-runner/components", "voyd-wasmtime?/components"]
 default = ["compiler"]
 compiler = ["voyd-runner/compiler"]

@@ -537,59 +537,47 @@ The [CLI](https://github.com/voyd-lang/voyd/blob/main/apps/cli/README.md) uses t
 
 ## Storage and authentication
 
-Use the [storage API](../std/README.md#typed-storage) from Voyd. Select providers and permissions in the host. The SDK exports `memoryStorage`, `indexedDbStorage`, `webPersistentStorage` and `webTemporaryStorage` from the browser and Node entry points. The latter two return individual read and write grants for localStorage and sessionStorage. The browser services require the corresponding platform API.
+Use the [storage API](../std/README.md#typed-storage) from Voyd. Select providers and permissions in the host. The SDK exports `memoryStorage`, `indexedDbStorage`, `webPersistentStorage` and `webTemporaryStorage` from the browser and Node entry points. Select localStorage with `webPersistentStorage({ namespace }).grants({ persistent: "readwrite" })` and sessionStorage with `webTemporaryStorage({ namespace }).grants({ temporary: "readwrite" })`. Both still support destructuring the original pair of grants. The browser services require the corresponding platform API.
 
 ```ts
-import { indexedDbStorage, CollectionRead, CollectionWrite, grant } from "@voyd-lang/sdk/browser"
+import { indexedDbStorage } from "@voyd-lang/sdk/browser"
 
 const db = indexedDbStorage({ namespace: "social", collections: ["drafts"] })
-const grants = [
-  ...db.persistent,
-  ...db.temporary,
-  grant.capability(CollectionRead, db.read),
-  grant.capability(CollectionWrite, db.write),
-]
+const grants = db.grants({ persistent: "read", temporary: "readwrite", collections: "readwrite" })
 ```
 
-Pass `grants` to a run or managed VX mount. Omit any unneeded grant. For example, `db.persistent[0]` grants only durable key reads. The collection allowlist defaults to empty. Close the provider when the last client is done. For server persistence, use [LMDB](../storage-lmdb/README.md) with a dedicated application directory.
+Pass `grants` to a run or managed VX mount. Unselected lifetimes get no access. Each accepts `read`, `write` or `readwrite`. Collection reads include both ordinary and versioned pages. Individual handlers (`db.read`, `db.versions`, `db.write`) and key grants (`db.persistent`, `db.temporary`) remain available. Close the provider when the last client finishes. For server persistence, use [LMDB](../storage-lmdb/README.md) with a dedicated application directory.
 
-The web server accepts startup grants in `run`, shared request grants in `request` and a synchronous `requestGrants(info)` callback for grants specific to one request. The callback receives the method, encoded path, matched route, path parameters and cancellation signal. Duplicating a shared operation is an error. Use `web` for [cookie and response permissions](../web/README.md) and `auth` for the trusted account service.
+`storageRegistry()` creates an empty host-owned registry. Register a factory with `registry.register("test", memoryStorage)` and call `await registry.open({ provider: "test", namespace: "app", collections: ["drafts"] })`. For custom backends use `defineStorageProvider` from `@voyd-lang/sdk/storage` with two key stores, `get`, `scanVersioned`, `commit` and `close`. A legacy key-grant tuple must contain exactly the read and write capabilities for its declared lifetime, in that order, with their complete operation sets. The factory must enforce the supplied namespace and collection allowlist. Use `collectionNames`, `validateCollection`, `prepareScan`, `validateChanges` and `applyChange` to share the same validation, cursor encoding and revision semantics. Scan values and revisions must come from one database snapshot. Check every revision against the original transaction snapshot and then apply writes in order, rolling back the entire batch on failure. See the [provider registration guide](../../apps/cli/README.md#storage-providers).
+
+The web server accepts startup grants in `run`, shared request grants in `request` and a synchronous `requestGrants(info)` callback for grants specific to one request. The callback receives the method, encoded path, matched route, path parameters and cancellation signal. Duplicating a shared operation is an error. Use `web` for [cookie, credential and response permissions](../web/README.md#credential-permissions).
 
 ```ts
-import { createSdk, openAuthService, CollectionRead, CollectionWrite, grant } from "@voyd-lang/sdk"
+import { createSdk } from "@voyd-lang/sdk"
 import { openLmdbCollections } from "@voyd-lang/storage-lmdb"
 
-export async function serve(binary: string, config: unknown) {
+export async function serve() {
   const db = await openLmdbCollections({
     path: "./data/node-app",
     collections: ["profiles", "handles", "posts"],
   })
   try {
-    const auth = openAuthService({ binary, config })
-    try {
-      await auth.ready
-      const server = await createSdk().serveWebApp({
-        entryPath: "src/main.voyd",
-        auth,
-        request: { grants: [
-          grant.capability(CollectionRead, db.read),
-          grant.capability(CollectionWrite, db.write),
-        ] },
-      })
-      if (!server.success) throw new Error("Could not compile the server")
-      await server.closed
-    } finally {
-      await auth.close()
-    }
+    const server = await createSdk().serveWebApp({
+      entryPath: "src/main.voyd",
+      web: { origin: "https://app.example", credentialCookies: ["__Host-app"] },
+      request: { grants: db.grants({ collections: "readwrite" }) },
+    })
+    if (!server.success) throw new Error("Could not compile the server")
+    await server.closed
   } finally {
     await db.close()
   }
 }
 ```
 
-Supply the absolute path to a trusted `voyd-auth` executable and the [service configuration](../../native/crates/auth/README.md). The executable must match the SDK. Build it with `cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-auth --bin voyd-auth`. The CLI can build it automatically. The SDK sends the configuration over private pipes. Start one provider per private auth directory and keep the configuration and database outside guest filesystem grants.
+The SDK rejects client-only operations in request grants, including delegated grants. Applications compose [authentication primitives](../auth/README.md) in Voyd. There is no shared client session on a web server.
 
-A custom `AuthProvider.handle` is trusted server code. The web host binds both identity and account operations to requests. It supplies the method, path and security headers. The provider must check the actual path against the requested operation, enforce origin and CSRF policy, validate sessions, apply registration and MFA settings, and authorize account changes. Never take identity from guest arguments. Return only public results to the guest. The built-in service allows one account operation per request at the canonical [route](../auth/API.md#http-routes). Keep the user’s `AuthClient` grant on the client. HTTP server request policies reject it, including delegated grants.
+The Node entry point `@voyd-lang/sdk/auth` exports `passwordGrant()`, `tokenGrants()`, `codeGrant(key)`, `totpGrant(key)` and `passkeyGrant(relyingParties)`. Add selected grants to `request.grants`. Spread the array returned by `tokenGrants()`. Pass `oidcGrants(key, providers)` as `requestGrants` so that each callback uses its own request binding. The browser-only `browserAuthenticator()` grant is available from `@voyd-lang/sdk/auth/browser`. The [auth guide](../auth/API.md) lists platform requirements and transport permissions.
 
 ## Other entry points
 

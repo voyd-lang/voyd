@@ -32,6 +32,7 @@ import {
   type VoydExternalFunctionContract,
 } from "@voyd-lang/package-adapter";
 import {
+  isOidc,
   standardGrant,
   type Policy,
   type Scope,
@@ -45,7 +46,9 @@ import type {
 import { logLevels, type LogLevel } from "./commands.js";
 import { filesystemGrants } from "./filesystem.js";
 import { reportError } from "./diagnostics.js";
+import type { ServeWebModuleOptions } from "@voyd-lang/sdk/web";
 import { openStorage, inspectStorage } from "./storage.js";
+import { inspectAuthAdapters, openAuthAdapters } from "./auth-adapters.js";
 
 type Binding = {
   external: VoydExternalFunctionContract;
@@ -210,10 +213,12 @@ export type ExecutionContext = {
   machineOutput?: boolean;
   logLevel?: LogLevel;
   storage?: string;
+  authAdapters?: string;
   sources?: Analysis["sources"];
 };
 
 export type Authority = SandboxOptions & {
+  requestGrants?: ServeWebModuleOptions["requestGrants"];
   onDetachedFailure(error: unknown): void;
 };
 
@@ -226,10 +231,10 @@ export async function withGrants<T>(
     machineOutput,
     logLevel = "info",
     storage,
-    authPath,
+    authAdapters,
     debug,
     sources,
-  }: ExecutionContext & { authPath?: string },
+  }: ExecutionContext,
   execute: (run: Authority, request: Authority) => Promise<T>,
 ): Promise<T> {
   const adapters = plan.providers.size
@@ -263,7 +268,10 @@ export async function withGrants<T>(
     request: boolean,
   ): Authority => ({
     grants: [
-      ...standard(operations, io),
+      ...standard(
+        operations.filter((name) => !isOidc(name)),
+        io,
+      ),
       ...[...bindings.values()].map((binding) =>
         authorize(binding, adapters, io),
       ),
@@ -274,19 +282,24 @@ export async function withGrants<T>(
       reportError(error, { debug, sources, wasm, request });
     },
   });
-  const needsStorage = [plan.run, plan.request].some(
-    ({ operations, bindings }) =>
-      operations.some(isStorageGrant) ||
-      [...bindings.values()].some(({ selection }) =>
-        selection.grants.some(isStorageGrant),
-      ),
-  );
-  const provider = needsStorage
-    ? await openStorage(storage, authPath)
-    : undefined;
+  const needsStorage = usesStorage(plan);
+  const provider = needsStorage ? await openStorage(storage) : undefined;
   try {
     io.storage = provider?.grants;
-    return await execute(scope(plan.run, false), scope(plan.request, true));
+    const selected = authOperations(plan);
+    const auth = selected.length
+      ? await openAuthAdapters(selected, authAdapters)
+      : undefined;
+    io.auth = auth?.providers;
+    const request = scope(plan.request, true);
+    const dynamic = plan.request.operations.filter(isOidc);
+    if (dynamic.length) {
+      const bind = auth?.navigation;
+      if (!bind) throw new Error("Missing OIDC adapter");
+      request.requestGrants = (info) =>
+        standard(dynamic, { ...io, auth: bind(info) });
+    }
+    return await execute(scope(plan.run, false), request);
   } finally {
     io.filesystem.close();
     lines?.close();
@@ -294,11 +307,31 @@ export async function withGrants<T>(
   }
 }
 
+export function authOperations(plan: Plan) {
+  return [plan.run, plan.request]
+    .flatMap(({ operations, bindings }) => [
+      ...operations,
+      ...[...bindings.values()].flatMap(({ selection }) => selection.grants),
+    ])
+    .filter((name) => name.startsWith("voyd.auth."));
+}
+
+export function usesStorage(plan: Plan) {
+  return [plan.run, plan.request].some(
+    ({ operations, bindings }) =>
+      operations.some(isStorageGrant) ||
+      [...bindings.values()].some(({ selection }) =>
+        selection.grants.some(isStorageGrant),
+      ),
+  );
+}
+
 const isStorageGrant = (name: string) => name.startsWith("voyd.std.storage.");
 
 const inspectionIO: IO = {
   filesystem: filesystemGrants(),
   storage: inspectStorage(),
+  auth: inspectAuthAdapters(),
   error: () => {},
   logLevel: "info",
   read: async () => undefined,
@@ -347,6 +380,7 @@ export function nativePolicy(plan: Plan, serve: boolean): PolicyFile {
 type IO = {
   filesystem: ReturnType<typeof filesystemGrants>;
   storage?: readonly CapabilityGrant[];
+  auth?: readonly CapabilityGrant[];
   logLevel: LogLevel;
   error(text: string): void;
   read(): Promise<string | undefined>;
@@ -370,7 +404,11 @@ function authorize(
 }
 
 function standard(names: string[], io: IO) {
-  const services = [...grant.time(systemClock), ...(io.storage ?? [])];
+  const services = [
+    ...grant.time(systemClock),
+    ...(io.storage ?? []),
+    ...(io.auth ?? []),
+  ];
   const operations = services.flatMap((group) => group.operations);
   // Each SDK operation has one handler, even when several directories are visible.
   const groups = Map.groupBy(names, (name) => name.split(":", 1)[0]);

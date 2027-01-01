@@ -11,7 +11,7 @@ import {
 } from "./diagnostics.js";
 import { entryFile, printValue } from "./files.js";
 import { planGrants, withGrants } from "./grants.js";
-import { readAuthConfig, readPolicy } from "./policy.js";
+import { readPolicy } from "./policy.js";
 import type { ListenerOptions } from "./serve.js";
 
 /** Run and serve resolve the same artifact before selecting providers. */
@@ -53,6 +53,7 @@ export async function execute(
     debug: options.debug,
     logLevel: options.logLevel,
     storage: options.storage,
+    authAdapters: options.authAdapters,
     machineOutput: options.measure,
   };
   if (options.runtime === "native") {
@@ -65,30 +66,24 @@ export async function execute(
     argsFormat: "json" as const,
   };
   try {
-    const auth = listener?.auth
-      ? await readAuthConfig(listener.auth)
-      : undefined;
-    await withGrants(
-      { ...context, authPath: auth?.path },
-      async (run, request) => {
-        if (listener) {
-          const { serve } = await import("./serve.js");
-          return serve({ context, listener, call, run, request, auth });
-        }
-        const sandbox = createSdk().sandbox({
-          grants: run.grants,
-          limits: run.limits,
-        });
-        const invocation = {
-          ...call,
-          onDetachedFailure: run.onDetachedFailure,
-        };
-        const value = options.measure
-          ? await sandbox.measure(module, invocation)
-          : await sandbox.run(module, invocation);
-        printValue(value);
-      },
-    );
+    await withGrants(context, async (run, request) => {
+      if (listener) {
+        const { serve } = await import("./serve.js");
+        return serve({ context, listener, call, run, request });
+      }
+      const sandbox = createSdk().sandbox({
+        grants: run.grants,
+        limits: run.limits,
+      });
+      const invocation = {
+        ...call,
+        onDetachedFailure: run.onDetachedFailure,
+      };
+      const value = options.measure
+        ? await sandbox.measure(module, invocation)
+        : await sandbox.run(module, invocation);
+      printValue(value);
+    });
   } catch (error) {
     if (error instanceof VoydExit) {
       process.exitCode = error.code & 0xff;

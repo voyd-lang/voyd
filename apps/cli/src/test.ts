@@ -87,6 +87,7 @@ export const test = async (
       debug: options.debug,
       logLevel: options.logLevel,
       storage: options.storage,
+      authAdapters: options.authAdapters,
       machineOutput: reporter === "json",
       sources: result.analysis.sources,
     };

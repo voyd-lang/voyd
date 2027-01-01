@@ -92,7 +92,7 @@ function execute(command: Command) {
         ),
       );
     }
-    case "scan":
+    case "scanVersioned":
       return ok(scan(...command.args));
     case "commit":
       commit(...command.args);
@@ -151,7 +151,7 @@ function record(key: Buffer): Versioned | undefined {
 function scan(collection: string, query: Scan) {
   const head = prefix(collection);
   const page = prepareScan({ collection, namespace, query });
-  if (page.empty) return page.finish();
+  if (page.empty) return page.finishVersioned();
   const lower = physical(head, page.lower);
   // No UTF-8 key starts with FF. An unbounded scan still stops before any
   // neighboring collection, regardless of the direction of traversal.
@@ -171,10 +171,16 @@ function scan(collection: string, query: Scan) {
       value.length < revisionBytes
     )
       fail("Failed");
-    if (!page.add(key.subarray(head.length), value.subarray(revisionBytes)))
+    if (
+      !page.add(
+        key.subarray(head.length),
+        value.subarray(revisionBytes),
+        value.subarray(0, revisionBytes).toString("hex"),
+      )
+    )
       break;
   }
-  return page.finish();
+  return page.finishVersioned();
 }
 
 function commit(changes: readonly Change[]) {

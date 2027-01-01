@@ -1,0 +1,149 @@
+//! Stable, typed platform boundaries. A missing grant is a host error.
+//! Adapter failures never carry an underlying platform diagnostic or secret.
+
+pub union Error
+  Rejected
+  Forbidden
+  RateLimited
+  Unavailable
+  Cancelled
+  InvalidInput
+  InvalidRecord
+  Expired
+  Replayed
+
+/// A missing verifier must still perform the normal expensive derivation.
+@capability(id: "voyd.auth.password")
+pub trait Password
+  @operation(id: "voyd.auth.password.hash")
+  fn hash(self, secret: String) -> Result<String, Error>
+
+  @operation(id: "voyd.auth.password.verify")
+  fn verify(self, secret: String, encoded: Optional<String>) -> Result<bool, Error>
+
+  @operation(id: "voyd.auth.password.needs_rehash")
+  fn needs_rehash(self, encoded: String) -> Result<bool, Error>
+
+/// Exactly 32 random bytes, encoded as canonical unpadded base64url.
+@capability(id: "voyd.auth.random")
+pub trait Random
+  @operation(id: "voyd.auth.random.generate")
+  fn generate(self) -> Result<String, Error>
+
+/// Domain-separated digest of a canonical high-entropy credential.
+@capability(id: "voyd.auth.lookup")
+pub trait Lookup
+  @operation(id: "voyd.auth.lookup.digest")
+  fn digest(self, domain: String, credential: String) -> Result<String, Error>
+
+pub obj Code { value: String, verifier: String }
+
+/// A short code is bound to one random challenge key using a private key.
+@capability(id: "voyd.auth.codes")
+pub trait ShortCodes
+  @operation(id: "voyd.auth.codes.generate")
+  fn generate(self, key: String) -> Result<Code, Error>
+
+  @operation(id: "voyd.auth.codes.verify")
+  fn verify(self, key: String, verifier: String, candidate: String) -> Result<bool, Error>
+
+pub obj Seed { uri: String, sealed: String }
+
+/// Only setup returns provisioning material. The verifier returns a time
+/// step. Deciding whether that step is fresh belongs to the caller.
+@capability(id: "voyd.auth.totp")
+pub trait Totp
+  @operation(id: "voyd.auth.totp.enroll")
+  fn enroll(self, issuer: String, label: String, binding: String) -> Result<Seed, Error>
+
+  @operation(id: "voyd.auth.totp.match_step")
+  fn match_step(self, sealed: String, binding: String, code: String, now_ms: i64) -> Result<i64, Error>
+
+/// Browser options are the standard WebAuthn JSON representation. State and
+/// credential material stay in the private repository, never in these options.
+pub obj Options { public_key: String }
+pub obj Assertion {
+  id: String,
+  client_data_json: String,
+  authenticator_data: String,
+  signature: String,
+  user_handle: String
+}
+pub obj Registration { id: String, client_data_json: String, attestation_object: String }
+
+@capability(id: "voyd.auth.authenticator")
+pub trait Authenticator
+  @operation(id: "voyd.auth.authenticator.get")
+  fn get(self, options: Options) -> Result<Assertion, Error>
+
+  @operation(id: "voyd.auth.authenticator.create")
+  fn create(self, options: Options) -> Result<Registration, Error>
+
+pub obj Ceremony { options: Options, state: String }
+pub obj Credential { id: String, handle: String, format: String, material: String }
+
+/// Verify under a host-selected RP. Every operation is usable without an
+/// HTTP server, any user schema or a particular credential repository.
+@capability(id: "voyd.auth.passkey")
+pub trait Passkeys
+  @operation(id: "voyd.auth.passkey.register")
+  fn register(self, party: String, handle: String, label: String, display_name: String) -> Result<Ceremony, Error>
+
+  @operation(id: "voyd.auth.passkey.enroll")
+  fn enroll(self, party: String, state: String, proof: Registration) -> Result<Credential, Error>
+
+  @operation(id: "voyd.auth.passkey.start")
+  fn start(self, party: String) -> Result<Ceremony, Error>
+
+  @operation(id: "voyd.auth.passkey.key")
+  fn key(self, party: String, id: String) -> Result<String, Error>
+
+  @operation(id: "voyd.auth.passkey.verify")
+  fn verify(self, party: String, state: String, credential: Credential, proof: Assertion) -> Result<Credential, Error>
+
+/// A code flow with an opaque authenticated envelope. Only state is public.
+pub obj Opening { state: String, sealed: String, previous?: String }
+
+/// Standard authorization-code response fields. The adapter also checks
+/// the actual request target and original browser binding.
+pub obj Callback {
+  state: String,
+  code?: String,
+  iss?: String,
+  error?: String,
+  error_description?: String,
+  error_uri?: String,
+  session_state?: String,
+  scope?: String,
+  authuser?: String,
+  prompt?: String,
+  hd?: String
+}
+
+pub obj Claims {
+  issuer: String,
+  subject: String,
+  lookup_key: String,
+  auth_time_ms: i64,
+  acr?: String,
+  amr: Array<String>
+}
+
+/// These operations require a trusted, request-local navigation adapter.
+/// Only configured endpoints are eligible for redirects and token exchange.
+@capability(id: "voyd.auth.oidc")
+pub trait OpenId
+  @operation(id: "voyd.auth.oidc.prepare")
+  fn prepare(self, provider: String, callback: String) -> Result<Opening, Error>
+
+  @operation(id: "voyd.auth.oidc.navigate")
+  fn navigate(self, provider: String, sealed: String) -> Result<Unit, Error>
+
+  @operation(id: "voyd.auth.oidc.check")
+  fn check(self, provider: String, response: Callback) -> Result<Unit, Error>
+
+  @operation(id: "voyd.auth.oidc.redeem")
+  fn redeem(self, provider: String, sealed: String, response: Callback) -> Result<Claims, Error>
+
+  @operation(id: "voyd.auth.oidc.cancel")
+  fn cancel(self, provider: String) -> Result<Optional<String>, Error>

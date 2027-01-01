@@ -25,6 +25,7 @@ struct StandardOperation {
 struct Standard {
     operations: Vec<StandardOperation>,
     services: Vec<StandardOperation>,
+    client_only: Vec<String>,
     grants: Vec<StandardGrant>,
 }
 
@@ -36,6 +37,10 @@ static STANDARD: std::sync::LazyLock<Standard> = std::sync::LazyLock::new(|| {
     serde_json::from_str(include_str!("standard.generated.json"))
         .expect("Invalid generated operations")
 });
+
+pub(crate) fn client_only(id: &str) -> bool {
+    STANDARD.client_only.iter().any(|blocked| blocked == id)
+}
 
 pub fn standard_grant(name: &str) -> Option<&'static StandardGrant> {
     STANDARD
@@ -72,6 +77,7 @@ impl Grants {
     pub fn for_request(&self) -> Self {
         Self {
             request_scope: true,
+            adapters: self.adapters.scoped(true),
             cancellation: self
                 .cancellation
                 .as_ref()
@@ -127,6 +133,10 @@ impl Grants {
         );
         Rc::make_mut(&mut self.handlers).insert(id.to_owned(), handler);
         Ok(())
+    }
+
+    pub(crate) fn grants_client_access(&self) -> bool {
+        self.handlers.keys().any(|id| client_only(id))
     }
 
     pub fn has(&self, id: &str) -> bool {
@@ -193,15 +203,15 @@ impl Grants {
         // Services use the same checked wire ABI, but never imply a startup
         // grant or allow one request to act on a host user's credentials.
         ensure!(
-            !request || op.id != "voyd.auth.client.invoke",
-            "The host auth client is unavailable in HTTP requests"
+            !request || (!client_only(&op.id) && !client_only(&op.effect)),
+            "Client-only operation unavailable in HTTP requests"
         );
-        let contracts = if op.id.starts_with("voyd.std.") {
-            &STANDARD.operations
-        } else {
-            &STANDARD.services
-        };
-        if let Some(expected) = contracts.iter().find(|entry| entry.port.id == op.id) {
+        if let Some(expected) = STANDARD
+            .operations
+            .iter()
+            .chain(&STANDARD.services)
+            .find(|entry| entry.port.id == op.id)
+        {
             ensure!(
                 op.mode == expected.mode && Port::from_operation(meta, op)? == expected.port,
                 "Operation contract mismatch for {}",

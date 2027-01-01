@@ -1,5 +1,47 @@
 [
   {
+    "name": "OIDC group is restricted to a live request",
+    "serve": true,
+    "policy": { "grants": ["auth.oidc"] },
+    "expected": null
+  },
+  {
+    "name": "OIDC operation is restricted to a live request",
+    "policy": { "grants": ["voyd.auth.oidc.navigate"] },
+    "expected": null
+  },
+  {
+    "name": "OIDC cannot be delegated through an external operation",
+    "serve": true,
+    "policy": {
+      "request": {
+        "grants": [
+          {
+            "kind": "external",
+            "external": "demo::call",
+            "grants": ["auth.oidc.redeem"]
+          }
+        ]
+      }
+    },
+    "expected": null
+  },
+  {
+    "name": "OIDC request grants preserve individual operations",
+    "serve": true,
+    "policy": { "request": { "grants": ["auth.oidc.prepare"] } },
+    "expected": {
+      "operations": [],
+      "selections": [],
+      "limits": {},
+      "request": {
+        "operations": ["voyd.auth.oidc.prepare"],
+        "selections": [],
+        "limits": {}
+      }
+    }
+  },
+  {
     "name": "storage operations and groups preserve separate listener and request scopes",
     "serve": true,
     "policy": {

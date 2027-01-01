@@ -1,0 +1,102 @@
+//! Loopback protocol fixture. Only the test harness populates this directory.
+use pkg::web::all
+use pkg::auth::{ Error, oidc, session }
+use pkg::auth::web as browser
+use std::storage
+use std::time::Duration
+
+type Failure = Error | storage::StorageError
+let company = oidc::provider("company")
+let backup = oidc::provider("backup")
+let flows = storage::collection<oidc::Flow>("pending_sso", codec: oidc::flow_codec())
+let directory = storage::collection<String>("company_members")
+let callback = "/login/company/return"
+pub obj Subject { member: String, authenticated: i64, methods: Array<String>, context?: String }
+let sessions = browser::cookie(session::collection<Subject>("sessions"),
+  name: "__Host-journal", ttl: Duration::from_secs(1800i64))
+
+let gate = storage::collection<String>("gate")
+
+// Test-only synchronization after proof verification and link lookup.
+fn pause() -> Result<Unit, Failure>
+  gate.set("phase", "ready")?
+  for i in 0..<1000:
+    if gate.get("phase")? is None:
+      return Ok { value: Unit {} }
+    std::time::sleep(5i64)
+  Err { error: Error::Unavailable {} }
+
+fn complete(query: oidc::Callback) -> Result<Response, Failure>
+  let proof = company.verify(flows, query)?
+  let identity = proof.identity
+  match directory.get_versioned(identity.key())?
+    None: Err { error: Error::Rejected {} }
+    Some { value: member }:
+      if (identity.acr ?? "") == "urn:test:pause":
+        pause()?
+      var batch = storage::Batch()
+      proof.redeem(~batch)?
+      batch.check_revision(directory, identity.key(), member.revision)?
+      sessions.start(Subject {
+        member: member.value, authenticated: identity.auth_time_ms,
+        methods: identity.amr, context: identity.acr
+      }, changes: batch)?
+      Ok { value: redirect("/inbox") }
+
+fn navigation(result: Result<Response, Failure>) -> Response
+  match result
+    Ok { value }: value
+    Err { error: Rejected }: text("Sign-in failed", status: 401)
+    Err { error: Forbidden }: text("Forbidden", status: 403)
+    Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
+    Err: text("Sign-in unavailable", status: 503)
+
+fn insert(key: String) -> Result<Response, Failure>
+  browser::check_write()?
+  directory.insert(key, "employee-47")?
+  Ok { value: text("linked") }
+
+fn resume(key: String, unlink: bool) -> Result<Response, Failure>
+  browser::check_write()?
+  var batch = storage::Batch()
+  if unlink:
+    batch.remove(directory, key)?
+  batch.remove(gate, "phase")?
+  batch.commit()?
+  Ok { value: text("resumed") }
+
+fn logout() -> Result<Response, Failure>
+  browser::check_write()?
+  company.cancel(flows)?
+  backup.cancel(flows)?
+  sessions.end()?
+  Ok { value: text("signed out") }
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/health") do:
+      text("alive")
+    post("/logout") do:
+      navigation(logout())
+    get("/fixture/gate") do:
+      json(gate.get("phase") ?? None {})
+    post("/fixture/release") do(req: { body: { key: String, unlink: bool } }):
+      navigation(resume(req.body.key, req.body.unlink))
+    post("/fixture/link") do(req: { body: { key: String } }):
+      navigation(insert(req.body.key))
+    get("/login/backup") do:
+      navigation(backup.begin(flows, callback: "/login/backup/return"))
+    get("/login/backup/return") do(req: { query: oidc::Callback }):
+      navigation(backup.finish(flows, req.query).map((who) => text(who.key())))
+    get("/login/company") do:
+      navigation(company.begin(flows, callback: callback))
+    get("/fixture/wrong") do:
+      navigation(company.begin(flows, callback: "/other"))
+    get("/fixture/unknown") do:
+      navigation(oidc::provider("other").begin(flows, callback: callback))
+    get(callback) do(req: { query: oidc::Callback }):
+      navigation(complete(req.query))
+    get("/fixture/forged") do(req: { query: oidc::Callback }):
+      navigation(complete(req.query))
+    get("/inbox") do:
+      json(sessions.current() ?? None {})

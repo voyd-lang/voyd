@@ -90,13 +90,18 @@ export {
   TemporaryRead,
   TemporaryWrite,
   CollectionRead,
+  VersionedScan,
   CollectionWrite,
   type PersistentReadHandlers,
   type PersistentWriteHandlers,
   type TemporaryReadHandlers,
   type TemporaryWriteHandlers,
   type CollectionReadHandlers,
+  type VersionedScanHandlers,
   type CollectionWriteHandlers,
 } from "@voyd-lang/js-host";
 
 export * from "./web/grants.generated.js";
+
+export * from "./auth/legacy.generated.js";
+export * from "./auth/operations.generated.js";

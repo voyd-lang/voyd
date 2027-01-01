@@ -69,21 +69,7 @@ try {
   assert.equal(readFileSync(bindings, "utf8"), "stale");
   cli(generate);
 
-  const target = "wasm32-unknown-unknown";
-  execFileSync(
-    "cargo",
-    [
-      "build",
-      "--release",
-      "--locked",
-      "--target",
-      target,
-      "--target-dir",
-      join(dir, "target"),
-    ],
-    { cwd: join(pkg, "host/native"), stdio: "inherit" },
-  );
-  const core = join(dir, "target", target, "release", "voyd_test_wire.wasm");
+  const core = compileProvider(pkg);
   const build = ["build", "adapter", core, "--out", portable];
   cli(build);
   cli([...build, "--check"]);
@@ -189,7 +175,11 @@ try {
     'use pkg::markdown::to_static\npub fn main() -> i32\n  to_static("# Hello").len()\n',
   );
   const image = join(dir, process.platform === "win32" ? "app.exe" : "app");
-  function standalone(input, ids) {
+  function standalone(
+    input,
+    ids,
+    args = ids.flatMap((id) => ["--grant", "adapter:" + id]),
+  ) {
     const include = ids.flatMap((id) => ["--include-adapter", id]);
     cli([
       "build",
@@ -202,14 +192,10 @@ try {
       image,
       ...include,
     ]);
-    return execFileSync(
-      image,
-      ids.flatMap((id) => ["--grant", "adapter:" + id]),
-      {
-        encoding: "utf8",
-        env: { ...process.env, PATH: dir },
-      },
-    ).trim();
+    return execFileSync(image, args, {
+      encoding: "utf8",
+      env: { ...process.env, PATH: dir },
+    }).trim();
   }
   assert.equal(standalone(source, interfaces.slice(0, 2)), "42");
   assert.equal(standalone(markdown, ["voyd:markdown/renderer@2"]), "2");
@@ -232,6 +218,13 @@ try {
     ).trim(),
     "42",
   );
+  // The ordinary wire image needs no auth library, even in a build
+  // directory previously used for a feature-enabled runner.
+  const unlinked = spawnSync(image, ["--grant", "auth.random"], {
+    encoding: "utf8",
+  });
+  assert.notEqual(unlinked.status, 0);
+  assert.match(unlinked.stderr, /auth-adapters feature/);
   const glue = portable + ".mjs";
   const run = ["run", source, ...grants];
   const original = readFileSync(glue, "utf8");
@@ -297,11 +290,95 @@ try {
   );
   manifest({ native: "./host/native/Cargo.toml" });
   assert.deepEqual(check("native"), node);
+  checkDelegatedAuth(scope, standalone);
   console.log(
     "Passed the same Voyd tests with portable Node, portable Wasmtime and linked Rust providers.",
   );
 } finally {
   rmSync(dir, { recursive: true, force: true });
+}
+
+function compileProvider(folder) {
+  const target = "wasm32-unknown-unknown";
+  execFileSync(
+    "cargo",
+    [
+      "build",
+      "--release",
+      "--locked",
+      "--target",
+      target,
+      "--target-dir",
+      join(dir, "target"),
+    ],
+    { cwd: join(folder, "host/native"), stdio: "inherit" },
+  );
+  return join(dir, "target", target, "release", "voyd_test_wire.wasm");
+}
+
+// The program contains no direct auth call. Only the portable component
+// invokes the random operation. The executable must still link its adapter.
+function checkDelegatedAuth(scope, standalone) {
+  const folder = join(dir, "node_modules", "delegate");
+  const src = join(folder, "src");
+  const rust = join(folder, "host/native");
+  const id = "tests:wire/delegate@1";
+  symlinkSync(join(root, "packages/auth"), join(scope, "auth"), "junction");
+  mkdirSync(src, { recursive: true });
+  mkdirSync(join(rust, "src"), { recursive: true });
+  for (const name of ["Cargo.toml", "Cargo.lock"])
+    cpSync(join(pkg, "host/native", name), join(rust, name));
+  writeFileSync(
+    join(folder, "package.json"),
+    JSON.stringify({
+      name: "delegate",
+      voyd: {
+        adapter: { abi: 1, interfaces: [id], portable: "./provider.wasm" },
+      },
+    }),
+  );
+  writeFileSync(
+    join(src, "pkg.voyd"),
+    `use pkg::auth::platform::Random
+@external(id: "tests:wire/delegate@1")
+pub fn sample(): Random -> i32
+pub fn main(): Random -> i32
+  sample()
+`,
+  );
+  writeFileSync(
+    join(rust, "src/lib.rs"),
+    `#[path = "../../generated/voyd_adapter.rs"]
+mod bindings;
+struct Delegate;
+impl bindings::Adapter for Delegate {
+    async fn sample(&self) -> anyhow::Result<i32> {
+        use bindings::{host, VoydAuthRandomGenerateResult as Random};
+        match host::voyd_auth_random_generate().await? {
+            Random::Ok { value } => Ok(value.len() as i32),
+            Random::Err { .. } => anyhow::bail!("Random generation failed"),
+        }
+    }
+}
+pub fn adapter() -> bindings::Bindings { bindings::bind(Delegate) }
+`,
+  );
+  cli(["generate", "adapter", src]);
+  cli([
+    "build",
+    "adapter",
+    compileProvider(folder),
+    "--out",
+    join(folder, "provider.wasm"),
+  ]);
+  const access = policy("delegate", [
+    {
+      kind: "external",
+      external: id + "::sample",
+      grants: ["auth.random"],
+    },
+  ]);
+  assert.equal(standalone(src, [id], access), "43");
 }
 
 async function checkSuspension(adapters) {

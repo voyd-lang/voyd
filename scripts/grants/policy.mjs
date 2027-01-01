@@ -13,7 +13,7 @@ pub use std::process::Exit
 pub use std::time::{ Clock, Sleep }
 pub use std::log::Log
 pub use std::env::Env
-pub use std::storage::{ PersistentRead, PersistentWrite, TemporaryRead, TemporaryWrite, CollectionRead, CollectionWrite }
+pub use std::storage::{ PersistentRead, PersistentWrite, TemporaryRead, TemporaryWrite, CollectionRead, VersionedScan, CollectionWrite }
 pub use std::fs::{ Read, Write }
 pub use std::vx::portable::VxRenderer
 pub use src::policy::policy_definition`,
@@ -24,7 +24,19 @@ pub use src::policy::policy_definition`,
 
   // Only this checked-in entry runs, without grants, at generation time.
   const definition = await program.run({ entryName: "policy_definition" });
-  return { program, definition };
+  const platform = await createSdk().compile({
+    source: await readFile(
+      new URL("../../packages/auth/src/platform.voyd", import.meta.url),
+      "utf8",
+    ),
+  });
+  if (!platform.success) throw new Error(JSON.stringify(platform.diagnostics));
+  return {
+    program,
+    platform,
+    definition,
+    capabilities: [...program.capabilities, ...platform.capabilities],
+  };
 }
 
 export function policyModel(definition, capabilities) {

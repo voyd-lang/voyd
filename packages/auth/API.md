@@ -1,110 +1,118 @@
-# Authentication in Voyd
+# Authentication API
 
-`pkg::auth` exposes account operations through three capabilities. Bind `AuthClient` to a [browser](./README.md#browser-client) or native client. In an HTTP handler, `RequestIdentity` resolves the current principal and checks recent verification. `AuthService` runs account operations using the current request and the server's private store. Neither the client nor application routes need access to credential tables.
+Use `pkg::auth` from an installed `@voyd-lang/auth` package. The Node SDK resolves installed packages for file entries. For a closed virtual source tree, supply the package sources or an explicit package directory. Build and deploy the same Wasm artifact on the Node and Wasmtime hosts.
 
-## Sign-in
+## Passwords and tokens
 
-Client functions return `Result<T, AuthError>`. A successful call can still require another step. Import the union types you match on along with the module.
+- `password::hash(secret)` returns a versioned Argon2id PHC string. `password::verify(candidate, encoded)` returns a Boolean inside a result. The default uses 19 MiB, two passes, parallelism one, a fresh 16-byte salt and a 32-byte output. [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+- `password::needs_rehash(encoded)` signals a lower work factor. Upgrade after verification with a conditional write against the revision you verified. Both adapters accept canonical Argon2id v19 strings with 8–64 MiB, one to four iterations and lanes, 16–32-byte salts and a 32-byte output. Other encodings return `InvalidRecord`. The input limit is 65,536 UTF-8 bytes. No normalization or account policy is applied.
+- `password::check(candidate, optional_row, (row) => row.value.password_hash)` returns the original row on success. A missing row or optional hash still performs the default derivation. Return an indistinguishable public rejection for failed credentials. Distinguish a provider outage internally.
+- `token::generate()` returns 32 secure random bytes as unpadded base64url. `token::lookup(secret, purpose: "invite")` returns a domain-separated SHA-256 digest. `token::issue(purpose: "invite")` returns both. Persist only the key and deliver the credential privately. Never use this for a short code.
 
-```voyd
-use pkg::auth
-use pkg::auth::{ AuthClient, AuthError, SignIn }
+## Sessions
 
-pub fn login(email: String, password: String): AuthClient -> Result<SignIn, AuthError>
-  auth::sign_in(identifier: email, password: password)
+`session::issue(subject, ttl: duration)` returns a private credential, a digest in `key` and a `session::Record<T>` containing the subject and timestamps in milliseconds. `session::validate(record)` accepts only a live interval. Enforce uniqueness at insertion and revoke by deleting the digest. For switching accounts, insert the new record and remove the previous one atomically. The collection helper `session::collection<T>(name)` provides `find`, `rotate` and `revoke`. Use public data fields or supply a custom codec.
 
-pub fn next_screen(step: SignIn) -> String
-  match step
-    SignedIn: "profile"
-    VerifyEmail: "email-code"
-    EnrollFactor: "set-up-factor"
-    VerifyFactor: "verify-factor"
-    Redirecting: "leaving"
-```
+`web::credential(name)` offers `check`, `lookup`, `send` and `clear`. Call `check` before mutating persistence and `send` after commit. Prefer a `__Host-` name. A bare name lacks the browser's protection against sibling domains setting a parent-domain cookie with that name. `web::bearer().lookup()` reads a single Authorization field and returns an optional digest. Its `send(issued)` returns the raw bearer secret. The application must deliver it only once, in a private response, and discard the issued value. Keep it out of URL parameters and logs. Grant `authorization` for the header. See [web permissions](../web/README.md#credential-permissions).
 
-Only `SignedIn { session }` establishes a new session. A `Session` contains a stable `user_id` and an `expires_at_ms` timestamp. Keep credentials, setup URIs, redirect locations and recovery codes out of application storage, logs and hydration data.
+`web::cookie(store, name: "__Host-journal", ttl: duration)` combines these operations. `start` rotates the current session, `current` returns an optional subject, `require` returns a live session and `end` revokes and clears. A missing, expired or revoked session is absent. A failed provider returns an error. A lost response can leave an unused session after a successful write. Clean up expired rows. Use the session's `check(~batch)` before committing a sensitive operation alongside any member, factor or access checks. Clock checks occur before commit. Use a stronger database-side deadline if your application needs expiry enforced at the instant of commit.
 
-| Call in `pkg::auth` | Success value | Next step |
-| --- | --- | --- |
-| `current()` | `Optional<Session>` | `None` means signed out. Preserve errors so the caller can retry a failed lookup. |
-| `begin_sign_up(email:)` | `PendingSignUp` | Optionally supply `invitation:`. Retain the challenge's `id` and `expires_at_ms`. Ask for the code delivered by email. |
-| `complete_sign_up(challenge_id:, code:, password:)` | `SignIn` | Use the pending ID on the same client. The service verifies the code before creating a local account. |
-| `sign_in(identifier:, password:)` | `SignIn` | Use an email address or a configured identifier resolver. |
-| `verify_email(challenge_id:, code:)` | `SignIn` | Answer `VerifyEmail { challenge_id }`. MFA can still follow. |
-| `sign_in_with(provider:)` | `SignIn` | Start OIDC. Optionally supply `invitation:`. Registration policy also applies to a new issuer and subject pair. |
-| `resume()` | `Optional<SignIn>` | Collect a pending OIDC result once. `None` means there is no result to collect. |
-| `sign_in_with_passkey()` | `SignIn` | Ask the platform authenticator for proof. |
-| `reauthenticate()` | `SignIn` | Ask the host for proof, or pass `password:` or `provider:` explicitly. |
-| `link_provider(provider:)` | `SignIn` | Verify the provider identity while signed in. Matching email addresses never link accounts automatically. |
-| `unlink_provider(provider:)` | `Unit` | Keep another sign-in method available. |
-| `request_password_reset(email:)` | `Unit` | Ask for the reset code without disclosing account existence. |
-| `reset_password(code:, password:)` | `Unit` | Supply the complete emailed code on the initiating client, then sign in again. |
-| `change_password(current:, new_password:)` | `Unit` | Supply the current password. A successful change revokes sessions. |
-| `sessions()` | `Array<DeviceSession>` | Each entry has a public `id`, `label`, `last_active_ms` and `current` flag. |
-| `revoke_session(id)`, `sign_out()`, `sign_out_all()` | `Unit` | Revoke an owned device session, this session or every session for this account. |
+To combine login and proof consumption, pass a staged batch to `sessions.start(subject, changes: batch)?` or `store.rotate(previous, next, changes: batch)?`. The helper **commits** that batch along with the new session. Do not commit it again. Use `active.revoke(~batch)?` to check and remove an observed record in the same transaction. After commit, clear the old cookie when it is not being replaced.
 
-In a browser, `Redirecting { location }` means the host has started navigation. Call `resume()` on return before resolving the viewer. The native client can complete authorization, callback and resumption in one call via its `UserAgent`. The noninteractive native client returns `Unsupported` for interactions that require a user interface. Both clients need platform support for passkeys and a host callback for the no-argument form of `reauthenticate()`.
+The [HTTP fixture](../../tests/integration/fixtures/auth/http.voyd) demonstrates both second-factor login and step-up for a sensitive operation. A password step issues only a short-lived ticket with its own cookie, subject and collection. A successful TOTP step checks the member and factor revisions, consumes the ticket, updates the factor and starts the session atomically. A separate API key repository demonstrates issuing and revoking bearer credentials without accepting a session cookie as bearer authorization.
 
-## MFA
+Logout revokes the presented session. A separate password request with valid credentials can still start a fresh session. If logout must also cancel concurrent password checks, bind them to a browser-specific record before verification, change its revision on logout, and include the original revision in the admission batch. Cancel any pending passkey and OIDC ceremonies explicitly.
 
-`VerifyFactor { challenge }` and `EnrollFactor { challenge }` carry an ID, permitted `methods` and expiration time in milliseconds. Offer only the listed methods. A pending challenge gives no application access. Complete it on the initiating client.
+## Proofs and limits
 
-| Call in `pkg::auth::mfa` | Success value | Use |
-| --- | --- | --- |
-| `begin_totp()` | `TotpSetup` | Display `uri` locally so the user can set up an authenticator. |
-| `confirm_totp(setup_id:, code:)` | `Enrollment` | Pass the setup's `setup_id` and the first authenticator code. Keep codes as strings to preserve leading zeros. |
-| `enroll_passkey(label:)` | `Enrollment` | Register a platform credential. |
-| `verify_totp(challenge_id:, code:)`, `verify_passkey(challenge_id:)` | `SignIn` | Use `challenge.id` to finish sign-in or verify a particular action. |
-| `use_recovery_code(challenge_id:, code:)` | `SignIn` | Consume a single-use recovery code and follow the replacement enrollment flow. |
-| `factors()` | `Array<Factor>` | Each factor has an `id`, `kind`, `label` and `created_at_ms`. |
-| `regenerate_recovery_codes()` | `Array<String>` | Replace the previous set and show the new codes once. |
-| `remove_factor(id)` | `Unit` | Remove a factor subject to verification and the minimum factor policy. |
+- `challenge::collection<T>(name).start(subject, purpose: purpose, device: device, ttl: ttl, attempts: attempts)` returns a ticket and a six-digit code. Return the ticket to the initiating client and send the code through an independent channel. Bind `device` to a server-verified session or browser binding, never a caller-selected field. Use `consume(ticket, code, purpose: purpose, device: device)` once. For a reset, call `verify`, stage `proof.redeem(~batch)?` alongside replacing the password, check the original account revision and commit before reporting success. Cancel with `cancel`. A failed or interrupted attempt may spend one slot. A new code needs a new challenge.
+- `totp::begin(issuer: issuer, label: label, binding: binding, ttl: ttl)` returns a one-time provisioning URI and a sealed pending record. Bind it to the authorized subject and persist it with `totp::pending_codec()`. Call `totp::confirm(pending, code, binding: binding)`, check live authorization and atomically remove the pending revision and insert the factor with `totp::codec()`. `totp::verify(factor, code)` returns a replacement factor. Commit it against the observed revision with the protected change. Six-digit SHA-1 codes use 30-second steps with one step of skew in either direction. The first proof is consumed too. [RFC 6238](https://www.rfc-editor.org/rfc/rfc6238.html#section-5.2)
+- `recovery::collection(name).replace(owner, count: n)` inserts the initial set and returns raw recovery codes. Supply the revision from `load` when replacing a prior set. Use `consume(owner, candidate)` or `redeem(~batch, owner, candidate)` for one-time use. Use `generate`, `verify` and `stage` for custom transactions. Only one mutation per set is allowed in a batch. To consume multiple codes together, call `verify` on the previous returned record for each code, then stage the result once with the original revision.
+- `rate_limit::collection(name, limit: n, interval: duration).take(key)?` charges a slot in a fixed window. Apply account and caller limits before expensive checks and throttle challenge issuance separately. A window may burst around its boundary. Bound key creation and clean up old rows. Use a shared transactional store across instances.
 
-After enrollment, show any `recovery_codes` once and continue with `next`. An `AuthError::StepUpRequired { challenge }` asks for proof for a specific action. Complete the challenge and ask the user to retry that action explicitly. Recovery codes cannot approve a sensitive action.
+## Passkeys
 
-## HTTP routes
+Configure `relyingParties` as an array of named exact origins, for example `[{"name":"journal","origin":"https://journal.example"}]` in the adapter file. The RP ID is the hostname. Use `--request-grant auth.passkey`, `auth.token`, `time.clock` and collection read/write grants. Grant the same origin in the web policy and include `__Host-journal-passkey` in `credentialCookies` in addition to any session cookie. The web host requires a protected write for each step.
 
 ```voyd
-use pkg::auth
-use pkg::web::all
+use pkg::auth::passkey
 
-pub fn main(): HttpServer -> void
-  serve(port: 3000) do:
-    auth::web::routes(
-      prefix: "/auth",
-      registration: auth::Registration::Open {},
-      mfa: auth::MfaPolicy::Required {}
-    )
-
-    get("/me") do:
-      auth::web::signed_in do(actor):
-        json({ user_id: actor.user_id() })
-
-    post("/export") do:
-      auth::web::require_recent_mfa(action: "export_data") do(actor):
-        json({ authorized_user: actor.user_id() })
+let keys = passkey::collection<String>(
+  relying_party: "journal",
+  credentials: "registered_keys",
+  pending: "pending_assertions"
+)
 ```
 
-Calling `routes()` with no arguments selects `/auth`, `Closed` registration and `Required` MFA. Use `Open`, `InviteOnly` or `Closed` for registration. The stricter of the route and host registration settings applies. **The MFA settings must match.** Both default to required. To allow optional enrollment, set `mfa: auth::MfaPolicy::Optional {}` on the route and `"mfa": "optional"` in the host configuration. Match the route prefix to both the host configuration and client base path.
+Generate a stable public handle per member and RP with `passkey::user_handle()`. Never use a secret or personally identifying information. From a live authorized session call `keys.begin_enrollment(id, handle: handle, label: label, display_name: display, binding: active.key)`. Give the options to `passkey::create` in the browser. On return, revalidate the session. Stage `keys.enroll(~batch, proof, binding: active.key)?` with `active.check(~batch)?` and the member revision, then commit. Unique insertion prevents silently reassigning an enrolled key. Use `load(id)` to check ownership before `revoke(~batch, id, revision: revision)`.
 
-Choose a fixed action name for each protected operation. The service reserves names beginning with `auth.`. For unsafe methods on application routes, send the same-origin credentials and `X-Voyd-CSRF: 1` header expected by the host. Every `require_recent_mfa` request also needs the configured Origin and CSRF header. Use a POST endpoint for browser step-up, including sensitive reads. Guard callbacks run only after verification. Use `actor.user_id()` to enforce ownership and application-specific permissions.
+For discoverable sign-in return `keys.begin()` to the client. Send the result of `passkey::get(options)` back to the application. For a standalone assertion `keys.finish(proof)` verifies and updates the credential. To create a session, use `let id = keys.verify(~batch, proof)?`, check the current member and stage its revision check, then call `sessions.start(subject, changes: batch)?`. A concurrent credential revocation conflicts with admission. For a second factor use a non-empty, action-specific binding on both steps and stage `keys.verify(~batch, proof, binding: binding)` alongside the operation. Check the returned subject before commit. Both enrollment and authentication require user verification. Ceremonies last two minutes and are consumed even on a failed proof. The browser grant is `browserAuthenticator()` from `@voyd-lang/sdk/auth/browser`. It requires the secure top-level page, WebAuthn JSON parsing APIs and a discoverable authenticator. It does no networking.
 
-Missing sessions return HTTP 401. Forbidden requests return 403. A 403 with a JSON `StepUpRequired` error contains a challenge, while an ordinary denial has none. An unavailable identity service returns 503. To customize these responses, use `auth::server::current_user()` for `Result<Optional<Principal>, AuthFailure>` and `auth::server::recent_mfa(action:)` for `Result<Principal, AuthError>`.
+For logout, call `keys.cancel()?` before `sessions.end()`. A new ceremony in that browser or explicit cancellation invalidates both pending and verified attempts up to the transaction that consumes them. The helper spends the challenge before verification and leaves an empty marker until commit. Purge expired pending records and markers left by failures or disconnects.
 
-## Custom server handlers
+Both verifiers accept only `none` attestation with an empty attestation statement. Both check the credential type, algorithm and key material before storing it. No manufacturer or device trust is asserted. The browser and verifier must support the selected algorithm. The native adapter offers ES384, RS256 and ES256. Node uses the algorithms offered by its installed SimpleWebAuthn and WebCrypto versions. The browser permits discoverable assertions without extensions. Registration accepts the credential property request and user verification protection settings emitted by the server adapters. Operations that write authenticator data or change the RP ID require a different, explicitly reviewed integration.
 
-The built-in routes handle serialization, passkey ceremonies and OIDC callbacks. To implement a custom endpoint, run one typed operation inside `auth::server::handle`. The bundled host permits one `AuthService` operation per request. The callback uses the current request and the policy supplied in server code.
+The server capability `platform::Passkeys` can also verify caller-supplied records. Keep state on the server, terminate each challenge once and use conditional updates for credential state. The serialized protocol material carries a format marker and is specific to the verifier library. Keep a deployment on one verifier implementation or provide a reviewed migration before switching. [WebAuthn verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
+
+## OpenID Connect
+
+Use a confidential authorization-code client with a distinct registered callback per provider. The host pins all endpoints and the public application origin. Set `--request-grant auth.oidc`, `auth.token`, `time.clock` and your collection grants. OIDC grants are available only directly on HTTP requests. In the web policy, include `"origin": "https://journal.example"` and `"navigationCookies": ["__Host-company-oidc"]`. Grant `redirects` for your local success redirect and a separate session cookie in `credentialCookies` if needed. The navigation cookie name uses the configured provider name between `__Host-` and `-oidc`.
+
+In the private adapter file supply a random `key` as described below and a `providers` array. Replace each placeholder with a value registered with the issuer. Never grant guest filesystem access to this file.
+
+```json
+{
+  "key": "<32 random bytes in unpadded base64url>",
+  "providers": [{
+    "name": "company",
+    "issuer": "https://login.example",
+    "clientId": "journal",
+    "clientSecret": "<client secret>",
+    "authorizationUrl": "https://login.example/authorize",
+    "tokenUrl": "https://login.example/token",
+    "jwksUrl": "https://login.example/keys",
+    "redirectUri": "https://journal.example/login/company/return"
+  }]
+}
+```
 
 ```voyd
-use pkg::auth
-use pkg::auth::{ AuthError, AuthService, SignIn }
+use pkg::auth::oidc
+use std::storage
 
-pub fn login(email: String, password: String): AuthService -> Result<SignIn, AuthError>
-  auth::server::handle(
-    registration: auth::Registration::Closed {},
-    mfa: auth::MfaPolicy::Required {}
-  ) do:
-    auth::sign_in(identifier: email, password: password)
+let company = oidc::provider("company")
+let flows = storage::collection<oidc::Flow>("pending_sso", codec: oidc::flow_codec())
+let directory = storage::collection<String>("company_members")
 ```
 
-The bundled service checks the request method and path. Mount this handler at `POST /auth/sign_in` when using the default prefix. Each action uses its function name under that prefix, except for `POST /auth/signup`, `POST /auth/signup/complete` and `GET /auth/oidc/:provider/callback`. Passkey adapters start a ceremony at `POST /auth/passkey_start` before submitting the platform result. The built-in POST endpoints use JSON envelopes with a string `payload` for encoded arguments and a string `result` for the encoded Voyd result. Session cookies and callback redirects are applied by the host.
+On a GET, return the successful response from `company.begin(flows, callback: "/login/company/return")` unchanged. The callback GET takes `req: { query: oidc::Callback }`. For identity verification alone, `let identity = company.finish(flows, req.query)?` consumes the flow. Its cancellation window ends when that transaction commits. For sign-in use `let proof = company.verify(flows, req.query)?` and `let identity = proof.identity`. Fetch the mapping with `directory.get_versioned(identity.key())?`. Stage `proof.redeem(~batch)?` and revision checks on the mapping and member. Call `sessions.start(subject, changes: batch)?` once. Logout, unlinking and membership changes can prevent admission until that commit.
+
+Use `identity.key()` for the directory lookup. The key is unpadded base64url of SHA-256 over the UTF-8 bytes of `voyd.auth.identity.v2`, a zero byte, the exact verified issuer, a zero byte and the subject. Use only the verified issuer and subject when linking, with fresh proof of the existing account. Never link by an email claim. Apply membership, authorization and any issuer-specific MFA requirements to the verified identity. `auth_time_ms`, optional `acr` and the `amr` array are evidence, with no built-in definition of MFA. The [callback fixture](../../tests/integration/fixtures/auth/oidc.voyd) demonstrates prelinked accounts. Its directory setup route is strictly test-only.
+
+A flow lasts five minutes. The adapter seals state, nonce and the PKCE verifier and binds the callback to a Secure, HttpOnly, SameSite=Lax cookie. Starting another flow in that browser for the same provider invalidates the earlier one. Duplicate, empty or malformed cookie fields deny navigation and cancellation. Clean absence permits idempotent logout. The helper spends the verifier before the network exchange. On a protected logout call `company.cancel(flows)?` for each configured provider before `sessions.end()` to cancel pending or in-flight sign-in. If verification succeeds but admission is denied, the pending marker contains no verifier and must be cleaned up on expiry. A cancelled caller or a failed exchange must start again. Purge expired flow records, including spent markers left by disconnects. If policy changes while a request is in flight, recheck the current policy and any account revisions before admission.
+
+The supported profile uses HTTPS, query response mode, `openid` scope, S256 PKCE, `client_secret_basic`, RS256 and one audience. The provider must honor `max_age=300` and supply a recent `auth_time`. RSA signing keys must be at least 2048 bits and permit verification when `key_ops` is present. See [RFC 7518 §3.3](https://www.rfc-editor.org/rfc/rfc7518.html#section-3.3) and [RFC 7517 §4.3](https://www.rfc-editor.org/rfc/rfc7517.html#section-4.3). No endpoint discovery, redirect following or arbitrary network access is granted. Provider URLs cannot include credentials, query strings or fragments. Use the exact callback route, with no trailing slash except at the root. A private issuer may specify its own PEM trust root as `caPem`. HTTP localhost is allowed only for the application callback in development. See [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) and [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html#section-2.1.1).
+
+## Host access
+
+Select only needed grants. A configuration file alone grants nothing.
+
+| CLI grant | Operation |
+| --- | --- |
+| `auth.password` | Hash, verify and check for upgrade. Individual suffixes are `.hash`, `.verify` and `.needs_rehash`. |
+| `auth.random`, `auth.lookup`, `auth.token` | Generate, digest or both |
+| `auth.oidc` | Request-local bound authorization code flow and verified identity |
+| `auth.passkey` | Discoverable WebAuthn registration and verification |
+| `auth.codes`, `auth.totp` | Keyed codes and sealed authenticator credentials |
+| `time.clock` | Wall and monotonic clocks |
+| `storage.collection` | Selected rows in the application store |
+
+For keyed operations pass `--auth-adapters /private/adapters.json` with a `key` field holding exactly 32 random bytes encoded as unpadded base64url. Keep it outside application files and filesystem grants. Store the key separately from backups of encrypted data and retain it through restores. Changing the root key invalidates outstanding verifiers and sealed credentials. Use separate keys for separate deployments. The CLI links the optional native adapters when selected. For Node embedding import `passwordGrant`, `tokenGrants`, `codeGrant`, `totpGrant` and `passkeyGrant` from `@voyd-lang/sdk/auth`. Pass `oidcGrants(key, providers)` from the same entry point as the SDK's `requestGrants` callback. Each adapter is independent.
+
+## Errors
+
+`auth::Error` distinguishes `Rejected`, `Forbidden`, `RateLimited`, `Unavailable`, `Cancelled`, `InvalidInput`, `InvalidRecord`, `Expired` and `Replayed`. Collection helpers also return `storage::StorageError`. Treat a revision conflict as a requirement to re-read and authorize again. Never automatically replay a failed sensitive operation. A missing grant is a host policy error. Keep diagnostics and authentication material private.
+
+## Migration
+
+The old executable, `--auth` policy, client dispatcher and predefined HTTP routes have been removed. The v1 operation IDs and signatures remain reserved for existing embedders. Old programs need their old host implementation until recompiled. Configure grants explicitly and implement routes, registration rules, delivery and account linking in your application. Take a consistent offline backup before moving records. Import only verified account mappings and supported PHC verifiers through a reviewed application migration. Test them against a copy. Revoke legacy sessions and outstanding proofs, arrange re-enrollment for incompatible factor records and keep a rollback copy offline. Never open the legacy private service directory as an application collection database.

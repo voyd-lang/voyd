@@ -8,7 +8,7 @@ let capabilities;
 beforeAll(async () => {
   const compiled = await compileGrantDeclarations();
   definition = compiled.definition;
-  capabilities = compiled.program.capabilities;
+  capabilities = compiled.capabilities;
   policyModel(definition, capabilities);
 });
 

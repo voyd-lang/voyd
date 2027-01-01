@@ -1,0 +1,214 @@
+//! Applications may persist Record<T> under issued.key in any repository.
+//! Neither the raw credential nor a password is part of the record.
+
+use super::{ lifetime, token }
+use super::platform::{ Error, Random, Lookup }
+use std::time::{ Duration, Clock }
+use std::storage
+use pkg::web::{ Authorization, CredentialRead, CredentialWrite, WebError }
+
+pub obj Record<T> { subject: T, issued_at_ms: i64, expires_at_ms: i64 }
+pub obj Issued<T> { key: String, record: Record<T>, priv secret: String }
+
+pub type Issue = Random & Lookup & Clock
+pub type Failure = Error | storage::StorageError
+
+pub fn issue<T>(subject: T, { ttl: Duration }): Issue -> Result<Issued<T>, Error>
+  let issued_at_ms = lifetime::now()
+  let expires_at_ms = lifetime::expires(issued_at_ms, ttl)?
+  let issued = token::issue(purpose: "session")?
+  let record = Record<T> { subject, issued_at_ms, expires_at_ms }
+  Ok { value: Issued<T> { key: issued.key, record, secret: issued.credential } }
+
+/// Expired, malformed and future-dated records never authenticate.
+pub fn validate<T>(record: Record<T>): Clock -> Optional<T>
+  if not lifetime::valid(record.issued_at_ms, record.expires_at_ms):
+    return None {}
+  Some { value: record.subject }
+
+/// The only public session credential transports are explicit. Cookie reads
+/// return a digest. Malformed credentials are treated as missing.
+pub obj Cookie { priv name: String }
+pub obj Bearer {}
+
+pub fn credential(name: String) -> Cookie
+  Cookie { name }
+
+pub fn bearer() -> Bearer
+  Bearer {}
+
+fn denied(reason: WebError) -> Error
+  match reason
+    Denied: Error::Forbidden {}
+    else: Error::Unavailable {}
+
+fn lookup(raw: Optional<String>): Lookup -> Result<Optional<String>, Error>
+  match raw
+    None: Ok { value: None {} }
+    Some { value }:
+      match token::lookup(value, purpose: "session")
+        Ok { value: key }: Ok { value: Some { value: key } }
+        Err { error: Rejected }: Ok { value: None {} }
+        Err { error }: Err { error }
+
+impl Cookie
+  fn lookup(self): (CredentialRead, Lookup) -> Result<Optional<String>, Error>
+    let raw = CredentialRead::get(self.name).map_error(denied)?
+    lookup(raw)
+
+  fn check(self): CredentialWrite -> Result<Unit, Error>
+    CredentialWrite::check(self.name).map_error(denied)
+
+  fn send<T>(self, issued: Issued<T>): (CredentialWrite, Clock) -> Result<Unit, Error>
+    let at = lifetime::now()
+    let deadline = issued.record.expires_at_ms
+    if at < issued.record.issued_at_ms or at >= deadline:
+      return Err { error: Error::Expired {} }
+    let ms = deadline - at
+    if ms > 2147483647000i64:
+      return Err { error: Error::InvalidInput {} }
+    let age = to_i32((ms + 999i64) / 1000i64)
+    CredentialWrite::set(self.name, issued.secret, age).map_error(denied)
+
+  fn clear(self): CredentialWrite -> Result<Unit, Error>
+    CredentialWrite::clear(self.name).map_error(denied)
+
+impl Bearer
+  /// Read a single Authorization field. Reject multiple values and schemes.
+  fn lookup(self): (Authorization, Lookup) -> Result<Optional<String>, Error>
+    match Authorization::get()
+      None: Ok { value: None {} }
+      Some { value }:
+        let parts = value.split(on: " ")
+        if parts.len() != 2 or not bearer_scheme(parts.at(0).to_string()):
+          return Err { error: Error::Rejected {} }
+        lookup(Some { value: parts.at(1).to_string() })
+
+  /// Deliver once to a trusted API client over TLS in a non-cacheable reply.
+  fn send<T>(self, issued: Issued<T>): Clock -> Result<String, Error>
+    if validate(issued.record) is None:
+      return Err { error: Error::Expired {} }
+    Ok { value: issued.secret }
+
+fn bearer_scheme(name: String) -> bool
+  if name.byte_len() != 6:
+    return false
+  var i = 0
+  while i < 6:
+    let byte = name.byte_at(i) ?? 0
+    let lower = "bearer".byte_at(i) ?? 0
+    if byte != lower and byte != lower - 32:
+      return false
+    i += 1
+  true
+
+/// Optional persistence helper. Application-defined subject fields included
+/// in the default codec must be public data fields.
+pub obj Sessions<T> { priv records: storage::Collection<Record<T>> }
+
+pub fn collection<T>(name: String, { codec: storage::Codec<Record<T>> = storage::msgpack<Record<T>>() }) -> Sessions<T>
+  Sessions<T> { records: storage::collection<Record<T>>(name, codec: codec) }
+
+pub obj Active<T> {
+  subject: T,
+  key: String,
+  priv records: storage::Collection<Record<T>>,
+  priv revision: String,
+  priv expires_at_ms: i64,
+  priv issued_at_ms: i64
+}
+
+impl<T> Active<T>
+  /// Stage the observed session revision in the caller's protected write.
+  fn check(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
+    if not lifetime::valid(self.issued_at_ms, self.expires_at_ms):
+      return Err { error: Error::Expired {} }
+    batch.check_revision(self.records, self.key, self.revision)?
+    Ok { value: Unit {} }
+
+  /// End exactly the observed login as part of a caller-owned transaction.
+  /// Clear its transport after commit when it will not be replaced.
+  fn revoke(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
+    if not lifetime::valid(self.issued_at_ms, self.expires_at_ms):
+      return Err { error: Error::Expired {} }
+    batch.remove_if_revision(self.records, self.key, revision: self.revision)?
+    Ok { value: Unit {} }
+
+impl<T> Sessions<T>
+  fn find(self, key: String): (storage::CollectionRead, Clock) -> Result<Optional<Active<T>>, Failure>
+    let found = self.records.get_versioned(key)?
+    match found
+      None: Ok { value: None {} }
+      Some { value: row }:
+        let record = row.value
+        if validate(record) is None:
+          return Ok { value: None {} }
+        let active = Active<T> {
+          subject: record.subject, key, records: self.records, revision: row.revision,
+          expires_at_ms: record.expires_at_ms, issued_at_ms: record.issued_at_ms
+        }
+        Ok { value: Some { value: active } }
+
+  fn revoke(self, key: String): storage::CollectionWrite -> Result<Unit, Failure>
+    self.records.remove(key)?
+    Ok { value: Unit {} }
+
+  /// Insert first so even a credential collision cannot replace a session.
+  /// Commit any supplied application checks and proof consumption in the
+  /// same transaction. Never retry a failed admission automatically.
+  fn rotate(self, previous: Optional<String>, next: Issued<T>, { changes: storage::Batch = storage::Batch() }): (storage::CollectionRead, storage::CollectionWrite, Clock) -> Result<Unit, Failure>
+    var batch = changes
+    batch.insert(self.records, next.key, next.record)?
+    match previous
+      None: void
+      Some { value: key }:
+        match self.records.get_versioned(key)?
+          None: void
+          Some { value: row }:
+            batch.remove_if_revision(self.records, key, revision: row.revision)?
+    if validate(next.record) is None:
+      return Err { error: Error::Expired {} }
+    batch.commit()?
+    Ok { value: Unit {} }
+
+pub obj CookieSessions<T> { priv store: Sessions<T>, priv transport: Cookie, priv ttl: Duration }
+
+pub fn cookie<T>(store: Sessions<T>, { name: String, ttl: Duration }) -> CookieSessions<T>
+  CookieSessions<T> { store, transport: credential(name), ttl }
+
+pub type Read = CredentialRead & Lookup & storage::CollectionRead & Clock
+pub type Start = Read & CredentialWrite & Random & storage::CollectionWrite
+
+impl<T> CookieSessions<T>
+  /// Includes changes in the session transaction, then stages the cookie.
+  fn start(self, subject: T, { changes: storage::Batch = storage::Batch() }): Start -> Result<Unit, Failure>
+    self.transport.check()?
+    if self.ttl.as_millis() > 2147483647000i64:
+      return Err { error: Error::InvalidInput {} }
+    let previous = self.transport.lookup()?
+    let issued = issue(subject, ttl: self.ttl)?
+    self.store.rotate(previous, issued, changes: changes)?
+    self.transport.send(issued)?
+    Ok { value: Unit {} }
+
+  fn active(self): Read -> Result<Optional<Active<T>>, Failure>
+    match self.transport.lookup()?
+      None: Ok { value: None {} }
+      Some { value: key }: self.store.find(key)
+
+  fn current(self): Read -> Result<Optional<T>, Failure>
+    let active = self.active()?
+    Ok { value: active.map((row) => row.subject) }
+
+  fn require(self): Read -> Result<Active<T>, Failure>
+    match self.active()?
+      Some { value }: Ok { value }
+      None: Err { error: Error::Rejected {} }
+
+  fn end(self): (CredentialRead, CredentialWrite, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
+    self.transport.check()?
+    match self.transport.lookup()?
+      Some { value: key }: self.store.revoke(key)?
+      None: void
+    self.transport.clear()?
+    Ok { value: Unit {} }

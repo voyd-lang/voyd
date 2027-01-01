@@ -3,6 +3,7 @@ import { Worker } from "node:worker_threads";
 import { grant, PersistentRead, PersistentWrite } from "@voyd-lang/sdk/grants";
 import {
   collectionNames,
+  defineStorageProvider,
   failure,
   memoryStorage,
   validateNamespace,
@@ -26,9 +27,10 @@ export async function openLmdbCollections({
     collections: allowed,
   });
   const memory = memoryStorage({ namespace, collections: [] });
-  return {
-    read: { get: client.bind("get"), scan: client.bind("scan") },
-    write: { commit: client.bind("commit") },
+  return defineStorageProvider({
+    get: client.bind("get"),
+    scanVersioned: client.bind("scanVersioned"),
+    commit: client.bind("commit"),
     persistent: [
       grant.capability(PersistentRead, { get: client.bind("persistentGet") }),
       grant.capability(PersistentWrite, {
@@ -40,7 +42,7 @@ export async function openLmdbCollections({
     async close() {
       await Promise.all([client.close(), memory.close()]);
     },
-  };
+  });
 }
 
 export type { LmdbOptions, LmdbStorage };

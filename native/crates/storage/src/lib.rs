@@ -36,6 +36,7 @@ const OPERATIONS: &[&str] = &[
     "voyd.std.storage.persistent.remove",
     "voyd.std.storage.collection.get",
     "voyd.std.storage.collection.scan",
+    "voyd.std.storage.collection.scan_versioned",
     "voyd.std.storage.collection.commit",
 ];
 
@@ -46,23 +47,31 @@ struct Provider {
     namespace: String,
     collections: HashSet<String>,
     temporary: Backend,
-    durable: Backend,
+    durable: Box<dyn Database>,
 }
 
 impl Storage {
     /// Private in-memory storage, shared only with clones of this instance.
     pub fn memory(namespace: &str, collections: &[String]) -> Result<Self> {
-        Self::new(namespace, collections, None)
+        Self::custom(namespace, collections, || Ok(Box::new(Backend::memory())))
     }
 
     /// Open a dedicated, host-owned local directory. Only LMDB may modify its
     /// database and lock files. Share one environment per path in a process.
     /// The Node LMDB engine has an incompatible file format. Use separate paths.
     pub fn lmdb(path: &Path, namespace: &str, collections: &[String]) -> Result<Self> {
-        Self::new(namespace, collections, Some(path))
+        Self::custom(namespace, collections, || {
+            Ok(Box::new(Backend::lmdb(path)?))
+        })
     }
 
-    fn new(namespace: &str, collections: &[String], path: Option<&Path>) -> Result<Self> {
+    /// Host validation, partitioning, revisions and temporary storage stay the
+    /// same for a linked database. Only the physical transaction layer varies.
+    pub fn custom(
+        namespace: &str,
+        collections: &[String],
+        open: impl FnOnce() -> Result<Box<dyn Database>>,
+    ) -> Result<Self> {
         ensure!(
             (1..=MAX_NAMESPACE).contains(&namespace.len()),
             "Expected a namespace of 1 to {MAX_NAMESPACE} UTF-8 bytes"
@@ -74,10 +83,7 @@ impl Storage {
                 "Expected unique collection names of 1 to {MAX_COLLECTION} UTF-8 bytes"
             );
         }
-        let durable = match path {
-            Some(path) => Backend::lmdb(path)?,
-            None => Backend::memory(),
-        };
+        let durable = open()?;
         Ok(Self(Arc::new(Provider {
             namespace: namespace.to_owned(),
             collections: allowed,
@@ -124,7 +130,7 @@ impl Storage {
 }
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
-enum Failure {
+pub enum Failure {
     Unavailable,
     Denied,
     QuotaExceeded,
@@ -136,7 +142,21 @@ enum Failure {
     Failed,
 }
 
-type Outcome<T> = Result<T, Failure>;
+pub type Outcome<T> = Result<T, Failure>;
+
+pub type Visitor<'a> = dyn FnMut(&[u8], &[u8]) -> Outcome<bool> + 'a;
+
+/// Synchronous, ordered database primitives. The host runs them on blocking
+/// workers. Each method must use one consistent snapshot. Keys are partitioned
+/// opaque bytes, and must be ordered lexicographically without normalization.
+pub trait Database: Send + Sync {
+    fn get(&self, key: &[u8]) -> Outcome<Option<Vec<u8>>>;
+    /// Visit [low, high) in the requested order until the visitor returns false.
+    fn scan(&self, low: &[u8], high: &[u8], reverse: bool, visit: &mut Visitor<'_>) -> Outcome<()>;
+    /// Atomically check all original revisions then apply writes in order.
+    /// A failed check or insert must roll back every change.
+    fn commit(&self, batch: Batch) -> Outcome<()>;
+}
 
 impl Provider {
     fn run(&self, operation: &str, args: &[Value]) -> Outcome<Value> {
@@ -153,7 +173,10 @@ impl Provider {
                     }
                 }
             }
-            ("collection.scan", [Value::String(name), query]) => self.scan(name, query),
+            ("collection.scan", [Value::String(name), query]) => self.scan(name, query, false),
+            ("collection.scan_versioned", [Value::String(name), query]) => {
+                self.scan(name, query, true)
+            }
             ("collection.commit", [Value::Array(changes)]) => {
                 let batch = self.prepare(changes)?;
                 self.durable.commit(batch)?;
@@ -161,8 +184,8 @@ impl Provider {
             }
             (_, [Value::String(key), rest @ ..]) => {
                 let (area, method) = operation.split_once('.').ok_or(Failure::Failed)?;
-                let backend = match area {
-                    "persistent" => &self.durable,
+                let backend: &dyn Database = match area {
+                    "persistent" => self.durable.as_ref(),
                     "temporary" => &self.temporary,
                     _ => return Err(Failure::Failed),
                 };
@@ -172,6 +195,9 @@ impl Provider {
                         return match backend.get(&key)? {
                             None => Ok(json!({"$variant":"None"})),
                             Some(bytes) => {
+                                if bytes.len() > MAX_VALUE {
+                                    return Err(Failure::LimitExceeded);
+                                }
                                 let text = String::from_utf8(bytes).map_err(|_| Failure::Failed)?;
                                 Ok(json!({"$variant":"Some", "value":text}))
                             }
@@ -281,15 +307,25 @@ impl Provider {
 }
 
 #[derive(Default)]
-struct Batch {
-    checks: Vec<(Vec<u8>, String)>,
-    writes: Vec<Write>,
+pub struct Batch {
+    pub checks: Vec<(Vec<u8>, String)>,
+    pub writes: Vec<Write>,
 }
 
-struct Write {
-    key: Vec<u8>,
-    data: Option<Vec<u8>>,
-    insert: bool,
+pub struct Write {
+    pub key: Vec<u8>,
+    /// None means delete. Persist Some bytes verbatim, including any revision.
+    pub data: Option<Vec<u8>>,
+    pub insert: bool,
+}
+
+/// Apply a Batch precondition to the raw value read in the write transaction.
+pub fn check_revision(bytes: Option<&[u8]>, expected: &str) -> Outcome<()> {
+    if revision_hex(record(bytes.ok_or(Failure::Conflict)?)?.0) == expected {
+        Ok(())
+    } else {
+        Err(Failure::Conflict)
+    }
 }
 
 fn revision_hex(revision: &[u8; REVISION]) -> String {

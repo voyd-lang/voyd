@@ -1,0 +1,137 @@
+//! Authorization code flow. No implicit account creation or linking. Use the
+//! verified issuer and subject together to look up an application identity.
+
+use super::{ token, lifetime }
+use super::platform::{ Error, OpenId, Lookup }
+pub use super::platform::Callback
+use std::storage
+use std::time::{ Clock, Duration }
+use pkg::web::{ Response, text }
+
+pub obj Provider { priv name: String }
+pub obj Flow { priv record: Stored }
+type Stored = { provider: String, started: i64, expires: i64, sealed: String }
+pub type Failure = Error | storage::StorageError
+pub type Begin = OpenId & Lookup & Clock & storage::CollectionWrite
+pub type Finish = Begin & storage::CollectionRead
+
+pub obj Identity {
+  issuer: String,
+  subject: String,
+  auth_time_ms: i64,
+  acr?: String,
+  amr: Array<String>,
+  priv lookup_key: String
+}
+
+impl Identity
+  fn key(self) -> String = self.lookup_key
+
+/// A verified external identity with a pending one-time admission.
+/// Do not grant access until the transaction containing redeem commits.
+pub obj Proof {
+  identity: Identity,
+  priv flows: storage::Collection<Flow>,
+  priv key: String,
+  priv revision: String,
+  priv started: i64,
+  priv expires: i64
+}
+
+impl Proof
+  /// Atomically consume this verification with directory and session changes.
+  fn redeem(self, ~batch: storage::Batch): Clock -> Result<Unit, Failure>
+    if not lifetime::valid(self.started, self.expires):
+      return Err { error: Error::Expired {} }
+    batch.remove_if_revision(self.flows, self.key, revision: self.revision)?
+    Ok { value: Unit {} }
+
+pub fn provider(name: String) -> Provider
+  Provider { name }
+
+pub fn flow_codec() -> storage::Codec<Flow>
+  storage::Codec<Flow> {
+    encode: (flow) => storage::msgpack<Stored>().encode(flow.record),
+    decode: (bytes) => storage::msgpack<Stored>().decode(bytes).map((record) => Flow { record })
+  }
+
+impl Provider
+  /// Persist the flow before publishing a binding or issuing the redirect.
+  fn begin(self, flows: storage::Collection<Flow>, { callback: String }): Begin -> Result<Response, Failure>
+    let started = lifetime::now()
+    let expires = lifetime::expires(started, Duration::from_secs(300i64))?
+    let opening = OpenId::prepare(self.name, callback)?
+    let key = token::lookup(opening.state, purpose: "oidc/" + self.name)?
+    let flow = Flow { record: { provider: self.name, started, expires, sealed: opening.sealed } }
+    var batch = storage::Batch()
+    batch.insert(flows, key, flow)?
+    match opening.previous
+      None: void
+      Some { value }:
+        let previous = token::lookup(value, purpose: "oidc/" + self.name)?
+        if previous == key:
+          return Err { error: Error::Unavailable {} }
+        batch.remove(flows, previous)?
+    batch.commit()?
+    OpenId::navigate(self.name, opening.sealed)?
+    Ok { value: text("", status: 303) }
+
+  /// Check the browser before spending the state. A duplicate, cancelled or
+  /// failed exchange cannot re-use it. Begin again after a provider failure.
+  fn verify(self, flows: storage::Collection<Flow>, query: Callback): Finish -> Result<Proof, Failure>
+    OpenId::check(self.name, query)?
+    let key = token::lookup(query.state, purpose: "oidc/" + self.name)?
+    let row = match flows.get_versioned(key)?
+      None: return Err { error: Error::Rejected {} }
+      Some { value }: value
+    let flow = row.value.record
+    if self.name != flow.provider:
+      return Err { error: Error::Forbidden {} }
+    if not lifetime::valid(flow.started, flow.expires):
+      return Err { error: Error::Expired {} }
+    if flow.sealed.is_empty():
+      return Err { error: Error::Rejected {} }
+    // Spend the verifier before network I/O. The empty marker can still be
+    // cancelled by logout or replaced by a new flow in this browser.
+    let marker = Flow { record: {
+      provider: self.name, started: flow.started, expires: flow.expires, sealed: ""
+    } }
+    flows.set_if_revision(key, marker, revision: row.revision)?
+    let pending = match flows.get_versioned(key)?
+      None: return Err { error: Error::Cancelled {} }
+      Some { value }: value
+    if not pending.value.record.sealed.is_empty():
+      return Err { error: Error::Cancelled {} }
+    let claims = match OpenId::redeem(self.name, flow.sealed, query)
+      Err { error }:
+        flows.remove_if_revision(key, revision: pending.revision)?
+        return Err { error }
+      Ok { value }: value
+    if not lifetime::valid(flow.started, flow.expires):
+      flows.remove_if_revision(key, revision: pending.revision)?
+      return Err { error: Error::Expired {} }
+    let identity = Identity {
+      issuer: claims.issuer, subject: claims.subject, lookup_key: claims.lookup_key,
+      auth_time_ms: claims.auth_time_ms, acr: claims.acr, amr: claims.amr
+    }
+    Ok { value: Proof {
+      identity, flows, key, revision: pending.revision, started: flow.started, expires: flow.expires
+    } }
+
+  /// Complete identity verification by itself. For session admission, use
+  /// verify and redeem the proof in the session's transaction instead.
+  fn finish(self, flows: storage::Collection<Flow>, query: Callback): Finish -> Result<Identity, Failure>
+    let proof = self.verify(flows, query)?
+    var batch = storage::Batch()
+    proof.redeem(~batch)?
+    batch.commit()?
+    Ok { value: proof.identity }
+
+  /// Call on a protected write to stop this browser's pending exchange.
+  fn cancel(self, flows: storage::Collection<Flow>): (OpenId, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
+    match OpenId::cancel(self.name)?
+      None: void
+      Some { value }:
+        let key = token::lookup(value, purpose: "oidc/" + self.name)?
+        flows.remove(key)?
+    Ok { value: Unit {} }

@@ -23,15 +23,10 @@ it("executes both installed bins with only package metadata, bin and dist", () =
   for (const file of [
     "Cargo.lock",
     "Cargo.toml",
-    "crates/auth/src/bin/voyd-auth.rs",
-    "crates/auth-client/README.md",
-    "crates/storage/src/lib.rs",
     "crates/image/build.rs",
     "crates/runner/src/main.rs",
-    "crates/runner/src/auth.rs",
     "crates/runner/src/policy/wire.rs",
     "crates/storage/src/lib.rs",
-    "crates/auth/src/lib.rs",
     "crates/web/src/generated.rs",
     "crates/runtime/src/standard.generated.json",
     "crates/runtime/src/grants/standard.rs",
@@ -40,6 +35,9 @@ it("executes both installed bins with only package metadata, bin and dist", () =
     expect(existsSync(join(dir, "dist/native", file)), file).toBe(true);
   }
   expect(existsSync(join(dir, "dist/native/target"))).toBe(false);
+  expect(
+    existsSync(join(dir, "dist/native/crates/auth/src/bin/voyd-auth.rs")),
+  ).toBe(false);
   const file = join(dir, "main.voyd");
   writeFileSync(
     file,

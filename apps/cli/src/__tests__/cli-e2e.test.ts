@@ -175,7 +175,7 @@ pub fn carry(packet: Packet) -> Packet = packet
     expect(JSON.parse(result.stdout)).toEqual(packet);
   });
 
-  it("selects storage separately from operation grants and keeps secrets out of parser errors", () => {
+  it("selects storage separately from operation grants and resolves trusted providers", () => {
     const source = join(cwd, "storage.voyd");
     const binary = join(cwd, "storage.wasm");
     const store = join(cwd, "storage.json");
@@ -220,24 +220,49 @@ test "start with fresh memory"
     expect(cli(["test", source, "--storage", store, ...use]).stdout).toContain(
       "passed 2, failed 0",
     );
-    const config = join(cwd, "auth.json");
-    writeFileSync(
-      config,
-      '{"path":"db","oidc":{"secret":"PRIVATE","secret":"PRIVATE"}}',
+    const provider = join(cwd, "node_modules", "demo-db");
+    mkdirSync(provider, { recursive: true });
+    symlinkSync(
+      join(repo, "node_modules", "@voyd-lang"),
+      join(cwd, "node_modules", "@voyd-lang"),
+      "junction",
     );
-    const denied = cli(["serve", binary, "--auth", config, "--debug"], 1);
-    expect(denied.stderr).toContain("Invalid authentication configuration");
-    expect(denied.stderr).not.toContain("PRIVATE");
+    writeFileSync(
+      join(provider, "package.json"),
+      JSON.stringify({
+        name: "demo-db",
+        type: "module",
+        exports: { "./backend": "./backend.js" },
+        voyd: { storage: { abi: 1, node: "./backend" } },
+      }),
+    );
+    writeFileSync(
+      join(provider, "backend.js"),
+      `
+      import { memoryStorage } from "@voyd-lang/sdk/storage";
+      export default function open(options) {
+        if (options.namespace !== "app") throw new Error("Wrong storage namespace");
+        return memoryStorage(options);
+      }
+    `,
+    );
     writeFileSync(
       store,
-      '{"provider":"lmdb","namespace":"app","collections":[],"path":"./db"}',
+      '{"provider":"package:demo-db","namespace":"app","collections":[]}',
     );
-    writeFileSync(config, '{"path":"db"}');
-    const overlap = cli(
-      ["serve", binary, "--auth", config, "--storage", store, ...use],
-      1,
+    expect(JSON.parse(cli([...run, ...use]).stdout)).toMatchObject({
+      value: { value: "dark" },
+    });
+    expect(cli([...run, ...read], 1).stderr).toContain(
+      "--grant storage.persistent.set",
     );
-    expect(overlap.stderr).toContain("separate directories");
+    writeFileSync(
+      store,
+      '{"provider":"package:../demo-db","namespace":"app","collections":[]}',
+    );
+    expect(cli([...run, ...use], 1).stderr).toContain(
+      "installed storage package name",
+    );
     const web = join(cwd, "web.json");
     writeFileSync(web, '{"headers":["Set-Cookie"]}');
     expect(cli(["serve", binary, "--web", web], 1).stderr).toMatch(/reserved/i);

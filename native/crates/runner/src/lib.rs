@@ -1,18 +1,47 @@
 //! Command support shared by the portable Wasm runner and embedded images.
 //! Embedders can supply their own capabilities and Tokio runtime directly.
-mod auth;
 mod policy;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
 use serde_json::Value;
 use std::{path::PathBuf, process::ExitCode};
-pub use voyd_runtime::{
-    Action, Adapter, AdapterGrant, Adapters, Grants, Registry, Runtime, VoydExit,
-};
+pub use voyd_runtime::{Action, Adapter, AdapterGrant, Adapters, Grants, Runtime, VoydExit};
 #[cfg(feature = "components")]
 pub use voyd_wasmtime::Portable;
 pub use voyd_wasmtime::{Collection, Guest, Program};
 pub use voyd_web::{Options as WebOptions, Web};
+
+type StorageFactory = fn(Option<&std::path::Path>) -> Result<Box<dyn voyd_storage::Database>>;
+
+/// Linked factories are inert until explicitly selected by a host config
+/// and at least one matching grant. Application code cannot register them.
+#[derive(Default)]
+pub struct Registry {
+    adapters: voyd_runtime::Registry,
+    storage: std::collections::HashMap<String, StorageFactory>,
+}
+
+impl Registry {
+    pub fn link_storage(&mut self, package: &str, open: StorageFactory) -> Result<()> {
+        ensure!(
+            !package.is_empty() && !self.storage.contains_key(package),
+            "Duplicate or empty storage provider"
+        );
+        self.storage.insert(package.to_owned(), open);
+        Ok(())
+    }
+}
+impl std::ops::Deref for Registry {
+    type Target = voyd_runtime::Registry;
+    fn deref(&self) -> &Self::Target {
+        &self.adapters
+    }
+}
+impl std::ops::DerefMut for Registry {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.adapters
+    }
+}
 
 #[derive(Parser)]
 #[command(about = "Run the embedded Voyd application")]
@@ -43,9 +72,6 @@ pub struct Options {
     /// Allow request cookies, response headers and redirects by policy.
     #[arg(long, requires = "serve")]
     web: Option<PathBuf>,
-    /// Bind an authentication service to HTTP requests.
-    #[arg(long, requires = "serve")]
-    auth: Option<PathBuf>,
     /// Publish the generated document at /openapi.json.
     #[arg(long, requires = "serve")]
     openapi: bool,
@@ -143,13 +169,9 @@ fn execute_with(
     let result = runtime.block_on(async move {
         let mut registry = Registry::default();
         install(&mut registry)?;
-        let auth = opts.auth.as_deref().map(auth::read).transpose()?;
-        let policy = opts.permissions.resolve(
-            &registry,
-            opts.serve,
-            opts.measure,
-            auth.as_ref().map(auth::Config::path),
-        )?;
+        let policy = opts
+            .permissions
+            .resolve(&registry, opts.serve, opts.measure)?;
         registry.check(program.metadata())?;
         let grants = policy.run;
         if opts.measure {
@@ -171,14 +193,12 @@ fn execute_with(
                 .transpose()?
                 .unwrap_or_default();
             web.validate()?;
-            let auth = auth.map(auth::Config::open).transpose()?;
             Some(Web::new(WebOptions {
                 host: opts.host,
                 port: opts.port,
                 client,
                 request,
-                request_grants: None,
-                auth,
+                request_grants: policy.request_grants,
                 web,
                 max_body_bytes: opts.max_body_bytes,
                 expose_openapi: opts.openapi,

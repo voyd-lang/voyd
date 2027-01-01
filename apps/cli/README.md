@@ -155,6 +155,10 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `storage.persistent.read`, `storage.persistent.write` | Get keys or set and remove keys in the selected namespace. |
 | `storage.temporary.read`, `storage.temporary.write` | The same operations in memory for this application session. |
 | `storage.collection.read`, `storage.collection.write` | Read records and scan pages or commit changes in the allowed collections. |
+| `auth.password` | Hash, verify or check whether a password hash needs an upgrade. |
+| `auth.token` | Generate secure random credentials and derive lookup digests. |
+| `auth.codes`, `auth.totp` | Issue and verify keyed codes, or enroll and verify authenticator factors. |
+| `auth.passkey`, `auth.oidc` | Provide WebAuthn or request-local OpenID Connect operations. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
 | `fs.read:content` | List `content` and read its immediate files. |
@@ -189,11 +193,29 @@ voyd serve src --storage storage.json --request-grant storage.collection.read
 voyd inspect src --request-grant storage.collection.scan
 ```
 
-Each of `storage.persistent`, `storage.temporary` and `storage.collection` grants its read and write groups together. For a single operation append `.get`, `.set` or `.remove` for keys, or `.get`, `.scan` or `.commit` for collections. The collection list restricts every read and write, including all changes in a batch. Use `[]` to allow only key storage. Key grants apply throughout the namespace.
+Each of `storage.persistent`, `storage.temporary` and `storage.collection` grants its read and write groups together. For a single operation append `.get`, `.set` or `.remove` for keys, or `.get`, `.scan`, `.scan_versioned` or `.commit` for collections. The collection list restricts every read and write, including all changes in a batch. Use `[]` to allow only key storage. Key grants apply throughout the namespace.
 
 The LMDB directory is relative to the configuration file unless absolute. Give Node and native application storage separate local directories. The LMDB engines use incompatible formats. Keep database directories outside guest filesystem grants. For an isolated in-memory store use `{"provider":"memory","namespace":"journal","collections":["posts"]}`. Omit `path` for memory.
 
 Both providers keep temporary keys in memory. Each run and each test gets a fresh temporary store. A listener shares one store across startup and all its requests. Use request authentication for user sessions. Never put session credentials in application storage.
+
+For an installed adapter, set `"provider": "package:@example/store"` in a **trusted** storage file. Package lookup starts beside that file. Only a selected storage grant opens the provider. Declare supported targets in the package manifest, for example
+
+```json
+{
+  "name": "@example/store",
+  "exports": { "./storage": "./dist/storage.js" },
+  "voyd": { "storage": { "abi": 1, "node": "./storage", "native": "./host/Cargo.toml" } }
+}
+```
+
+The Node export is a default [SDK storage factory](../../packages/sdk/README.md#storage-and-authentication). It receives the namespace, collection names and optional resolved path. A native crate uses the same [voyd-storage crate](../../native/crates/storage/src/lib.rs) as the runner and exports `pub fn storage(path: Option<&std::path::Path>) -> anyhow::Result<Box<dyn voyd_storage::Database>>`. The host partitions keys, creates revisions and runs the backend's snapshot reads and atomic commits on blocking workers. [The cross-host fixture](../../scripts/native/storage.mjs) shows a working implementation. Use `--include-storage @example/store` to link the package at native image build time. Select the same package and grant operations separately at run time. Both JavaScript and Rust providers, including build scripts, execute with host privileges. Review them before selecting them. Unsupported targets fail without falling back to another database.
+
+### Authentication adapters
+
+Install `@voyd-lang/auth` in the application. For hashing and verification alone, `voyd run src --grant auth.password` needs no listener, private configuration or database. Narrow this to `auth.password.verify` for a verifier. The CLI enables optional native adapters when selected. A native image still needs explicit grants when launched.
+
+On a server use `--request-grant` for each required operation or group. OIDC requires a direct request grant. For TOTP, short codes, passkeys or OIDC, pass `--auth-adapters /private/adapters.json` with only the needed keys, relying parties or provider endpoints. This file never grants operations. Use `--web web.json` for the public origin and exact cookie names. Select persistence separately with `--storage storage.json`. See [a complete server example](../../docs/architecture/storage-and-auth.md#grant-the-server-access) and the [adapter configuration](../../packages/auth/API.md#host-access).
 
 ### Streams, logging and exit status
 
@@ -342,18 +364,9 @@ Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limi
 {"cookies":["theme"],"headers":["X-Request-ID"],"redirects":true}
 ```
 
-This lets handlers read, set and remove the `theme` cookie, set or append the named response header and redirect to a local path. The host reserves authentication cookies, `Set-Cookie`, `Location` and transport headers.
+This lets handlers read, set and remove the `theme` cookie, write the named response header and redirect to a local path. `Set-Cookie`, `Location` and transport headers have separate protections.
 
-```sh
-voyd serve build/server.wasm --web web.json --auth /private/config/auth.json \
-  --storage storage.json --request-grant storage.collection
-```
-
-`--auth` binds the [authentication service](../../native/crates/auth/README.md) to HTTP requests. Mount the auth routes in the application and match the service's registration and MFA policies. No `--web` cookie grant is needed for session management.
-
-Keep the private service configuration and its dedicated database outside the application tree, guest filesystem grants and application storage. Use absolute paths for the private database and trusted mailer. The native server runs the service in process. Node builds a helper with Cargo or uses the absolute path of a trusted executable supplied via `VOYD_AUTH_BINARY`.
-
-For a trusted native client, install [`voyd_auth_client::AuthClient`](../../native/crates/auth-client/src/lib.rs) into its own grants. Use `AuthClient::system(base_url, profile)` for the OS credential store or `AuthClient::open` to supply application interaction for passkeys and OIDC. The CLI never grants access to a user's OS credentials.
+For [credential grants](../../packages/web/README.md#credential-permissions) add `"authorization": true` for the Authorization header or set `"origin": "https://journal.example"` and `"credentialCookies": ["__Host-journal"]` for a protected session cookie. Neither option creates routes, chooses a database or supplies account logic. See [the auth package](../../packages/auth/README.md) for application-level session handling. The former `--auth` service configuration is incompatible.
 
 ## Trust boundary
 

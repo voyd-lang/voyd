@@ -4,10 +4,9 @@ import {
   type Grant,
   type OperationTable,
   type ResolvedPolicy,
+  type SandboxOptions,
 } from "@voyd-lang/js-host";
-import type { AuthService } from "../auth/service.js";
-import { authGrants, requestPath, singleHeader } from "./auth.js";
-import { AuthClient } from "./grants.generated.js";
+import { clientOnly } from "./client-only.generated.js";
 import {
   ResponseMetadata,
   webPermissions,
@@ -22,28 +21,28 @@ export type RequestInfo = {
   route: string;
   params: ReadonlyMap<string, string>;
   signal: AbortSignal;
+  /** Available only with explicit host-only navigation cookie permissions. */
+  navigation?: ReturnType<ResponseMetadata["navigation"]>;
 };
 
 export type RequestServices = {
   web?: WebPolicy;
-  auth?: AuthService;
   /** Add grants to this invocation only. Cannot replace static grants. */
   requestGrants?: (info: RequestInfo) => readonly Grant[];
 };
 
-export function requestServices({ web, auth, requestGrants }: RequestServices) {
+export function requestServices({ web, requestGrants }: RequestServices) {
   const permissions = webPermissions(web);
-  if (auth !== undefined && typeof auth?.handle !== "function")
-    throw new TypeError("Invalid authentication service");
   if (requestGrants !== undefined && typeof requestGrants !== "function")
     throw new TypeError("Expected a request grant provider");
-  if (!permissions && !auth && !requestGrants) return;
+  if (!permissions && !requestGrants) return;
   return {
-    redact: !!auth,
-    checkHeader(name: string) {
-      if ((permissions || auth) && sensitive.has(name))
-        throw new TypeError("Reserved request header " + name);
-    },
+    redact: !!(
+      permissions?.origin ||
+      permissions?.authorization ||
+      permissions?.cookies.size
+    ),
+    authorization: permissions?.authorization,
     bind({
       request,
       route,
@@ -58,30 +57,24 @@ export function requestServices({ web, auth, requestGrants }: RequestServices) {
       policy?: ResolvedPolicy;
     }) {
       signal.throwIfAborted();
-      const cookie =
-        auth || permissions?.cookies.size
-          ? singleHeader(request, "cookie", 16384)
-          : undefined;
       const metadata = new ResponseMetadata();
       const grants: Grant[] = permissions
-        ? metadata.grants(permissions, cookie ?? "")
+        ? metadata.grants(permissions, request)
         : [];
-      if (auth)
-        grants.push(...authGrants({ auth, request, cookie, metadata, signal }));
       if (requestGrants) {
         const entries = requestGrants({
           method: request.method ?? "",
-          path: requestPath(request),
+          path: request.url?.split("?", 1)[0] ?? "/",
           route,
           params: new Map(params),
           signal,
+          navigation: permissions && metadata.navigation(permissions, request),
         });
         if (!Array.isArray(entries))
           throw new TypeError("Expected a request grant list");
         grants.push(...entries);
       }
-      const additions = resolvePolicy({ grants });
-      assertRequestPolicy(additions);
+      const additions = resolveRequestPolicy({ grants });
       return { metadata, policy: extend(policy, additions) };
     },
   };
@@ -89,27 +82,50 @@ export function requestServices({ web, auth, requestGrants }: RequestServices) {
 
 /** Client credentials belong to one browser or native app. Sharing its
  * transport across callers would let any request use that session. */
-export function assertRequestPolicy(policy: ResolvedPolicy) {
-  const invoke = AuthClient.invoke.contract.id;
-  const reject = () => {
-    throw new TypeError("AuthClient cannot be granted to a web request");
-  };
+export function resolveRequestPolicy(options: SandboxOptions): ResolvedPolicy {
+  const policy = resolvePolicy(options);
   const check = (operations: OperationTable) => {
     for (const op of operations.values()) {
-      if (op.id === invoke || op.contract?.effect === AuthClient.id) reject();
+      if (blocked(op.id) || (op.contract && blocked(op.contract.effect)))
+        reject();
     }
   };
   check(policy.operations);
   for (const { operations, external } of policy.externals.values()) {
     check(operations);
     if (
-      external.capabilities.includes(AuthClient.id) ||
-      external.operations?.some(
-        (op) => op.id === invoke || op.effect === AuthClient.id,
-      )
+      external.capabilities.some(blocked) ||
+      external.operations?.some(clientOperation)
     )
       reject();
   }
+  return { ...policy, checkSite };
+}
+
+const blocked = (id: string) => clientOnly.includes(id);
+const clientOperation = (op: { id: string; effect: string }) =>
+  blocked(op.id) || blocked(op.effect);
+
+// A linked adapter need not consume the caller's portable ports. An
+// exact-ID handler may have no declared effect. Check both at dispatch.
+const checkSite: NonNullable<ResolvedPolicy["checkSite"]> = (op) => {
+  if (
+    clientOperation(op) ||
+    op.effects?.some(blocked) ||
+    op.ports?.some(clientOperation)
+  )
+    reject();
+};
+
+function reject(): never {
+  throw new TypeError(
+    "Client-only operations cannot be granted to a web request",
+  );
+}
+
+export function checkHeader(name: string, authorization = false) {
+  if (sensitive.has(name) && !(authorization && name === "authorization"))
+    throw new TypeError("Reserved request header " + name);
 }
 
 const sensitive = new Set([
@@ -152,6 +168,7 @@ function extend(
   return {
     operations,
     externals,
+    checkSite,
     limits: base.limits,
     yieldTask: base.yieldTask ?? next.yieldTask,
   };

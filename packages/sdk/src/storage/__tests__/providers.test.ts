@@ -16,13 +16,16 @@ import {
   type CompileSuccessResult,
 } from "@voyd-lang/sdk/browser";
 import {
+  defineStorageProvider,
   indexedDbStorage,
   maxValueBytes,
   memoryStorage,
+  storageRegistry,
   webPersistentStorage,
   webTemporaryStorage,
   type Change,
   type Scan,
+  type StorageAdapter,
   type StorageProvider,
 } from "@voyd-lang/sdk/storage";
 
@@ -64,6 +67,7 @@ pub fn first(): (storage::CollectionRead, storage::CollectionWrite) -> Result<Po
   posts.set("01", { id: 9007199254740993i64, text: "Hi" })?
   let page = posts.scan(limit: 1)?
   Ok { value: page.entries.at(0).value }
+
 `,
   });
   if (!result.success) throw Error(JSON.stringify(result.diagnostics));
@@ -120,6 +124,28 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
           ],
         }),
       ).toEqual(ok({ id: 9007199254740993n, text: "Hi" }));
+    });
+
+    it("grants versioned pages independently of writes", async () => {
+      expect(db.grants({})).toEqual([]);
+      expect(db.grants({ temporary: "write" })).toEqual([db.temporary[1]]);
+      expect(
+        db
+          .grants({ collections: "read" })
+          .flatMap((g) => g.operations)
+          .map((op) => op.id),
+      ).toEqual([
+        "voyd.std.storage.collection.get",
+        "voyd.std.storage.collection.scan",
+        "voyd.std.storage.collection.scan_versioned",
+      ]);
+      await db.write.commit([write("a", 1)]);
+      const initial = await db.read.get("posts", "a");
+      if (initial.$variant !== "Ok" || initial.value.$variant !== "Some")
+        throw Error("Missing row");
+      expect(await db.versions.scanVersioned("posts", scan)).toEqual(
+        ok({ entries: [{ key: "a", ...initial.value.value }] }),
+      );
     });
 
     it("rejects forbidden collections, oversized requests and invalid keys before mutation", async () => {
@@ -283,6 +309,123 @@ for (const factory of [memoryStorage, indexedDbStorage]) {
     });
   });
 }
+
+it("validates storage grant tuples before selecting a lifetime and access mode", async () => {
+  const base = memoryStorage(options);
+  const [read, write] = base.persistent;
+  const provider = (persistent: StorageAdapter["persistent"]) =>
+    defineStorageProvider({
+      persistent,
+      temporary: base.temporary,
+      get: base.read.get,
+      scanVersioned: base.versions.scanVersioned,
+      commit: base.write.commit,
+      close: base.close,
+    });
+  for (const bad of [
+    [write, read],
+    base.temporary,
+    [read, base.temporary[1]],
+    [read],
+    [read, write, write],
+    [{ ...read, kind: "operation" }, write],
+    [{ ...read, operations: [write.operations[0]] }, write],
+    [
+      read,
+      { ...write, operations: [write.operations[0], write.operations[0]] },
+    ],
+  ])
+    expect(() => provider(bad as never)).toThrow(/storage grant/i);
+
+  const mutable = { ...read, operations: [...read.operations] };
+  const tuple: StorageProvider["persistent"] = [mutable, write];
+  const db = provider(tuple);
+  tuple.reverse();
+  Object.assign(mutable, write);
+  const grants = db.grants({ persistent: "read" });
+  expect(grants).toEqual([read]);
+  expect(
+    await program.run({ entryName: "load", grants, args: ["key"] }),
+  ).toEqual(none);
+  await expect(
+    program.run({ entryName: "save", grants, args: ["key", "value"] }),
+  ).rejects.toThrow(/No handler/);
+  await db.close();
+});
+
+it("keeps each provider method bound to its stateful adapter", async () => {
+  class Provider implements StorageAdapter {
+    #db = memoryStorage(options);
+    persistent = this.#db.persistent;
+    temporary = this.#db.temporary;
+    get(collection: string, key: string) {
+      return this.#db.read.get(collection, key);
+    }
+    scanVersioned(collection: string, query: Scan) {
+      return this.#db.versions.scanVersioned(collection, query);
+    }
+    commit(changes: readonly Change[]) {
+      return this.#db.write.commit(changes);
+    }
+    close() {
+      this.#db.close();
+    }
+  }
+  const db = defineStorageProvider(new Provider());
+  const { commit } = db.write;
+  const { get, scan: page } = db.read;
+  const { scanVersioned } = db.versions;
+  const { close } = db;
+  expect(await commit([write("one", 7)])).toEqual(ok({}));
+  const row = await get("posts", "one");
+  if (row.$variant !== "Ok" || row.value.$variant !== "Some")
+    throw Error("row");
+  const entry = { key: "one", value: Uint8Array.of(7) };
+  expect(await page("posts", scan)).toEqual(ok({ entries: [entry] }));
+  expect(await scanVersioned("posts", scan)).toEqual(
+    ok({
+      entries: [{ ...entry, revision: row.value.value.revision }],
+    }),
+  );
+  close();
+  expect(await get("posts", "one")).toEqual(err("Unavailable"));
+});
+
+it("limits factory selection to the host registry and snapshots allowed names", async () => {
+  const registry = storageRegistry();
+  const names = ["posts"];
+  const config = { provider: "local", namespace, collections: names };
+  await expect(registry.open(config)).rejects.toThrow(/Unknown storage/);
+  registry.register("local", memoryStorage);
+  expect(() => registry.register("local", indexedDbStorage)).toThrow(/unique/);
+  await expect(
+    registry.open({ ...config, collections: ["posts", "posts"] }),
+  ).rejects.toThrow(/distinct/);
+  const db = await registry.open(config);
+  names.push("users");
+  expect(await db.versions.scanVersioned("users", scan)).toEqual(err("Denied"));
+  await db.close();
+});
+
+it("selects narrow Web Storage grants and isolates the legacy tuple", () => {
+  const local = webPersistentStorage({ namespace });
+  const tab = webTemporaryStorage({ namespace });
+  const [read, write] = local;
+  expect(local.grants({ persistent: "read" })).toEqual([read]);
+  expect(local.grants({ persistent: "write" })).toEqual([write]);
+  expect(tab.grants({ temporary: "readwrite" })).toEqual([...tab]);
+  expect(tab.grants({})).toEqual([]);
+  local.reverse();
+  expect(local.grants({ persistent: "read" })).toEqual([read]);
+  expect(() => local.grants({ temporary: "write" } as never)).toThrow(
+    /lifetime/,
+  );
+  expect(() => tab.grants(Object.create({ temporary: "write" }))).toThrow(
+    /lifetime/,
+  );
+  local.close();
+  tab.close();
+});
 
 it("retries an unavailable IndexedDB connection without substituting memory", async () => {
   vi.stubGlobal("indexedDB", undefined);

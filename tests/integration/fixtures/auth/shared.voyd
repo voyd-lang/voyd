@@ -1,0 +1,4 @@
+pub type Login = { member_id: String, password: String }
+pub obj Viewer { name: String }
+pub type AcceptInvite = { invitation: String, password: String }
+pub type ExportRequest = { code: String }

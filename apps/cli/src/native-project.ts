@@ -20,19 +20,29 @@ const quote = (value: string | string[]) => JSON.stringify(value);
 type Project = {
   cache: string;
   image: boolean;
+  auth: boolean;
   aot?: boolean;
   providers: VoydNativePackageProvider[];
+  storageAdapter?: { name: string; file: string };
 };
 
 /** Generate only the linkage. Argument parsing, validation and application
  * startup belong to the same Rust host used by the unextended runner. */
-export async function linkedProject({ cache, image, aot, providers }: Project) {
+export async function linkedProject({
+  cache,
+  image,
+  auth,
+  aot,
+  providers,
+  storageAdapter,
+}: Project) {
   const crate = image ? "image" : "runner";
   const host = join(nativeRoot, "crates", crate);
   const components = !image || providers.some((p) => p.kind === "portable");
   const features = [
     aot ? "aot" : "compiler",
     ...(components ? ["components"] : []),
+    ...(auth ? ["auth-adapters"] : []),
   ];
   const bindings = await Promise.all(
     providers.map((provider, index) =>
@@ -41,6 +51,16 @@ export async function linkedProject({ cache, image, aot, providers }: Project) {
         : providerBinding(provider, index),
     ),
   );
+  if (storageAdapter) {
+    const { dependency } = await providerDependency(
+      storageAdapter,
+      "storage_provider",
+    );
+    bindings.push({
+      dependency,
+      register: `    registry.link_storage(${quote(storageAdapter.name)}, storage_provider::storage)?;`,
+    });
+  }
   const compile = bindings.flatMap((binding) =>
     "build" in binding && binding.build ? [binding.build] : [],
   );
@@ -157,6 +177,22 @@ async function providerBinding(
   provider: VoydNativePackageProvider,
   index: number,
 ) {
+  const id = "provider_" + index;
+  const { dependency } = await providerDependency(provider, id);
+  const interfaces = provider.interfaces.map(quote).join(", ");
+  return {
+    dependency,
+    register: `    registry.link(${quote(provider.name)}, &[${interfaces}], || {
+        let provider = ${id}::adapter();
+        host::Adapter::new(provider.contract, provider.sync, provider.asynchronous)
+    })?;`,
+  };
+}
+
+async function providerDependency(
+  provider: { name: string; file: string },
+  id: string,
+) {
   const { stdout } = await run(
     "cargo",
     [
@@ -175,13 +211,7 @@ async function providerBinding(
   const pkg = packages.find((p) => p.manifest_path === manifest);
   if (!pkg)
     throw new Error(`Missing Rust package for ${provider.name} in ${manifest}`);
-  const id = "provider_" + index;
-  const interfaces = provider.interfaces.map(quote).join(", ");
   return {
     dependency: `${id} = { package = ${quote(pkg.name)}, path = ${quote(dirname(manifest))} }`,
-    register: `    registry.link(${quote(provider.name)}, &[${interfaces}], || {
-        let provider = ${id}::adapter();
-        host::Adapter::new(provider.contract, provider.sync, provider.asynchronous)
-    })?;`,
   };
 }

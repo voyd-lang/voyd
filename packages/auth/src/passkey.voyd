@@ -1,0 +1,183 @@
+//! Discoverable, user-verified credentials. The application authorizes
+//! enrollment and supplies the subject. The browser never chooses an account.
+
+use super::{ lifetime, token }
+use super::platform::{ Error, Passkeys, Lookup, Random, Ceremony }
+pub use super::platform::{ Authenticator, Options, Credential, Assertion, Registration }
+use pkg::web::{ CredentialRead, CredentialWrite, RequestProtection }
+use std::storage
+use std::time::{ Clock, Duration }
+
+/// The browser grant has no network access or knowledge of routes.
+pub fn get(options: Options): Authenticator -> Result<Assertion, Error>
+  Authenticator::get(options)
+
+pub fn create(options: Options): Authenticator -> Result<Registration, Error>
+  Authenticator::create(options)
+
+/// Generate a stable, opaque public handle once per member and RP.
+/// Never pass a session or another secret as this identifier.
+pub fn user_handle(): Random -> Result<String, Error>
+  token::generate()
+
+pub obj Registered<T> { subject: T, party: String, credential: Credential }
+pub obj Pending<T> {
+  party: String,
+  binding: String,
+  subject?: T,
+  started: i64,
+  expires: i64,
+  state: String
+}
+
+pub obj Keys<T> {
+  priv party: String,
+  priv registered: storage::Collection<Registered<T>>,
+  priv pending: storage::Collection<Pending<T>>,
+  priv cookie: String
+}
+
+pub fn collection<T>({ relying_party: String, credentials: String, pending: String, cookie?: String }) -> Keys<T>
+  Keys<T> {
+    party: relying_party, registered: storage::collection<Registered<T>>(credentials),
+    pending: storage::collection<Pending<T>>(pending),
+    cookie: cookie ?? ("__Host-" + relying_party + "-passkey")
+  }
+
+pub type Failure = Error | storage::StorageError
+pub type Access = Passkeys & Clock & Lookup & CredentialRead & CredentialWrite & RequestProtection & storage::CollectionRead & storage::CollectionWrite
+pub type Start = Access & Random
+
+impl<T> Keys<T>
+  priv fn protect(self): (RequestProtection, CredentialWrite) -> Result<Unit, Error>
+    RequestProtection::check_write().map_error((reason) => Error::Forbidden {})?
+    CredentialWrite::check(self.cookie).map_error((reason) => Error::Forbidden {})
+
+  priv fn previous(self): (CredentialRead, Lookup) -> Result<Optional<String>, Error>
+    let presented = CredentialRead::get(self.cookie).map_error((reason) => Error::Forbidden {})?
+    match presented
+      None: Ok { value: None {} }
+      Some { value }:
+        let key = token::lookup(value, purpose: "passkey/" + self.party)?
+        Ok { value: Some { value: key } }
+
+  priv fn save(self, ceremony: Ceremony, subject: Optional<T>, binding: String): Start -> Result<Options, Failure>
+    let ticket = token::issue(purpose: "passkey/" + self.party)?
+    let started = lifetime::now()
+    let expires = lifetime::expires(started, Duration::from_secs(120i64))?
+    let row = Pending<T> { party: self.party, subject, binding, started, expires, state: ceremony.state }
+    var batch = storage::Batch()
+    batch.insert(self.pending, ticket.key, row)?
+    match self.previous()?
+      None: void
+      Some { value: old }:
+        if old == ticket.key:
+          return Err { error: Error::Unavailable {} }
+        batch.remove(self.pending, old)?
+    batch.commit()?
+    CredentialWrite::set(self.cookie, ticket.credential, 120).map_error((reason) => Error::Unavailable {})?
+    Ok { value: ceremony.options }
+
+  /// Spend the challenge before verification. Retain an empty marker until
+  /// the caller commits so another tab can still cancel this admission.
+  priv fn take(self, ~batch: storage::Batch, binding: String, enrollment: bool): Access -> Result<Pending<T>, Failure>
+    self.protect()?
+    let key = match self.previous()?
+      None: return Err { error: Error::Rejected {} }
+      Some { value }: value
+    let row = match self.pending.get_versioned(key)?
+      None: return Err { error: Error::Rejected {} }
+      Some { value }: value
+    let flow = row.value
+    if flow.state.is_empty():
+      return Err { error: Error::Rejected {} }
+    if flow.party != self.party or flow.binding != binding or (flow.subject is Some) != enrollment:
+      return Err { error: Error::Forbidden {} }
+    if not lifetime::valid(flow.started, flow.expires):
+      return Err { error: Error::Expired {} }
+    let marker = Pending<T> {
+      party: self.party, binding: "", started: flow.started, expires: flow.expires, state: ""
+    }
+    self.pending.set_if_revision(key, marker, revision: row.revision)?
+    let spent = match self.pending.get_versioned(key)?
+      None: return Err { error: Error::Cancelled {} }
+      Some { value }: value
+    if spent.value.party != self.party or not spent.value.state.is_empty():
+      return Err { error: Error::Cancelled {} }
+    batch.remove_if_revision(self.pending, key, revision: spent.revision)?
+    CredentialWrite::clear(self.cookie).map_error((reason) => Error::Unavailable {})?
+    Ok { value: flow }
+
+  /// Stop a pending or verified ceremony in this browser on a protected
+  /// write, for example before ending the session during logout.
+  fn cancel(self): (RequestProtection, CredentialWrite, CredentialRead, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
+    self.protect()?
+    match self.previous()?
+      None: void
+      Some { value: key }:
+        self.pending.remove(key)?
+        CredentialWrite::clear(self.cookie).map_error((reason) => Error::Unavailable {})?
+    Ok { value: Unit {} }
+
+  fn begin(self, { binding: String = "" }): Start -> Result<Options, Failure>
+    self.protect()?
+    let ceremony = Passkeys::start(self.party)?
+    self.save(ceremony, None {}, binding)
+
+  /// Use a non-empty authorization binding, for example a session digest.
+  fn begin_enrollment(self, subject: T, { handle: String, label: String, display_name: String, binding: String }): Start -> Result<Options, Failure>
+    self.protect()?
+    if binding.is_empty():
+      return Err { error: Error::Forbidden {} }
+    let ceremony = Passkeys::register(self.party, handle, label, display_name)?
+    self.save(ceremony, Some { value: subject }, binding)
+
+  /// Stage a unique credential alongside live session and membership checks.
+  /// The returned ID becomes usable only if the application commits the batch.
+  fn enroll(self, ~batch: storage::Batch, proof: Registration, { binding: String }): Access -> Result<String, Failure>
+    if binding.is_empty():
+      return Err { error: Error::Forbidden {} }
+    let flow = self.take(~batch, binding, true)?
+    let subject = match flow.subject
+      Some { value }: value
+      None: return Err { error: Error::Rejected {} }
+    let credential = Passkeys::enroll(self.party, flow.state, proof)?
+    let key = Passkeys::key(self.party, credential.id)?
+    if not lifetime::valid(flow.started, flow.expires):
+      return Err { error: Error::Expired {} }
+    batch.insert(self.registered, key, Registered<T> { subject, party: self.party, credential })?
+    Ok { value: credential.id }
+
+  fn load(self, id: String): (Passkeys, storage::CollectionRead) -> Result<Optional<storage::Versioned<Registered<T>>>, Failure>
+    let key = Passkeys::key(self.party, id)?
+    let row = self.registered.get_versioned(key)?
+    Ok { value: row }
+
+  fn revoke(self, ~batch: storage::Batch, id: String, { revision: String }): Passkeys -> Result<Unit, Failure>
+    let key = Passkeys::key(self.party, id)?
+    batch.remove_if_revision(self.registered, key, revision: revision)?
+    Ok { value: Unit {} }
+
+  /// For a second factor or sensitive action, pass a binding scoped to the
+  /// original request and check the returned subject before committing.
+  fn verify(self, ~batch: storage::Batch, proof: Assertion, { binding: String = "" }): Access -> Result<T, Failure>
+    let flow = self.take(~batch, binding, false)?
+    let key = Passkeys::key(self.party, proof.id)?
+    let row = match self.registered.get_versioned(key)?
+      None: return Err { error: Error::Rejected {} }
+      Some { value }: value
+    if row.value.party != self.party or row.value.credential.id != proof.id:
+      return Err { error: Error::Rejected {} }
+    let credential = Passkeys::verify(self.party, flow.state, row.value.credential, proof)?
+    if not lifetime::valid(flow.started, flow.expires):
+      return Err { error: Error::Expired {} }
+    let subject = row.value.subject
+    batch.set_if_revision(self.registered, key,
+      Registered<T> { subject, party: self.party, credential }, revision: row.revision)?
+    Ok { value: subject }
+
+  fn finish(self, proof: Assertion, { binding: String = "" }): Access -> Result<T, Failure>
+    var batch = storage::Batch()
+    let subject = self.verify(~batch, proof, binding: binding)?
+    batch.commit()?
+    Ok { value: subject }

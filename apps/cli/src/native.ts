@@ -12,13 +12,21 @@ import { basename, dirname, extname, join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import {
   findVoydNativePackageProviders,
+  findStorageAdapter,
   runTestCases,
   type TestCase,
   type VoydNativePackageProvider,
 } from "@voyd-lang/sdk";
+import { readArtifact } from "@voyd-lang/sdk/js-host";
 import { linkedProject } from "./native-project.js";
 import type { SourceOptions, InvocationOptions } from "./commands.js";
-import { nativePolicy, type ExecutionContext } from "./grants.js";
+import { storageConfig } from "./storage.js";
+import {
+  nativePolicy,
+  usesStorage,
+  authOperations,
+  type ExecutionContext,
+} from "./grants.js";
 import type { ListenerOptions } from "./serve.js";
 import { compileSource } from "./execute.js";
 import { entryFile } from "./files.js";
@@ -29,12 +37,15 @@ type BuildOptions = SourceOptions & {
   aot?: boolean;
   out?: string;
   includeAdapter: string[];
+  includeStorage?: string;
 };
 const executable = process.platform === "win32" ? ".exe" : "";
 
 export const build = async (path: string, build: BuildOptions) => {
   const native = build.target === "native";
   if (build.aot && !native) throw new Error("--aot requires --target native");
+  if (build.includeStorage && !native)
+    throw new Error("--include-storage requires --target native");
   if (build.includeAdapter.length && !native)
     throw new Error("--include-adapter requires --target native");
   const input = entryFile(path);
@@ -70,7 +81,23 @@ export const build = async (path: string, build: BuildOptions) => {
           `No compiled external declaration for --include-adapter ${id}`,
         );
     }
-    const image = await cargo({ dir, artifact, aot: build.aot, providers });
+    const storageAdapter = build.includeStorage
+      ? await nativeStorage(build.includeStorage, dirname(input))
+      : undefined;
+    const image = await cargo({
+      dir,
+      artifact,
+      aot: build.aot,
+      providers,
+      storageAdapter,
+      // A portable component can be the only caller of an adapter. The
+      // external's own ID names the component, not the delegated operation.
+      auth: readArtifact(module).sites.some(
+        ({ operation }) =>
+          operation?.id.startsWith("voyd.auth.") ||
+          operation?.ports?.some((port) => port.id.startsWith("voyd.auth.")),
+      ),
+    });
     const staged = join(dir, "app" + executable);
     // Cargo can hard-link a cached product. The user owns a distinct copy.
     await copyFile(image, staged);
@@ -117,12 +144,21 @@ export async function testNative(
 }
 
 async function withRunner<T>(
-  { input, wasm, module, plan, logLevel, storage }: ExecutionContext,
+  {
+    input,
+    wasm,
+    module,
+    plan,
+    logLevel,
+    storage,
+    authAdapters,
+  }: ExecutionContext,
   listener: ListenerOptions | undefined,
   invoke: (runner: string, args: string[]) => Promise<T>,
 ) {
   const args: string[] = [];
   if (logLevel) args.push("--log-level", logLevel);
+  if (authAdapters) args.push("--auth-adapters", resolve(authAdapters));
   if (storage) args.push("--storage", resolve(storage));
   if (listener) {
     args.push("--serve", "--host", listener.host);
@@ -132,7 +168,6 @@ async function withRunner<T>(
     if (listener.openapi) args.push("--openapi");
     if (listener.client) args.push("--client", resolve(listener.client));
     if (listener.web) args.push("--web", resolve(listener.web));
-    if (listener.auth) args.push("--auth", resolve(listener.auth));
   }
   return temporary(tmpdir(), async (dir) => {
     // Execute the bytes we inspected even if the original file changes.
@@ -155,11 +190,30 @@ async function withRunner<T>(
       for (const id of provider.interfaces)
         args.push("--portable-adapter", id, provider.file);
     }
+    const config =
+      storage && usesStorage(plan) ? await storageConfig(storage) : undefined;
+    const storageAdapter =
+      storage && config?.provider.startsWith("package:")
+        ? await nativeStorage(
+            config.provider.slice(8),
+            dirname(resolve(storage)),
+          )
+        : undefined;
     const runner =
-      (!crates.length && process.env.VOYD_NATIVE_RUNNER) ||
-      (await cargo({ dir, providers: crates }));
+      (!crates.length && !storageAdapter && process.env.VOYD_NATIVE_RUNNER) ||
+      (await cargo({
+        dir,
+        providers: crates,
+        storageAdapter,
+        auth: authOperations(plan).length > 0,
+      }));
     return invoke(runner, [file, "--grants", permissions, ...args]);
   });
+}
+
+async function nativeStorage(name: string, startDir: string) {
+  const provider = await findStorageAdapter(name, startDir);
+  return { name, file: await provider.native() };
 }
 
 // Cargo owns dependency locking and reuse. Give each build a private final
@@ -169,16 +223,27 @@ const cargo = async ({
   artifact,
   aot,
   providers,
+  storageAdapter,
+  auth,
 }: {
+  auth: boolean;
+  storageAdapter?: { name: string; file: string };
   dir: string;
   artifact?: string;
   aot?: boolean;
   providers: VoydNativePackageProvider[];
 }) => {
   const cache = await nativeCache();
-  const linked = providers.length > 0;
+  const linked = providers.length > 0 || !!storageAdapter;
   const cwd = linked
-    ? await linkedProject({ cache, image: !!artifact, aot, providers })
+    ? await linkedProject({
+        cache,
+        image: !!artifact,
+        aot,
+        providers,
+        storageAdapter,
+        auth,
+      })
     : root;
   const name = linked ? "voyd-linked" : artifact ? "voyd-image" : "voyd-native";
   const args = [
@@ -191,6 +256,7 @@ const cargo = async ({
     name,
   ];
   if (aot && !linked) args.push("--no-default-features", "--features", "aot");
+  if (auth && !linked) args.push("--features", "auth-adapters");
   const target = join(dir, "target");
   const status = await command("cargo", args, {
     cwd,

@@ -1,87 +1,133 @@
 # Storage and authentication for Voyd applications
 
-Use [`std::storage`](../../packages/std/README.md#typed-storage) for application data and [`pkg::auth`](../../packages/auth/API.md) for sign-in and sessions. Both work independently of VX. A social application can use the same interfaces to save a draft in one tab, claim a handle, publish posts and revoke a lost device.
+Install `@voyd-lang/auth` in the project that owns your Voyd entry. The compiler resolves `pkg::auth` like other installed packages. No authentication service starts with the web server. Your application owns its schema, registration policy, account linking, delivery channels, routes and authorization.
 
-## Ownership
-
-| Owner | Public responsibility |
+| What you need | Where to start |
 | --- | --- |
-| `std::storage` | Typed keys, collections, codecs, ordered scans, conditional writes and atomic batches |
-| `pkg::auth` | Platform-neutral client operations, public session state and sign-in progress |
-| `pkg::auth::mfa` | Factor enrollment, challenges, recovery and factor management |
-| `pkg::auth::server` | Trusted request identity, account lifecycle, sign-in policy and session revocation |
-| `pkg::auth::web` | Install HTTP endpoints, handle redirects and guard routes |
-| `pkg::web` | Request-scoped services, cookies, headers, redirects and typed HTTP responses |
-| SDK, CLI and native hosts | Bind providers to capabilities, restrict resources, manage secrets and close resources |
-| VX | Start the client, deliver messages in order, subscribe to changes and dispose subscriptions |
-| Application | Profiles, handles, posts, relationships, moderation, onboarding and permissions on individual resources |
+| Preferences, drafts, records and atomic updates | [Typed storage](../../packages/std/README.md#typed-storage) |
+| A password verifier for an existing user table | [Passwords and tokens](../../packages/auth/API.md#passwords-and-tokens) |
+| Revocable cookie or bearer credentials | [Sessions](../../packages/auth/API.md#sessions) |
+| A database with an existing repository API | [Numeric-ID repository fixture](../../tests/integration/fixtures/auth/repository.voyd) |
+| Invitation, password, TOTP, bearer and passkey workflows | [HTTP integration fixture](../../tests/integration/fixtures/auth/http.voyd) |
+| A prelinked identity directory | [OpenID Connect](../../packages/auth/API.md#openid-connect) |
+| Browser transport, WebAuthn and view refresh | [Compiled client](../../tests/integration/fixtures/auth/client.voyd) and [VX options](../../packages/vx-dom/README.md#invalidation-and-api-requests) |
 
-```mermaid
-flowchart TB
-  UI["VX or another client"] --> Keys["std::storage"]
-  Keys --> Local["IndexedDB, sessionStorage or memory"]
-  UI --> Auth["pkg::auth"]
-  Auth --> Transport["Browser cookies or native credential adapter"]
-  Transport --> Routes["pkg::auth::web routes"]
-  UI --> App["Application routes"]
-  App --> Guard["Request identity and route guards"]
-  Guard --> Core["pkg::auth::server"]
-  Routes --> Core
-  Core --> Providers["Local credentials, mail, OIDC and authenticators"]
-  Core --> Private["Private auth records"]
-  App --> Public["Application collections"]
-  Private --> Accounts["Private auth LMDB environment"]
-  Public --> AppDB["Application database"]
+The fixtures run on loopback with synthetic records. Never expose their setup routes. The rest of this guide shows how to integrate the public APIs into your own application.
+
+## Choose storage independently
+
+For collections, the host provides point reads, ordered scans and atomic commits. Voyd supplies types and codecs. Use `storage::collection<T>("name")` for MessagePack or specify a custom codec. Only public data fields are serialized by the default record codec. Keep authentication records and secrets in server-only collections.
+
+For an editable list, use `scan_versioned`. Keep each entry's original revision until save or delete. Pass it to `set_if_revision` or `remove_if_revision` and handle `Conflict` by reloading and reconciling the edit. A fresh read immediately before saving would allow a stale editor to overwrite a newer value. [Conditional write example](../../packages/std/README.md#conditional-writes-and-ordered-scans)
+
+The [SDK](../../packages/sdk/README.md#storage-and-authentication) provides memory and IndexedDB adapters, plus Web Storage for individual keys. Select only the permissions needed by each invocation. Use [a dedicated LMDB directory](../../packages/storage-lmdb/README.md) for durable local storage. Node and Wasmtime have distinct on-disk formats. Move data using a reviewed logical export and import, and invalidate any state bound to the old revisions. The [CLI provider guide](../../apps/cli/README.md#storage-providers) covers registering a custom package.
+
+## Integrate an application-owned account
+
+Use an immutable, non-recycled account ID. This example invalidates all existing sessions whenever the member record changes. An application can store a separate credential generation to allow unrelated profile changes. The two Voyd blocks below belong in the same server module.
+
+```voyd
+use pkg::web::all
+use pkg::auth::{ Error, password, session, web as browser }
+use std::storage
+use std::time::Duration
+
+type Member = { name: String, enabled: bool, password_hash?: String }
+type Login = { member_id: String, password: String }
+pub obj Viewer { name: String }
+pub obj Subject { member_id: String, revision: String }
+type Failure = Error | storage::StorageError
+
+let members = storage::collection<Member>("members")
+let sessions = browser::cookie(
+  session::collection<Subject>("sessions"),
+  name: "__Host-journal",
+  ttl: Duration::from_secs(43200i64)
+)
+
+fn login(input: Login) -> Result<Viewer, Failure>
+  browser::check_write()?
+  let row = members.get_versioned(input.member_id)?
+  let member = password::check(input.password, row, (m) => m.value.password_hash)?
+  if not member.value.enabled:
+    return Err { error: Error::Rejected {} }
+  var checks = storage::Batch()
+  checks.check_revision(members, input.member_id, member.revision)?
+  let who = Subject { member_id: input.member_id, revision: member.revision }
+  sessions.start(who, changes: checks)?
+  Ok { value: Viewer { name: member.value.name } }
 ```
 
-The browser and server can use the same collection API against independent databases. Synchronization is an application protocol. A local cache cannot establish identity or authorize a server operation. The host grants access to named resources. Creating a typed key or collection performs no I/O and grants no access.
+Here `sessions.start` commits the supplied checks and rotates the session in the same transaction, then stages the cookie. A failed write cannot issue the credential. The old cookie is not cleared until rotation succeeds. A lost response can leave a committed session that nobody received. Expire unused records and recheck before retrying an uncertain operation.
 
-## Storage
+```voyd
+fn current() -> Result<Optional<Viewer>, Failure>
+  match sessions.current()?
+    None: Ok { value: None {} }
+    Some { value: who }:
+      let row = members.get_versioned(who.member_id)?
+      let valid = row.filter((m) => m.value.enabled and m.revision == who.revision)
+      Ok { value: valid.map((m) => Viewer { name: m.value.name }) }
 
-| Intended lifetime | Voyd API | Browser | Node and Wasmtime |
-| --- | --- | --- | --- |
-| Small durable values | `persistent<T>` | IndexedDB or explicit localStorage | LMDB or provider memory |
-| Small temporary values | `temporary<T>` | sessionStorage in the page | Provider memory shared by its callers |
-| Indexed records | `collection<T>` | IndexedDB | LMDB or provider memory |
-| Login session | `auth::current()` | HttpOnly cookie | Native client credential store or server-side request identity |
+fn logout() -> Result<Unit, Failure>
+  browser::check_write()?
+  sessions.end()
 
-In a worker, sessionStorage is unavailable. In a server, temporary storage on a shared provider is visible to **all** requests using that provider. Reserve it for data with that scope. Partition private application records by the verified user ID and check ownership on every read and write.
+fn reply<T>(result: Result<T, Failure>) -> Json<T> | Response
+  match result
+    Ok { value }: json(value)
+    Err { error: Rejected }: text("Authentication required", status: 401)
+    Err { error: Forbidden }: text("Forbidden", status: 403)
+    Err { error: RateLimited }: text("Try again later", status: 429)
+    Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
+    Err: text("Sign-in unavailable", status: 503)
 
-Keys use typed JSON. Collection values use MessagePack by default. Both operate on the same [DTO representation](data-interop.md#wire-values), including custom DTOs. Specify `storage::json<T>()` or supply a `Codec<T>` when the on-disk format needs to differ. A migration reader can decode both versions and conditionally rewrite the old value using its revision. A decode error leaves the record intact.
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    post("/api/login") do(req: { body: Login }):
+      reply(login(req.body))
+    get("/api/me") do:
+      reply(current())
+    post("/api/logout") do(req: { body: Unit }):
+      reply(logout())
+```
 
-### Ordering and consistency
+Add your own provisioning path. For invitation-only signup, call `token::issue(purpose: "invite")`, store an expiring invitation under its digest and deliver the secret privately. At acceptance use `token::lookup(invitation, purpose: "invite")`, read the original revision, hash the chosen password and recheck expiry. Stage the invitation revision check, removal and unique member insertion in one batch. A conflict must leave both collections unchanged. Reject a failed invitation without disclosing whether the member already exists.
 
-Use sortable strings for keys, with fixed-width numbers when lexical order must match numeric order. A posts-by-author index could use `user_id/date/post_id`. Scan that author's prefix in reverse order for a timeline. Cursors resume after the last key in UTF-8 byte order. Supply the same namespace, collection, prefix, bounds and direction. A cursor is a position, never proof of authorization. Recompute the caller's allowed range for each request.
+## Grant the server access
 
-The browser uses asynchronous IndexedDB transactions and bounded cursor reads. Web Storage calls are synchronous. Node runs LMDB operations on a worker and Wasmtime uses blocking workers. The providers accept 1–384 UTF-8 bytes per key, up to 1,000 entries per page and 8 MiB of values per page. A page is a fresh read. Concurrent inserts and removals can affect later pages.
+Start with these two files for the password example. Memory is appropriate for tests and loses its contents at shutdown. Replace it with your chosen provider for persistence. Use the exact browser-facing origin in `web.json`.
 
-Use a `Batch` for atomic multi-collection changes. For instance, insert a normalized handle into a unique index alongside the profile, or update a post and its author index together. A failed precondition rolls back all writes. No transaction spans application callbacks. See [storage providers](../../packages/sdk/README.md#storage-and-authentication) and [Node LMDB](../../packages/storage-lmdb/README.md). Node and Wasmtime use incompatible application LMDB formats. Allocate distinct directories and transfer records through the collection API when moving between them.
+`storage.json`
 
-## Authentication
+```json
+{"provider":"memory","namespace":"journal","collections":["members","sessions"]}
+```
 
-The [HTTP routes and guards](../../packages/auth/API.md#http-routes) use the same [authentication engine](../../native/crates/auth/README.md) on both servers. Wasmtime calls it directly. Node runs the trusted executable over private pipes. Configure one service for the listener with its own private LMDB directory, stable secret, public origin, registration policy, MFA policy and identity providers. Exclude both the directory and configuration from guest filesystem grants.
+`web.json`
 
-- **Local signup** starts an email challenge. The initiating client submits the challenge ID, delivered code and chosen password. The service verifies the proof and claims the identity transactionally. A configured mailer is required for delivery.
-- **OIDC signup** starts an authorization code flow with PKCE. The server checks the callback binding and validates the provider token. A new issuer and subject pair goes through registration policy. A returning pair resolves the existing account. Linking requires explicit verification. An email match alone never links an account. See [OIDC validation](https://openid.net/specs/openid-connect-core-1_0.html#IDTokenValidation) and [OAuth security guidance](https://www.rfc-editor.org/rfc/rfc9700.html).
-- **MFA** applies to both flows. Registration defaults to closed on the Voyd routes. MFA defaults to required and the service and routes must agree. Follow `VerifyFactor` or `EnrollFactor` until `SignedIn`. Only configured issuer evidence can satisfy provider-based MFA. Recovery codes are single-use and lead to replacement enrollment. Follow the [factor and recovery API](../../packages/auth/API.md#mfa).
-- **Sensitive changes** use a fixed action and a fresh proof. On a step-up challenge, verify the permitted method and let the user explicitly retry. Password reset and factor changes can invalidate other sessions. Keep the client synchronized using the [browser and VX lifecycle](../../packages/auth/README.md#browser-client) or the [native client](../../native/crates/auth-client/README.md).
+```json
+{"origin":"http://localhost:3000","credentialCookies":["__Host-journal"]}
+```
 
-The host derives identity from the current request. A public `Session` exposes the stable user ID and expiration. The session credential stays with the transport. The service uses Secure, HttpOnly, SameSite cookies. Unsafe application requests using identity guards need the configured origin and `X-Voyd-CSRF: 1`. Keep the page and API on the same origin behind HTTPS. The [web host](../../packages/web/README.md) stages cookies, headers and redirects on an isolated request, including across suspension. It restricts application metadata to explicitly permitted names. The private auth cookies remain reserved.
+```sh
+voyd build src --out app.wasm
+voyd serve app.wasm --runtime node --port 3000 --web web.json --storage storage.json \
+  --request-grant storage.collection.get --request-grant storage.collection.commit \
+  --request-grant time.system_now --request-grant auth.token \
+  --request-grant auth.password.verify
+```
 
-### From sign-in to the first post
+Use `--runtime native` for Wasmtime. Add `--request-grant auth.password.hash` when provisioning accounts. Extend the collection list for invitations and any optional helpers. HTTPS is required beyond localhost. Use the pinned hostname when opening the site. The development server listens on loopback. In production terminate TLS at a trusted boundary and keep data directories and private configuration outside guest filesystem grants.
 
-| Durable record | Unique lookup | Owner |
-| --- | --- | --- |
-| Account, local credential and verified email | User ID, plus normalized email for local sign-in | Auth service |
-| Linked identities | Issuer and subject pair | Auth service |
-| Factors, recovery codes, challenges and sessions | Internal IDs or protected lookup values, scoped to an account or pending flow | Auth service |
-| Profile and handle index | User ID and normalized handle | Application |
-| Posts, author index, follows and blocks | Post ID, ordered author keys and relationship pairs | Application |
+In a same-origin client, send JSON writes with `X-Voyd-CSRF: 1`. The browser supplies the Origin and HttpOnly cookie. For VX grant `api.read` and `api.write` at mount and set `api: { cache: "no-store", writeHeaders: { "X-Voyd-CSRF": "1" } }`. Use `ssr::get` and `ssr::post` with application-defined types. Refresh the viewer after a successful mutation. Use a named invalidation source for other tabs. A failed lookup must not be treated as a confirmed sign-out.
 
-The application resolves its own viewer state. A visitor without a session is `Anonymous`. A verified user without a profile is `NeedsProfile`. A returning user with a profile is `Ready`. After a redirect, finish any pending `resume()` challenge before looking up the profile. A failed lookup shows a retryable error. Only a confirmed missing profile starts onboarding.
+## Add only the proofs you need
 
-The profile route obtains the ID from `signed_in`, validates the proposed handle and commits both records atomically. The application can resume after an abandoned signup without replaying identity creation. The posting route accepts post content and derives the author from the principal. The server enforces profile completion, permissions and visibility for each operation.
+- **TOTP**. Grant `auth.totp` and a private adapter key. Bind setup to the initiating login and member. Consume the enrollment proof and write the sealed factor atomically. For a protected action check the live session, current member and original factor revisions in the same batch as the updated factor and action. Check `factor.bound_to(id)` before verification.
+- **MFA before admission**. Issue a short-lived pending ticket with its own cookie and collection. The ticket has no viewer access. Apply limits before verifying passwords and codes. On success use `pending.revoke(~batch)?` and stage both the member and factor checks before `sessions.start(subject, changes: batch)?`. Clear the spent ticket after commit. The [fixture](../../tests/integration/fixtures/auth/http.voyd) runs this flow in `password_step` and `factor_step`.
+- **Verification, reset and recovery**. Use a purpose- and device-bound [challenge](../../packages/auth/API.md#proofs-and-limits) with an expiration and attempt budget. Commit redemption, changes to the credential generation and any protected changes together. Keep delivery and recovery policies in application code.
+- **Passkeys**. Grant the server `auth.passkey` for a configured relying party and grant only the browser `browserAuthenticator()`. Require a fresh, authorized login before enrollment or revocation. Stage `keys.verify(~batch, proof)?` with membership checks and session creation. See [passkeys](../../packages/auth/API.md#passkeys).
+- **OIDC**. Start a full-page navigation. Allow only the configured callback and the provider-specific binding cookie. Resolve the verified issuer and subject through your own directory. Stage `proof.redeem(~batch)?` and the directory revision check with session creation. Cancel each provider’s pending flow on logout. See [OpenID Connect](../../packages/auth/API.md#openid-connect).
 
-## Verification
-
-The [compiled example](../../tests/integration/fixtures/web/auth.voyd) and [cross-host assertions](../../scripts/native/auth.mjs) run in `npm run test:native`. They exercise account creation and session revocation, isolation between callers, CSRF checks, factor setup and paged access to protected LMDB records. The Rust service suite uses a signed test issuer and software authenticator. Validate deployment-specific mail delivery, OIDC registration, HTTPS, platform credentials and hardware authenticators in the target environment.
+When migrating an existing deployment, follow the [record and host migration notes](../../packages/auth/API.md#migration). Keep the legacy environment available for a controlled export. The new code does not open or convert the old service database.

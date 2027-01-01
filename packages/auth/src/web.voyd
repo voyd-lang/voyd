@@ -1,79 +1,10 @@
-//! Request guards and HTTP endpoints. Authentication policy is set at registration.
+//! Request protection and HTTP transport. Cookie names are exact grants.
 
-use pkg::web::{ Json, Response, Routes, get, group, json, post, text }
-use std::json as codec
-use super::types::{ AuthError, MfaPolicy, Registration }
-use super::transport::{ AuthClient, AuthFailure, AuthService, RequestIdentity }
-use super::server::{ Principal, current_user, handle, recent_mfa }
+use pkg::web::RequestProtection
+use super::platform::Error
 
-/// Authorize the request before running the handler. The application still
-/// checks resource ownership and visibility for this principal.
-pub fn signed_in<T>(work: fn(Principal): (open) -> T): (RequestIdentity, open) -> T | Response
-  match current_user()
-    Ok { value }:
-      match value
-        Some { value: user }: work(user)
-        None: text("Sign in required", status: 401)
-    Err { error }:
-      match error
-        Forbidden: text("Forbidden", status: 403)
-        Unavailable: text("Authentication unavailable", status: 503)
+pub use super::session::{ credential, cookie, bearer, Cookie, CookieSessions, Bearer }
 
-/// Only the original authenticated request or an explicit retry with fresh
-/// proof may invoke the callback. The server never replays the mutation.
-pub fn require_recent_mfa<T>(
-  { action: String },
-  work: fn(Principal): (open) -> T
-): (RequestIdentity, open) -> T | Response | Json<AuthError>
-  match recent_mfa(action: action)
-    Ok { value }: work(value)
-    Err { error }:
-      match error
-        SessionExpired: text("Sign in required", status: 401)
-        Unavailable: text("Authentication unavailable", status: 503)
-        StepUpRequired: json<AuthError>(error, status: 403)
-        else: text("Forbidden", status: 403)
-
-type Request = { body: { payload: String } }
-type Callback = {
-  params: { provider: String },
-  query: {
-    state?: String, code?: String, iss?: String,
-    error?: String, error_description?: String, error_uri?: String,
-    session_state?: String, scope?: String, prompt?: String, authuser?: String, hd?: String
-  }
-}
-
-/// Mount the provider endpoints under the configured auth path. The registration
-/// and MFA settings are captured on the server, never read from a request body.
-pub fn routes({
-  prefix: String = "/auth",
-  registration: Registration = Registration::Closed {},
-  mfa: MfaPolicy = MfaPolicy::Required {}
-}): Routes -> void
-  group(prefix) do:
-    endpoint("/signup", "begin_sign_up", registration: registration, mfa: mfa)
-    endpoint("/signup/complete", "complete_sign_up", registration: registration, mfa: mfa)
-    for action in [
-      "current", "resume", "sign_in", "sign_in_with", "verify_email", "reauthenticate",
-      "request_password_reset", "reset_password", "change_password",
-      "link_provider", "unlink_provider", "sessions", "revoke_session", "sign_out", "sign_out_all",
-      "factors", "begin_totp", "confirm_totp", "verify_totp", "remove_factor",
-      "passkey_start", "sign_in_with_passkey", "enroll_passkey", "verify_passkey",
-      "use_recovery_code", "regenerate_recovery_codes"
-    ]:
-      endpoint("/" + action, action, registration: registration, mfa: mfa)
-    get("/oidc/:provider/callback") do(req: Callback):
-      match codec::encode({ ...req.query, provider: req.params.provider })
-        Ok { value }:
-          dispatch("oidc_callback", value, registration: registration, mfa: mfa)
-        Err: text("Invalid callback", status: 400)
-
-fn endpoint(path: String, action: String, { registration: Registration, mfa: MfaPolicy }): Routes -> void
-  post(path) do(req: Request):
-    dispatch(action, req.body.payload, registration: registration, mfa: mfa)
-
-fn dispatch(action: String, payload: String, { registration: Registration, mfa: MfaPolicy }): AuthService -> Json<{ result: String }>
-  let result = handle(registration: registration, mfa: mfa) do:
-    AuthClient::invoke(action, payload)
-  json({ result })
+/// Call before any unsafe browser operation, including a login attempt.
+pub fn check_write(): RequestProtection -> Result<Unit, Error>
+  RequestProtection::check_write().map_error((reason) => Error::Forbidden {})
