@@ -43,6 +43,7 @@ fn current() -> Result<Optional<Viewer>, Failure>
 
 fn logout() -> Result<Unit, Failure>
   browser::check_write()?
+  keys.cancel()?
   if steps.active()? is Some:
     steps.end()?
   sessions.end()
@@ -124,12 +125,14 @@ fn finish_key(proof: passkey::Assertion, { pause: bool = false }) -> Result<View
   var batch = storage::Batch()
   let id = keys.verify(~batch, proof)?
   if pause:
-    // The browser revokes this key while an admission decision is pending.
+    // Pause after signature verification until this browser signs out or
+    // revokes the credential while an admission decision is pending.
     writes.set("started", "passkey")?
     for i in 0..<1000:
-      if keys.load(proof.id)? is None:
+      if keys.load(proof.id)? is None or sessions.active()? is None:
         break
       std::time::sleep(5i64)
+    writes.remove("started")?
   match members.get_versioned(id)?
     None: Err { error: Error::Rejected {} }
     Some { value: member }: admit(id, member, changes: batch)

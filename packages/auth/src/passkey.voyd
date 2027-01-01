@@ -70,14 +70,17 @@ impl<T> Keys<T>
     batch.insert(self.pending, ticket.key, row)?
     match self.previous()?
       None: void
-      Some { value: old }: batch.remove(self.pending, old)?
+      Some { value: old }:
+        if old == ticket.key:
+          return Err { error: Error::Unavailable {} }
+        batch.remove(self.pending, old)?
     batch.commit()?
     CredentialWrite::set(self.cookie, ticket.credential, 120).map_error((reason) => Error::Unavailable {})?
     Ok { value: ceremony.options }
 
-  /// Consume the original revision before invoking the verifier. A failed
-  /// proof or a cancelled verification must start a fresh ceremony.
-  priv fn take(self, binding: String, enrollment: bool): Access -> Result<Pending<T>, Failure>
+  /// Spend the challenge before verification. Retain an empty marker until
+  /// the caller commits so another tab can still cancel this admission.
+  priv fn take(self, ~batch: storage::Batch, binding: String, enrollment: bool): Access -> Result<Pending<T>, Failure>
     self.protect()?
     let key = match self.previous()?
       None: return Err { error: Error::Rejected {} }
@@ -86,13 +89,35 @@ impl<T> Keys<T>
       None: return Err { error: Error::Rejected {} }
       Some { value }: value
     let flow = row.value
+    if flow.state.is_empty():
+      return Err { error: Error::Rejected {} }
     if flow.party != self.party or flow.binding != binding or (flow.subject is Some) != enrollment:
       return Err { error: Error::Forbidden {} }
     if not lifetime::valid(flow.started, flow.expires):
       return Err { error: Error::Expired {} }
-    self.pending.remove_if_revision(key, revision: row.revision)?
+    let marker = Pending<T> {
+      party: self.party, binding: "", started: flow.started, expires: flow.expires, state: ""
+    }
+    self.pending.set_if_revision(key, marker, revision: row.revision)?
+    let spent = match self.pending.get_versioned(key)?
+      None: return Err { error: Error::Cancelled {} }
+      Some { value }: value
+    if spent.value.party != self.party or not spent.value.state.is_empty():
+      return Err { error: Error::Cancelled {} }
+    batch.remove_if_revision(self.pending, key, revision: spent.revision)?
     CredentialWrite::clear(self.cookie).map_error((reason) => Error::Unavailable {})?
     Ok { value: flow }
+
+  /// Stop a pending or verified ceremony in this browser on a protected
+  /// write, for example before ending the session during logout.
+  fn cancel(self): (RequestProtection, CredentialWrite, CredentialRead, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
+    self.protect()?
+    match self.previous()?
+      None: void
+      Some { value: key }:
+        self.pending.remove(key)?
+        CredentialWrite::clear(self.cookie).map_error((reason) => Error::Unavailable {})?
+    Ok { value: Unit {} }
 
   fn begin(self, { binding: String = "" }): Start -> Result<Options, Failure>
     self.protect()?
@@ -112,7 +137,7 @@ impl<T> Keys<T>
   fn enroll(self, ~batch: storage::Batch, proof: Registration, { binding: String }): Access -> Result<String, Failure>
     if binding.is_empty():
       return Err { error: Error::Forbidden {} }
-    let flow = self.take(binding, true)?
+    let flow = self.take(~batch, binding, true)?
     let subject = match flow.subject
       Some { value }: value
       None: return Err { error: Error::Rejected {} }
@@ -136,7 +161,7 @@ impl<T> Keys<T>
   /// For a second factor or sensitive action, pass a binding scoped to the
   /// original request and check the returned subject before committing.
   fn verify(self, ~batch: storage::Batch, proof: Assertion, { binding: String = "" }): Access -> Result<T, Failure>
-    let flow = self.take(binding, false)?
+    let flow = self.take(~batch, binding, false)?
     let key = Passkeys::key(self.party, proof.id)?
     let row = match self.registered.get_versioned(key)?
       None: return Err { error: Error::Rejected {} }

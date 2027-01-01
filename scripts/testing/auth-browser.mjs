@@ -198,14 +198,21 @@ try {
           }
           await post("/api/key/enroll", attempt, 401);
         }
-        // The original live session must still authorize enrollment.
+        // Logout cancels a pending enrollment. Even without cancellation,
+        // a different live session cannot authorize the old enrollment.
         const abandoned = await run(
           "create_key",
           await post("/api/key/register"),
         );
         await run("sign_out");
         await run("sign_in", login);
-        await post("/api/key/enroll", abandoned, 403);
+        await post("/api/key/enroll", abandoned, 401);
+        const oldSession = await run(
+          "create_key",
+          await post("/api/key/register"),
+        );
+        await run("sign_in", login);
+        await post("/api/key/enroll", oldSession, 403);
         const options = await post("/api/key/register");
         const proof = await run("create_key", options);
         const id = await post("/api/key/enroll", proof);
@@ -304,18 +311,24 @@ try {
           await restore(credential.signCount);
         }
         assert.deepEqual(await run("sign_in_with_key"), viewer);
-        // Revocation after signature verification must still prevent
-        // issuing a session. The original session remains independently valid.
-        const paused = post("/fixture/key/paused", await sign(), 409);
-        await page.waitForFunction(
-          async () =>
-            (await (await fetch("/fixture/writes/started")).json()).value ===
-            "passkey",
-          undefined,
-          { timeout: 5000 },
-        );
-        await post("/api/key/revoke", { id });
-        await paused;
+        // Neither logout nor revocation may race a verified assertion
+        // into a fresh session before the admission transaction commits.
+        const duringAdmission = async (interrupt) => {
+          const paused = post("/fixture/key/paused", await sign(), 409);
+          await page.waitForFunction(
+            async () =>
+              (await (await fetch("/fixture/writes/started")).json()).value ===
+              "passkey",
+            undefined,
+            { timeout: 5000 },
+          );
+          await interrupt();
+          await paused;
+        };
+        await duringAdmission(() => run("sign_out"));
+        assert.equal((await run("viewer")).$variant, "None");
+        assert.deepEqual(await run("sign_in_with_key"), viewer);
+        await duringAdmission(() => post("/api/key/revoke", { id }));
         assert.equal((await run("viewer")).$variant, "Some");
         await run("sign_out");
         const revoked = await run("get_key", await post("/api/key/start"));
