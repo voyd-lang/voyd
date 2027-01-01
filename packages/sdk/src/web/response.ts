@@ -15,6 +15,7 @@ export type Reply = {
   body: string | Uint8Array;
   contentType: string;
   allow?: string;
+  headers?: [string, string][];
 };
 
 export const clientPath = "/__voyd/client.js";
@@ -131,9 +132,14 @@ export function prepareResponse({
       content_type: string;
       value: unknown;
     };
-    return id === "pkg::web::Response"
-      ? { status: checkedStatus(status), body, contentType: content_type }
-      : jsonReply(payload, status);
+    if (id !== "pkg::web::Response") return jsonReply(payload, status);
+    if (
+      !content_type ||
+      content_type.length > 4096 ||
+      /[^ -~]/.test(content_type)
+    )
+      throw new Error("Invalid HTTP response content type");
+    return { status: checkedStatus(status), body, contentType: content_type };
   }
   return {
     encode,

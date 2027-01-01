@@ -34,3 +34,17 @@ export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";
 
 export * from "./grants.js";
 export { generateBindings } from "./bindings.js";
+export {
+  memoryStorage,
+  indexedDbStorage,
+  webPersistentStorage,
+  webTemporaryStorage,
+  type StorageProvider,
+  type StorageOptions,
+} from "./storage/index.js";
+export {
+  browserAuth,
+  stepUpError,
+  type BrowserAuth,
+  type BrowserAuthOptions,
+} from "./auth/browser.js";

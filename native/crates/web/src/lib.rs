@@ -1,6 +1,8 @@
 //! Native implementation of the web package's host primitives. A web
 //! service lives for one application, registration is scoped to serve,
 //! and each request gets its own runtime group.
+mod auth;
+mod fields;
 mod generated;
 mod json;
 mod path;
@@ -8,7 +10,11 @@ mod request;
 mod response;
 mod router;
 mod schema;
+mod scope;
 mod vx;
+pub use fields::WebPolicy;
+pub use scope::{RequestGrants, RequestInfo};
+pub use voyd_auth::AuthService;
 pub use vx::grant_vx_renderer;
 
 use anyhow::{Context as _, Result, bail, ensure};
@@ -36,6 +42,10 @@ pub struct Options {
     pub expose_openapi: bool,
     pub client: Option<Bytes>,
     pub request: Grants,
+    /// Adds grants to each matched request independently of startup grants.
+    pub request_grants: Option<RequestGrants>,
+    pub web: WebPolicy,
+    pub auth: Option<AuthService>,
     pub listening: Box<dyn Fn(SocketAddr)>,
 }
 impl Default for Options {
@@ -47,6 +57,9 @@ impl Default for Options {
             expose_openapi: false,
             client: None,
             request: Grants::default(),
+            request_grants: None,
+            web: WebPolicy::default(),
+            auth: None,
             listening: Box::new(|_| {}),
         }
     }
@@ -90,6 +103,7 @@ impl<M: Machine> Web<M> {
             !self.started.replace(true),
             "A web application may bind one listener"
         );
+        let permissions = self.options.web.permissions()?;
         let (requested, register) = ctx
             .runtime
             .turn(|m| Ok((m.argument(token, 0, "i32")?, m.closure(token, 1)?)))?;
@@ -100,7 +114,7 @@ impl<M: Machine> Web<M> {
                 .and_then(|n| u16::try_from(n).ok())
                 .context("Invalid port")?,
         };
-        let registry = Router::new();
+        let registry = Router::new(permissions);
         self.registering.replace(Some(registry));
         let result = ctx.invoke(&register).await;
         let mut router = self.registering.take().context("Missing route registry")?;

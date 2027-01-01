@@ -1,0 +1,35 @@
+//! Authenticate with a second factor, enroll a new one or recover access.
+
+use super::transport::{ AuthClient, call }
+use super::types::{ AuthError, SignIn }
+pub use super::types::{ Challenge, Enrollment, Factor, Method, TotpSetup }
+
+pub fn factors(): AuthClient -> Result<Array<Factor>, AuthError>
+  call("factors", Unit {})
+
+/// Request a setup URI for the current enrollment flow.
+pub fn begin_totp(): AuthClient -> Result<TotpSetup, AuthError>
+  call("begin_totp", Unit {})
+
+/// Prove possession before activating the authenticator.
+pub fn confirm_totp({ setup_id: String, code: String }): AuthClient -> Result<Enrollment, AuthError>
+  call("confirm_totp", { setup_id, code })
+
+pub fn enroll_passkey({ label: String }): AuthClient -> Result<Enrollment, AuthError>
+  call("enroll_passkey", { label })
+
+pub fn verify_totp({ challenge_id: String, code: String }): AuthClient -> Result<SignIn, AuthError>
+  call("verify_totp", { challenge_id, code })
+
+pub fn verify_passkey({ challenge_id: String }): AuthClient -> Result<SignIn, AuthError>
+  call("verify_passkey", { challenge_id })
+
+pub fn use_recovery_code({ challenge_id: String, code: String }): AuthClient -> Result<SignIn, AuthError>
+  call("use_recovery_code", { challenge_id, code })
+
+/// Invalidate previously issued recovery codes.
+pub fn regenerate_recovery_codes(): AuthClient -> Result<Array<String>, AuthError>
+  call("regenerate_recovery_codes", Unit {})
+
+pub fn remove_factor(id: String): AuthClient -> Result<Unit, AuthError>
+  call("remove_factor", { id })

@@ -1,0 +1,25 @@
+{
+  "name": "@voyd-lang/auth",
+  "version": "0.3.1",
+  "private": false,
+  "description": "Voyd authentication and session APIs",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/voyd-lang/voyd"
+  },
+  "files": [
+    "API.md",
+    "src",
+    "!src/**/*.test.voyd"
+  ],
+  "scripts": {
+    "clean": "rm -rf dist",
+    "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs",
+    "pretest": "node ../../scripts/bundle-sources.mjs",
+    "test": "node ../../apps/cli/bin/vt.js test src --fail-empty-tests"
+  },
+  "dependencies": {
+    "@voyd-lang/std": "^0.3.1",
+    "@voyd-lang/web": "^0.3.1"
+  }
+}

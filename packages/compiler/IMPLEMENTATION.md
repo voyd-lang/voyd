@@ -53,7 +53,7 @@ Use a new output path. Supply `--root` when the source root differs from the ent
 
 ## Use a stage
 
-The source CLI checks both the compiler sources and the runtime inputs against the last verified build. A cold or stale checkout rebuilds from the pinned seed. After editing std or web, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a complete rebuild. An explicit `--from` requires the compiler, both runtime objects and `build.json` from one verified build.
+The source CLI checks both the compiler sources and the runtime inputs against the last verified build. A cold or stale checkout rebuilds from the pinned seed. After editing std, web or auth, run `npm run bundle:sources` first. Use `npm run bootstrap:selfhost` to force a complete rebuild. An explicit `--from` requires the compiler, both runtime objects and `build.json` from one verified build.
 
 The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the npm package](../sdk/README.md#self-hosted-compiler) uses its separate `sources.json` input. This contains the compiler sources with the same virtual paths used by the bootstrap. The separate runtime builder lives in the repository. Installed compilers link the shipped runtime objects. To compare a particular stage with the pinned compiler, run
 

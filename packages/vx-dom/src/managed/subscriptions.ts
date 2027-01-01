@@ -5,10 +5,16 @@ import { browserWindow, locationOf, type BrowserWindow } from "./platform.js";
 import type { Queue } from "./queue.js";
 import type { Service } from "./services.js";
 
+/** A host-owned, payload-free signal. The mount owns only its subscription. */
+export type VxInvalidationSource = {
+  subscribe(listener: () => void): () => void;
+};
+
 type Context = {
   container: Element;
   queue: Queue;
   services: ReadonlySet<Service>;
+  invalidations?: Readonly<Record<string, VxInvalidationSource>>;
   fail(error: unknown): void;
 };
 type Entry = {
@@ -22,13 +28,23 @@ export function createSubscriptions({
   container,
   queue,
   services,
+  invalidations,
   fail,
 }: Context) {
   const win = browserWindow(container);
+  // Snapshot the mount's allowlist. Never resolve a guest key on a prototype.
+  const signals = new Map(Object.entries(invalidations ?? {}));
   const active = new Map<string, Entry>();
   return {
     validate(frame: Frame) {
-      for (const { kind, millis, config } of frame.sources) {
+      for (const { kind, key, millis, config } of frame.sources) {
+        if (kind === "invalidation") {
+          if (typeof signals.get(key)?.subscribe !== "function")
+            throw new Error("Missing VX invalidation source " + key);
+          if (config || millis !== 0)
+            throw new TypeError("Invalid VX invalidation configuration");
+          continue;
+        }
         const service = required.get(kind);
         if (!service || !services.has(service))
           throw new Error(
@@ -66,7 +82,7 @@ export function createSubscriptions({
       }
       for (const [id, source] of next) {
         const entry: Entry = { frame: frame.id, source, dispose() {} };
-        const emit = (payload: Omit<Snapshot, "input"> = {}) => {
+        const enqueue = (payload: Omit<Snapshot, "input">) => {
           if (active.get(id) !== entry) return;
           const {
             frame,
@@ -76,15 +92,28 @@ export function createSubscriptions({
             input: { event: kind, value: "", checked: false },
             ...payload,
           };
+          queue.control(
+            { frame, slot, data },
+            kind === "animation" ? { lossy: id } : undefined,
+          );
+        };
+        const emit = (payload: Omit<Snapshot, "input"> = {}) => {
           try {
-            queue.control(
-              { frame, slot, data },
-              kind === "animation" ? { lossy: id } : undefined,
-            );
+            enqueue(payload);
           } catch (error) {
             fail(error);
           }
         };
+        if (source.kind === "invalidation") {
+          // Subscribe before the first notification. A source that calls back
+          // synchronously during setup is covered by that initial refresh.
+          entry.dispose = signals
+            .get(source.key)!
+            .subscribe(() => emit({ flag: false }));
+          active.set(id, entry);
+          enqueue({ flag: true });
+          continue;
+        }
         entry.dispose = subscribe(win, entry, emit);
         active.set(id, entry);
       }
@@ -93,8 +122,18 @@ export function createSubscriptions({
       for (const entry of active.values()) entry.changed?.();
     },
     dispose() {
-      for (const entry of active.values()) entry.dispose();
+      const entries = [...active.values()];
       active.clear();
+      const errors: unknown[] = [];
+      for (const entry of entries) {
+        try {
+          entry.dispose();
+        } catch (error) {
+          errors.push(error);
+        }
+      }
+      if (errors.length)
+        throw new AggregateError(errors, "VX subscription cleanup failed");
     },
     size: () => active.size,
   };

@@ -27,6 +27,7 @@ export type PolicyOptions = ExecutionLimits & {
 export type ExecutionOptions = SourceOptions &
   PolicyOptions & {
     runtime: "native" | "node";
+    storage?: string;
     debug?: boolean;
   };
 export type InvocationOptions = ExecutionOptions & {
@@ -94,6 +95,16 @@ export function createCli(): Command {
     )
     .option("--host <address>", "listen address", "127.0.0.1")
     .option("--client <path>", "serve a browser module for VX hydration")
+    .option(
+      "--web <file>",
+      "allow request cookies, response headers and redirects by policy",
+      singleFile,
+    )
+    .option(
+      "--auth <file>",
+      "bind an authentication service to HTTP requests",
+      singleFile,
+    )
     .option(
       "--port <number>",
       "override the program's port (0 selects a free port)",
@@ -173,6 +184,7 @@ export function createCli(): Command {
       ).conflicts([
         "grants",
         "grant",
+        "storage",
         "timeoutMs",
         "maxTasks",
         "maxOutputBytes",
@@ -325,6 +337,11 @@ function requestOptions(command: Command) {
 function execution(command: Command) {
   return authority(source(command))
     .option(
+      "--storage <file>",
+      "select memory or LMDB for explicit grants such as storage.collection.read",
+      singleFile,
+    )
+    .option(
       "--max-tasks <number>",
       "cumulative number of child and detached tasks per run",
       parseLimit,
@@ -433,6 +450,14 @@ const addBootstrapCommand = (cli: Command) => {
 };
 
 const append = (value: string, previous: string[]) => [...previous, value];
+
+function singleFile(path: string, previous?: string) {
+  if (previous !== undefined || !path)
+    throw new InvalidArgumentError(
+      "supply a non-empty provider file only once",
+    );
+  return path;
+}
 
 export const parseShard = (value: string): Shard => {
   const match = /^(\d+)\/(\d+)$/.exec(value);

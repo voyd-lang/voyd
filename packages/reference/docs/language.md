@@ -4380,7 +4380,7 @@ Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1",
 
 **Save tip** shows the proposed value immediately and runs `ssr::post<Save, Tip>("/api/tips/1", Save { saved })` inside `perform_latest`. Reusing the key `"tip"` supersedes an older read. The page allows one save at a time. A successful response replaces the tip with the server's value. A network error, unsuccessful HTTP status or invalid response gives an `Err` and the page shows the last confirmed value again. Cancelling a task cannot undo a server write. Recheck the tip if the outcome is uncertain.
 
-Grant `api.read` and `api.write` independently at mount. Both services restrict requests to the same origin under `/api/` and refuse redirects. Server handlers have their own `api` grants, independent of loader grants. The demo shares a single in-memory tip. For real data, authorize each operation on the server and implement CSRF protection for writes.
+Grant `api.read` and `api.write` independently at mount. Both services use same-origin credentials under `/api/`, bypass the browser's HTTP cache and refuse redirects. `api.write` permits JSON POST requests with `X-Voyd-CSRF: 1` to every endpoint under that prefix. Keep authentication routes outside it. Server handlers have their own `api` grants, independent of loader grants. The demo shares a single in-memory tip. For real data, authorize each operation on the server and implement CSRF protection for writes.
 
 To add a page, start with a new route variant. Define a page and loader, include its `Data` in `PageData`, register the page under its parent and pair it with the loader in `request`. Add a link in the parent or shell. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
 
@@ -4715,9 +4715,10 @@ Each source returns `Sub<M>`. The first positional argument is a stable string k
 | `sub::media_query(key, query, decode)` | Whether the media query now matches | `window` |
 | `sub::location_changes(key, decode)` | `browser::Location` when the URL changes through navigation or history | `navigation.location` |
 | `sub::storage_changes(key, decode)` | `browser::StorageChange { area: String, key?: String, previous?: String, value?: String }` | `storage.read` |
+| `sub::invalidations(key, decode)` | `true` once after installation, then `false` when the host asks for fresh data | `invalidations[key]` on the mount |
 | `sub::broadcasts(key, channel, decode)` | A string received on the named channel | `channels` |
 
-Return `sub::none<M>()` for an empty set or `sub::batch(groups)` to combine an array of subscriptions. Each key must be nonempty and unique per scope. The source kind, configuration and interval determine whether a resource can be retained. A new handler alone does not restart it. Change notifications describe future events. Read initial values separately.
+Return `sub::none<M>()` for an empty set or `sub::batch(groups)` to combine an array of subscriptions. Each key must be nonempty and unique per scope. The source kind, configuration and interval determine whether a resource can be retained. A new handler alone does not restart it. Read initial browser values separately. A named invalidation source sends its first signal after rendering or hydration. Read the data through a separately granted effect.
 
 ### Component lifetime
 
@@ -4777,6 +4778,9 @@ The browser uses Canvas 2D style names. Each frame starts with fresh state. Bala
 | `entryName`, `args`, `argsFormat` | Defaults to `main`, no arguments and host values. Use `"json"` for SDK JSON arguments. |
 | `services` | Choose [browser services](#mount-an-application) individually. None are enabled by default. The core UI bridge and task runtime are supplied by the mount. |
 | `grants`, `clock` | Additional SDK grants and an optional `RuntimeClock` for sleep and clock readings. Browser intervals and animation subscriptions use the window's timers. |
+| `invalidations` | Named sources for `sub::invalidations`. Each source implements `subscribe(listener: () => void): () => void`. VX calls the returned function on removal or disposal. |
+| `onUnauthorized` | Optional callback when an active `api.read` or `api.write` request returns HTTP 401. |
+| `onForbidden` | Optional validator for HTTP 403 JSON. Return a safe error string for the caller or `undefined` to keep the general HTTP error. Use `stepUpError` from `@voyd-lang/sdk/browser` to pass a validated MFA challenge to Voyd. |
 | `capacity` | Positive queue capacity, default 1,024. Overflow ends the run with an error. |
 | `allowImages` | Set to `false` to reject image sources in a preview. |
 | `signal`, `limits`, `isolation` | SDK cancellation signal and execution limits. Use an SDK result for `isolation: "worker"`. A hard timeout requires a worker. |

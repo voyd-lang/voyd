@@ -20,7 +20,21 @@ pub use std::vx::canvas::{ CanvasDraw, CanvasMeasure }`,
 });
 if (!browser.success) throw new Error(JSON.stringify(browser.diagnostics));
 
+// HTTP services are installed per request, independently of CLI startup
+// grants. Both hosts verify the declared wire signatures before dispatch.
+const web = await createSdk().compile({
+  source: `pub use pkg::web::{ CookieRead, CookieWrite, ResponseHeaders, Redirect }
+pub use pkg::auth::{ AuthClient, AuthService, RequestIdentity }`,
+});
+if (!web.success) throw new Error(JSON.stringify(web.diagnostics));
+const webOperations = web.capabilities.flatMap(({ operations }) =>
+  operations.map(({ contract }) => contract),
+);
+
 const outputs = {
+  "packages/sdk/src/web/grants.generated.ts": generateBindings(web, {
+    grantsModule: "@voyd-lang/js-host",
+  }),
   "packages/vx-dom/src/browser.generated.ts": generateBindings(browser, {
     grantsModule: "@voyd-lang/js-host",
   }),
@@ -34,7 +48,8 @@ const outputs = {
   ),
   "apps/cli/src/policy.generated.ts": await policyBindings(model),
   "native/crates/runtime/src/standard.generated.json":
-    JSON.stringify({ operations, grants }, null, 2) + "\n",
+    JSON.stringify({ operations, grants, services: webOperations }, null, 2) +
+    "\n",
   "native/crates/runtime/src/grants/standard.rs": standardDeclaration(
     model.standard,
   ),

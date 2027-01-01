@@ -146,6 +146,7 @@ export type {
   MountedVxProgram,
 } from "./managed/mount.js";
 export type { Service as VxService } from "./managed/services.js";
+export type { VxInvalidationSource } from "./managed/subscriptions.js";
 
 type PageResult<T> =
   | { $variant: "Ok"; value: T }

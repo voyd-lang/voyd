@@ -88,6 +88,45 @@ On Node, for a compact body with required Boolean and 32-bit integer fields in d
 
 OpenAPI preserves each route's field order and documentation even when two request types have the same structure. Recursive records and custom data representations use references into `components.schemas`. A response wrapper can choose its status at runtime. Its OpenAPI operation includes a `default` response describing the body for handler-selected statuses.
 
+## Cookies, response headers and redirects
+
+Grant specific names using `voyd serve src --web web.json` on either runtime. The Node SDK accepts the same object in the `web` option.
+
+```json
+{
+  "cookies": ["theme"],
+  "headers": ["X-View"],
+  "redirects": true
+}
+```
+
+```voyd
+use pkg::web::all
+
+pub fn main(): HttpServer -> void
+  serve(port: 3000) do:
+    get("/theme") do:
+      json({ theme: cookies::get("theme") ?? "light" })
+    post("/theme") do(req: { body: { dark: bool } }):
+      let theme = if req.body.dark: "dark" else: "light"
+      let options = cookies::options(max_age: 86400)
+      match cookies::set("theme", theme, options: options)
+        Ok: redirect("/theme")
+        Err: text("Cannot save theme", status: 500)
+    delete("/theme") do:
+      match cookies::remove("theme")
+        Ok: no_content()
+        Err: text("Cannot remove theme", status: 500)
+```
+
+Cookie names are case-sensitive. Reads return `None` for absent, ambiguous or unapproved names. The default cookie is host-only with `Path=/`, `Secure`, `HttpOnly` and `SameSite=Lax`. Use HTTPS. Override `path`, `secure`, `http_only`, `same_site` or `max_age` in seconds with `cookies::options`. Remove a cookie at the same path used when setting it. Each write emits a separate `Set-Cookie` field.
+
+Use `headers::set("X-View", "profile")` to replace a field and `headers::append("X-View", "compact")` to add a value. Header names are case-insensitive. Both functions and cookie writes return `Result<Unit, WebError>`. The host rejects invalid names and values, unapproved names and field limits above 4 KiB per value, 64 fields or 16 KiB in total. Omitting an entire grant leaves the corresponding operations unavailable. Cookies, transport headers, CORS policy and `Location` cannot be set through these functions.
+
+`redirect("/theme")` uses status 303. Pass `status:` for 301, 302, 307 or 308. The host accepts a local path starting with a single slash and rejects backslashes, spaces and control characters. All metadata is staged per request and applied after the handler and response encoder succeed, including for JSON, HTML and empty bodies. Cancellation and unhandled errors discard pending changes.
+
+With auth or any web grant enabled, the host rejects request records that read raw cookie or authorization headers. Cookie names beginning with `__Host-` or `__Secure-` are reserved. Configure the [auth service](../auth/README.md) separately for sessions. The service receives the original request method, path, origin, CSRF header and cookies. Voyd receives the typed result. Auth operations mark the reply `Cache-Control: no-store`.
+
 ## Node host grants and diagnostics
 
 ```ts
@@ -112,6 +151,8 @@ try {
 ```
 
 `serveWebApp` explicitly grants the HTTP listener. A plain SDK `run` has no listener. Requests run with the capabilities supplied in `request`. Any handler that can observe a task or capability runs in a fresh request task, as do custom conversions and view rendering. The SDK can read and validate a plain typed body before allocating a task. Each request owns its data across waits. Startup grants in `run` stay at startup. Import `grant` from `@voyd-lang/sdk` and pass `request: { grants: [grant.handler("app.read", (control, id) => control.tail(id))] }` for a handler invoking an operation identified by `app.read`. A missing operation, panic or unexpected host error yields a generic 500 response. The host can inspect the cause with `onRequestError`. The CLI reports causes and accepts separate `--request-grant output`, `--request-grant time.sleep` and `--request-grant adapter:<interface>` grants.
+
+The optional `requestGrants({ method, path, route, params, signal })` callback returns additional grants for one matched request. It receives the encoded path without query parameters, the route pattern, decoded path parameters and a cancellation signal. Share a database pool across calls and capture request-local values inside each grant. A callback cannot override a static operation, replace an existing adapter or weaken limits. The host rejects `AuthClient` in request grants because a client transport can hold another caller's credentials. Use the `auth` option for a trusted server provider. With this option enabled, request errors and detached failures are redacted before reporting.
 
 `app.routes` lists each callback's effects. `app.openapi` is available locally. Only `exposeOpenApi: true` publishes the HTTP document. `app.stats` reports prepared request decoders, started callbacks and rejected inputs. The SDK accepts `maxBodyBytes` and `client` with the bundled ES module bytes or text. The CLI option `--client <path>` reads the module explicitly. No directory is served. Each listener uses the host's Node process, so isolate untrusted workloads and provision authentication, transport security and resource limits at the deployment boundary.
 

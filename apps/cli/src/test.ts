@@ -1,6 +1,6 @@
 import { readPolicy } from "./policy.js";
 import { resolve } from "node:path";
-import type { Span } from "@voyd-lang/sdk";
+import { runTestCases, type Span, type TestRunSummary } from "@voyd-lang/sdk";
 import { compilerFor } from "./compiler.js";
 import type { ExecutionOptions, Shard } from "./commands.js";
 import {
@@ -86,15 +86,26 @@ export const test = async (
       module: result.module,
       debug: options.debug,
       logLevel: options.logLevel,
+      storage: options.storage,
       machineOutput: reporter === "json",
       sources: result.analysis.sources,
     };
-    const run =
-      options.runtime === "native"
-        ? await (await import("./native.js")).testNative(context, selected)
-        : await withGrants(context, (authority) =>
-            result.runTests({ ...authority, filter: matches }),
-          );
+    let run: TestRunSummary;
+    if (options.runtime === "native") {
+      const { testNative } = await import("./native.js");
+      run = await testNative(context, selected);
+    } else if (options.storage) {
+      // As on native, only persistent LMDB data survives between cases.
+      run = await runTestCases(selected, ({ entryName }) =>
+        withGrants(context, (authority) =>
+          result.run({ ...authority, entryName }),
+        ),
+      );
+    } else {
+      run = await withGrants(context, (authority) =>
+        result.runTests({ ...authority, filter: matches }),
+      );
+    }
     for (const { test: item, status, error } of run.results) {
       const title = item.title;
       const span = runtimeSpan(error) ?? item.span;

@@ -14,20 +14,31 @@ import type { HydrationMismatchHandler } from "../types.js";
 import { decodePresentation, type Route } from "./frame.js";
 import { nativeEvents } from "./input.js";
 import { createBarrier, createQueue } from "./queue.js";
-import { expandServices, browserGrants, type Service } from "./services.js";
-import { createSubscriptions } from "./subscriptions.js";
+import {
+  expandServices,
+  browserGrants,
+  type ApiErrorHandlers,
+  type Service,
+} from "./services.js";
+import {
+  createSubscriptions,
+  type VxInvalidationSource,
+} from "./subscriptions.js";
 
 export type VxProgram = { runManaged(options: RunOptions): ManagedRun };
-export type MountVxProgramOptions = Omit<RunOptions, "entryName"> & {
-  container: Element;
-  program: VxProgram | Uint8Array | WebAssembly.Module;
-  entryName?: string;
-  services?: readonly Service[];
-  clock?: RuntimeClock;
-  capacity?: number;
-  allowImages?: boolean;
-  onError?: (error: unknown) => void;
-};
+export type MountVxProgramOptions = Omit<RunOptions, "entryName"> &
+  ApiErrorHandlers & {
+    container: Element;
+    program: VxProgram | Uint8Array | WebAssembly.Module;
+    entryName?: string;
+    services?: readonly Service[];
+    /** Named change signals for sub::invalidations. Supply read grants separately. */
+    invalidations?: Readonly<Record<string, VxInvalidationSource>>;
+    clock?: RuntimeClock;
+    capacity?: number;
+    allowImages?: boolean;
+    onError?: (error: unknown) => void;
+  };
 export type HydrateVxProgramOptions = Omit<MountVxProgramOptions, "args"> & {
   version: number;
   seed: VxSeed | string;
@@ -87,6 +98,7 @@ function start(
     container,
     queue,
     services,
+    invalidations: options.invalidations,
     fail,
   });
   const renderer = createVxDomRenderer<Route>(container, {
@@ -99,6 +111,7 @@ function start(
   let disposed = false;
   let closed = false;
   let error: unknown;
+  let cleanupError: unknown;
   let current = 0;
   let run: ManagedRun;
   function close() {
@@ -106,7 +119,11 @@ function start(
     closed = true;
     queue.close();
     barrier.close();
-    subscriptions.dispose();
+    try {
+      subscriptions.dispose();
+    } catch (reason) {
+      cleanupError = reason;
+    }
     if (disposed && current) renderer.dispose();
     else renderer.detach();
     owners.delete(container);
@@ -154,6 +171,8 @@ function start(
       container,
       services,
       changed: subscriptions.changed,
+      onUnauthorized: options.onUnauthorized,
+      onForbidden: options.onForbidden,
       clock: options.clock,
     }),
     ...(options.grants ?? []),
@@ -193,7 +212,11 @@ function start(
         return;
       throw error ?? reason;
     })
-    .finally(close);
+    .finally(close)
+    .then(() => {
+      // If the run itself failed, preserve that original error.
+      if (cleanupError) throw cleanupError;
+    });
   // Both promises remain observable even when the caller only uses onError.
   void first.promise.catch(() => {});
   void outcome.then(

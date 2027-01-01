@@ -11,6 +11,7 @@
     "packages/compiler/src/**/*.voyd",
     "packages/std/src/**/*.voyd",
     "packages/web/src/**/*.voyd",
+    "packages/auth/src/**/*.voyd",
     "apps/cli/templates/vx-static/src/*.voyd",
     "packages/reference/docs/language.md"
   ],

@@ -51,6 +51,8 @@ export type {
   ServeWebAppSuccessResult,
   ServeWebModuleOptions,
   WebServer,
+  RequestInfo,
+  WebPolicy,
 } from "./web.js";
 export { formatVoydStack } from "./debug.js";
 export { runTests as runTestCases } from "./tests.js";
@@ -59,3 +61,17 @@ export { VoydPanic, restrictVoydPackageAdapter } from "./shared.js";
 
 export * from "./grants.js";
 export { generateBindings } from "./bindings.js";
+export {
+  memoryStorage,
+  indexedDbStorage,
+  webPersistentStorage,
+  webTemporaryStorage,
+  type StorageProvider,
+  type StorageOptions,
+} from "./storage/index.js";
+export { openAuthService, type ManagedAuthService } from "./auth/process.js";
+export type {
+  AuthService as AuthProvider,
+  AuthRequest,
+  AuthResponse,
+} from "./auth/service.js";

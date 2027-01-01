@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+voyd-auth = { path = "../auth" }
 voyd-abi.workspace = true
 voyd-runtime.workspace = true
 anyhow.workspace = true

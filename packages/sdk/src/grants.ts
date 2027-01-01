@@ -83,3 +83,20 @@ export type {
   ExitHandlers,
   VxRendererHandlers,
 } from "@voyd-lang/js-host";
+
+export {
+  PersistentRead,
+  PersistentWrite,
+  TemporaryRead,
+  TemporaryWrite,
+  CollectionRead,
+  CollectionWrite,
+  type PersistentReadHandlers,
+  type PersistentWriteHandlers,
+  type TemporaryReadHandlers,
+  type TemporaryWriteHandlers,
+  type CollectionReadHandlers,
+  type CollectionWriteHandlers,
+} from "@voyd-lang/js-host";
+
+export * from "./web/grants.generated.js";

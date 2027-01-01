@@ -157,6 +157,12 @@ async fn serve(wasm: &[u8], rates: Vec<i32>) -> Result<()> {
 
 Run that future on a Tokio runtime with I/O and timers enabled. An embedder can retain a clone of `web` and call `stop()` from another local future. To embed the application at build time, depend on `voyd-image` with default features off and feature `aot`. Set `VOYD_APP` to the absolute portable Wasm path during `cargo build --release` and use `voyd_image::program()?` in place of `Program::compile`. The [benchmark manifest](../apps/benchmarks/native/Cargo.toml) shows both build modes.
 
+### Storage and authentication
+
+Use the [CLI configuration](../apps/cli/README.md) for an application server, or embed the [storage provider](crates/storage/src/lib.rs) and [auth service](crates/auth/README.md) directly. Keep the private auth directory separate from any collection or filesystem grant. Node and native application LMDB environments use different file formats. Allocate a separate directory for each host.
+
+A native client can install [`voyd-auth-client`](crates/auth-client/README.md) in a trusted application. The host chooses the HTTPS endpoint, local profile, credential store and any interactive OIDC or passkey hooks. A request to an application server cannot use that client grant. See [storage and authentication](../docs/architecture/storage-and-auth.md) for the shared architecture and [the Voyd client API](../packages/auth/API.md) for the sign-in state machine.
+
 ## Implementation boundaries
 
 ```text

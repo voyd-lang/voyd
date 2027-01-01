@@ -1,0 +1,8 @@
+//! Client authentication, request-scoped identity and account management.
+
+pub use self::types::all
+pub use self::transport::{ AuthClient, AuthFailure, RequestIdentity, AuthService }
+pub use self::client::all
+pub use self::mfa
+pub use self::server
+pub use self::web

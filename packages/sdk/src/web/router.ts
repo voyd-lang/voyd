@@ -27,6 +27,7 @@ import {
   type ScalarRoute,
 } from "./scalar-route.js";
 import { OpenApi } from "./schema.js";
+import type { requestServices } from "./scope.js";
 
 export type WebRoute = {
   method: string;
@@ -63,6 +64,7 @@ type ResourceGroup = {
 type Options = {
   maxBodyBytes: number;
   request?: RequestGrants;
+  services?: ReturnType<typeof requestServices>;
   client?: string | Uint8Array;
   exposeOpenApi?: boolean;
 };
@@ -223,10 +225,23 @@ export class Router {
     const signal = grants.signal
       ? AbortSignal.any([grants.signal, lifetime.signal])
       : lifetime.signal;
-    return handle.run(
-      { ...input, query, params: pattern.params(segments) },
-      { ...grants, signal },
+    const params = pattern.params(segments);
+    const scoped = this.options.services?.bind({
+      request,
+      route: matched.path,
+      params,
+      signal,
+      policy: grants.policy,
+    });
+    const reply = handle.run(
+      { ...input, query, params },
+      { ...grants, signal, policy: scoped?.policy ?? grants.policy },
     );
+    if (!scoped) return reply;
+    return Promise.resolve(reply).then((value) => {
+      signal.throwIfAborted();
+      return scoped.metadata.finish(value);
+    });
   }
 
   #match(path: string, segments: string[]) {
@@ -304,6 +319,12 @@ export class Router {
       method,
       stats: this.stats,
     });
+    if (this.options.services) {
+      for (const parameter of request.parameters) {
+        if (parameter.in === "header")
+          this.options.services.checkHeader(parameter.name);
+      }
+    }
     const response = prepareResponse({
       ctx,
       shape: shapes[args.length],
@@ -319,7 +340,9 @@ export class Router {
     };
     const { readSync } = request;
     const { encodeSync, jsonPayload } = response;
-    if (method === "GET" && readSync && encodeSync) {
+    // Scoped providers need a matched request and a cancellation lifetime
+    // even when the handler itself is a closed scalar reader.
+    if (!this.options.services && method === "GET" && readSync && encodeSync) {
       const callback = ctx.prepareCallback?.(handler);
       if (callback) {
         this.#hasPreparedRoutes = true;
@@ -345,6 +368,7 @@ export class Router {
     // The request task owns custom DTO conversions as well as the body.
     // Startup adapters and locally installed handlers stay out of all three.
     const callback =
+      !this.options.services &&
       jsonPayload &&
       (method !== "GET" || !resource.immediate) &&
       ctx.prepareRequestCallback?.(handler);

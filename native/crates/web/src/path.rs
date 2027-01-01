@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 
 pub struct Pattern {
+    pub source: String,
     pub key: String,
     pub openapi: String,
     pub positions: HashMap<String, usize>,
@@ -41,6 +42,7 @@ impl Pattern {
             }
         }
         Ok(Self {
+            source: path.to_owned(),
             key: format!("/{}", key.join("/")),
             openapi: format!("/{}", openapi.join("/")),
             parts,

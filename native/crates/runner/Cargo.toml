@@ -7,6 +7,7 @@ publish.workspace = true
 [dependencies]
 voyd-abi.workspace = true
 voyd-runtime.workspace = true
+voyd-storage = { path = "../storage" }
 voyd-wasmtime.workspace = true
 voyd-web.workspace = true
 anyhow.workspace = true

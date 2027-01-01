@@ -79,6 +79,12 @@
       "import": "./dist/bindings.js",
       "default": "./dist/bindings.js"
     },
+    "./storage": {
+      "types": "./dist/storage/index.d.ts",
+      "voyd-source": "./src/storage/index.ts",
+      "import": "./dist/storage/index.js",
+      "default": "./dist/storage/index.js"
+    },
     "./grants": {
       "types": "./dist/grants.d.ts",
       "voyd-source": "./src/grants.ts",

@@ -152,6 +152,9 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time.clock` | Read the monotonic and system clocks. |
 | `time` | Both clock readings and sleep. |
+| `storage.persistent.read`, `storage.persistent.write` | Get keys or set and remove keys in the selected namespace. |
+| `storage.temporary.read`, `storage.temporary.write` | The same operations in memory for this application session. |
+| `storage.collection.read`, `storage.collection.write` | Read records and scan pages or commit changes in the allowed collections. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
 | `fs.read:content` | List `content` and read its immediate files. |
@@ -166,6 +169,31 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
 
 A custom operation needs a host implementation. Use the [SDK](https://github.com/voyd-lang/voyd/blob/main/packages/sdk/README.md) and generated bindings to supply it. Granting a method never gives the program independent permission to use that method's capabilities.
+
+### Storage providers
+
+Use `--storage storage.json` on `run`, `test` or `serve` to select one provider. Grant operations separately for startup and HTTP requests. Inspection needs only the grants and never opens the database.
+
+```json
+{
+  "provider": "lmdb",
+  "path": "data/app-node",
+  "namespace": "journal",
+  "collections": ["posts", "drafts"]
+}
+```
+
+```sh
+voyd run src --storage storage.json --grant storage.persistent
+voyd serve src --storage storage.json --request-grant storage.collection.read
+voyd inspect src --request-grant storage.collection.scan
+```
+
+Each of `storage.persistent`, `storage.temporary` and `storage.collection` grants its read and write groups together. For a single operation append `.get`, `.set` or `.remove` for keys, or `.get`, `.scan` or `.commit` for collections. The collection list restricts every read and write, including all changes in a batch. Use `[]` to allow only key storage. Key grants apply throughout the namespace.
+
+The LMDB directory is relative to the configuration file unless absolute. Give Node and native application storage separate local directories. The LMDB engines use incompatible formats. Keep database directories outside guest filesystem grants. For an isolated in-memory store use `{"provider":"memory","namespace":"journal","collections":["posts"]}`. Omit `path` for memory.
+
+Both providers keep temporary keys in memory. Each run and each test gets a fresh temporary store. A listener shares one store across startup and all its requests. Use request authentication for user sessions. Never put session credentials in application storage.
 
 ### Streams, logging and exit status
 
@@ -305,6 +333,27 @@ Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limi
 - `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. Host-added log labels and line feeds are excluded. Each test has its own budget.
 - Use `--request-max-tasks` and `--request-max-output-bytes` for individual requests.
 - `--timeout-ms` sets a deadline per run or test, including synchronous guest loops. Node uses a worker. The native runner terminates the invocation process. HTTP listeners and callbacks do not support deadlines.
+
+### Cookies, headers and authentication
+
+`serve --web web.json` grants specific HTTP request capabilities. Every field is optional and starts empty or disabled.
+
+```json
+{"cookies":["theme"],"headers":["X-Request-ID"],"redirects":true}
+```
+
+This lets handlers read, set and remove the `theme` cookie, set or append the named response header and redirect to a local path. The host reserves authentication cookies, `Set-Cookie`, `Location` and transport headers.
+
+```sh
+voyd serve build/server.wasm --web web.json --auth /private/config/auth.json \
+  --storage storage.json --request-grant storage.collection
+```
+
+`--auth` binds the [authentication service](../../native/crates/auth/README.md) to HTTP requests. Mount the auth routes in the application and match the service's registration and MFA policies. No `--web` cookie grant is needed for session management.
+
+Keep the private service configuration and its dedicated database outside the application tree, guest filesystem grants and application storage. Use absolute paths for the private database and trusted mailer. The native server runs the service in process. Node builds a helper with Cargo or uses the absolute path of a trusted executable supplied via `VOYD_AUTH_BINARY`.
+
+For a trusted native client, install [`voyd_auth_client::AuthClient`](../../native/crates/auth-client/src/lib.rs) into its own grants. Use `AuthClient::system(base_url, profile)` for the OS credential store or `AuthClient::open` to supply application interaction for passkeys and OIDC. The CLI never grants access to a user's OS credentials.
 
 ## Trust boundary
 

@@ -1,0 +1,91 @@
+use pkg::auth
+use pkg::auth::{ AuthClient, AuthError, AuthFailure, AuthService, Method, RequestIdentity, SignIn }
+use pkg::web::{ Json, Response, text }
+
+obj Script { action: String, payload: String, reply: String }
+
+impl AuthClient for Script
+  fn invoke(self, action: String, payload: String) -> String
+    assert(action == self.action)
+    assert(payload == self.payload)
+    self.reply
+
+test "Sign-in preserves the pending challenge and its permitted methods"
+  let script = Script {
+    action: "sign_in",
+    payload: "{\"identifier\":\"ada\",\"password\":\"example\"}",
+    reply: "{\"$variant\":\"Ok\",\"value\":{\"$variant\":\"VerifyFactor\",\"challenge\":{\"id\":\"c1\",\"methods\":[{\"$variant\":\"Totp\"}],\"expires_at_ms\":\"1800000000000\"}}}"
+  }
+  with AuthClient = script
+    match auth::sign_in(identifier: "ada", password: "example")
+      Ok { value: VerifyFactor { challenge } }:
+        assert(challenge.id == "c1")
+        assert(challenge.methods.at(0) is Totp)
+        assert(challenge.expires_at_ms == 1800000000000i64)
+      else: assert(false)
+
+test "Signup omits an absent invitation and propagates the server policy"
+  let script = Script {
+    action: "begin_sign_up",
+    payload: "{\"email\":\"ada@example.test\"}",
+    reply: "{\"$variant\":\"Err\",\"error\":{\"$variant\":\"RegistrationClosed\"}}"
+  }
+  with AuthClient = script
+    match auth::begin_sign_up(email: "ada@example.test")
+      Err { error: RegistrationClosed }: assert(true)
+      else: assert(false)
+
+test "Malformed replies cannot sign out the viewer or establish a session"
+  with AuthClient = Script { action: "current", payload: "{}", reply: "{}" }
+    match auth::current()
+      Err { error: Unavailable }: assert(true)
+      else: assert(false)
+
+obj Service {}
+
+impl AuthService for Service
+  fn execute(self, action: String, payload: String, registration: String, mfa: String) -> String
+    assert(registration == "invite" and mfa == "required")
+    assert(action == "verify_totp")
+    assert(payload == "{\"challenge_id\":\"c1\",\"code\":\"012345\"}")
+    "{\"$variant\":\"Ok\",\"value\":{\"$variant\":\"SignedIn\",\"session\":{\"user_id\":\"usr1\",\"expires_at_ms\":\"1800000000000\"}}}"
+
+test "Server handlers use the request service and route policy for the typed MFA API"
+  with AuthService = Service {}
+    let result = auth::server::handle(
+      registration: auth::Registration::InviteOnly {},
+      mfa: auth::MfaPolicy::Required {}
+    ) do:
+      auth::mfa::verify_totp(challenge_id: "c1", code: "012345")
+    match result
+      Ok { value: SignedIn { session } }: assert(session.user_id == "usr1")
+      else: assert(false)
+
+obj Proof { reply: String }
+
+impl RequestIdentity for Proof
+  fn user_id(self) -> Result<Optional<String>, AuthFailure>
+    panic("The guard must check action-specific proof")
+
+  fn recent_mfa(self, action: String) -> String
+    assert(action == "export_data")
+    self.reply
+
+test "A fresh MFA guard exposes an outstanding challenge without running the action"
+  let reply = "{\"$variant\":\"Err\",\"error\":{\"$variant\":\"StepUpRequired\",\"challenge\":{\"id\":\"c2\",\"methods\":[{\"$variant\":\"Passkey\"}],\"expires_at_ms\":\"1800000000000\"}}}"
+  with RequestIdentity = Proof { reply }
+    let result = auth::web::require_recent_mfa(action: "export_data") do(actor):
+      assert(false)
+      text(actor.user_id())
+    match result
+      Json<AuthError> { status, value: StepUpRequired { challenge } }:
+        assert(status == 403 and challenge.id == "c2")
+      else: assert(false)
+
+test "A fresh MFA guard uses the verified identity for the protected action"
+  with RequestIdentity = Proof { reply: "{\"$variant\":\"Ok\",\"value\":\"verified\"}" }
+    let result = auth::web::require_recent_mfa(action: "export_data") do(actor):
+      text(actor.user_id())
+    match result
+      Response { status, body }: assert(status == 200 and body == "verified")
+      else: assert(false)

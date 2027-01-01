@@ -28,6 +28,7 @@ pub use std::range
 pub use std::ref
 pub use std::result
 pub use std::set
+pub use std::storage
 pub use std::string
 pub use std::subscript
 pub use std::task

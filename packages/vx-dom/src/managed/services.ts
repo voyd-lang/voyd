@@ -68,7 +68,15 @@ export function expandServices(services: readonly Service[] = []) {
   return result;
 }
 
-type Context = {
+export type ApiErrorHandlers = {
+  /** Revalidate when an active api.read or api.write request returns HTTP 401. */
+  onUnauthorized?: () => void;
+  /** Validate 403 JSON and return a safe error string for the caller, or
+   * undefined to keep the ordinary HTTP error. The request is never replayed. */
+  onForbidden?: (body: unknown) => string | undefined;
+};
+
+type Context = ApiErrorHandlers & {
   container: Element;
   services: ReadonlySet<IndividualService>;
   changed: () => void;
@@ -81,6 +89,8 @@ export function browserGrants({
   container,
   services,
   changed,
+  onUnauthorized,
+  onForbidden,
   clock,
 }: Context): CapabilityGrant[] {
   const win = browserWindow(container);
@@ -95,7 +105,11 @@ export function browserGrants({
       operations: [
         grant.handler(ApiRead.get, async (control, path) =>
           control.resume(
-            await apiRequest(win, path, { signal: control.signal }),
+            await apiRequest(win, path, {
+              signal: control.signal,
+              onUnauthorized,
+              onForbidden,
+            }),
           ),
         ),
       ],
@@ -107,7 +121,12 @@ export function browserGrants({
       operations: [
         grant.handler(ApiWrite.post, async (control, path, body) =>
           control.resume(
-            await apiRequest(win, path, { signal: control.signal, body }),
+            await apiRequest(win, path, {
+              signal: control.signal,
+              body,
+              onUnauthorized,
+              onForbidden,
+            }),
           ),
         ),
       ],
@@ -275,7 +294,15 @@ export function browserGrants({
 async function apiRequest(
   win: BrowserWindow,
   path: string,
-  { signal, body }: { signal: AbortSignal; body?: string },
+  {
+    signal,
+    body,
+    onUnauthorized,
+    onForbidden,
+  }: ApiErrorHandlers & {
+    signal: AbortSignal;
+    body?: string;
+  },
 ) {
   try {
     const url = address(win, path);
@@ -284,14 +311,49 @@ async function apiRequest(
     const response = await win.fetch(url.href, {
       method: body === undefined ? "GET" : "POST",
       mode: "same-origin",
+      credentials: "same-origin",
+      // A viewer read after an account switch must reach the server again.
+      cache: "no-store",
       redirect: "error",
       signal,
       headers: {
         Accept: "application/json",
-        ...(body === undefined ? {} : { "Content-Type": "application/json" }),
+        ...(body === undefined
+          ? {}
+          : { "Content-Type": "application/json", "X-Voyd-CSRF": "1" }),
       },
       body,
     });
+    if (response.status === 401 && !signal.aborted) {
+      try {
+        onUnauthorized?.();
+      } catch {
+        // Never expose a host callback's exception to the guest.
+        throw new Error("VX unauthorized handler failed");
+      }
+    }
+    if (
+      response.status === 403 &&
+      onForbidden &&
+      !signal.aborted &&
+      !response.redirected &&
+      response.headers
+        .get("content-type")
+        ?.split(";")[0]
+        .trim()
+        .toLowerCase() === "application/json"
+    ) {
+      try {
+        const json: unknown = await response.json();
+        if (!signal.aborted) {
+          const error = onForbidden(json);
+          if (typeof error === "string")
+            return { $variant: "Err" as const, error };
+        }
+      } catch {
+        // Keep the standard 403 on malformed JSON or a host validation failure.
+      }
+    }
     if (!response.ok)
       throw new Error("API request failed (" + response.status + ")");
     return { $variant: "Ok" as const, value: await response.text() };

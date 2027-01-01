@@ -23,7 +23,7 @@ pub mod event
 pub mod sub
   pub use std::vx::subscriptions::{ no_subscriptions as none, keep_alive, batch, map_sub as map,
     every, animation_frames, key_down, key_up, visibility, connectivity, window_focus,
-    resize, media_query, location_changes, storage_changes, broadcasts }
+    resize, media_query, location_changes, storage_changes, invalidations, broadcasts }
 
 /// Effects for helpers that schedule work during init or update.
 pub mod schedule

@@ -142,6 +142,928 @@
       }
     },
     {
+      "id": "voyd.std.storage.persistent.get",
+      "effect": "voyd.std.storage.persistent.read",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "string"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.persistent.set",
+      "effect": "voyd.std.storage.persistent.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.persistent.remove",
+      "effect": "voyd.std.storage.persistent.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.temporary.get",
+      "effect": "voyd.std.storage.temporary.read",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "string"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.temporary.set",
+      "effect": "voyd.std.storage.temporary.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.temporary.remove",
+      "effect": "voyd.std.storage.temporary.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.collection.get",
+      "effect": "voyd.std.storage.collection.read",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "record",
+                            "fields": [
+                              {
+                                "name": "value",
+                                "schema": {
+                                  "kind": "bytes"
+                                }
+                              },
+                              {
+                                "name": "revision",
+                                "schema": {
+                                  "kind": "string"
+                                }
+                              }
+                            ]
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.collection.scan",
+      "effect": "voyd.std.storage.collection.read",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "prefix",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "start",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "end",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "after",
+              "schema": {
+                "kind": "string"
+              },
+              "optional": true
+            },
+            {
+              "name": "reverse",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "limit",
+              "schema": {
+                "kind": "i32"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "entries",
+                      "schema": {
+                        "kind": "array",
+                        "element": {
+                          "kind": "record",
+                          "fields": [
+                            {
+                              "name": "key",
+                              "schema": {
+                                "kind": "string"
+                              }
+                            },
+                            {
+                              "name": "value",
+                              "schema": {
+                                "kind": "bytes"
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "name": "next",
+                      "schema": {
+                        "kind": "string"
+                      },
+                      "optional": true
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.storage.collection.commit",
+      "effect": "voyd.std.storage.collection.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "array",
+          "element": {
+            "kind": "union",
+            "variants": [
+              {
+                "name": "Put",
+                "fields": [
+                  {
+                    "name": "collection",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "key",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "value",
+                    "schema": {
+                      "kind": "bytes"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Insert",
+                "fields": [
+                  {
+                    "name": "collection",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "key",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "value",
+                    "schema": {
+                      "kind": "bytes"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "Remove",
+                "fields": [
+                  {
+                    "name": "collection",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "key",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  }
+                ]
+              },
+              {
+                "name": "CheckRevision",
+                "fields": [
+                  {
+                    "name": "collection",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "key",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  },
+                  {
+                    "name": "revision",
+                    "schema": {
+                      "kind": "string"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "QuotaExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidKey",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRange",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidCursor",
+                      "fields": []
+                    },
+                    {
+                      "name": "Conflict",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    },
+                    {
+                      "name": "Failed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "voyd.std.fs.read",
       "effect": "voyd.std.fs.reader",
       "mode": "tail",
@@ -881,6 +1803,734 @@
       ],
       "request": true,
       "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent.get",
+      "names": [
+        "storage.persistent.get",
+        "voyd.std.storage.persistent.get"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.get"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent.read",
+      "names": [
+        "storage.persistent.read",
+        "voyd.std.storage.persistent.read"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.get"
+      ],
+      "capabilities": [
+        "voyd.std.storage.persistent.read"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent.set",
+      "names": [
+        "storage.persistent.set",
+        "voyd.std.storage.persistent.set"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.set"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent.remove",
+      "names": [
+        "storage.persistent.remove",
+        "voyd.std.storage.persistent.remove"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.remove"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent.write",
+      "names": [
+        "storage.persistent.write",
+        "voyd.std.storage.persistent.write"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.set",
+        "voyd.std.storage.persistent.remove"
+      ],
+      "capabilities": [
+        "voyd.std.storage.persistent.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.persistent",
+      "names": [
+        "storage.persistent",
+        "voyd.std.storage.persistent"
+      ],
+      "operations": [
+        "voyd.std.storage.persistent.get",
+        "voyd.std.storage.persistent.set",
+        "voyd.std.storage.persistent.remove"
+      ],
+      "capabilities": [
+        "voyd.std.storage.persistent.read",
+        "voyd.std.storage.persistent.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary.get",
+      "names": [
+        "storage.temporary.get",
+        "voyd.std.storage.temporary.get"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.get"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary.read",
+      "names": [
+        "storage.temporary.read",
+        "voyd.std.storage.temporary.read"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.get"
+      ],
+      "capabilities": [
+        "voyd.std.storage.temporary.read"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary.set",
+      "names": [
+        "storage.temporary.set",
+        "voyd.std.storage.temporary.set"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.set"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary.remove",
+      "names": [
+        "storage.temporary.remove",
+        "voyd.std.storage.temporary.remove"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.remove"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary.write",
+      "names": [
+        "storage.temporary.write",
+        "voyd.std.storage.temporary.write"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.set",
+        "voyd.std.storage.temporary.remove"
+      ],
+      "capabilities": [
+        "voyd.std.storage.temporary.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.temporary",
+      "names": [
+        "storage.temporary",
+        "voyd.std.storage.temporary"
+      ],
+      "operations": [
+        "voyd.std.storage.temporary.get",
+        "voyd.std.storage.temporary.set",
+        "voyd.std.storage.temporary.remove"
+      ],
+      "capabilities": [
+        "voyd.std.storage.temporary.read",
+        "voyd.std.storage.temporary.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection.get",
+      "names": [
+        "storage.collection.get",
+        "voyd.std.storage.collection.get"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.get"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection.scan",
+      "names": [
+        "storage.collection.scan",
+        "voyd.std.storage.collection.scan"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.scan"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection.read",
+      "names": [
+        "storage.collection.read",
+        "voyd.std.storage.collection.read"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.get",
+        "voyd.std.storage.collection.scan"
+      ],
+      "capabilities": [
+        "voyd.std.storage.collection.read"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection.commit",
+      "names": [
+        "storage.collection.commit",
+        "voyd.std.storage.collection.commit"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.commit"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection.write",
+      "names": [
+        "storage.collection.write",
+        "voyd.std.storage.collection.write"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.commit"
+      ],
+      "capabilities": [
+        "voyd.std.storage.collection.write"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.storage.collection",
+      "names": [
+        "storage.collection",
+        "voyd.std.storage.collection"
+      ],
+      "operations": [
+        "voyd.std.storage.collection.get",
+        "voyd.std.storage.collection.scan",
+        "voyd.std.storage.collection.commit"
+      ],
+      "capabilities": [
+        "voyd.std.storage.collection.read",
+        "voyd.std.storage.collection.write"
+      ],
+      "request": true,
+      "directory": false
+    }
+  ],
+  "services": [
+    {
+      "id": "voyd.web.cookies.get",
+      "effect": "voyd.web.cookies.read",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Some",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "None",
+            "fields": []
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.cookies.set",
+      "effect": "voyd.web.cookies.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "path",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "secure",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "http_only",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "same_site",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "max_age",
+              "schema": {
+                "kind": "i32"
+              },
+              "optional": true
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.cookies.remove",
+      "effect": "voyd.web.cookies.write",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "path",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "secure",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "http_only",
+              "schema": {
+                "kind": "bool"
+              }
+            },
+            {
+              "name": "same_site",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "max_age",
+              "schema": {
+                "kind": "i32"
+              },
+              "optional": true
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.headers.set",
+      "effect": "voyd.web.headers",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.headers.append",
+      "effect": "voyd.web.headers",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Denied",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidName",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidValue",
+                      "fields": []
+                    },
+                    {
+                      "name": "LimitExceeded",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.web.redirect",
+      "effect": "voyd.web.redirects",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "i32"
+        }
+      ],
+      "result": {
+        "kind": "void"
+      }
+    },
+    {
+      "id": "voyd.auth.client.invoke",
+      "effect": "voyd.auth.client",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "string"
+      }
+    },
+    {
+      "id": "voyd.auth.server.execute",
+      "effect": "voyd.auth.server",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "string"
+      }
+    },
+    {
+      "id": "voyd.auth.request.user_id",
+      "effect": "voyd.auth.request",
+      "mode": "tail",
+      "params": [],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "string"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.request.recent_mfa",
+      "effect": "voyd.auth.request",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "string"
+      }
     }
   ]
 }

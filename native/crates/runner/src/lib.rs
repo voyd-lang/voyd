@@ -1,5 +1,6 @@
 //! Command support shared by the portable Wasm runner and embedded images.
 //! Embedders can supply their own capabilities and Tokio runtime directly.
+mod auth;
 mod policy;
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
@@ -39,6 +40,12 @@ pub struct Options {
     /// Serve a browser module for VX hydration.
     #[arg(long, requires = "serve")]
     client: Option<PathBuf>,
+    /// Allow request cookies, response headers and redirects by policy.
+    #[arg(long, requires = "serve")]
+    web: Option<PathBuf>,
+    /// Bind an authentication service to HTTP requests.
+    #[arg(long, requires = "serve")]
+    auth: Option<PathBuf>,
     /// Publish the generated document at /openapi.json.
     #[arg(long, requires = "serve")]
     openapi: bool,
@@ -136,9 +143,13 @@ fn execute_with(
     let result = runtime.block_on(async move {
         let mut registry = Registry::default();
         install(&mut registry)?;
-        let policy = opts
-            .permissions
-            .resolve(&registry, opts.serve, opts.measure)?;
+        let auth = opts.auth.as_deref().map(auth::read).transpose()?;
+        let policy = opts.permissions.resolve(
+            &registry,
+            opts.serve,
+            opts.measure,
+            auth.as_ref().map(auth::Config::path),
+        )?;
         registry.check(program.metadata())?;
         let grants = policy.run;
         if opts.measure {
@@ -153,11 +164,22 @@ fn execute_with(
         let web = if opts.serve {
             let request = policy.request;
             let client = opts.client.map(std::fs::read).transpose()?.map(Into::into);
+            let web: voyd_web::WebPolicy = opts
+                .web
+                .as_deref()
+                .map(policy::read_object)
+                .transpose()?
+                .unwrap_or_default();
+            web.validate()?;
+            let auth = auth.map(auth::Config::open).transpose()?;
             Some(Web::new(WebOptions {
                 host: opts.host,
                 port: opts.port,
                 client,
                 request,
+                request_grants: None,
+                auth,
+                web,
                 max_body_bytes: opts.max_body_bytes,
                 expose_openapi: opts.openapi,
                 listening: Box::new(|addr| println!("Listening on http://{addr}")),

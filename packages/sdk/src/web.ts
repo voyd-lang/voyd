@@ -21,6 +21,14 @@ import { validateServerOptions } from "./sandbox.js";
 import { listen, type RequestErrorHandler } from "./web/listener.js";
 import { Router, type WebRoute, type WebStats } from "./web/router.js";
 import type { OpenApiDocument } from "./web/schema.js";
+import {
+  assertRequestPolicy,
+  requestServices,
+  type RequestServices,
+} from "./web/scope.js";
+
+export type { RequestInfo } from "./web/scope.js";
+export type { WebPolicy } from "./web/metadata.js";
 
 type ServerGrants = SandboxOptions &
   LifecycleOptions & {
@@ -28,7 +36,7 @@ type ServerGrants = SandboxOptions &
     limits?: HttpExecutionLimits;
   };
 
-type ServerOptions = {
+type ServerOptions = RequestServices & {
   /** Defaults to loopback. Set port 0 to request a fresh port from the OS. */
   host?: string;
   port?: number;
@@ -87,7 +95,8 @@ export function serveWebModule({
   return serve(options, serverGrants(options), wasm);
 }
 
-function serverGrants({ run = {}, request = {} }: ServerOptions) {
+function serverGrants({ run = {}, request = {}, ...options }: ServerOptions) {
+  const services = requestServices(options);
   const prepare = (
     options: NonNullable<ServerOptions["request"]>,
     startup: boolean,
@@ -100,9 +109,20 @@ function serverGrants({ run = {}, request = {} }: ServerOptions) {
     const { signal, onDetachedFailure } = options;
     const policy = resolvePolicy(options);
     assertHttpLimits(policy.limits);
+    if (!startup) assertRequestPolicy(policy);
+    if (!startup && services?.redact && onDetachedFailure)
+      return {
+        signal,
+        policy,
+        onDetachedFailure: () => onDetachedFailure(new Error("Request failed")),
+      };
     return { signal, onDetachedFailure, policy };
   };
-  return { run: prepare(run, true), request: prepare(request, false) };
+  return {
+    run: prepare(run, true),
+    request: prepare(request, false),
+    services,
+  };
 }
 
 async function serve(
@@ -123,6 +143,7 @@ async function serve(
   const router = new Router({
     maxBodyBytes,
     request: grants.request,
+    services: grants.services,
     client: options.client,
     exposeOpenApi: options.exposeOpenApi,
   });

@@ -2,7 +2,7 @@
 
 Use Node 26 and npm 11 at the repository root. On a fresh checkout run `npm ci`, then `npm run build` before `npm test`. The Markdown tests load the built package adapter through a JavaScript import.
 
-Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/IMPLEMENTATION.md#runtime-assembly-and-linking) bundles std and web directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
+Root install, build, check and test refresh the SDK execution worker. The [runtime builder](../../packages/compiler/IMPLEMENTATION.md#runtime-assembly-and-linking) bundles std, web and auth directly from source. After editing these inputs, run `npm run bundle:sources` before isolated checks. The source CLI rebuilds stale compiler assets. Run `npm run build` to refresh installed SDK outputs. When changing a standard host contract, refresh the bundle first, then run `npm run generate:grants` to update [the generated bindings](../../packages/js-host/src/grants/standard.generated.ts).
 
 ## Policy bindings
 

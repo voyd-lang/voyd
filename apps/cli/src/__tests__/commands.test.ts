@@ -75,6 +75,12 @@ describe("CLI command wiring", () => {
     for (const args of [
       ["check", "app", "--grant", "output"],
       ["run", "app", "--grants", "one.json", "--grants", "two.json"],
+      ["run", "app", "--storage", "one.json", "--storage", "two.json"],
+      ["run", "app", "--auth", "secrets.json"],
+      ["test", "app", "--web", "api.json"],
+      ["test", "app", "--list", "--storage", "store.json"],
+      ["serve", "app", "--web", "one.json", "--web", "two.json"],
+      ["serve", "app", "--auth", "one.json", "--auth", "two.json"],
       ["serve", "app", "--request-max-tasks", "0", "--request-max-tasks", "2"],
       ["serve", "app.wasm", "--check"],
       ["serve", "app", "--timeout-ms", "50"],

@@ -1,0 +1,36 @@
+use pkg::auth
+use pkg::auth::web::signed_in
+use pkg::web::all
+use std::storage
+use std::time
+
+let notes = storage::collection<String>("notes")
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    auth::web::routes(registration: auth::Registration::Open {}, mfa: auth::MfaPolicy::Optional {})
+    get("/health") do:
+      "alive"
+    post("/note") do(req: { body: { name: String, note: String } }):
+      signed_in do(actor):
+        match notes.set(actor.user_id() + "/" + req.body.name, req.body.note)
+          Ok: no_content()
+          Err: text("Write failed", status: 503)
+    get("/notes") do(req: { query: { after?: String } }):
+      signed_in do(actor):
+        let prefix = actor.user_id() + "/"
+        match notes.scan(prefix: prefix, after: req.query.after, reverse: true, limit: 1)
+          Ok { value }: json(value)
+          Err { error: storage::StoreError::InvalidCursor }: text("Invalid cursor", status: 400)
+          Err: text("Read failed", status: 503)
+    get("/me") do:
+      signed_in do(actor):
+        let tag = cookies::get("tag") ?? "missing"
+        assert(headers::set("x-account-tag", tag) is Ok)
+        time::sleep(5i64)
+        assert(cookies::set("seen", tag) is Ok)
+        assert(cookies::get("__Host-voyd-session") is None)
+        let user_id = actor.user_id()
+        match notes.get(user_id + "/home")
+          Ok { value }: json({ user_id, note: value ?? "" })
+          Err: text("Read failed", status: 503)

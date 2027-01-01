@@ -1,0 +1,309 @@
+//! Typed keys and ordered records backed by host-granted storage.
+//! Key and collection declarations are pure. The host chooses the namespace
+//! and lifetime. Only an actual read, write or commit requests a capability.
+
+use std::json as text
+use std::msgpack as binary
+
+/// A snapshot and its opaque revision for an optimistic write.
+pub obj Versioned<T> { value: T, revision: String }
+
+/// One record from an ordered collection scan.
+pub obj Entry<T> { key: String, value: T }
+
+/// Resume with the same query and the supplied cursor when next is present.
+pub obj Page<T> { entries: Array<Entry<T>>, next?: String }
+
+/// Scan a prefix within [start, end), in unsigned UTF-8 order or its reverse.
+pub obj Scan {
+  prefix?: String,
+  start?: String,
+  end?: String,
+  after?: String,
+  reverse: bool,
+  limit: i32
+}
+
+/// A recoverable storage failure. A missing host grant is a separate policy error.
+pub union StoreError
+  Unavailable
+  Denied
+  QuotaExceeded
+  InvalidKey
+  InvalidRange
+  InvalidCursor
+  Conflict
+  LimitExceeded
+  Failed
+
+/// The host checks revisions against the initial snapshot and applies changes
+/// in order. Insert fails on an existing key. Remove succeeds on a missing key.
+pub union Change
+  Put { collection: String, key: String, value: Bytes }
+  Insert { collection: String, key: String, value: Bytes }
+  Remove { collection: String, key: String }
+  CheckRevision { collection: String, key: String, revision: String }
+
+/// Read small values retained across launches.
+@capability(id: "voyd.std.storage.persistent.read")
+pub trait PersistentRead
+  @operation(id: "voyd.std.storage.persistent.get")
+  fn get(self, key: String) -> Result<Optional<String>, StoreError>
+
+/// Modify persistent values.
+@capability(id: "voyd.std.storage.persistent.write")
+pub trait PersistentWrite
+  @operation(id: "voyd.std.storage.persistent.set")
+  fn set(self, key: String, value: String) -> Result<Unit, StoreError>
+
+  @operation(id: "voyd.std.storage.persistent.remove")
+  fn remove(self, key: String) -> Result<Unit, StoreError>
+
+/// Read and modify persistent values.
+pub type PersistentStorage = PersistentRead & PersistentWrite
+
+/// Read small values for the current application session.
+@capability(id: "voyd.std.storage.temporary.read")
+pub trait TemporaryRead
+  @operation(id: "voyd.std.storage.temporary.get")
+  fn get(self, key: String) -> Result<Optional<String>, StoreError>
+
+/// Modify temporary values.
+@capability(id: "voyd.std.storage.temporary.write")
+pub trait TemporaryWrite
+  @operation(id: "voyd.std.storage.temporary.set")
+  fn set(self, key: String, value: String) -> Result<Unit, StoreError>
+
+  @operation(id: "voyd.std.storage.temporary.remove")
+  fn remove(self, key: String) -> Result<Unit, StoreError>
+
+/// Read and modify temporary values.
+pub type TemporaryStorage = TemporaryRead & TemporaryWrite
+
+/// Read one versioned record or one bounded page.
+@capability(id: "voyd.std.storage.collection.read")
+pub trait CollectionRead
+  @operation(id: "voyd.std.storage.collection.get")
+  fn get(self, collection: String, key: String) -> Result<Optional<Versioned<Bytes>>, StoreError>
+
+  @operation(id: "voyd.std.storage.collection.scan")
+  fn scan(self, collection: String, query: Scan) -> Result<Page<Bytes>, StoreError>
+
+/// Commit all the changes to one backing database atomically.
+@capability(id: "voyd.std.storage.collection.write")
+pub trait CollectionWrite
+  @operation(id: "voyd.std.storage.collection.commit")
+  fn commit(self, changes: Array<Change>) -> Result<Unit, StoreError>
+
+/// Read and modify collections.
+pub type Collections = CollectionRead & CollectionWrite
+
+/// A user-defined codec can reject a representation before any write.
+pub obj CodecFailure { message: String }
+
+/// A malformed document, a structural mismatch or a custom codec error.
+pub type CodecError = text::JsonFailure | Utf8Error | CodecFailure
+
+/// Preserve the offending key and full codec diagnostic even in a scan.
+pub obj RecordError { key: String, cause: CodecError }
+
+/// Every typed storage operation distinguishes codec failures from host errors.
+pub type StorageError = StoreError | RecordError
+
+/// A pure pair of functions mapping between application values and stored bytes.
+pub obj Codec<T> {
+  encode: fn(T): () -> Result<Bytes, CodecError>,
+  decode: fn(Bytes): () -> Result<T, CodecError>
+}
+
+/// Use UTF-8 JSON with Voyd's typed DTO representation.
+pub fn json<T>() -> Codec<T>
+  Codec<T> {
+    encode: (value) => encode_json<T>(value),
+    decode: (bytes) => decode_json<T>(bytes)
+  }
+
+fn encode_json<T>(value: T) -> Result<Bytes, CodecError>
+  let source = text::encode<T>(value)?
+  Ok { value: source.to_bytes() }
+
+fn decode_json<T>(bytes: Bytes) -> Result<T, CodecError>
+  let source = from_utf8(bytes)?
+  let value = text::decode<T>(source)?
+  Ok { value }
+
+/// Encode collection values as MessagePack by default.
+pub fn msgpack<T>() -> Codec<T>
+  Codec<T> {
+    encode: (value) => encode_msgpack<T>(value),
+    decode: (bytes) => decode_msgpack<T>(bytes)
+  }
+
+fn encode_msgpack<T>(value: T) -> Result<Bytes, CodecError>
+  let bytes = binary::encode<T>(value)?
+  Ok { value: bytes }
+
+fn decode_msgpack<T>(bytes: Bytes) -> Result<T, CodecError>
+  let value = binary::decode<T>(bytes)?
+  Ok { value }
+
+fn decode_key<T>(key: String, source: Optional<String>) -> Result<Optional<T>, StorageError>
+  match source
+    None: Ok { value: None {} }
+    Some { value }:
+      match text::decode<T>(value)
+        Ok { value: item }: Ok { value: Some { value: item } }
+        Err { error }: Err { error: RecordError { key, cause: error } }
+
+fn encode_key<T>(key: String, item: T) -> Result<String, StorageError>
+  match text::encode<T>(item)
+    Ok { value }: Ok { value }
+    Err { error }: Err { error: RecordError { key, cause: error } }
+
+/// A named JSON value retained across launches.
+pub obj PersistentKey<T> { priv key: String }
+
+pub fn persistent<T>(name: String) -> PersistentKey<T>
+  PersistentKey<T> { key: name }
+
+impl<T> PersistentKey<T>
+  /// Missing values return None. Invalid JSON returns a RecordError.
+  fn get(self): PersistentRead -> Result<Optional<T>, StorageError>
+    let value = PersistentRead::get(self.key)?
+    decode_key<T>(self.key, value)
+
+  fn set(self, value: T): PersistentWrite -> Result<Unit, StorageError>
+    let encoded = encode_key<T>(self.key, value)?
+    let done = PersistentWrite::set(self.key, encoded)?
+    Ok { value: done }
+
+  fn remove(self): PersistentWrite -> Result<Unit, StorageError>
+    let done = PersistentWrite::remove(self.key)?
+    Ok { value: done }
+
+/// A named JSON value tied to the host-defined application session.
+pub obj TemporaryKey<T> { priv key: String }
+
+pub fn temporary<T>(name: String) -> TemporaryKey<T>
+  TemporaryKey<T> { key: name }
+
+impl<T> TemporaryKey<T>
+  /// Missing values return None. Invalid JSON returns a RecordError.
+  fn get(self): TemporaryRead -> Result<Optional<T>, StorageError>
+    let value = TemporaryRead::get(self.key)?
+    decode_key<T>(self.key, value)
+
+  fn set(self, value: T): TemporaryWrite -> Result<Unit, StorageError>
+    let encoded = encode_key<T>(self.key, value)?
+    let done = TemporaryWrite::set(self.key, encoded)?
+    Ok { value: done }
+
+  fn remove(self): TemporaryWrite -> Result<Unit, StorageError>
+    let done = TemporaryWrite::remove(self.key)?
+    Ok { value: done }
+
+/// A named collection and its value representation. Keys always use UTF-8.
+pub obj Collection<T> { priv name: String, priv codec: Codec<T> }
+
+pub fn collection<T>(name: String, { codec: Codec<T> = msgpack<T>() }) -> Collection<T>
+  Collection<T> { name, codec }
+
+impl<T> Collection<T>
+  priv fn decode(self, key: String, bytes: Bytes) -> Result<T, StorageError>
+    match self.codec.decode(bytes)
+      Ok { value }: Ok { value }
+      Err { error }: Err { error: RecordError { key, cause: error } }
+
+  /// Read a value and its revision from one snapshot.
+  fn get_versioned(self, key: String): CollectionRead -> Result<Optional<Versioned<T>>, StorageError>
+    let record = CollectionRead::get(self.name, key)?
+    match record
+      None: Ok { value: None {} }
+      Some { value: item }:
+        let value = self.decode(key, item.value)?
+        let row = Versioned<T> { value, revision: item.revision }
+        Ok { value: Some { value: row } }
+
+  /// Missing records return None. Malformed records return a RecordError.
+  fn get(self, key: String): CollectionRead -> Result<Optional<T>, StorageError>
+    let record = self.get_versioned(key)?
+    Ok { value: record.map((row) => row.value) }
+
+  /// Fetch one bounded page. A cursor resumes after the last emitted key.
+  /// Each call reads a new snapshot. Fail the page on the first malformed row.
+  fn scan(self, {
+    prefix?: String, start?: String, end?: String, after?: String,
+    reverse: bool = false, limit: i32 = 50
+  }): CollectionRead -> Result<Page<T>, StorageError>
+    let query = Scan { prefix, start, end, after, reverse, limit }
+    let page = CollectionRead::scan(self.name, query)?
+    var entries = Array<Entry<T>>(capacity: page.entries.len())
+    for row in page.entries:
+      let value = self.decode(row.key, row.value)?
+      entries.push(Entry<T> { key: row.key, value })
+    Ok { value: Page<T> { entries, next: page.next } }
+
+  /// Insert or replace a record.
+  fn set(self, key: String, value: T): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.set(self, key, value)?
+    batch.commit()
+
+  /// Fail with Conflict if the key already exists.
+  fn insert(self, key: String, value: T): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.insert(self, key, value)?
+    batch.commit()
+
+  /// Succeed even when the key is absent.
+  fn remove(self, key: String): CollectionWrite -> Result<Unit, StorageError>
+    var batch = Batch()
+    batch.remove(self, key)?
+    batch.commit()
+
+/// Collect heterogeneous changes without performing I/O. A staging failure
+/// prevents commit even if its caller ignored the error.
+pub obj Batch { priv changes: Array<Change>, priv status: Result<Unit, StorageError> }
+
+impl Batch
+  fn init() -> Batch = Batch { changes: [], status: Ok { value: Unit {} } }
+
+  priv fn store<T>(~self, table: Collection<T>, key: String, value: T, { insert: bool }) -> Result<Unit, StorageError>
+    self.status?
+    let collection = table.name
+    match table.codec.encode(value)
+      Err { error: cause }:
+        self.status = Err { error: RecordError { key, cause } }
+      Ok { value: bytes }:
+        let change: Change = if insert:
+          Change::Insert { collection, key, value: bytes }
+        else:
+          Change::Put { collection, key, value: bytes }
+        self.changes.push(change)
+    self.status
+
+  /// Stage an insert or replacement.
+  fn set<T>(~self, table: Collection<T>, key: String, value: T) -> Result<Unit, StorageError>
+    self.store(table, key, value, insert: false)
+
+  /// Stage a new record. The host checks uniqueness during commit.
+  fn insert<T>(~self, table: Collection<T>, key: String, value: T) -> Result<Unit, StorageError>
+    self.store(table, key, value, insert: true)
+
+  /// Stage the removal of a record if present.
+  fn remove<T>(~self, table: Collection<T>, key: String) -> Result<Unit, StorageError>
+    self.status?
+    self.changes.push(Change::Remove { collection: table.name, key })
+    self.status
+
+  /// Compare the record's revision before any change in this batch.
+  fn check_revision<T>(~self, table: Collection<T>, key: String, revision: String) -> Result<Unit, StorageError>
+    self.status?
+    self.changes.push(Change::CheckRevision { collection: table.name, key, revision })
+    self.status
+
+  /// Submit one atomic request. No open transaction survives a suspension.
+  fn commit(self): CollectionWrite -> Result<Unit, StorageError>
+    self.status?
+    let done = CollectionWrite::commit(self.changes)?
+    Ok { value: done }

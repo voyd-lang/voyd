@@ -1,5 +1,6 @@
 use crate::{
     Options,
+    fields::Permissions,
     path::{self, Pattern, Target},
     request::{Arguments, Request},
     response::{self, Output, Reply, bad},
@@ -16,6 +17,7 @@ use voyd_runtime::{Closure, Machine, Runtime};
 pub struct Router<V> {
     pub prefix: String,
     pub api: Document,
+    permissions: Permissions,
     resources: Vec<Resource<V>>,
 }
 struct Resource<V> {
@@ -33,10 +35,11 @@ struct Route<V> {
 }
 
 impl<V> Router<V> {
-    pub fn new() -> Self {
+    pub fn new(permissions: Permissions) -> Self {
         Self {
             prefix: "/".into(),
             api: Document::default(),
+            permissions,
             resources: vec![],
         }
     }
@@ -123,6 +126,13 @@ impl<V> Router<V> {
         Ok(())
     }
     pub fn finish(&mut self, options: &Options) -> Result<()> {
+        if options.auth.is_some() || self.permissions.enabled() {
+            for (_, handler) in self.resources.iter().flat_map(|r| &r.handlers) {
+                if let Handler::Application(route) = handler {
+                    route.input.check_credentials()?;
+                }
+            }
+        }
         if options.expose_openapi {
             self.asset("/openapi.json", Reply::json(&self.api.json, 200)?)?;
         }
@@ -145,7 +155,7 @@ impl<V> Router<V> {
         let head = req.method() == Method::HEAD;
         self.dispatch(runtime, options, req)
             .await
-            .unwrap_or_else(response::failure)
+            .unwrap_or_else(|err| response::failure(err, options.auth.is_some()))
             .http(head)
     }
     async fn dispatch<M: Machine<Callback = V>>(
@@ -182,8 +192,15 @@ impl<V> Router<V> {
                 ..Reply::text("Method not allowed", 405)
             });
         };
+        let (scope, grants) = crate::scope::bind(
+            options,
+            &self.permissions,
+            &parts,
+            &target,
+            &resource.pattern,
+        )?;
         let route = match handler {
-            Handler::Asset(reply) => return Ok(reply.clone()),
+            Handler::Asset(reply) => return scope.finish(reply.clone()),
             Handler::Application(route) => route,
         };
         let args = route
@@ -196,7 +213,7 @@ impl<V> Router<V> {
                 M::scalar_layout(&route.callback),
             )
             .await?;
-        let grants = options.request.clone();
+        let execution = runtime.scoped(&grants);
         let result = match args {
             Arguments::Scalars(input) => {
                 runtime
@@ -205,8 +222,7 @@ impl<V> Router<V> {
             }
             Arguments::Values(values) => runtime.request(&route.callback, &values, grants).await?,
         };
-        runtime
-            .scoped(&options.request)
-            .turn(|m| route.output.encode(m, result, options.client.is_some()))
+        let reply = execution.turn(|m| route.output.encode(m, result, options.client.is_some()))?;
+        scope.finish(reply)
     }
 }

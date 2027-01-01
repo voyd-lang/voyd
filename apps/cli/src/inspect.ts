@@ -3,7 +3,7 @@ import type { ScopeInspection } from "@voyd-lang/sdk";
 import { inspectArtifact } from "@voyd-lang/sdk/js-host";
 import type { ExecutionOptions } from "./commands.js";
 import { compilerFor } from "./compiler.js";
-import { annotate, checkDiagnostics } from "./diagnostics.js";
+import { annotate, checkDiagnostics, providerHint } from "./diagnostics.js";
 import { entryFile, json, printValue } from "./files.js";
 import { loadProgram, compileSource } from "./execute.js";
 import { inspectionPolicy, key, planGrants } from "./grants.js";
@@ -165,6 +165,8 @@ function describe(
   for (const op of scope.operations) {
     const state = status(op.id);
     console.log(`  ${state}  ${op.id}`);
+    const hint = providerHint(op.id, request);
+    if (hint) console.log("    " + hint);
     const leaf = standardGrant(op.id);
     if (!leaf || (request && !leaf.request)) continue;
     if (state === "MISSING") {

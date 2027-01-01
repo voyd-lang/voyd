@@ -1,16 +1,15 @@
 import { spawn } from "node:child_process";
-import { nativeRoot as root, packaged } from "./native-root.js";
+import { nativeRoot as root, nativeCache } from "./native-root.js";
 import {
   copyFile,
   mkdir,
   mkdtemp,
-  readFile,
   rename,
   rm,
   writeFile,
 } from "node:fs/promises";
 import { basename, dirname, extname, join, resolve } from "node:path";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import {
   findVoydNativePackageProviders,
   runTestCases,
@@ -118,12 +117,13 @@ export async function testNative(
 }
 
 async function withRunner<T>(
-  { input, wasm, module, plan, logLevel }: ExecutionContext,
+  { input, wasm, module, plan, logLevel, storage }: ExecutionContext,
   listener: ListenerOptions | undefined,
   invoke: (runner: string, args: string[]) => Promise<T>,
 ) {
   const args: string[] = [];
   if (logLevel) args.push("--log-level", logLevel);
+  if (storage) args.push("--storage", resolve(storage));
   if (listener) {
     args.push("--serve", "--host", listener.host);
     if (listener.port !== undefined) args.push("--port", String(listener.port));
@@ -131,6 +131,8 @@ async function withRunner<T>(
       args.push("--max-body-bytes", String(listener.maxBodyBytes));
     if (listener.openapi) args.push("--openapi");
     if (listener.client) args.push("--client", resolve(listener.client));
+    if (listener.web) args.push("--web", resolve(listener.web));
+    if (listener.auth) args.push("--auth", resolve(listener.auth));
   }
   return temporary(tmpdir(), async (dir) => {
     // Execute the bytes we inspected even if the original file changes.
@@ -173,14 +175,7 @@ const cargo = async ({
   aot?: boolean;
   providers: VoydNativePackageProvider[];
 }) => {
-  const cache = packaged
-    ? join(
-        process.env.XDG_CACHE_HOME || join(homedir(), ".cache"),
-        "voyd",
-        "native",
-        (await readFile(join(root, "revision"), "utf8")).trim(),
-      )
-    : join(root, "target");
+  const cache = await nativeCache();
   const linked = providers.length > 0;
   const cwd = linked
     ? await linkedProject({ cache, image: !!artifact, aot, providers })

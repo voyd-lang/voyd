@@ -62,6 +62,7 @@
   "devDependencies": {
     "@types/node": "^22.5.1",
     "eslint": "^10.17.0",
+    "fake-indexeddb": "^6.2.9",
     "npm-install-checks": "^8.0.0",
     "playwright-core": "1.66.1",
     "prettier": "^3.7.4",
