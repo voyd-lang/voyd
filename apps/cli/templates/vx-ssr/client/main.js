@@ -9,6 +9,7 @@ async function start() {
     version: 1,
     seed: document.querySelector("#vx-seed").textContent,
     services: ["routing", "api.read", "api.write", "time.sleep"],
+    api: { cache: "no-store", writeHeaders: { "X-Voyd-CSRF": "1" } },
     grants: [pageRequests(Pages.fetch)],
   });
   if (import.meta.hot) import.meta.hot.dispose(() => app.dispose());

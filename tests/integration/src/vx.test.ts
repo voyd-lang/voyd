@@ -1,3 +1,5 @@
+import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { sdk } from "../../sdk.js";
 import { join } from "node:path";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -250,7 +252,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       server = await createServer({
         configFile: false,
         logLevel: "silent",
-        plugins: [vxSsr({ root })],
+        plugins: [vxSsr({ root, web: { origin: "http://localhost:5173" } })],
         server: { host: "127.0.0.1", port: 0, watch: null },
       });
       await server.listen();
@@ -309,6 +311,18 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       );
       expect((await readFile(app)).equals(before)).toBe(false);
       expect(await (await fetch(url)).text()).toContain("Reload data");
+      const save = (origin: string) =>
+        fetch(url + "/api/tips/1", {
+          method: "POST",
+          headers: {
+            origin,
+            "Content-Type": "application/json",
+            "X-Voyd-CSRF": "1",
+          },
+          body: JSON.stringify({ saved: true }),
+        });
+      expect((await save("http://localhost:5174")).status).toBe(403);
+      expect((await save("http://localhost:5173")).status).toBe(200);
     } finally {
       await browser.close();
       await server?.close();
@@ -320,8 +334,7 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
     const { build, preview } = await import("vite");
     const { launchChromium } =
       await import("../../../scripts/testing/headless-chromium.mjs");
-    const { vxSsr } = await import("@voyd-lang/sdk/vx-ssr");
-    const { default: tailwind } = await import("@tailwindcss/vite");
+    const { createServer } = await import("node:net");
     const repo = join(import.meta.dirname, "../../..");
     const root = await mkdtemp(join(repo, ".tmp-voyd-sdk-pages-"));
     const browser = await launchChromium();
@@ -330,20 +343,28 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
       await cp(join(repo, "apps/cli/templates/vx-ssr"), root, {
         recursive: true,
       });
-      const config = () => ({
-        configFile: false as const,
+      const config = {
+        configFile: join(root, "vite.config.js"),
         logLevel: "error" as const,
-        plugins: [vxSsr({ root }), tailwind()],
-      });
-      await build(config());
-      server = await preview({
-        ...config(),
-        preview: { host: "127.0.0.1", port: 0 },
-      });
-      const address = server.httpServer.address();
+      };
+      await build(config);
+      expect(existsSync(join(root, ".data"))).toBe(false);
+      // Pin the browser origin before starting the API, just like --port.
+      const probe = createServer().listen(0, "localhost");
+      await once(probe, "listening");
+      const address = probe.address();
+      await probe[Symbol.asyncDispose]();
       if (!address || typeof address === "string")
         throw Error("No preview port");
-      const url = "http://127.0.0.1:" + address.port;
+      server = await preview({ ...config, preview: { port: address.port } });
+      expect(existsSync(join(root, ".data", "collections"))).toBe(true);
+      const url = "http://localhost:" + address.port;
+      const unprotected = await fetch(url + "/api/tips/1", {
+        method: "POST",
+        headers: { origin: url, "Content-Type": "application/json" },
+        body: JSON.stringify({ saved: true }),
+      });
+      expect(unprotected.status).toBe(403);
       expect(await (await fetch(url + "/people/ada")).text()).toContain(
         "<h1>@ada</h1>",
       );

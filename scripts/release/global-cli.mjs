@@ -22,12 +22,14 @@ export function installGlobalCli({
 } = {}) {
   const root = mkdtempSync(join(realpathSync(tmpdir()), "voyd-global-"));
   try {
-    installArchives(root, ["@voyd-lang/cli"]);
+    installArchives(root, ["@voyd-lang/cli", "@voyd-lang/auth"]);
     const cli = join(root, "bundle");
     renameSync(join(root, "node_modules/@voyd-lang/cli"), cli);
     renameSync(join(root, "node_modules"), join(cli, "node_modules"));
     const manifest = join(cli, "package.json");
     const pkg = readJson(manifest);
+    // vx-ssr links its Voyd auth sources from this private snapshot.
+    pkg.dependencies["@voyd-lang/auth"] = pkg.version;
     pkg.bundleDependencies = Object.keys(pkg.dependencies);
     // Only the private install gets a path. The shared Git directory outlives
     // individual worktrees, including the one running this installer.

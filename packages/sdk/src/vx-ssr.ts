@@ -10,6 +10,7 @@ import {
   generateBindings,
   type Grant,
   type SourcePolicy,
+  type WebPolicy,
 } from "./node.js";
 
 /** Browser programs must reach a page through its shared contract. */
@@ -29,6 +30,8 @@ export type VxSiteOptions = {
   /** The page loader and API start with independent, empty grant lists. */
   loaders?: readonly Grant[];
   api?: readonly Grant[];
+  /** HTTP permissions for API requests only, including protected writes. */
+  web?: WebPolicy;
 };
 
 /** Compile both entries before publishing either one. Never put server Wasm in Vite's root. */
@@ -113,6 +116,7 @@ export function vxSsr(options: VxSiteOptions = {}): Plugin {
         wasm,
         port: 0,
         request: { grants: options.api },
+        web: options.web,
       });
       try {
         await api.ready;

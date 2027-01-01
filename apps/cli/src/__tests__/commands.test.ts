@@ -301,7 +301,10 @@ describe("CLI filesystem contracts", () => {
     );
     expect(await read("client/style.css")).toContain("../src/**/*.voyd");
     expect(await read("vite.config.js")).toContain("@voyd-lang/sdk/vx-ssr");
+    expect(pkg.devDependencies["@voyd-lang/auth"]).toMatch(/^\^/);
+    expect(pkg.devDependencies["@voyd-lang/storage-lmdb"]).toMatch(/^\^/);
     expect(await read(".gitignore")).toContain("client/generated/");
+    expect(await read(".gitignore")).toContain(".data/");
   });
 
   it("resolves checkout browser imports from source before the first build", async () => {

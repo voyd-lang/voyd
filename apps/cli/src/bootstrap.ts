@@ -52,7 +52,7 @@ export const bootstrap = async (directory: string, options: Bootstrap) => {
       "node_modules/",
       "dist/",
       "app.wasm",
-      ...(template === "vx-ssr" ? ["client/generated/"] : []),
+      ...(template === "vx-ssr" ? ["client/generated/", ".data/"] : []),
       ...(template === "vx-static" ? [".voyd-dev/"] : []),
       ".env",
       ".env.*",
@@ -141,6 +141,10 @@ const manifest = ({
         ...((template === "vx-spa" || template === "vx-ssr") && {
           "@voyd-lang/sdk": spec("sdk"),
           "@voyd-lang/vx-dom": spec("vx-dom"),
+        }),
+        ...(template === "vx-ssr" && {
+          "@voyd-lang/auth": spec("auth"),
+          "@voyd-lang/storage-lmdb": spec("storage-lmdb"),
         }),
         ...(template.startsWith("vx-") && {
           vite: "^7.3.8",
