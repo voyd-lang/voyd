@@ -153,7 +153,11 @@ impl Navigation {
     pub fn allowed(&self, name: &str) -> bool {
         let mut fields = self.fields.borrow_mut();
         fields.private = true;
-        !fields.navigation_used && !fields.cancelled.contains(name) && self.names.contains(name)
+        !fields.navigation_used
+            && !fields.cancelled.contains(name)
+            && self.names.contains(name)
+            // A lost binding would silently skip cancellation of an existing flow.
+            && parse_cookie(&self.raw, name).is_ok_and(|v| v != Some(""))
     }
     pub fn read(&self, name: &str) -> Option<&str> {
         if !self.allowed(name) {

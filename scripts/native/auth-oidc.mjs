@@ -187,6 +187,23 @@ await withIssuer(
               method: "POST",
               headers: { origin, cookie, "x-voyd-csrf": csrf },
             });
+          // An ambiguous or malformed binding is not an absent binding.
+          // A rejected request cannot claim to have cancelled a pending flow.
+          const ambiguous = await start();
+          for (const cookie of [
+            ambiguous.cookie + "; " + ambiguous.cookie,
+            binding + "=",
+            binding + '="invalid"',
+          ]) {
+            await deny(
+              await request("/login/company", { headers: { cookie } }),
+              [403],
+            );
+            await deny(await postLogout(cookie), [403]);
+          }
+          assert.equal((await postLogout(ambiguous.cookie)).status, 200);
+          await deny(await ambiguous.finish());
+          assert.equal((await postLogout("")).status, 200);
           // A single protected logout cancels each named provider, even
           // when the first provider has no pending cookie in this browser.
           const standalone = await start({}, "", "backup");

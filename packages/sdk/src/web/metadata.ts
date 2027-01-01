@@ -199,7 +199,12 @@ export class ResponseMetadata {
     const cancelled = new Set<string>();
     const allowed = (name: string) => {
       this.#private = true;
-      return !used && !cancelled.has(name) && policy.navigation.has(name);
+      if (used || cancelled.has(name) || !policy.navigation.has(name))
+        return false;
+      // Ambiguity is not absence: beginning or cancelling must never
+      // silently discard the identity of an earlier pending flow.
+      const previous = readCookie(raw, name);
+      return previous !== null && previous !== "";
     };
     return {
       origin: policy.origin,
