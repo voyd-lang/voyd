@@ -79,6 +79,12 @@
       "import": "./dist/bindings.js",
       "default": "./dist/bindings.js"
     },
+    "./auth/browser": {
+      "types": "./dist/auth/authenticator.d.ts",
+      "voyd-source": "./src/auth/authenticator.ts",
+      "import": "./dist/auth/authenticator.js",
+      "default": "./dist/auth/authenticator.js"
+    },
     "./auth": {
       "types": "./dist/auth/index.d.ts",
       "voyd-source": "./src/auth/index.ts",

@@ -58,3 +58,45 @@ pub trait Totp
 
   @operation(id: "voyd.auth.totp.match_step")
   fn match_step(self, sealed: String, binding: String, code: String, now_ms: i64) -> Result<i64, Error>
+
+/// Browser options are the standard WebAuthn JSON representation. State and
+/// credential material stay in the private repository, never in these options.
+pub obj Options { public_key: String }
+pub obj Assertion {
+  id: String,
+  client_data_json: String,
+  authenticator_data: String,
+  signature: String,
+  user_handle: String
+}
+pub obj Registration { id: String, client_data_json: String, attestation_object: String }
+
+@capability(id: "voyd.auth.authenticator")
+pub trait Authenticator
+  @operation(id: "voyd.auth.authenticator.get")
+  fn get(self, options: Options) -> Result<Assertion, Error>
+
+  @operation(id: "voyd.auth.authenticator.create")
+  fn create(self, options: Options) -> Result<Registration, Error>
+
+pub obj Ceremony { options: Options, state: String }
+pub obj Credential { id: String, handle: String, format: String, material: String }
+
+/// Verify under a host-selected RP. Every operation is usable without an
+/// HTTP server, any user schema or a particular credential repository.
+@capability(id: "voyd.auth.passkey")
+pub trait Passkeys
+  @operation(id: "voyd.auth.passkey.register")
+  fn register(self, party: String, handle: String, label: String, display_name: String) -> Result<Ceremony, Error>
+
+  @operation(id: "voyd.auth.passkey.enroll")
+  fn enroll(self, party: String, state: String, proof: Registration) -> Result<Credential, Error>
+
+  @operation(id: "voyd.auth.passkey.start")
+  fn start(self, party: String) -> Result<Ceremony, Error>
+
+  @operation(id: "voyd.auth.passkey.key")
+  fn key(self, party: String, id: String) -> Result<String, Error>
+
+  @operation(id: "voyd.auth.passkey.verify")
+  fn verify(self, party: String, state: String, credential: Credential, proof: Assertion) -> Result<Credential, Error>

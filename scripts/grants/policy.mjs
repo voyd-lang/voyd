@@ -24,7 +24,19 @@ pub use src::policy::policy_definition`,
 
   // Only this checked-in entry runs, without grants, at generation time.
   const definition = await program.run({ entryName: "policy_definition" });
-  return { program, definition };
+  const platform = await createSdk().compile({
+    source: await readFile(
+      new URL("../../packages/auth/src/platform.voyd", import.meta.url),
+      "utf8",
+    ),
+  });
+  if (!platform.success) throw new Error(JSON.stringify(platform.diagnostics));
+  return {
+    program,
+    platform,
+    definition,
+    capabilities: [...program.capabilities, ...platform.capabilities],
+  };
 }
 
 export function policyModel(definition, capabilities) {

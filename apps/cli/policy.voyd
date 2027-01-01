@@ -135,6 +135,7 @@ fn standard_grants() -> Array<StandardGrant>
   add_adapter(~grants, "lookup", ["digest"])
   add_adapter(~grants, "codes", ["generate", "verify"])
   add_adapter(~grants, "totp", ["enroll", "match_step"])
+  add_adapter(~grants, "passkey", ["register", "enroll", "start", "key", "verify"])
   grants.push(StandardGrant {
     id: "voyd.auth.token", names: ["auth.token", "voyd.auth.token"],
     operations: ["voyd.auth.random.generate", "voyd.auth.lookup.digest"],

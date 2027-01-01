@@ -5,18 +5,9 @@ import { compileGrantDeclarations, policyModel } from "./grants/policy.mjs";
 import { limitBindings, policyBindings } from "./grants/typescript.mjs";
 import { policyDeclarations, standardDeclaration } from "./native/policy.mjs";
 
-const { program, definition } = await compileGrantDeclarations();
-const platform = await createSdk().compile({
-  source: await readFile(
-    new URL("../packages/auth/src/platform.voyd", import.meta.url),
-    "utf8",
-  ),
-});
-if (!platform.success) throw new Error(JSON.stringify(platform.diagnostics));
-const model = policyModel(definition, [
-  ...program.capabilities,
-  ...platform.capabilities,
-]);
+const { program, platform, definition, capabilities } =
+  await compileGrantDeclarations();
+const model = policyModel(definition, capabilities);
 const { operations, grants } = model;
 
 // Browser-only capabilities stay outside the standard CLI and native grants.
@@ -52,9 +43,13 @@ if (!legacy.success) throw new Error(JSON.stringify(legacy.diagnostics));
 const legacyOperations = legacy.capabilities.flatMap(({ operations }) =>
   operations.map(({ contract }) => contract),
 );
-const clientOnly = legacyOperations.filter(
-  (op) => op.effect === "voyd.auth.client",
-);
+const clientOperations = platform.capabilities
+  .filter((cap) => cap.id === "voyd.auth.authenticator")
+  .flatMap((cap) => cap.operations.map((op) => op.contract));
+const clientOnly = [
+  ...legacyOperations.filter((op) => op.effect === "voyd.auth.client"),
+  ...clientOperations,
+];
 
 const exclusions = [...new Set(clientOnly.flatMap((op) => [op.id, op.effect]))];
 const outputs = {
@@ -88,7 +83,7 @@ const outputs = {
       {
         operations,
         grants,
-        services: [...webOperations, ...legacyOperations],
+        services: [...webOperations, ...legacyOperations, ...clientOperations],
         client_only: exclusions,
       },
       null,

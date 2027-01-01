@@ -12,3 +12,4 @@ pub use self::challenge
 pub use self::totp
 pub use self::recovery
 pub use self::rate_limit
+pub use self::passkey

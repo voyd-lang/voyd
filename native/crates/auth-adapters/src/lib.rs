@@ -2,6 +2,7 @@
 //! No account model, repository, server, route, or lifecycle is installed.
 
 mod crypto;
+mod passkey;
 mod password;
 
 use anyhow::{Context, Result, bail};
@@ -15,16 +16,27 @@ use zeroize::Zeroizing;
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    key: String,
+    #[serde(default, deserialize_with = "present")]
+    key: Option<String>,
+    #[serde(default, rename = "relyingParties", deserialize_with = "present")]
+    relying_parties: Option<Vec<passkey::RelyingParty>>,
+}
+
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    reader: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(reader).map(Some)
 }
 
 #[derive(Default)]
 pub struct Adapters {
     key: Option<Zeroizing<[u8; 32]>>,
+    parties: Option<passkey::Parties>,
 }
 
 #[derive(Clone, Copy, Serialize)]
 enum Error {
+    Forbidden,
     InvalidInput,
     InvalidRecord,
     Rejected,
@@ -39,11 +51,21 @@ impl Adapters {
         let Some(config) = config else {
             return Ok(Self::default());
         };
-        let root = Zeroizing::new(config.key);
-        let key = crypto::decode(&root).context("Invalid auth adapter configuration")?;
-        Ok(Self {
-            key: Some(Zeroizing::new(key)),
-        })
+        let key = config
+            .key
+            .map(|value| {
+                let root = Zeroizing::new(value);
+                crypto::decode(&root)
+                    .map(Zeroizing::new)
+                    .context("Invalid auth adapter configuration")
+            })
+            .transpose()?;
+        let parties = config
+            .relying_parties
+            .map(passkey::Parties::new)
+            .transpose()
+            .map_err(|_| anyhow::anyhow!("Invalid auth adapter configuration"))?;
+        Ok(Self { key, parties })
     }
 
     fn secret(&self, purpose: &str) -> Result<Zeroizing<[u8; 32]>> {
@@ -79,6 +101,11 @@ impl Adapters {
                 let key = self.secret("totp")?;
                 bind(grants, id, move |args| crypto::match_step(&key, args))
             }
+            op if op.starts_with("voyd.auth.passkey.") => self
+                .parties
+                .as_ref()
+                .context("Passkeys require configured relyingParties in --auth-adapters")?
+                .install(grants, op),
             _ => bail!("Unsupported adapter operation {id}"),
         }
     }

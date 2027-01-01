@@ -24,6 +24,26 @@ Use `pkg::auth` from an installed `@voyd-lang/auth` package. The Node SDK resolv
 - `recovery::collection(name).replace(owner, count: n)` inserts the initial set and returns raw recovery codes. Supply the revision from `load` when replacing a prior set. Use `consume(owner, candidate)` or `redeem(~batch, owner, candidate)` for one-time use. Use `generate`, `verify` and `stage` for custom transactions.
 - `rate_limit::collection(name, limit: n, interval: duration).take(key)?` charges a slot in a fixed window. Apply account and caller limits before expensive checks and throttle challenge issuance separately. A window may burst around its boundary. Bound key creation and clean up old rows. Use a shared transactional store across instances.
 
+## Passkeys
+
+Configure `relyingParties` as an array of named exact origins, for example `[{"name":"journal","origin":"https://journal.example"}]` in the adapter file. The RP ID is the hostname. Use `--request-grant auth.passkey`, `auth.token`, `time.clock` and collection read/write grants. Grant the same origin in the web policy and include `__Host-journal-passkey` in `credentialCookies` in addition to any session cookie. The web host requires a protected write for each step.
+
+```voyd
+use pkg::auth::passkey
+
+let keys = passkey::collection<String>(
+  relying_party: "journal",
+  credentials: "registered_keys",
+  pending: "pending_assertions"
+)
+```
+
+Generate a stable public handle per member and RP with `passkey::user_handle()`. Never use a secret or personally identifying information. From a live authorized session call `keys.begin_enrollment(id, handle: handle, label: label, display_name: display, binding: active.key)`. Give the options to `passkey::create` in the browser. On return, revalidate the session. Stage `keys.enroll(~batch, proof, binding: active.key)?` with `active.check(~batch)?` and the member revision, then commit. Unique insertion prevents silently reassigning an enrolled key. Use `load(id)` to check ownership before `revoke(~batch, id, revision: revision)`.
+
+For discoverable sign-in return `keys.begin()` to the client. Send the result of `passkey::get(options)` back to `keys.finish(proof)`, then apply application admission checks to the resulting subject. For a second factor use a non-empty, action-specific binding on both steps and stage `keys.verify(~batch, proof, binding: binding)` alongside the operation. Check the returned subject before commit. Both enrollment and authentication require user verification. Ceremonies last two minutes and are consumed even on a failed proof. The browser grant is `browserAuthenticator()` from `@voyd-lang/sdk/auth/browser`. It requires the secure top-level page, WebAuthn JSON parsing APIs and a discoverable authenticator. It does no networking.
+
+The server capability `platform::Passkeys` can also verify caller-supplied records. Keep state on the server, terminate each challenge once and use conditional updates for credential state. The serialized protocol material carries a format marker and is specific to the verifier library. Keep a deployment on one verifier implementation or provide a reviewed migration before switching. [WebAuthn verification](https://www.w3.org/TR/webauthn-3/#sctn-verifying-assertion)
+
 ## Host access
 
 Select only needed grants. A configuration file alone grants nothing.
@@ -32,6 +52,7 @@ Select only needed grants. A configuration file alone grants nothing.
 | --- | --- |
 | `auth.password` | Hash, verify and check for upgrade. Individual suffixes are `.hash`, `.verify` and `.needs_rehash`. |
 | `auth.random`, `auth.lookup`, `auth.token` | Generate, digest or both |
+| `auth.passkey` | Discoverable WebAuthn registration and verification |
 | `auth.codes`, `auth.totp` | Keyed codes and sealed authenticator credentials |
 | `time.clock` | Wall and monotonic clocks |
 | `storage.collection` | Selected rows in the application store |

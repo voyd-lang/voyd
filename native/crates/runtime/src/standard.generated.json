@@ -2391,6 +2391,582 @@
           }
         ]
       }
+    },
+    {
+      "id": "voyd.auth.passkey.register",
+      "effect": "voyd.auth.passkey",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "options",
+                      "schema": {
+                        "kind": "record",
+                        "fields": [
+                          {
+                            "name": "public_key",
+                            "schema": {
+                              "kind": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "state",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.passkey.enroll",
+      "effect": "voyd.auth.passkey",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "id",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "client_data_json",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "attestation_object",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "id",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "handle",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "format",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "material",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.passkey.start",
+      "effect": "voyd.auth.passkey",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "options",
+                      "schema": {
+                        "kind": "record",
+                        "fields": [
+                          {
+                            "name": "public_key",
+                            "schema": {
+                              "kind": "string"
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    {
+                      "name": "state",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.passkey.key",
+      "effect": "voyd.auth.passkey",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "string"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.passkey.verify",
+      "effect": "voyd.auth.passkey",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "id",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "handle",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "format",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "material",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "id",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "client_data_json",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "authenticator_data",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "signature",
+              "schema": {
+                "kind": "string"
+              }
+            },
+            {
+              "name": "user_handle",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "id",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "handle",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "format",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "material",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "grants": [
@@ -3178,6 +3754,90 @@
       ],
       "capabilities": [
         "voyd.auth.totp"
+      ],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey.register",
+      "names": [
+        "auth.passkey.register",
+        "voyd.auth.passkey.register"
+      ],
+      "operations": [
+        "voyd.auth.passkey.register"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey.enroll",
+      "names": [
+        "auth.passkey.enroll",
+        "voyd.auth.passkey.enroll"
+      ],
+      "operations": [
+        "voyd.auth.passkey.enroll"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey.start",
+      "names": [
+        "auth.passkey.start",
+        "voyd.auth.passkey.start"
+      ],
+      "operations": [
+        "voyd.auth.passkey.start"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey.key",
+      "names": [
+        "auth.passkey.key",
+        "voyd.auth.passkey.key"
+      ],
+      "operations": [
+        "voyd.auth.passkey.key"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey.verify",
+      "names": [
+        "auth.passkey.verify",
+        "voyd.auth.passkey.verify"
+      ],
+      "operations": [
+        "voyd.auth.passkey.verify"
+      ],
+      "capabilities": [],
+      "request": true,
+      "directory": false
+    },
+    {
+      "id": "voyd.auth.passkey",
+      "names": [
+        "auth.passkey",
+        "voyd.auth.passkey"
+      ],
+      "operations": [
+        "voyd.auth.passkey.register",
+        "voyd.auth.passkey.enroll",
+        "voyd.auth.passkey.start",
+        "voyd.auth.passkey.key",
+        "voyd.auth.passkey.verify"
+      ],
+      "capabilities": [
+        "voyd.auth.passkey"
       ],
       "request": true,
       "directory": false
@@ -3986,10 +4646,231 @@
       "result": {
         "kind": "string"
       }
+    },
+    {
+      "id": "voyd.auth.authenticator.get",
+      "effect": "voyd.auth.authenticator",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "public_key",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "id",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "client_data_json",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "authenticator_data",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "signature",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "user_handle",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.auth.authenticator.create",
+      "effect": "voyd.auth.authenticator",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "record",
+          "fields": [
+            {
+              "name": "public_key",
+              "schema": {
+                "kind": "string"
+              }
+            }
+          ]
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "id",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "client_data_json",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "attestation_object",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Rejected",
+                      "fields": []
+                    },
+                    {
+                      "name": "Forbidden",
+                      "fields": []
+                    },
+                    {
+                      "name": "RateLimited",
+                      "fields": []
+                    },
+                    {
+                      "name": "Unavailable",
+                      "fields": []
+                    },
+                    {
+                      "name": "Cancelled",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidInput",
+                      "fields": []
+                    },
+                    {
+                      "name": "InvalidRecord",
+                      "fields": []
+                    },
+                    {
+                      "name": "Expired",
+                      "fields": []
+                    },
+                    {
+                      "name": "Replayed",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
     }
   ],
   "client_only": [
     "voyd.auth.client.invoke",
-    "voyd.auth.client"
+    "voyd.auth.client",
+    "voyd.auth.authenticator.get",
+    "voyd.auth.authenticator",
+    "voyd.auth.authenticator.create"
   ]
 }

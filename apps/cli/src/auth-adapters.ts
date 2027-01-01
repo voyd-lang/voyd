@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import {
   Password,
+  Passkeys,
   Random,
   Lookup,
   ShortCodes,
@@ -15,14 +16,19 @@ export async function openAuthAdapters(
   names: readonly string[],
   path?: string,
 ): Promise<CapabilityGrant[]> {
-  const { passwordGrant, tokenGrants, codeGrant, totpGrant } =
+  const { passwordGrant, tokenGrants, codeGrant, totpGrant, passkeyGrant } =
     await import("@voyd-lang/sdk/auth");
   const providers = [passwordGrant(), ...tokenGrants()];
-  if (
-    names.some((name) => /^voyd\.auth\.(codes|totp)(\.|$)/.test(name)) &&
-    !path
-  )
-    throw new Error("Keyed auth adapters require --auth-adapters <file>");
+  const keyed = names.some((name) =>
+    /^voyd\.auth\.(codes|totp)(\.|$)/.test(name),
+  );
+  const passkeys = names.some((name) =>
+    /^voyd\.auth\.passkey(\.|$)/.test(name),
+  );
+  if ((keyed || passkeys) && !path)
+    throw new Error(
+      "Configure the selected operations with --auth-adapters <file>",
+    );
   if (path) {
     try {
       const input = parseFile(await readFile(path));
@@ -30,13 +36,22 @@ export async function openAuthAdapters(
         !input ||
         typeof input !== "object" ||
         Array.isArray(input) ||
-        Object.keys(input).some((k) => k !== "key") ||
-        !Object.hasOwn(input, "key") ||
-        !("key" in input) ||
-        typeof input.key !== "string"
+        Object.keys(input).some((k) => k !== "key" && k !== "relyingParties")
       )
         throw new TypeError();
-      providers.push(codeGrant(input.key), totpGrant(input.key));
+      if (Object.hasOwn(input, "key")) {
+        if (!("key" in input) || typeof input.key !== "string")
+          throw new TypeError();
+        providers.push(codeGrant(input.key), totpGrant(input.key));
+      } else if (keyed) throw new TypeError();
+      if (Object.hasOwn(input, "relyingParties")) {
+        if (
+          !("relyingParties" in input) ||
+          !Array.isArray(input.relyingParties)
+        )
+          throw new TypeError();
+        providers.push(passkeyGrant(input.relyingParties));
+      } else if (passkeys) throw new TypeError();
     } catch {
       throw new Error("Invalid auth adapter configuration");
     }
@@ -61,5 +76,12 @@ export function inspectAuthAdapters() {
       verify: unavailable,
     }),
     grant.capability(Totp, { enroll: unavailable, matchStep: unavailable }),
+    grant.capability(Passkeys, {
+      register: unavailable,
+      enroll: unavailable,
+      start: unavailable,
+      key: unavailable,
+      verify: unavailable,
+    }),
   ];
 }

@@ -12,6 +12,7 @@ import {
   type ServeWebAppOptions,
   type ServeWebAppSuccessResult,
 } from "@voyd-lang/sdk";
+import { browserAuthenticator } from "@voyd-lang/sdk/auth/browser";
 import { defineVoydPackageAdapter } from "@voyd-lang/sdk/js-host";
 import { expect, it } from "vitest";
 
@@ -846,7 +847,14 @@ it("keeps client credentials out of static, delegated and per-request server gra
     },
     { [interfaceId]: { read: () => "private" } },
   );
-  for (const entry of [client, grant.adapter(adapter, { grants: [client] })]) {
+  const authenticator = browserAuthenticator();
+  for (const entry of [
+    client,
+    authenticator,
+    ...authenticator.operations,
+    grant.adapter(adapter, { grants: [client] }),
+    grant.adapter(adapter, { grants: [authenticator] }),
+  ]) {
     await expect(
       sdk.serveWebModule({
         wasm: new Uint8Array(),
