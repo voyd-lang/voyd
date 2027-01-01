@@ -1,0 +1,268 @@
+//! HTTP boundary regression fixture. The setup operations are test-only.
+//! Each process gets a freshly isolated store and listens on loopback.
+
+use pkg::web::all
+use pkg::auth::{ Error, password, session }
+use pkg::auth::web as browser
+use std::storage
+use std::time::Duration
+use src::shared::{ Login, Viewer, AcceptInvite, ExportRequest }
+
+type Member = { name: String, enabled: bool, password_hash?: String, handle: String }
+pub obj Subject { member_id: String, revision: String }
+type Failure = Error | storage::StorageError
+
+let members = storage::collection<Member>("members")
+let sessions = browser::cookie(
+  session::collection<Subject>("sessions"),
+  name: "__Host-journal",
+  ttl: Duration::from_secs(43200i64)
+)
+
+fn login(input: Login) -> Result<Viewer, Failure>
+  browser::check_write()?
+  let found = members.get_versioned(input.member_id)?
+  let member = password::check(input.password, found, (row) => row.value.password_hash)?
+  admit(input.member_id, member)
+
+fn admit(id: String, member: storage::Versioned<Member>) -> Result<Viewer, Failure>
+  if not member.value.enabled:
+    return Err { error: Error::Rejected {} }
+  sessions.start(Subject { member_id: id, revision: member.revision })?
+  Ok { value: Viewer { name: member.value.name } }
+
+fn current() -> Result<Optional<Viewer>, Failure>
+  match sessions.current()?
+    None: Ok { value: None {} }
+    Some { value: who }:
+      let member = members.get_versioned(who.member_id)?
+      let valid = member.filter((m) => m.value.enabled and m.revision == who.revision)
+      Ok { value: valid.map((m) => Viewer { name: m.value.name }) }
+
+fn logout() -> Result<Unit, Failure>
+  browser::check_write()?
+  sessions.end()
+
+fn reply<T>(result: Result<T, Failure>) -> Json<T> | Response
+  match result
+    Ok { value }: json(value)
+    Err { error: Rejected }: text("Authentication required", status: 401)
+    Err { error: Forbidden }: text("Forbidden", status: 403)
+    Err { error: Replayed }: text("Rejected", status: 401)
+    Err { error: Expired }: text("Expired", status: 401)
+    Err { error: RateLimited }: text("Try again later", status: 429)
+    Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
+    Err { error: storage::StoreError::InvalidKey }: text("Invalid request", status: 400)
+    Err: text("Service unavailable", status: 503)
+
+use pkg::auth::token
+type Invitation = { member_id: String, name: String, expires_at_ms: i64 }
+let invites = storage::collection<Invitation>("pending_invites")
+
+fn accept(invitation: String, secret: String) -> Result<Unit, Failure>
+  browser::check_write()?
+  let key = token::lookup(invitation)?
+  match invites.get_versioned(key)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: invite }:
+      let hash = password::hash(secret)?
+      let info = invite.value
+      if info.expires_at_ms <= std::time::SystemTime::now().unix_millis():
+        return Err { error: Error::Rejected {} }
+      let handle = passkey::user_handle()?
+      var batch = storage::Batch()
+      batch.check_revision(invites, key, invite.revision)?
+      batch.remove(invites, key)?
+      batch.insert(members, info.member_id, { name: info.name, enabled: true, password_hash: hash, handle })?
+      batch.commit()?
+      Ok { value: Unit {} }
+
+use pkg::auth::totp
+
+let factors = storage::collection<totp::Factor>("totp", codec: totp::codec())
+let export_requests = storage::collection<String>("exports")
+
+fn request_export(code: String) -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  let who = active.subject
+  let id = who.member_id
+
+  match factors.get_versioned(id)?
+    None: Err { error: Error::Forbidden {} }
+    Some { value: factor }:
+      if not factor.value.bound_to(id):
+        return Err { error: Error::Forbidden {} }
+      let updated = totp::verify(factor.value, code)?
+      var batch = storage::Batch()
+      active.check(~batch)?
+      batch.check_revision(members, id, who.revision)?
+      batch.check_revision(factors, id, factor.revision)?
+      batch.set(factors, id, updated)?
+      batch.insert(export_requests, id, "pending")?
+      batch.commit()?
+      Ok { value: Unit {} }
+
+use pkg::auth::passkey
+
+let keys = passkey::collection<String>(
+  relying_party: "journal",
+  credentials: "registered_keys",
+  pending: "pending_assertions"
+)
+
+fn begin_key() -> Result<passkey::Options, Failure>
+  browser::check_write()?
+  keys.begin()
+
+fn finish_key(proof: passkey::Assertion) -> Result<Viewer, Failure>
+  browser::check_write()?
+  let id = keys.finish(proof)?
+  match members.get_versioned(id)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: member }: admit(id, member)
+
+let setups = storage::collection<totp::Pending>("setups", codec: totp::pending_codec())
+let writes = storage::collection<String>("writes")
+
+fn seed(id: String) -> Result<String, Failure>
+  browser::check_write()?
+  let issued = token::issue()?
+  let expires = std::time::SystemTime::now().unix_millis() + 300000i64
+  invites.insert(issued.key, { member_id: id, name: "Member " + id, expires_at_ms: expires })?
+  Ok { value: issued.credential }
+
+fn member_for(active: session::Active<Subject>) -> Result<Member, Failure>
+  let who = active.subject
+  match members.get_versioned(who.member_id)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: member }:
+      if not member.value.enabled or member.revision != who.revision:
+        return Err { error: Error::Rejected {} }
+      Ok { value: member.value }
+
+fn totp_start() -> Result<String, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  let member = member_for(active)?
+  let id = active.subject.member_id
+  let setup = totp::begin(issuer: "Journal", label: member.name, binding: id, ttl: Duration::from_secs(120i64))?
+  var batch = storage::Batch()
+  active.check(~batch)?
+  batch.check_revision(members, id, active.subject.revision)?
+  batch.set(setups, active.key, setup.pending)?
+  batch.commit()?
+  Ok { value: setup.uri }
+
+fn totp_confirm(code: String) -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  let id = active.subject.member_id
+  match setups.get_versioned(active.key)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: row }:
+      let factor = totp::confirm(row.value, code, binding: id)?
+      var batch = storage::Batch()
+      active.check(~batch)?
+      batch.check_revision(members, id, active.subject.revision)?
+      batch.check_revision(setups, active.key, row.revision)?
+      batch.remove(setups, active.key)?
+      batch.insert(factors, id, factor)?
+      batch.commit()?
+      Ok { value: Unit {} }
+
+fn enroll_start() -> Result<passkey::Options, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  let member = member_for(active)?
+  keys.begin_enrollment(active.subject.member_id, handle: member.handle,
+    label: active.subject.member_id, display_name: member.name, binding: active.key)
+
+fn enroll_finish(proof: passkey::Registration) -> Result<String, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  var batch = storage::Batch()
+  let id = keys.enroll(~batch, proof, binding: active.key)?
+  active.check(~batch)?
+  batch.check_revision(members, active.subject.member_id, active.subject.revision)?
+  batch.commit()?
+  Ok { value: id }
+
+fn revoke(id: String) -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  match keys.load(id)?
+    None: Err { error: Error::Rejected {} }
+    Some { value: row }:
+      if row.value.subject != active.subject.member_id:
+        return Err { error: Error::Forbidden {} }
+      var batch = storage::Batch()
+      active.check(~batch)?
+      batch.check_revision(members, active.subject.member_id, active.subject.revision)?
+      keys.revoke(~batch, id, revision: row.revision)?
+      batch.commit()?
+      Ok { value: Unit {} }
+
+fn disable() -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  var member = member_for(active)?
+  member.enabled = false
+  var batch = storage::Batch()
+  active.check(~batch)?
+  batch.check_revision(members, active.subject.member_id, active.subject.revision)?
+  batch.set(members, active.subject.member_id, member)?
+  batch.commit()?
+  Ok { value: Unit {} }
+
+fn delayed_write(key: String) -> Result<Unit, Failure>
+  browser::check_write()?
+  let active = sessions.require()?
+  let who = active.subject
+  writes.set("started", key)?
+  std::time::sleep(250i64)
+  var batch = storage::Batch()
+  active.check(~batch)?
+  batch.check_revision(members, who.member_id, who.revision)?
+  batch.insert(writes, key, who.member_id)?
+  batch.commit()?
+  Ok { value: Unit {} }
+
+pub fn main(): HttpServer -> void
+  serve(port: 0) do:
+    get("/") do:
+      html("<!doctype html><title>Test</title>")
+    get("/health") do:
+      text("alive")
+    post("/fixture/invite") do(req: { body: { id: String } }):
+      reply(seed(req.body.id))
+    post("/fixture/disable") do:
+      reply(disable())
+    post("/fixture/write") do(req: { body: { key: String } }):
+      reply(delayed_write(req.body.key))
+    get("/fixture/writes/:key") do(req: { params: { key: String } }):
+      json(writes.get(req.params.key) ?? None {})
+    post("/api/totp/start") do:
+      reply(totp_start())
+    post("/api/totp/finish") do(req: { body: { code: String } }):
+      reply(totp_confirm(req.body.code))
+    post("/api/key/register") do:
+      reply(enroll_start())
+    post("/api/key/enroll") do(req: { body: passkey::Registration }):
+      reply(enroll_finish(req.body))
+    post("/api/key/revoke") do(req: { body: { id: String } }):
+      reply(revoke(req.body.id))
+    post("/api/login") do(req: { body: Login }):
+      reply(login(req.body))
+    get("/api/me") do:
+      reply(current())
+    post("/api/logout") do(req: { body: Unit }):
+      reply(logout())
+    post("/api/join") do(req: { body: AcceptInvite }):
+      reply(accept(req.body.invitation, req.body.password))
+    post("/api/export") do(req: { body: ExportRequest }):
+      reply(request_export(req.body.code))
+    post("/api/key/start") do(req: { body: Unit }):
+      reply(begin_key())
+    post("/api/key/finish") do(req: { body: passkey::Assertion }):
+      reply(finish_key(req.body))

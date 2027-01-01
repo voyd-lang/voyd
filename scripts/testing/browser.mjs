@@ -12,6 +12,12 @@ run("node", [
   "tsx",
   "scripts/testing/storage-browser.mjs",
 ]);
+run("node", [
+  "--conditions=voyd-source",
+  "--import",
+  "tsx",
+  "scripts/testing/auth-browser.mjs",
+]);
 run("node", ["--import", "tsx", "examples/reading-room/check-browser.mjs"], {
   NODE_ENV: "production",
 });

@@ -1,0 +1,33 @@
+use src::shared::{ Login, Viewer }
+use std::vx::{ browser, ssr }
+
+pub fn sign_in(input: Login): browser::ApiWrite -> Result<Viewer, String>
+  ssr::post<Login, Viewer>("/api/login", input)
+
+pub fn viewer(): browser::ApiRead -> Result<Optional<Viewer>, String>
+  ssr::get<Optional<Viewer>>("/api/me")
+
+pub fn sign_out(): browser::ApiWrite -> Result<Unit, String>
+  ssr::post<Unit, Unit>("/api/logout", Unit {})
+
+use src::shared::{ AcceptInvite, ExportRequest }
+
+pub fn accept_invite(input: AcceptInvite): browser::ApiWrite -> Result<Unit, String>
+  ssr::post<AcceptInvite, Unit>("/api/join", input)
+
+pub fn export_data(code: String): browser::ApiWrite -> Result<Unit, String>
+  ssr::post<ExportRequest, Unit>("/api/export", { code })
+
+use pkg::auth::passkey
+
+pub fn sign_in_with_key(): (browser::ApiWrite, passkey::Authenticator) -> Result<Viewer, String>
+  let options = ssr::post<Unit, passkey::Options>("/api/key/start", Unit {})?
+  let proof = passkey::get(options).map_error((error) => "Passkey unavailable")?
+  let viewer = ssr::post<passkey::Assertion, Viewer>("/api/key/finish", proof)?
+  Ok { value: viewer }
+
+pub fn create_key(options: passkey::Options): passkey::Authenticator -> Result<passkey::Registration, String>
+  passkey::create(options).map_error((error) => "Enrollment unavailable")
+
+pub fn get_key(options: passkey::Options): passkey::Authenticator -> Result<passkey::Assertion, String>
+  passkey::get(options).map_error((error) => "Assertion unavailable")
