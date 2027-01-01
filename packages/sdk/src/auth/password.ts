@@ -87,13 +87,13 @@ function encode(bytes: Buffer) {
 }
 
 function derive(message: string, nonce: Buffer, params: Params) {
-  return new Promise<Buffer>((resolve, reject) =>
+  return new Promise<Buffer>((resolve, reject) => {
     argon2(
       "argon2id",
       { ...params, message, nonce, tagLength: 32 },
       (err, hash) => (err ? reject(err) : resolve(hash)),
-    ),
-  );
+    );
+  });
 }
 
 // Bound outstanding libuv work per isolate, including cancelled callers whose

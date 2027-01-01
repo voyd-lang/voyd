@@ -155,6 +155,10 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `storage.persistent.read`, `storage.persistent.write` | Get keys or set and remove keys in the selected namespace. |
 | `storage.temporary.read`, `storage.temporary.write` | The same operations in memory for this application session. |
 | `storage.collection.read`, `storage.collection.write` | Read records and scan pages or commit changes in the allowed collections. |
+| `auth.password` | Hash, verify or check whether a password hash needs an upgrade. |
+| `auth.token` | Generate secure random credentials and derive lookup digests. |
+| `auth.codes`, `auth.totp` | Issue and verify keyed codes, or enroll and verify authenticator factors. |
+| `auth.passkey`, `auth.oidc` | Provide WebAuthn or request-local OpenID Connect operations. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
 | `fs.read:content` | List `content` and read its immediate files. |
@@ -206,6 +210,12 @@ For an installed adapter, set `"provider": "package:@example/store"` in a **trus
 ```
 
 The Node export is a default [SDK storage factory](../../packages/sdk/README.md#storage-and-authentication). It receives the namespace, collection names and optional resolved path. A native crate uses the same [voyd-storage crate](../../native/crates/storage/src/lib.rs) as the runner and exports `pub fn storage(path: Option<&std::path::Path>) -> anyhow::Result<Box<dyn voyd_storage::Database>>`. The host partitions keys, creates revisions and runs the backend's snapshot reads and atomic commits on blocking workers. [The cross-host fixture](../../scripts/native/storage.mjs) shows a working implementation. Use `--include-storage @example/store` to link the package at native image build time. Select the same package and grant operations separately at run time. Both JavaScript and Rust providers, including build scripts, execute with host privileges. Review them before selecting them. Unsupported targets fail without falling back to another database.
+
+### Authentication adapters
+
+Install `@voyd-lang/auth` in the application. For hashing and verification alone, `voyd run src --grant auth.password` needs no listener, private configuration or database. Narrow this to `auth.password.verify` for a verifier. The CLI enables optional native adapters when selected. A native image still needs explicit grants when launched.
+
+On a server use `--request-grant` for each required operation or group. OIDC requires a direct request grant. For TOTP, short codes, passkeys or OIDC, pass `--auth-adapters /private/adapters.json` with only the needed keys, relying parties or provider endpoints. This file never grants operations. Use `--web web.json` for the public origin and exact cookie names. Select persistence separately with `--storage storage.json`. See [a complete server example](../../docs/architecture/storage-and-auth.md#grant-the-server-access) and the [adapter configuration](../../packages/auth/API.md#host-access).
 
 ### Streams, logging and exit status
 

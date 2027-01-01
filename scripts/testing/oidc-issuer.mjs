@@ -172,14 +172,16 @@ export async function withIssuer(exercise) {
     });
   } finally {
     server.closeAllConnections();
-    await new Promise((resolve) => server.close(resolve));
-    assert.equal(
-      redirections,
-      0,
-      "a provider redirect must never receive the request",
-    );
-    if (failures.length) throw failures[0];
+    await new Promise((resolve) => {
+      server.close(resolve);
+    });
   }
+  assert.equal(
+    redirections,
+    0,
+    "a provider redirect must never receive the request",
+  );
+  if (failures.length) throw failures[0];
 }
 
 function hash(text) {

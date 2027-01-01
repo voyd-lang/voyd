@@ -159,6 +159,8 @@ Run that future on a Tokio runtime with I/O and timers enabled. An embedder can 
 
 ### Storage and authentication
 
+The web crate and runtime do not depend on the authentication adapters. Select the runner feature `auth-adapters` to enable [typed password, token, OTP, WebAuthn and OIDC adapters](crates/auth-adapters/src/lib.rs). The CLI selects the feature when needed. Grant individual operations or groups at launch. For example, a password-only program can run with `--grant auth.password` and no storage configuration. Only OIDC uses request-local navigation grants. The guest controls persistence, proof consumption, sessions and admission.
+
 Use the [CLI configuration](../apps/cli/README.md) for a server, or embed the [storage provider](crates/storage/src/lib.rs) and [web host](crates/web/src/lib.rs) directly. Choose an explicit [web policy](../packages/web/README.md#credential-permissions) for credentials. Node and native LMDB environments use different file formats. Allocate a separate directory for each host. See [storage and authentication](../docs/architecture/storage-and-auth.md) for the application boundary.
 
 ## Implementation boundaries

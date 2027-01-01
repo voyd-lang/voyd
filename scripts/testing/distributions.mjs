@@ -20,6 +20,7 @@ import { readJson, repoRoot, writeJson } from "../release/manifest.mjs";
 import { run } from "./run.mjs";
 
 const products = [
+  "@voyd-lang/auth",
   "@voyd-lang/cli",
   "@voyd-lang/sdk",
   "@voyd-lang/language-server",
@@ -249,6 +250,14 @@ async function checkGlobalCli() {
 }
 
 function writeConsumers() {
+  writeFileSync(
+    join(root, "password.voyd"),
+    `use pkg::auth::{ password, platform }
+pub fn main(): platform::Password -> bool
+  let verifier = password::hash("temporary fixture") ?? panic("hash")
+  password::verify("temporary fixture", verifier) ?? false
+`,
+  );
   // A normal installation must use the shipped binding. Fail if the CLI
   // tries to load the authoring toolchain while running a Voyd program.
   writeFileSync(
@@ -428,6 +437,13 @@ import { createSdk as createDeno } from "@voyd-lang/sdk/deno";
 import { generateDocumentation } from "@voyd-lang/sdk/doc-generation";
 import { runWasm } from "@voyd-lang/sdk/js-host";
 import { render } from "./browser.mts";
+import { passwordGrant } from "@voyd-lang/sdk/auth";
+import { browserAuthenticator } from "@voyd-lang/sdk/auth/browser";
+
+assert.equal(browserAuthenticator().id,"voyd.auth.authenticator");
+const verifier = await createSdk().compile({entryPath:"password.voyd"});
+if (!verifier.success) throw new Error(JSON.stringify(verifier.diagnostics));
+assert.equal(await verifier.run({ entryName:"main",grants:[passwordGrant()] }),true);
 
 const entryPath = "main.voyd";
 const source = readFileSync(entryPath, "utf8");
@@ -486,6 +502,13 @@ function checkConsumers() {
     () => run("check", "main.voyd", "--compiler", "bootstrap"),
     /bootstrap option has been retired/,
   );
+  run("build", "password.voyd", "--out", "password.wasm");
+  const verified = execFileSync(
+    process.execPath,
+    [cli, "run", "password.wasm", "--grant", "auth.password"],
+    { cwd: root, encoding: "utf8" },
+  );
+  assert.equal(verified.trim(), "true");
   const output = run("run", "main.voyd", "--grant", "adapter:" + renderer);
   assert.equal(output.trim(), "2");
   assert.equal(

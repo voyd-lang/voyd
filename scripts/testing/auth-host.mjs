@@ -137,8 +137,8 @@ async function loopbackPort() {
   probe.listen(0, "127.0.0.1");
   await once(probe, "listening");
   const { port } = probe.address();
-  await new Promise((resolve, reject) =>
-    probe.close((error) => (error ? reject(error) : resolve())),
-  );
+  await new Promise((resolve, reject) => {
+    probe.close((error) => (error ? reject(error) : resolve()));
+  });
   return port;
 }

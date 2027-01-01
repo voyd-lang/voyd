@@ -223,11 +223,11 @@ await withIssuer(
             const timeout = AbortSignal.timeout(3000);
             await Promise.race([
               closed.promise,
-              new Promise((_, reject) =>
+              new Promise((_, reject) => {
                 timeout.addEventListener("abort", () =>
                   reject(new Error("Exchange outlived disconnected browser")),
-                ),
-              ),
+                );
+              }),
             ]);
           } finally {
             release.resolve();

@@ -577,6 +577,8 @@ export async function serve() {
 
 The SDK rejects client-only operations in request grants, including delegated grants. Applications compose [authentication primitives](../auth/README.md) in Voyd. There is no shared client session on a web server.
 
+The Node entry point `@voyd-lang/sdk/auth` exports `passwordGrant()`, `tokenGrants()`, `codeGrant(key)`, `totpGrant(key)` and `passkeyGrant(relyingParties)`. Add selected grants to `request.grants`. Spread the array returned by `tokenGrants()`. Pass `oidcGrants(key, providers)` as `requestGrants` so that each callback uses its own request binding. The browser-only `browserAuthenticator()` grant is available from `@voyd-lang/sdk/auth/browser`. The [auth guide](../auth/API.md) lists platform requirements and transport permissions.
+
 ## Other entry points
 
 - Node's `sdk.serveWebApp({ entryPath, port: 0 })` starts a loopback listener
