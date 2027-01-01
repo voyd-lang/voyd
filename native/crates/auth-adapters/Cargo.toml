@@ -25,8 +25,3 @@ totp-rs = { version = "5.7", features = ["otpauth", "zeroize"] }
 aes-gcm = "0.10"
 openidconnect = "4.1.1"
 webauthn-rs = { version = "0.6.3", default-features = false, features = ["conditional-ui", "danger-allow-state-serialisation"] }
-uuid = { version = "1", features = ["v4"] }
-
-[dev-dependencies]
-webauthn-authenticator-rs = { version = "0.6.3", features = ["softpasskey"] }
-ed25519-dalek = "2"

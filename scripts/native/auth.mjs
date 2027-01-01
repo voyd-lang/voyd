@@ -46,6 +46,27 @@ const credentials = new Map();
 try {
   const repository = compile("repository");
   const wasm = compile("primitives");
+  const image = join(dir, process.platform === "win32" ? "proof.exe" : "proof");
+  run([
+    "build",
+    resolve("tests/integration/fixtures/auth/primitives.voyd"),
+    "--target",
+    "native",
+    "--out",
+    image,
+  ]);
+  const standalone = (...args) =>
+    spawnSync(
+      image,
+      ["--entry", "hash", "--args", JSON.stringify([input]), ...args],
+      { cwd: dir, encoding: "utf8", timeout: 30000 },
+    );
+  const denied = standalone();
+  assert.notEqual(denied.status, 0);
+  assert.match(denied.stderr, /voyd.auth.password.hash/);
+  const granted = standalone("--grant", "auth.password.hash");
+  assert.equal(granted.status, 0, granted.stderr);
+  assert.equal(JSON.parse(granted.stdout).$variant, "Ok");
   const invoke = (runtime, entry, grant, ...args) =>
     JSON.parse(
       run([

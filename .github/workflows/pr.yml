@@ -76,7 +76,15 @@ jobs:
         if: matrix.suite == 'native'
         run: cargo run --locked --release --manifest-path native/Cargo.toml -p voyd-runner --example selfhost
       - name: Build the native runner
-        run: cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native
+        run: |
+          # Keep the selected runner separate from Cargo's output path.
+          # Discovery and standalone builds can select different features.
+          features=()
+          if [ "${{ matrix.suite }}" = native ]; then
+            features=(--features auth-adapters)
+          fi
+          cargo build --locked --release --manifest-path native/Cargo.toml -p voyd-runner --bin voyd-native "${features[@]}"
+          cp native/target/release/voyd-native "$RUNNER_TEMP/voyd-native"
       - name: Check automatic runner discovery before reusing the built runner
         if: matrix.suite == 'native'
         run: |
@@ -84,7 +92,7 @@ jobs:
           test "$result" = 42
       - name: Run the ${{ matrix.suite }} suite with the freshly built runner
         env:
-          VOYD_NATIVE_RUNNER: ${{ github.workspace }}/native/target/release/voyd-native
+          VOYD_NATIVE_RUNNER: ${{ runner.temp }}/voyd-native
           VOYD_SELFHOST_COMPILER: ${{ github.workspace }}/build/selfhost/stage3.wasm
         run: npm run test:${{ matrix.suite }}
       - name: Verify the mixed workload on the native host
