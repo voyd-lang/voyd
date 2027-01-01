@@ -1,6 +1,10 @@
 // Black-box HTTP regressions shared by genuine CLI listeners. The fixture
 // owns every member, route, invitation and authorization transaction.
 import assert from "node:assert/strict";
+import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { URI } from "otpauth";
 import { withAuthHost } from "../testing/auth-host.mjs";
@@ -17,6 +21,7 @@ for (const runtime of ["node", "native"]) {
         " HTTP authentication and concurrency checks passed",
     );
   }
+  await checkSharedDatabase(runtime);
   await withAuthHost({ runtime, denySessions: true }, async (host) => {
     const { post, view } = device(host);
     const invitation = await (
@@ -31,6 +36,95 @@ for (const runtime of ["node", "native"]) {
     assert.deepEqual(result.headers.getSetCookie(), []);
     assert.equal((await view("__Host-journal=" + invitation)).status, 503);
   });
+}
+
+// Exercise independent writers against a new, runtime-specific directory.
+// Keep the adapter key through process restarts, just as a deployment must.
+async function checkSharedDatabase(runtime) {
+  const dir = mkdtempSync(join(tmpdir(), "voyd-shared-auth-"));
+  const key = randomBytes(32).toString("base64url");
+  const serve = (exercise) =>
+    withAuthHost(
+      {
+        runtime,
+        provider: "lmdb",
+        databasePath: join(dir, "db"),
+        extra: () => ({ adapters: { key } }),
+      },
+      (host) => exercise(device(host)),
+    );
+  const state = async (client, cookie) =>
+    (await (await client.view(cookie)).json()).$variant;
+  try {
+    let old, current, invitation, proof;
+    await serve(async (a) => {
+      await serve(async (b) => {
+        invitation = await (
+          await a.post("/fixture/invite", { id: login.member_id })
+        ).json();
+        const join = (client) =>
+          client.post("/api/join", { invitation, password });
+        const results = sorted(await Promise.all([join(a), join(b)]));
+        assert.equal(results[0], 200);
+        assert.ok([401, 409].includes(results[1]));
+        old = credential(await b.post("/api/login", login));
+        assert.equal(await state(a, old), "Some");
+        current = credential(await a.post("/api/login", login, old));
+        assert.equal(await state(b, old), "None");
+        const setup = URI.parse(
+          await (await b.post("/api/totp/start", {}, current)).json(),
+        );
+        assert.equal(
+          (
+            await a.post(
+              "/api/totp/finish",
+              { code: setup.generate() },
+              current,
+            )
+          ).status,
+          200,
+        );
+        proof = { code: setup.generate({ timestamp: Date.now() + 30000 }) };
+        const submit = (client) => client.post("/api/export", proof, current);
+        const approvals = sorted(await Promise.all([submit(a), submit(b)]));
+        assert.equal(approvals[0], 200);
+        assert.ok([401, 409].includes(approvals[1]));
+      });
+    });
+    await serve(async (c) => {
+      assert.equal(
+        (await c.post("/api/join", { invitation, password })).status,
+        401,
+      );
+      assert.equal(await state(c, old), "None");
+      assert.equal(await state(c, current), "Some");
+      assert.equal((await c.post("/api/export", proof, current)).status, 401);
+      // A burst of incorrect passwords may exhaust worker slots but must
+      // never take a session read or a logout down with it.
+      const burst = Array.from({ length: 16 }, () =>
+        c.post("/api/login", { ...login, password: "different" }),
+      );
+      assert.equal(await state(c, current), "Some");
+      assert.equal((await c.post("/api/logout", {}, current)).status, 200);
+      for (const reply of await Promise.all(burst)) {
+        assert.ok([401, 429].includes(reply.status));
+        assert.deepEqual(reply.headers.getSetCookie(), []);
+      }
+    });
+    await serve(async (d) => {
+      assert.equal(await state(d, current), "None");
+      assert.equal(await state(d, old), "None");
+      assert.equal(
+        await state(d, credential(await d.post("/api/login", login))),
+        "Some",
+      );
+    });
+    console.log(
+      runtime + " shared LMDB, worker capacity and restart checks passed",
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 function device({ request, origin }) {

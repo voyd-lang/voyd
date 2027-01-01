@@ -17,6 +17,7 @@ export async function withAuthHost(
   {
     runtime,
     provider = "memory",
+    databasePath,
     denySessions = false,
     extra,
     source = fixture,
@@ -46,7 +47,7 @@ export async function withAuthHost(
     const storage = config("storage", {
       provider,
       namespace: "test",
-      ...(provider === "lmdb" && { path: join(dir, "db") }),
+      ...(provider === "lmdb" && { path: databasePath ?? join(dir, "db") }),
       collections: [
         "members",
         "pending_invites",

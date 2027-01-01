@@ -474,14 +474,27 @@ fn linked_client_operations_are_never_invoked_in_request_scope() -> Result<()> {
         ("test.delegated", "device.read", "device.read", false),
         ("test.device", "device.read", "device.read", true),
     ] {
+        let sync = Function {
+            kind: Kind::Sync,
+            function_name: "inspect".into(),
+            capabilities: vec![],
+            operations: vec![],
+            ..function(effect, installed)
+        };
         let contract = Contract {
             abi_version: 1,
             package_name: "test-device".into(),
             interfaces: vec![],
-            functions: vec![function(effect, installed)],
+            functions: vec![function(effect, installed), sync.clone()],
         };
-        let adapter = Adapter::checked(contract, |_| {
+        let adapter = Adapter::checked(contract, |f| {
             let calls = called.clone();
+            if f.kind == Kind::Sync {
+                return Some(Handler::Sync(Box::new(move |_| {
+                    calls.set(calls.get() + 1);
+                    Ok(Value::Null)
+                })));
+            }
             Some(Handler::Async(Box::new(move |_| {
                 calls.set(calls.get() + 1);
                 Box::pin(async { Ok(Value::Null) })
@@ -518,6 +531,21 @@ fn linked_client_operations_are_never_invoked_in_request_scope() -> Result<()> {
         let result = invoke(&startup.for_request());
         assert_eq!(result.is_ok(), allowed, "{effect} {installed} {expected}");
         assert_eq!(called.get(), if allowed { 2 } else { 1 });
+        // Sync methods have no capability row, but even an otherwise
+        // innocuous method must reject a delegated client-only grant.
+        let invoke_sync = |grants: &Grants| -> Result<()> {
+            let Synchronous::Host(callback) = grants.adapters.synchronous::<()>(&sync)? else {
+                panic!("Expected linked provider")
+            };
+            callback(vec![])?;
+            Ok(())
+        };
+        called.set(0);
+        invoke_sync(&startup)?;
+        let result = invoke_sync(&startup.for_request());
+        let sync_allowed = effect != "test.delegated";
+        assert_eq!(result.is_ok(), sync_allowed);
+        assert_eq!(called.get(), if sync_allowed { 2 } else { 1 });
     }
     Ok(())
 }
