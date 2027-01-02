@@ -194,7 +194,7 @@ const components: Components = {
   a({ href = "", children }) {
     if (href.startsWith("/"))
       return (
-        <Link reloadDocument={href === "/std/"} to={href}>
+        <Link reloadDocument={href.startsWith("/api/")} to={href}>
           {children}
         </Link>
       );

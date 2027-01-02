@@ -2810,7 +2810,7 @@ Use `task::cancel(child)` to request cancellation and `task::yield_now()` to giv
 
 ## Standard library
 
-The **prelude** is a set of automatic imports. Browse the [standard library API](/std/) for signatures and module paths. For example, you can use `Array`, `Dict`, `Optional`, `Result`, `Ref`, `print` and `assert` directly. Import other modules by their `std::` path. See [Paths and imports](#paths-and-imports) for selective imports and `#!no_prelude`.
+The **prelude** is a set of automatic imports. Browse the [standard library API](/api/) for signatures and module paths. For example, you can use `Array`, `Dict`, `Optional`, `Result`, `Ref`, `print` and `assert` directly. Import other modules by their `std::` path. See [Paths and imports](#paths-and-imports) for selective imports and `#!no_prelude`.
 
 ### Mathematics
 
@@ -4587,7 +4587,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 | `@voyd-lang/vx-dom/host` | [Implement a UI host](#implement-a-ui-host) |
 | `@voyd-lang/vx-dom/server` | [Server output](#server-output) |
 
-The [standard library index](/std/) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
+The [VX API index](/api/index.pkg.vx.html) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
 
 ### HTML trees
 

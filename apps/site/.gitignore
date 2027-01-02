@@ -7,5 +7,5 @@
 
 .vite
 
-# Generated from packages/std
-/public/std/
+# Generated library reference
+/public/api/

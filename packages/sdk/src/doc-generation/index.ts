@@ -85,5 +85,5 @@ const documentationEntry = (input: string) => {
   return entry;
 };
 
-export { renderDocumentationHtml };
+export { renderDocumentationHtml, renderDocumentationSite };
 export type * from "./model.js";

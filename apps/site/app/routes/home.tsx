@@ -255,7 +255,7 @@ const TOOLING = [
   },
   {
     title: "Documentation",
-    href: "/std/",
+    href: "/api/",
     detail:
       "Generate HTML or JSON API docs directly from the declarations in your source.",
   },
@@ -431,7 +431,7 @@ const ToolingSection = () => {
           <Link
             key={item.title}
             to={item.href}
-            reloadDocument={item.href === "/std/"}
+            reloadDocument={item.href === "/api/"}
             className="home-tooling-card home-tooling-link"
           >
             <h3>

@@ -178,7 +178,11 @@ async function checkReference(page) {
   await article.getByRole("link", { name: "standard library API" }).click();
   const modules = page.getByRole("navigation", { name: "Modules" });
   await button(page, "Modules").click();
-  await modules.getByRole("link", { name: "vx", exact: true }).click();
+  assert.equal(
+    await modules.getByRole("link", { name: "vx", exact: true }).count(),
+    0,
+  );
+  await modules.getByRole("link", { name: "pkg::vx", exact: true }).click();
   await page.getByRole("heading", { name: "pkg::vx", exact: true }).waitFor();
   await button(page, "On this page").click();
   const contents = page.getByRole("navigation", { name: "On this page" });
@@ -187,14 +191,25 @@ async function checkReference(page) {
   assert.equal(await contents.getByRole("link").count(), 0);
   const signature = page.locator("#fn-render_static pre");
   await signature.getByRole("link", { name: "Html" }).first().click();
-  await page.waitForURL("**#alias-Html");
+  await page.waitForURL("**/index.pkg.vx.static.html#alias-Html");
   await page.getByRole("heading", { name: "Html", exact: true }).waitFor();
   await signature.getByRole("link", { name: "Result" }).click();
   await page.waitForURL("**/index.result.html#alias-Result");
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto("docs/");
-  await page.getByRole("link", { name: "Std Docs" }).click();
-  await modules.getByRole("link", { name: "array", exact: true }).click();
+  await page.getByRole("link", { name: "API", exact: true }).click();
+  await modules.getByRole("link", { name: "math", exact: true }).click();
+  await page
+    .locator("#fn-sin")
+    .getByText("Unstable.", { exact: false })
+    .first()
+    .waitFor();
+  await modules.getByRole("link", { name: "pkg::web", exact: true }).click();
+  await page.getByRole("heading", { name: "pkg::web", exact: true }).waitFor();
+  const array = modules.getByRole("link", { name: "array", exact: true });
+  assert.equal(await array.count(), 0);
+  await modules.getByRole("link", { name: "std", exact: true }).click();
+  await array.click();
   await page
     .getByRole("heading", { name: "std::array", exact: true })
     .waitFor();
