@@ -10,3 +10,16 @@ test "response helpers preserve status, media type and typed payload"
   assert(page.status == 404)
   assert(page.content_type == "text/html; charset=utf-8")
   assert(no_content().status == 204)
+
+use pkg::web::rate_limit
+use std::time::Duration
+
+test "rate limits reject backwards clocks, full windows and invalid policies"
+  let interval = Duration::from_millis(50i64)
+  let old = rate_limit::Window { count: 2, started: 20i64, expires: 70i64 }
+  for at in [19i64, 20i64, 69i64, 70i64]:
+    let next = rate_limit::next(Some { value: old }, now: at, limit: 2, interval: interval)
+    assert((next is Ok) == (at == 70i64))
+  assert(rate_limit::next(None {}, now: 0i64, limit: 0, interval: interval) is Err)
+  assert(rate_limit::next(None {}, now: 9223372036854775806i64, limit: 1, interval: interval) is Err)
+  assert(rate_limit::next(None {}, now: 0i64, limit: 1, interval: Duration::from_millis(0i64)) is Err)

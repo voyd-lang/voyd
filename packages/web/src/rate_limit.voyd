@@ -1,10 +1,13 @@
 //! Fixed-window throttling. Use separate keys for independent limits.
 //! Charge before expensive work. Conflicting requests never gain a free slot.
 
-use super::lifetime
-use super::platform::Error
-use std::time::{ Clock, Duration }
+use std::time::{ Clock, Duration, SystemTime }
 use std::storage
+
+pub union Error
+  InvalidInput
+  InvalidRecord
+  RateLimited
 
 pub obj Window { started: i64, expires: i64, count: i32 }
 pub obj Limiter { priv windows: storage::Collection<Window>, priv limit: i32, priv interval: Duration }
@@ -15,9 +18,10 @@ pub fn collection(name: String, { limit: i32, interval: Duration }) -> Limiter
 
 /// Pure transition for application-owned repositories.
 pub fn next(current: Optional<Window>, { now: i64, limit: i32, interval: Duration }) -> Result<Window, Error>
-  if limit <= 0:
+  let ms = interval.as_millis()
+  if limit <= 0 or now < 0i64 or ms <= 0i64 or now > 9223372036854775807i64 - ms:
     return Err { error: Error::InvalidInput {} }
-  let expires = lifetime::expires(now, interval)?
+  let expires = now + ms
   match current
     None: void
     Some { value: old }:
@@ -34,7 +38,7 @@ impl Limiter
     var retries = 0
     while retries < 8:
       let row = self.windows.get_versioned(key)?
-      let updated = next(row.map((r) => r.value), now: lifetime::now(), limit: self.limit, interval: self.interval)?
+      let updated = next(row.map((r) => r.value), now: SystemTime::now().unix_millis(), limit: self.limit, interval: self.interval)?
       let result = match row
         None: self.windows.insert(key, updated)
         Some { value }: self.windows.set_if_revision(key, updated, revision: value.revision)

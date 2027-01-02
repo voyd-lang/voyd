@@ -106,7 +106,11 @@ fn bearer_scheme(name: String) -> bool
 /// in the default codec must be public data fields.
 pub obj Sessions<T> { priv records: storage::Collection<Record<T>> }
 
-pub fn collection<T>(name: String, { codec: storage::Codec<Record<T>> = storage::msgpack<Record<T>>() }) -> Sessions<T>
+pub fn collection<T>(name: String) -> Sessions<T>
+  Sessions<T> { records: storage::collection<Record<T>>(name) }
+
+/// A supplied codec can persist a subject with private fields.
+pub fn collection<T>(name: String, { codec: storage::Codec<Record<T>> }) -> Sessions<T>
   Sessions<T> { records: storage::collection<Record<T>>(name, codec: codec) }
 
 pub obj Active<T> {
@@ -173,8 +177,17 @@ impl<T> Sessions<T>
 
 pub obj CookieSessions<T> { priv store: Sessions<T>, priv transport: Cookie, priv ttl: Duration }
 
-pub fn cookie<T>(store: Sessions<T>, { name: String, ttl: Duration }) -> CookieSessions<T>
+let default_cookie = "__Host-session"
+
+/// Defaults match the VX SSR starter. Supplying a store preserves its codec.
+pub fn cookie<T>({ ttl: Duration, name: String = default_cookie }) -> CookieSessions<T>
+  cookie(ttl: ttl, name: name, store: collection<T>("sessions"))
+
+pub fn cookie<T>({ store: Sessions<T>, ttl: Duration, name: String = default_cookie }) -> CookieSessions<T>
   CookieSessions<T> { store, transport: credential(name), ttl }
+
+pub fn cookie<T>(store: Sessions<T>, { name: String, ttl: Duration }) -> CookieSessions<T>
+  cookie(ttl: ttl, name: name, store: store)
 
 pub type Read = CredentialRead & Lookup & storage::CollectionRead & Clock
 pub type Start = Read & CredentialWrite & Random & storage::CollectionWrite

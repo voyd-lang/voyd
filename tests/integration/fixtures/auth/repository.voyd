@@ -1,18 +1,19 @@
 //! A numeric application repository with no built-in storage grant.
-use pkg::auth::{ session, web as browser }
+use pkg::auth::session
+use pkg::web::check_write
 use std::time::Duration
 use pkg::auth::Error
 
 obj Principal { member_id: i64, workspace_id: i64 }
 obj DatabaseError {}
-type Failure = Error | DatabaseError
+type Failure = Error | WebError | DatabaseError
 
 trait Logins
   fn insert(self, key: String, record: session::Record<Principal>) -> Result<Unit, DatabaseError>
   fn find(self, key: String) -> Result<Optional<session::Record<Principal>>, DatabaseError>
   fn remove(self, key: String) -> Result<Unit, DatabaseError>
 
-let cookie = browser::credential("__Host-workspace")
+let cookie = session::credential("__Host-workspace")
 
 fn establish(who: Principal) -> Result<Unit, Failure>
   let issued = session::issue(who, ttl: Duration::from_secs(3600i64))?
@@ -28,7 +29,7 @@ fn current() -> Result<Optional<Principal>, Failure>
       Ok { value: record.then((r) => session::validate(r)) }
 
 fn logout() -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   match cookie.lookup()?
     None: void
     Some { value: key }: Logins::remove(key)?
@@ -102,10 +103,10 @@ pub fn main(): (platform::Random, platform::Lookup, Clock) -> bool
           let member = (current() ?? panic("read")) ?? panic("missing")
           assert(member.member_id == 37i64 and member.workspace_id == 54i64)
           with Authorization = Client { header: "bEaReR " + raw }
-            let digest = browser::bearer().lookup() ?? panic("bearer")
+            let digest = session::bearer().lookup() ?? panic("bearer")
             assert((digest ?? "") == row.key)
           with Authorization = Client { header: "Basic " + raw }
-            assert(browser::bearer().lookup() is Err)
+            assert(session::bearer().lookup() is Err)
           assert(establish(who) is Err)
           assert((device.jar.get() ?? "") == raw)
           assert(logout() is Ok)

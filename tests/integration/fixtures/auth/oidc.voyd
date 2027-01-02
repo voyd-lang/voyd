@@ -1,19 +1,17 @@
 //! Loopback protocol fixture. Only the test harness populates this directory.
 use pkg::web::all
 use pkg::auth::{ Error, oidc, session }
-use pkg::auth::web as browser
 use std::storage
 use std::time::Duration
 
-type Failure = Error | storage::StorageError
+type Failure = oidc::Failure
 let company = oidc::provider("company")
-let backup = oidc::provider("backup")
 let flows = storage::collection<oidc::Flow>("pending_sso", codec: oidc::flow_codec())
+let backup = oidc::provider("backup", store: flows)
 let directory = storage::collection<String>("company_members")
 let callback = "/login/company/return"
 pub obj Subject { member: String, authenticated: i64, methods: Array<String>, context?: String }
-let sessions = browser::cookie(session::collection<Subject>("sessions"),
-  name: "__Host-journal", ttl: Duration::from_secs(1800i64))
+let sessions = session::cookie<Subject>(ttl: Duration::from_secs(1800i64))
 
 let gate = storage::collection<String>("gate")
 
@@ -27,7 +25,7 @@ fn pause() -> Result<Unit, Failure>
   Err { error: Error::Unavailable {} }
 
 fn complete(query: oidc::Callback) -> Result<Response, Failure>
-  let proof = company.verify(flows, query)?
+  let proof = company.verify(query)?
   let identity = proof.identity
   match directory.get_versioned(identity.key())?
     None: Err { error: Error::Rejected {} }
@@ -52,12 +50,12 @@ fn navigation(result: Result<Response, Failure>) -> Response
     Err: text("Sign-in unavailable", status: 503)
 
 fn insert(key: String) -> Result<Response, Failure>
-  browser::check_write()?
+  check_write().map_error((reason) => Error::Forbidden {})?
   directory.insert(key, "employee-47")?
   Ok { value: text("linked") }
 
 fn resume(key: String, unlink: bool) -> Result<Response, Failure>
-  browser::check_write()?
+  check_write().map_error((reason) => Error::Forbidden {})?
   var batch = storage::Batch()
   if unlink:
     batch.remove(directory, key)?
@@ -66,9 +64,9 @@ fn resume(key: String, unlink: bool) -> Result<Response, Failure>
   Ok { value: text("resumed") }
 
 fn logout() -> Result<Response, Failure>
-  browser::check_write()?
-  company.cancel(flows)?
-  backup.cancel(flows)?
+  check_write().map_error((reason) => Error::Forbidden {})?
+  company.cancel()?
+  backup.cancel()?
   sessions.end()?
   Ok { value: text("signed out") }
 
@@ -85,15 +83,15 @@ pub fn main(): HttpServer -> void
     post("/fixture/link") do(req: { body: { key: String } }):
       navigation(insert(req.body.key))
     get("/login/backup") do:
-      navigation(backup.begin(flows, callback: "/login/backup/return"))
+      navigation(backup.begin(callback: "/login/backup/return"))
     get("/login/backup/return") do(req: { query: oidc::Callback }):
-      navigation(backup.finish(flows, req.query).map((who) => text(who.key())))
+      navigation(backup.finish(req.query).map((who) => text(who.key())))
     get("/login/company") do:
-      navigation(company.begin(flows, callback: callback))
+      navigation(company.begin(callback: callback))
     get("/fixture/wrong") do:
-      navigation(company.begin(flows, callback: "/other"))
+      navigation(company.begin(callback: "/other"))
     get("/fixture/unknown") do:
-      navigation(oidc::provider("other").begin(flows, callback: callback))
+      navigation(oidc::provider("other").begin(callback: callback))
     get(callback) do(req: { query: oidc::Callback }):
       navigation(complete(req.query))
     get("/fixture/forged") do(req: { query: oidc::Callback }):

@@ -139,9 +139,27 @@ The server rejects raw cookie and proxy authorization headers in request records
 
 Each entry in `credentialCookies` is isolated from `cookies`. Overlap is an error. Use `CredentialRead::get(name)` for an optional value. A duplicate or malformed value is denied. Use `CredentialWrite::check(name)` before changing persistent state, then `CredentialWrite::set(name, value, max_age)` or `CredentialWrite::clear(name)` after commit. Cookies always use Secure, HttpOnly, SameSite=Lax and Path=/. An HTTP error response discards staged credentials. Responses involving credentials receive `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`.
 
-Grant `origin` to use `RequestProtection::check_write()`. It permits POST, PUT, PATCH and DELETE with an exact matching Origin and `X-Voyd-CSRF: 1`. If present, Sec-Fetch-Site must be same-origin. Supply a canonical HTTPS origin without a path, or HTTP localhost for development. Credential cookie accesses on unsafe methods enforce these checks even if the application omits the explicit call. GET and HEAD can read credentials. Never use a GET route for ordinary state changes. The application must authenticate and authorize each request separately.
+Grant `origin` and call `check_write()?` before a browser mutation. This helper returns `Result<Unit, WebError>` and delegates to `RequestProtection::check_write()`. It permits POST, PUT, PATCH and DELETE with an exact matching Origin and `X-Voyd-CSRF: 1`. If present, Sec-Fetch-Site must be same-origin. Supply a canonical HTTPS origin without a path, or HTTP localhost for development. Credential cookie accesses on unsafe methods enforce these checks even if the application omits the explicit call. GET and HEAD can read credentials. Never use a GET route for ordinary state changes. The application must authenticate and authorize each request separately.
 
 `navigationCookies` reserves exact `__Host-` names for a trusted request adapter. They must be disjoint from both cookie lists and require a pinned origin. Only the host's `requestGrants` callback receives a navigation object. On GET it can stage a binding and HTTPS redirect, or verify the original binding and allow credential delivery on that callback. Verification never satisfies `check_write`. A protected write can cancel the binding. The application cannot use the local redirect helper to redirect to an external origin. See [OpenID Connect](../auth/API.md#openid-connect) for the adapter that validates the provider and browser.
+
+## Rate limits
+
+Use a fixed window to limit any operation. Grant clock access and read/write access to the selected collection. The VX SSR starter includes `limits`.
+
+```voyd
+use pkg::web::rate_limit
+use std::time::Duration
+
+let posts = rate_limit::collection("limits", limit: 10, interval: Duration::from_secs(60i64))
+
+fn charge(user_id: String) -> Result<Unit, rate_limit::Failure>
+  posts.take("post/" + user_id)
+```
+
+Charge before expensive work. Give independent limits different key prefixes. Return HTTP 429 for `rate_limit::Error::RateLimited` and handle storage failures separately. A fixed window allows bursts at its boundary. Bound key creation, clean up expired rows and share a transactional store across instances.
+
+For an application-owned repository, `rate_limit::next(current, now: ms, limit: n, interval: duration)` computes the next window. Persist it with a conditional write before allowing the operation.
 
 ## Node host grants and diagnostics
 

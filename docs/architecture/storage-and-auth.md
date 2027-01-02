@@ -28,7 +28,7 @@ Use an immutable, non-recycled account ID. This example invalidates all existing
 
 ```voyd
 use pkg::web::all
-use pkg::auth::{ Error, password, session, web as browser }
+use pkg::auth::{ Error, password, session }
 use std::storage
 use std::time::Duration
 
@@ -36,17 +36,13 @@ type Member = { name: String, enabled: bool, password_hash?: String }
 type Login = { member_id: String, password: String }
 pub obj Viewer { name: String }
 pub obj Subject { member_id: String, revision: String }
-type Failure = Error | storage::StorageError
+type Failure = session::Failure | WebError
 
 let members = storage::collection<Member>("members")
-let sessions = browser::cookie(
-  session::collection<Subject>("sessions"),
-  name: "__Host-journal",
-  ttl: Duration::from_secs(43200i64)
-)
+let sessions = session::cookie<Subject>(ttl: Duration::from_secs(43200i64))
 
 fn login(input: Login) -> Result<Viewer, Failure>
-  browser::check_write()?
+  check_write()?
   let row = members.get_versioned(input.member_id)?
   let member = password::check(input.password, row, (m) => m.value.password_hash)?
   if not member.value.enabled:
@@ -70,13 +66,14 @@ fn current() -> Result<Optional<Viewer>, Failure>
       Ok { value: valid.map((m) => Viewer { name: m.value.name }) }
 
 fn logout() -> Result<Unit, Failure>
-  browser::check_write()?
-  sessions.end()
+  check_write()?
+  Ok { value: sessions.end()? }
 
 fn reply<T>(result: Result<T, Failure>) -> Json<T> | Response
   match result
     Ok { value }: json(value)
     Err { error: Rejected }: text("Authentication required", status: 401)
+    Err { error: WebError::Denied }: text("Forbidden", status: 403)
     Err { error: Forbidden }: text("Forbidden", status: 403)
     Err { error: RateLimited }: text("Try again later", status: 429)
     Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
@@ -107,7 +104,7 @@ Start with these two files for the password example. Memory is appropriate for t
 `web.json`
 
 ```json
-{"origin":"http://localhost:3000","credentialCookies":["__Host-journal"]}
+{"origin":"http://localhost:3000","credentialCookies":["__Host-session"]}
 ```
 
 ```sh

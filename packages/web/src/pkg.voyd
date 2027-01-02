@@ -1,6 +1,8 @@
 //! HTTP routes with typed request bodies, query parameters and responses.
 //! Route callbacks run in the server's per-request capability scope.
 
+pub use self::rate_limit
+
 /// Permission to bind the listener supplied by the host.
 @capability(id: "voyd.web.server")
 pub trait HttpServer
@@ -144,6 +146,10 @@ pub trait Authorization
 pub trait RequestProtection
   @operation(id: "voyd.web.protection.check_write")
   fn check_write(self) -> Result<Unit, WebError>
+
+/// Check the request origin and CSRF header before a browser mutation.
+pub fn check_write(): RequestProtection -> Result<Unit, WebError>
+  RequestProtection::check_write()
 
 /// Credential cookies have separate grants and never share a name with
 /// ordinary application cookies. Unsafe requests must pass write protection.

@@ -37,7 +37,12 @@ pub obj Keys<T> {
   priv cookie: String
 }
 
-pub fn collection<T>({ relying_party: String, credentials: String, pending: String, cookie?: String }) -> Keys<T>
+pub fn collection<T>({
+  relying_party: String,
+  credentials: String = "registered_keys",
+  pending: String = "pending_assertions",
+  cookie?: String
+}) -> Keys<T>
   Keys<T> {
     party: relying_party, registered: storage::collection<Registered<T>>(credentials),
     pending: storage::collection<Pending<T>>(pending),

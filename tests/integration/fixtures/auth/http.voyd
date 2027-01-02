@@ -3,24 +3,22 @@
 
 use pkg::web::all
 use pkg::auth::{ Error, password, session }
-use pkg::auth::web as browser
 use std::storage
 use std::time::Duration
 use src::shared::{ Login, Viewer, AcceptInvite, ExportRequest }
 
 type Member = { name: String, enabled: bool, password_hash?: String, handle: String, login_mfa: bool }
 pub obj Subject { member_id: String, revision: String }
-type Failure = Error | storage::StorageError
+type Failure = Error | WebError | storage::StorageError | rate_limit::Error
 
 let members = storage::collection<Member>("members")
-let sessions = browser::cookie(
-  session::collection<Subject>("sessions"),
+let sessions = session::cookie<Subject>(
   name: "__Host-journal",
   ttl: Duration::from_secs(43200i64)
 )
 
 fn login(input: Login) -> Result<Viewer, Failure>
-  browser::check_write()?
+  check_write()?
   let found = members.get_versioned(input.member_id)?
   let member = password::check(input.password, found, (row) => row.value.password_hash)?
   admit(input.member_id, member)
@@ -42,20 +40,22 @@ fn current() -> Result<Optional<Viewer>, Failure>
       Ok { value: valid.map((m) => Viewer { name: m.value.name }) }
 
 fn logout() -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   keys.cancel()?
   if steps.active()? is Some:
     steps.end()?
-  sessions.end()
+  Ok { value: sessions.end()? }
 
 fn reply<T>(result: Result<T, Failure>) -> Json<T> | Response
   match result
     Ok { value }: json(value)
     Err { error: Rejected }: text("Authentication required", status: 401)
+    Err { error: WebError::Denied }: text("Forbidden", status: 403)
     Err { error: Forbidden }: text("Forbidden", status: 403)
     Err { error: Replayed }: text("Rejected", status: 401)
     Err { error: Expired }: text("Expired", status: 401)
-    Err { error: RateLimited }: text("Try again later", status: 429)
+    Err { error: Error::RateLimited }: text("Try again later", status: 429)
+    Err { error: rate_limit::Error::RateLimited }: text("Try again later", status: 429)
     Err { error: storage::StoreError::Conflict }: text("Conflict", status: 409)
     Err { error: storage::StoreError::InvalidKey }: text("Invalid request", status: 400)
     Err: text("Service unavailable", status: 503)
@@ -65,7 +65,7 @@ type Invitation = { member_id: String, name: String, expires_at_ms: i64 }
 let invites = storage::collection<Invitation>("pending_invites")
 
 fn accept(invitation: String, secret: String) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let key = token::lookup(invitation)?
   match invites.get_versioned(key)?
     None: Err { error: Error::Rejected {} }
@@ -88,7 +88,7 @@ let factors = storage::collection<totp::Factor>("totp", codec: totp::codec())
 let export_requests = storage::collection<String>("exports")
 
 fn request_export(code: String) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   let who = active.subject
   let id = who.member_id
@@ -110,18 +110,14 @@ fn request_export(code: String) -> Result<Unit, Failure>
 
 use pkg::auth::passkey
 
-let keys = passkey::collection<String>(
-  relying_party: "journal",
-  credentials: "registered_keys",
-  pending: "pending_assertions"
-)
+let keys = passkey::collection<String>(relying_party: "journal")
 
 fn begin_key() -> Result<passkey::Options, Failure>
-  browser::check_write()?
-  keys.begin()
+  check_write()?
+  Ok { value: keys.begin()? }
 
 fn finish_key(proof: passkey::Assertion, { pause: bool = false }) -> Result<Viewer, Failure>
-  browser::check_write()?
+  check_write()?
   var batch = storage::Batch()
   let id = keys.verify(~batch, proof)?
   if pause:
@@ -141,7 +137,7 @@ let setups = storage::collection<totp::Pending>("setups", codec: totp::pending_c
 let writes = storage::collection<String>("writes")
 
 fn seed(id: String) -> Result<String, Failure>
-  browser::check_write()?
+  check_write()?
   let issued = token::issue()?
   let expires = std::time::SystemTime::now().unix_millis() + 300000i64
   invites.insert(issued.key, { member_id: id, name: "Member " + id, expires_at_ms: expires })?
@@ -157,7 +153,7 @@ fn member_for(active: session::Active<Subject>) -> Result<Member, Failure>
       Ok { value: member.value }
 
 fn totp_start() -> Result<String, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   let member = member_for(active)?
   let id = active.subject.member_id
@@ -170,7 +166,7 @@ fn totp_start() -> Result<String, Failure>
   Ok { value: setup.uri }
 
 fn totp_confirm(code: String) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   let id = active.subject.member_id
   match setups.get_versioned(active.key)?
@@ -187,14 +183,14 @@ fn totp_confirm(code: String) -> Result<Unit, Failure>
       Ok { value: Unit {} }
 
 fn enroll_start() -> Result<passkey::Options, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   let member = member_for(active)?
-  keys.begin_enrollment(active.subject.member_id, handle: member.handle,
-    label: active.subject.member_id, display_name: member.name, binding: active.key)
+  Ok { value: keys.begin_enrollment(active.subject.member_id, handle: member.handle,
+    label: active.subject.member_id, display_name: member.name, binding: active.key)? }
 
 fn enroll_finish(proof: passkey::Registration) -> Result<String, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   var batch = storage::Batch()
   let id = keys.enroll(~batch, proof, binding: active.key)?
@@ -204,7 +200,7 @@ fn enroll_finish(proof: passkey::Registration) -> Result<String, Failure>
   Ok { value: id }
 
 fn revoke(id: String) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   match keys.load(id)?
     None: Err { error: Error::Rejected {} }
@@ -221,16 +217,15 @@ fn revoke(id: String) -> Result<Unit, Failure>
 // An application can require proof before sign-in as well as for an
 // individual action. The short-lived ticket has a different subject,
 // cookie and collection. It can never authenticate a viewer.
-use pkg::auth::rate_limit
 pub obj Step { account: Subject, factor_revision: String }
 let step_cookie = "__Host-journal-step"
-let steps = browser::cookie(session::collection<Step>("login_steps"),
+let steps = session::cookie(store: session::collection<Step>("login_steps"),
   name: step_cookie, ttl: Duration::from_secs(120i64))
 let attempts = rate_limit::collection("login_attempts",
   limit: 4, interval: Duration::from_secs(120i64))
 
 fn require_second_factor() -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   var member = member_for(active)?
   let id = active.subject.member_id
@@ -249,7 +244,7 @@ fn require_second_factor() -> Result<Unit, Failure>
       Ok { value: Unit {} }
 
 fn password_step(input: Login) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let id = input.member_id
   attempts.take("password/" + id)?
   let found = members.get_versioned(id)?
@@ -263,10 +258,10 @@ fn password_step(input: Login) -> Result<Unit, Failure>
       batch.check_revision(members, id, member.revision)?
       batch.check_revision(factors, id, factor.revision)?
       let account = Subject { member_id: id, revision: member.revision }
-      steps.start(Step { account, factor_revision: factor.revision }, changes: batch)
+      Ok { value: steps.start(Step { account, factor_revision: factor.revision }, changes: batch)? }
 
 fn factor_step(code: String) -> Result<Viewer, Failure>
-  browser::check_write()?
+  check_write()?
   let pending = steps.require()?
   let account = pending.subject.account
   let id = account.member_id
@@ -288,16 +283,16 @@ fn factor_step(code: String) -> Result<Viewer, Failure>
   batch.check_revision(factors, id, factor.revision)?
   batch.set(factors, id, updated)?
   sessions.start(account, changes: batch)?
-  browser::credential(step_cookie).clear()?
+  session::credential(step_cookie).clear()?
   Ok { value: Viewer { name: member.value.name } }
 
 // A bearer token has a separate repository and an explicit audience.
 // Never treat the browser cookie as authorization for these API reads.
 let api_keys = session::collection<Subject>("api_keys")
-let authorization = browser::bearer()
+let authorization = session::bearer()
 
 fn issue_key() -> Result<String, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   member_for(active)?
   var checks = storage::Batch()
@@ -321,10 +316,10 @@ fn api_viewer() -> Result<Viewer, Failure>
 
 fn revoke_key() -> Result<Unit, Failure>
   let active = api_key()?
-  api_keys.revoke(active.key)
+  Ok { value: api_keys.revoke(active.key)? }
 
 fn disable() -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   var member = member_for(active)?
   member.enabled = false
@@ -336,7 +331,7 @@ fn disable() -> Result<Unit, Failure>
   Ok { value: Unit {} }
 
 fn delayed_write(key: String) -> Result<Unit, Failure>
-  browser::check_write()?
+  check_write()?
   let active = sessions.require()?
   let who = active.subject
   writes.set("started", key)?

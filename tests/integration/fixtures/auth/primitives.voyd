@@ -1,11 +1,12 @@
 //! Exercise package composition through public, compiled entry points.
 //! Only synthetic credentials are passed as test inputs.
 
-use pkg::auth::{ platform, password, token, totp, challenge, recovery, rate_limit, Error }
+use pkg::auth::{ platform, password, token, totp, challenge, recovery, Error }
+use pkg::web::rate_limit
 use std::time::{ Clock, Duration }
 use std::storage
 
-type Failure = Error | storage::StorageError
+type Failure = Error | storage::StorageError | rate_limit::Error
 type Proofs = platform::Random & platform::Lookup & platform::ShortCodes & Clock
 type Database = storage::CollectionRead & storage::CollectionWrite
 
@@ -33,14 +34,14 @@ pub fn valid_code(key: String, verifier: String, code: String): platform::ShortC
 pub fn match_code(sealed: String, binding: String, code: String, at: i64): platform::Totp -> Result<i64, Error>
   platform::Totp::match_step(sealed, binding, code, at)
 
-let challenges = challenge::collection<i64>("challenges")
+let challenges = challenge::service<i64>(ttl: Duration::from_secs(60i64), attempts: 2)
 let backup = recovery::collection("recovery")
 let actions = storage::collection<i64>("work")
 let minute = Duration::from_secs(60i64)
 let limit = rate_limit::collection("attempts", interval: minute, limit: 2)
 
 pub fn main(): (Proofs, Database) -> Result<bool, Failure>
-  let first = challenges.start(17i64, purpose: "reset", device: "a", ttl: minute, attempts: 2)?
+  let first = challenges.start(17i64, purpose: "reset", device: "a")?
   let ticket = first.ticket
   assert(challenges.consume(ticket, first.code, purpose: "export", device: "a") is Err)
   assert(challenges.consume(ticket, first.code, purpose: "reset", device: "b") is Err)
@@ -56,7 +57,7 @@ pub fn main(): (Proofs, Database) -> Result<bool, Failure>
   batch.commit()?
   assert((actions.get("reset")? ?? 0i64) == 17i64)
   assert(challenges.consume(ticket, first.code, purpose: "reset", device: "a") is Err)
-  let last = challenges.start(18i64, purpose: "mail", device: "a", ttl: minute, attempts: 1)?
+  let last = challenges.start(18i64, purpose: "mail", device: "a", attempts: 1)?
   assert(challenges.consume(last.ticket, "", purpose: "mail", device: "a") is Err)
   match challenges.consume(last.ticket, last.code, purpose: "mail", device: "a")
     Err { error: RateLimited }: void
@@ -93,7 +94,7 @@ pub fn main(): (Proofs, Database) -> Result<bool, Failure>
   limit.take("caller")?
   limit.take("caller")?
   match limit.take("caller")
-    Err { error: RateLimited }: void
+    Err { error: rate_limit::Error::RateLimited }: void
     else: panic("rate limit")
   limit.take("another")?
   Ok { value: true }
