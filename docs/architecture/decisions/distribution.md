@@ -4,7 +4,7 @@ Use the same compiler and library inputs for installed applications and developm
 
 ## Package resolution
 
-- Use Node 26 and the existing npm/Turbo workspaces. All development imports use an explicit `voyd-source` condition or local TS path mappings so Vite development builds can consume installed packages. Browser checks use the installed Chrome with a fresh profile. The standard library and web sources are bundled deterministically at build time for in-memory compilation.
+- Use Node 26 and the existing npm/Turbo workspaces. All development imports use an explicit `voyd-source` condition or local TS path mappings so Vite development builds can consume installed packages. Browser checks use the installed Chrome with a fresh profile. The standard library, VX and web sources are bundled deterministically at build time for in-memory compilation.
 - Build the global CLI from the locked workspace dependency graph. Pack runtime dependencies alongside the command so it works outside the repository, even if a different compiler with the same version is published. Keep Node selection in the installer. Only the optional POSIX pinned install rewrites the staged launchers.
 
 ## Application benchmarks

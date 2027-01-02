@@ -173,7 +173,7 @@ diagnostics and available navigation facts without becoming the new base.
 
 ## Runtime assembly and linking
 
-The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../scripts/selfhost/runtime.mjs) supplies the standard library and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd).
+The [runtime builder](src/runtime/builder.voyd) is a second Voyd program. The [bootstrap host](../../scripts/selfhost/runtime.mjs) supplies the standard library, VX and web sources, calls its `runtime` entry with measurement disabled and enabled, then validates both modules against the published host exports. The compiler and builder share the same byte encoders, [layout](src/runtime_schema.voyd) and [helper names](src/runtime_symbols.voyd).
 
 - Define the runtime once using [Wasm instructions](src/runtime/instructions.voyd) and [module declarations](src/runtime/declarations.voyd). The [assembler](src/runtime/assembly.voyd) resolves names, interns signatures and strings, and writes WasmGC sections directly. Each object is an import-free Wasm module independent of the application.
 - For a reflection change, edit the shared column order once. The [compiler](src/metadata.voyd) passes the row values by name. The [runtime](src/runtime/layout.voyd) passes the corresponding accessor names through the same functions.

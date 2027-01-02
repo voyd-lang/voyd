@@ -440,6 +440,26 @@ fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseNumb
   let value = if negative: acc else: -acc
   Ok { value }
 
+fn parse_unsigned(bytes: Bytes, { radix: i32, max: u64 }) -> Result<u64, ParseNumberError>
+  if radix < 2 or radix > 36:
+    return invalid("Expected a radix between 2 and 36", 0)
+  let start = if bytes.get(0) == Some { value: 43 }: 1 else: 0
+  if start == bytes.len():
+    return invalid("Expected digits", start)
+  let base = radix.to_u64()
+  let cutoff = max / base
+  let last = max % base
+  var value = 0u64
+  for i in start..bytes.len():
+    let digit = digit_value(bytes.at(i))
+    if digit < 0 or digit >= radix:
+      return invalid("Invalid digit", i)
+    let n = digit.to_u64()
+    if value > cutoff or (value == cutoff and n > last):
+      return invalid("Integer overflow", i)
+    value = value * base + n
+  Ok { value }
+
 // A String and its slices are already validated. A traversal advances over
 // each byte once and never indexes from the beginning for the next scalar.
 obj Runes { bytes: Bytes, index: i32 }
@@ -473,26 +493,6 @@ impl Iterator<(i32, i32)> for RuneIndices
     let offset = self.runes.index
     let rune = self.runes.read()?
     Some { value: (offset, rune) }
-
-fn parse_unsigned(bytes: Bytes, { radix: i32, max: u64 }) -> Result<u64, ParseNumberError>
-  if radix < 2 or radix > 36:
-    return invalid("Expected a radix between 2 and 36", 0)
-  let start = if bytes.get(0) == Some { value: 43 }: 1 else: 0
-  if start == bytes.len():
-    return invalid("Expected digits", start)
-  let base = radix.to_u64()
-  let cutoff = max / base
-  let last = max % base
-  var value = 0u64
-  for i in start..bytes.len():
-    let digit = digit_value(bytes.at(i))
-    if digit < 0 or digit >= radix:
-      return invalid("Invalid digit", i)
-    let n = digit.to_u64()
-    if value > cutoff or (value == cutoff and n > last):
-      return invalid("Integer overflow", i)
-    value = value * base + n
-  Ok { value }
 
 fn digits_end(bytes: Bytes, start: i32) -> i32
   var i = start

@@ -50,7 +50,7 @@ npm run test:selfhost
 npm run test:distributions
 ```
 
-The [driver](../../../scripts/selfhost/bootstrap.mjs) checks the whole input set before executing it. It tests the layouts, unsigned arithmetic and bit operations, and an asynchronous cleanup that must run exactly once. Both runtime variants run the probes. It also parses compiler, runtime and bundled std and web sources, including files that the two entries do not reach.
+The [driver](../../../scripts/selfhost/bootstrap.mjs) checks the whole input set before executing it. It tests the layouts, unsigned arithmetic and bit operations, and an asynchronous cleanup that must run exactly once. Both runtime variants run the probes. It also parses compiler, runtime and bundled std, VX and web sources, including files that the two entries do not reach.
 
 The seed compiles the current compiler and the runtime builder against its own ordinary runtime. The builder assembles new objects with the checkout's libraries. The new compiler builds itself twice with the new runtime. Stages 2 and 3 must match. Stage 3 rebuilds the builder and reproduces both objects exactly. The driver checks imports, exports, the embedded library and the feature probes before replacing published files. The distribution suite rebuilds the installed compiler from the SDK's packaged virtual sources with the compiler import guard active.
 

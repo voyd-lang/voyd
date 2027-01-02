@@ -17,6 +17,8 @@ The result contains `<article><h1>Salt &amp; Pine</h1></article>`. Use
 [article](../reference/examples/article.voyd) and
 [static blog](../reference/docs/language.md#build-a-static-blog).
 
+The new `static` and `tree` module paths are **unstable**.
+
 | Import | What it provides |
 | --- | --- |
 | [`pkg::vx::static::all`](src/static.voyd) | The markup provider, `Html`, fragments, CSS, event options and pure rendering. |

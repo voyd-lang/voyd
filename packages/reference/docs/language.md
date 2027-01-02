@@ -141,15 +141,17 @@ Returning to the original indentation ends the chain. Inside a nested block, suc
 
 Integer literals default to `i32` and floating-point literals to `f64`. A suffix selects a type explicitly. An expected type can also select a type for a literal that fits, as in `let n: i64 = 42`. Before applying defaults, Voyd looks for a type from another operand, range bound, array entry, branch or return value. For example, `[[], [2147483648], [1i64]]` has type `Array<Array<i64>>`. A variable that already has a type needs an explicit conversion, as in `to_i64(count)` above. Use underscores to group digits, `0x` for hexadecimal and `0b` for binary.
 
-Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, `wrapping_add`, `wrapping_sub` and `wrapping_mul` keep the low 32 or 64 bits.
+Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, import `wrapping_add`, `wrapping_sub` or `wrapping_mul` from `std::number`. These keep the low 32 or 64 bits.
 
 Unsigned integers range from zero through 4,294,967,295 for `u32` and 18,446,744,073,709,551,615 for `u64`. A decimal, hexadecimal or binary literal outside its type's range is a compile error. Arithmetic and comparisons require operands of the same type. Unsigned comparison, division and remainder use the nonnegative magnitude. Subtracting below zero panics. Unsigned integers have no unary minus.
 
 ### Conversions and bit operations
 
-Use `to_i32`, `to_i64`, `to_u32` or `to_u64` to convert a value. These operations panic if the result is out of range. For floating-point inputs, they truncate toward zero first and reject infinities and NaN. `to_f32` and `to_f64` round to the nearest representable value with ties to even. Use `bits_u32`, `bits_i32`, `bits_u64` or `bits_i64` to preserve the bits when switching signedness at the same width. For example, `bits_u32(-1)` is `4294967295u32`.
+Use `to_i32`, `to_i64`, `to_u32` or `to_u64` to convert a value. These operations panic if the result is out of range. For floating-point inputs, they truncate toward zero first and reject infinities and NaN. `to_f32` and `to_f64` round to the nearest representable value with ties to even. Import bit operations with `use std::number::all` or select just the functions you need. Use `bits_u32`, `bits_i32`, `bits_u64` or `bits_i64` to preserve the bits when switching signedness at the same width. For example, `bits_u32(-1)` is `4294967295u32`.
 
 All four integer types support `bit_and`, `bit_or`, `bit_xor` and `bit_not`. The second argument to `shift_left`, `shift_right_logical` and `shift_right_arithmetic` is an `i32` distance modulo the word width. Shifting by the width leaves the value unchanged. A distance of `-1` shifts by 31 or 63. Left and logical right shifts fill with zeros. Arithmetic right shift copies the top bit, including for unsigned values. Shifted-out bits are discarded. `count_ones`, `leading_zeros` and `trailing_zeros` return an `i32`. For an all-zero word both zero counts return its width.
+
+The **unstable** floating-point overloads preserve the IEEE 754 representation. For example, `bits_u32(-0.0f32)` gives `0x80000000u32`. Use `bits_f32(word)` or `bits_f64(word)` to interpret an unsigned word of the same width as a float.
 
 ### Strings
 
@@ -176,6 +178,53 @@ let same = text.slice(bytes: 3, len: 2)           // "é"
 Both forms start counting at zero. A byte slice must start and end on rune boundaries. A `StringSlice` keeps the source text alive. Call `accent.to_string()` to view the same bytes as a string or `accent.to_owned()` to keep just the selection.
 
 Strings and slices support `contains`, `starts_with`, `ends_with` and `split(on: separator)`. `find` returns an [optional](#optionals-and-errors) byte offset measured from the start of the text you searched. Use `Bytes` for binary data.
+
+### Runes and byte order
+
+The following APIs are **unstable**. Use `runes()` when you only need the scalar values. Use `rune_indices()` to get each rune’s starting byte offset as well. Both return sequences and work on strings and slices. The first rune in a slice starts at zero.
+
+<!-- example: basics.voyd#runes -->
+```voyd
+test "positions within a slice"
+  let word = "a café".slice(runes: 2, len: 4)
+  let accents = word.rune_indices().filter((pair) => pair.1 > 127)
+  assert(accents == [(3, 233)])
+  var bytes = ByteBuffer()
+  for rune in word.runes():
+    assert(bytes.push_rune(rune) is Ok)
+  assert(bytes.as_bytes() == word.to_bytes())
+```
+
+`push_rune` appends the UTF-8 encoding of a scalar. A surrogate or an integer outside 0 through `0x10ffff` gives `Err` with the rejected value and leaves the buffer unchanged.
+
+Strings, slices and `Bytes` have a `compare` method. Its result is `Less`, `Equal` or `Greater`. Text comparison uses unsigned UTF-8 bytes, with a shorter prefix first. It does no normalization or locale-specific sorting.
+
+<!-- example: basics.voyd#ordering -->
+```voyd
+use std::order::Ordering
+
+test "sort names by their encoded bytes"
+  let names = ["é", "z", "A", "élan"]
+  let sorted = names.sorted(by: (a, b) => a.compare(b) is Less)
+  assert(sorted == ["A", "z", "é", "élan"])
+```
+
+### Parsing numbers
+
+On a string or slice, use `parse_i32` or `parse_i64` for signed integers. The unsigned and floating-point parsers and the shared `std::string::ParseNumberError` are **unstable**. Each parser consumes the whole input. Call `trimmed()` first to discard surrounding ASCII whitespace.
+
+<!-- example: basics.voyd#parsing -->
+```voyd
+test "read a port and a duration"
+  let port = "1F90".parse_u32(radix: 16) ?? 0u32
+  let seconds = " 2.5e-3 ".trimmed().parse_f64() ?? 0.0
+  assert(port == 8080u32 and seconds == 0.0025)
+  match "12ms".parse_u64()
+    Err { error }: assert(error.index == 2)
+    Ok: panic("Unexpected unit")
+```
+
+Integer bases run from 2 through 36 and default to 10. A leading `+` is allowed. Only signed parsers accept `-`. Omit base prefixes and digit separators. `parse_f32` and `parse_f64` accept decimal digits with an optional sign, point and exponent. Both `.5` and `1.` work. An exponent needs digits. Overflow and nonfinite inputs are errors. The error index is a UTF-8 byte offset within the supplied text. It can equal the input length.
 
 ## Control flow
 
@@ -2518,7 +2567,7 @@ The first lookup for each word returns `None`, so the count starts at zero. A wr
 
 ### Arrays and dictionaries
 
-Use `Array<i32>(capacity: 100)` or `Dict<String, i32>(capacity: 100)` to reserve room for an estimated count. Both start empty and can grow. A `Set<T>` holds distinct elements. A `Deque<T>` supports adding and removing elements at either end. `FixedArray<T>` provides fixed-length storage for low-level code and supports indexed reads, copying ranges and iteration.
+Use `Array<i32>(capacity: 100)` or `Dict<String, i32>(capacity: 100)` to reserve room for an estimated count. Both start empty and can grow. A `Set<T>` holds distinct elements. Import `std::deque::Deque` to add and remove elements at either end. Import `std::fixed_array::FixedArray` for fixed-length storage with indexed reads, range copies and iteration.
 
 An array literal takes its element type from its entries or its context. An empty literal can use the array type of another `match` arm, `if` branch, return value or sibling array entry, in either order. For example, `[[], [1]]` has type `Array<Array<i32>>`. If every alternative is empty, supply a type such as `let names: Array<String> = []`. Structural entries with different fields need a common compatible shape. Supply it explicitly when inference cannot determine one.
 
@@ -2638,7 +2687,7 @@ trait Iterator<T>
   fn next(~self): () -> Optional<T>
 ```
 
-Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
+Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. The **unstable** defaults for `map` and `filter` return arrays immediately. `reduce(seed, combine)` folds from left to right and returns the seed for empty input. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
 
 `Array.extend` accepts any sequence. `enumerate`, `zip` and `chunk` produce arrays immediately. `lazy_enumerate`, `lazy_zip`, `lazy_chunk`, `Dict.lazy_keys` and `Dict.lazy_values` retain a snapshot and produce items on demand. Both forms of zip stop at the shorter input. Both forms of chunk keep a partial final group.
 
@@ -2763,6 +2812,26 @@ Use `task::cancel(child)` to request cancellation and `task::yield_now()` to giv
 
 The **prelude** is a set of automatic imports. Browse the [standard library API](/std/) for signatures and module paths. For example, you can use `Array`, `Dict`, `Optional`, `Result`, `Ref`, `print` and `assert` directly. Import other modules by their `std::` path. See [Paths and imports](#paths-and-imports) for selective imports and `#!no_prelude`.
 
+### Mathematics
+
+Import `std::math` for arithmetic helpers. `min`, `max` and `clamp` work at all six numeric widths. `gcd` accepts each integer type. The unsigned overloads, new `gcd` widths, `tau`, `is_infinite`, `f32` interpolation and elementary functions are **unstable**. An unstable API may change between releases.
+
+<!-- example: basics.voyd#math -->
+```voyd
+use std::math
+
+test "measure a vector"
+  let x = 3.0
+  let y = 4.0
+  let radius = math::hypot(x, y)
+  let angle = math::atan2(y, x)
+  assert(radius == 5.0)
+  assert(math::abs(radius * math::sin(angle) - y) < 1e-12)
+  assert(math::clamp(300u32, min: 0u32, max: 255u32) == 255u32)
+```
+
+Angles are in radians. `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `pow`, `exp`, `exp2`, `ln`, `log2`, `log10` and `log(value, base: b)` accept `f32` or `f64` and return the same type. Compare approximate results with a tolerance. Check `math::is_finite(value)` when a domain error or overflow matters.
+
 ### Reading a line
 
 This complete program reads one line and prints a greeting. `read_line()` returns `None` at the end of input. A blank line is a present, empty string.
@@ -2784,7 +2853,32 @@ Save the program as `hello.voyd`. Run `node apps/cli/bin/vt.js run --grant input
 
 Import `use std::log` for structured logging. With `--grant log`, the CLI writes records to stderr. Set `--log-level` to `debug`, `info` (default), `warn` or `error` to choose the lowest severity to include. Direct stderr writes need their own `--grant stderr`.
 
-With `--grant process.exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+After `use std::process` and with `--grant process.exit`, `process::exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+
+### Streaming bytes
+
+The **unstable** `std::io` module connects byte readers to byte writers. Read in chunks to limit how much data you hold at once. Here `header` reads exactly eight bytes from a file. The test copies a prefix into a buffer without touching the filesystem.
+
+<!-- example: basics.voyd#stream -->
+```voyd
+use std::fs
+use std::io
+use std::io::ByteReader
+
+fn header(path: String): fs::ReadAt -> Result<Bytes, io::IoError>
+  fs::Reader(path).read_exact(8)
+
+test "copy one record at a time"
+  let source = io::Cursor("one-two".to_bytes())
+  let dest = io::Buffer()
+  let count = io::copy(source, to: dest, limit: 3i64) ?? 0i64
+  assert(count == 3i64 and dest.as_bytes() == "one".to_bytes())
+  assert((source.read_exact(4) ?? panic("Short input")) == "-two".to_bytes())
+```
+
+`read(max: n)` returns a nonempty chunk or `None` at EOF. `read_exact(n)` fails with code `"EOF"` if it runs out of input. For a custom destination implement `io::ByteWriter`. Its `write_all(bytes)` method retries partial writes. `io::copy` returns the number of bytes copied or the first I/O error. A prefix may already have been written.
+
+For a binary pipeline, `io::copy(io::stdin, to: stdout)` needs `io::Stdio` and the two grants `input.bytes` and `output.bytes`. A `void` entry avoids printing an extra return value. `fs::Appender(path)` writes at the end of a file. Each file operation checks the path again. Concurrent changes can affect later reads.
 
 ### Choosing a host service
 
@@ -2792,10 +2886,14 @@ Importing a module makes its names visible. A local [implementation](#installing
 
 | Module | Capability | Example |
 | --- | --- | --- |
+| `std::io` | `ReadStdin` | `io::stdin.read(max: 1024)` |
+| `std::io` | `WriteStdout` | `stdout.write_all(bytes)` |
+| `std::fs` | `ReadAt` | `fs::read_at("data.bin", offset: 0i64, max: 128)` |
+| `std::fs` | `Append` | `fs::append("events.log", text)` |
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
 | `std::output` | `Stderr` | `print("invalid", to: stderr)` |
-| `std::process` | `Exit` | `exit(2)` |
+| `std::process` | `Exit` | `process::exit(2)` |
 | `std::time` | `Clock` | `time::Instant::now()` |
 | `std::time` | `Sleep` | `time::sleep(250i64)` |
 | `std::fs` | `Read` | `fs::read_string("content/notes.txt")`, `fs::read_dir("content")` |
@@ -2817,6 +2915,8 @@ The first grant lists all immediate entries. The second permits reading matching
 
 | Grant | Scope |
 | --- | --- |
+| `fs.read_at:data.bin` | Read bounded ranges of this file |
+| `fs.append:events.log` | Append to this file or create it |
 | `fs.read:articles/**` | List directories and read files throughout the tree |
 | `fs.create_dir:dist` | Create the output directory in an existing parent |
 | `fs.write_file:dist/*.html` | Create or overwrite direct HTML files |

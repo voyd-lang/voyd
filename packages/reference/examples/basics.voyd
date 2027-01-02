@@ -100,3 +100,62 @@ test "tuples"
   let (number, name) = user
   // #endregion
   assert(id == number and name == "Ada")
+
+// #region runes
+test "positions within a slice"
+  let word = "a café".slice(runes: 2, len: 4)
+  let accents = word.rune_indices().filter((pair) => pair.1 > 127)
+  assert(accents == [(3, 233)])
+  var bytes = ByteBuffer()
+  for rune in word.runes():
+    assert(bytes.push_rune(rune) is Ok)
+  assert(bytes.as_bytes() == word.to_bytes())
+// #endregion
+
+// #region ordering
+use std::order::Ordering
+
+test "sort names by their encoded bytes"
+  let names = ["é", "z", "A", "élan"]
+  let sorted = names.sorted(by: (a, b) => a.compare(b) is Less)
+  assert(sorted == ["A", "z", "é", "élan"])
+// #endregion
+
+// #region parsing
+test "read a port and a duration"
+  let port = "1F90".parse_u32(radix: 16) ?? 0u32
+  let seconds = " 2.5e-3 ".trimmed().parse_f64() ?? 0.0
+  assert(port == 8080u32 and seconds == 0.0025)
+  match "12ms".parse_u64()
+    Err { error }: assert(error.index == 2)
+    Ok: panic("Unexpected unit")
+// #endregion
+
+// #region math
+use std::math
+
+test "measure a vector"
+  let x = 3.0
+  let y = 4.0
+  let radius = math::hypot(x, y)
+  let angle = math::atan2(y, x)
+  assert(radius == 5.0)
+  assert(math::abs(radius * math::sin(angle) - y) < 1e-12)
+  assert(math::clamp(300u32, min: 0u32, max: 255u32) == 255u32)
+// #endregion
+
+// #region stream
+use std::fs
+use std::io
+use std::io::ByteReader
+
+fn header(path: String): fs::ReadAt -> Result<Bytes, io::IoError>
+  fs::Reader(path).read_exact(8)
+
+test "copy one record at a time"
+  let source = io::Cursor("one-two".to_bytes())
+  let dest = io::Buffer()
+  let count = io::copy(source, to: dest, limit: 3i64) ?? 0i64
+  assert(count == 3i64 and dest.as_bytes() == "one".to_bytes())
+  assert((source.read_exact(4) ?? panic("Short input")) == "-two".to_bytes())
+// #endregion

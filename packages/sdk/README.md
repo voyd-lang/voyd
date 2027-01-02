@@ -423,6 +423,13 @@ Use `ReadStdin.readBytes` and `WriteStdout.writeBytes` for direct control
 over the typed results, including custom I/O errors and short writes.
 Output limits count the bytes offered on each call before dispatch.
 
+For files, grant `ReadAt.readAt` and `Append.append` independently. A
+handler for `ReadAt.readAt` receives a path, a `bigint` byte offset and a
+positive `number` bound. Return an `Ok` with `Some` bytes or `None` for EOF,
+or an `Err` with an `IoError`. An `Append.append` handler takes the path and
+a `Uint8Array`. Check the path for each operation before accessing it.
+See [streaming files](../std/README.md#streaming-files).
+
 ### Handling diagnostics and exit
 
 Each stream takes its own callback. Use the typed `Log.write` binding to
