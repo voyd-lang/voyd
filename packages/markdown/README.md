@@ -31,9 +31,9 @@ Save the view in `view.voyd`. The `Markdown` import supplies the `<Markdown>` el
 ```voyd
 use pkg::markdown::Markdown
 use pkg::vx::static::all
-use pkg::vx::portable
+use pkg::vx::{ portable, tree }
 
-pub fn view(source: String) -> portable::Html<void>
+pub fn view(source: String) -> tree::Html<void>
   portable::snapshot(<article><Markdown source={source} /></article>)
 ```
 
@@ -66,11 +66,11 @@ Wasmtime runs the component directly. Node loads the prebuilt `renderer.wasm.mjs
 ```voyd
 use pkg::markdown::{ FrontmatterFailure, Markdown, parse_frontmatter }
 use pkg::vx::static::all
-use pkg::vx::portable
+use pkg::vx::{ portable, tree }
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }
 
-pub fn main(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
+pub fn main(source: String) -> Result<tree::Html<void>, FrontmatterFailure>
   let post = parse_frontmatter<PostMetadata>(source)?
   let page: Html = <article>
     <h1>{post.metadata.title}</h1>

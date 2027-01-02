@@ -1,4 +1,4 @@
-//! Pure HTML construction and rendering. No browser, app runtime or host grants required.
+//! Unstable. Pure HTML construction and rendering. No browser, app runtime or host grants required.
 use pkg::vx::render
 use pkg::vx::tree
 use pkg::vx::events::Binding
@@ -31,7 +31,7 @@ pub fn fragment(children: Array<Html>) -> Html
 pub mod markup
   use super::{ Html, fragment }
   pub use pkg::vx::tree::{ Attrs, DocumentAttrs }
-  use pkg::vx::tree::{ VxEvent, transform_html }
+  use pkg::vx::tree::Listener
   use pkg::vx::events::{ Binding, Snapshot, EventOptions, options, InputEvent, SubmitEvent,
     KeyEvent, PointerEvent, WheelEvent, ScrollEvent, DragEvent }
 
@@ -46,14 +46,14 @@ pub mod markup
   fn element(tag: String, {
     attrs: Attrs,
     children: Array<Html>,
-    events: Array<VxEvent<Binding>> = [],
+    events: Array<Listener<Binding>> = [],
     key?: String
   }) -> Html
     Html::Element { tag, attrs, children, events, key }
 
   // Keep event values in Voyd. The adapter supplies one snapshot on delivery.
   // Options must name a handler on this element, even when that handler ignores its event.
-  fn listen<E>(~events: Array<VxEvent<Binding>>, event: String, {
+  fn listen<E>(~events: Array<Listener<Binding>>, event: String, {
     kind: String, handle: Optional<fn(E): (open) -> void>, flags: Optional<EventOptions>,
     read: fn(Snapshot): () -> E
   }) -> void
@@ -63,7 +63,7 @@ pub mod markup
           panic("Event options require on_" + event)
       Some { value }:
         let message = Binding { kind, options: flags ?? options(), scope: "", handle: (data) => value(read(data)) }
-        events.push(VxEvent<Binding> { event, message })
+        events.push(Listener<Binding> { event, message })
 
   fn read_input(data: Snapshot) -> InputEvent
     InputEvent {
@@ -74,7 +74,7 @@ pub mod markup
 
   /// Remove every listener, including those in nested fragments.
   pub fn without_events(tree: Html) -> Html
-    transform_html<Binding, Binding>(tree, (binding) => None {})
+    tree.filter_map_messages<Binding>((binding) => None {})
 
   /// A checked, event-free value suitable for sharing between unrelated views.
   pub obj StaticTree { priv tree: Html }
@@ -163,7 +163,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_keydown is Some or keydown_options is Some:
       listen<KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
     if on_keyup is Some or keyup_options is Some:
@@ -277,7 +277,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_scroll is Some or scroll_options is Some:
       listen<ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
     element("main", attrs: attrs, children: children, key: key, events: events)
@@ -355,7 +355,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
@@ -544,7 +544,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
@@ -682,7 +682,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_scroll is Some or scroll_options is Some:
       listen<ScrollEvent>(~events, "scroll", kind: "scroll", handle: on_scroll, flags: scroll_options, read: (data) => data.scroll ?? panic("Missing scroll event"))
     element("ul", attrs: attrs, children: children, key: key, events: events)
@@ -748,7 +748,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
@@ -1012,7 +1012,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
@@ -1091,7 +1091,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_submit is Some or submit_options is Some:
       listen<SubmitEvent>(~events, "submit", kind: "submit", handle: on_submit, flags: submit_options, read: (data) => data.submit ?? panic("Missing submit event"))
     if on_reset is Some or reset_options is Some:
@@ -1155,7 +1155,7 @@ pub mod markup
     key?: String
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, type, name, value, placeholder, checked, autocomplete, readonly, required, min, max, step, maxlength }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_input is Some or input_options is Some:
       listen<InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
     if on_change is Some or change_options is Some:
@@ -1268,7 +1268,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, placeholder, autocomplete, readonly, required, maxlength, rows, cols }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_input is Some or input_options is Some:
       listen<InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
     if on_change is Some or change_options is Some:
@@ -1378,7 +1378,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, href, download }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if internal and on_click is None:
       panic("Internal links require on_click")
     if on_click is Some or click_options is Some:
@@ -1713,7 +1713,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:
@@ -1819,7 +1819,7 @@ pub mod markup
     key?: String
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, src, alt, width, height, loading }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_keydown is Some or keydown_options is Some:
       listen<KeyEvent>(~events, "keydown", kind: "keyboard", handle: on_keydown, flags: keydown_options, read: (data) => data.keyboard ?? panic("Missing keyboard event"))
     if on_keyup is Some or keyup_options is Some:
@@ -1950,7 +1950,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, disabled, name, value, required, autocomplete }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_input is Some or input_options is Some:
       listen<InputEvent>(~events, "input", kind: "input", handle: on_input, flags: input_options, read: read_input)
     if on_change is Some or change_options is Some:
@@ -2108,7 +2108,7 @@ pub mod markup
     key?: String, children: Array<Html>
   }) -> Html
     let attrs = Attrs { id, class, title, aria_label, data_id, role, aria_hidden, aria_live, aria_expanded, aria_controls, aria_describedby, aria_labelledby, aria_current, aria_pressed, style, tabindex, hidden, draggable, width, height }
-    var events = Array<VxEvent<Binding>>()
+    var events = Array<Listener<Binding>>()
     if on_click is Some or click_options is Some:
       listen<PointerEvent>(~events, "click", kind: "pointer", handle: on_click, flags: click_options, read: (data) => data.pointer ?? panic("Missing pointer event"))
     if on_keydown is Some or keydown_options is Some:

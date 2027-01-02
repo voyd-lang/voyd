@@ -100,7 +100,7 @@ pub union Msg
 
 pub type Model = { title: String, saving: bool }
 
-pub fn view(model: Model) -> portable::Html<Msg>
+pub fn view(model: Model) -> tree::Html<Msg>
   portable::node<Msg>(<section />, [
     portable::plain<Msg>(<h2>{model.title}</h2>),
     portable::on<Msg>(<button disabled={model.saving}>Save</button>, event: "click", message: Msg::Save {}),
@@ -147,7 +147,7 @@ node apps/cli/bin/vt.js run examples/static-blog.voyd --grant external:voyd:mark
 node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant external:voyd:markdown/renderer@2::to_static > build/blog/about.html
 ```
 
-`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `markup::without_events(tree)` to remove handlers from an `Html` value or `portable::snapshot(tree)` to export `portable::Html<void>`.
+`render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `markup::without_events(tree)` to remove handlers from an `Html` value or `portable::snapshot(tree)` to export `tree::Html<void>`.
 
 
 ## Boundary decisions
@@ -162,7 +162,7 @@ Start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages) f
 
 Grant `api.read` for `ssr::get<T>` or `ssr::revalidate<T, M>` and `api.write` for `ssr::post<B, T>`. These independent services permit same-origin GET and JSON POST respectively under `/api/` and refuse redirects. The [starter walkthrough](../reference/docs/language.md#call-an-api-from-a-page) shows optimistic rendering and rollback. A cancelled POST may already have taken effect.
 
-A [web route](../web/README.md) can return `portable::Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
+A [web route](../web/README.md) can return `tree::Html<Msg>` directly. The server writes a container with ID `voyd-app` and a JSON script containing the hydration data. Pass a client module explicitly to enable interaction. The [Reading Room](../../examples/reading-room/README.md) example demonstrates a browser that posts messages to the server.
 
 For a standalone server, compile the source with the SDK and call the view. Here `program` is a successful SDK compile result.
 

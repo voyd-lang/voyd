@@ -1,17 +1,16 @@
 //! Bridge between views with live handlers and data trees for host adapters.
 use pkg::vx::static::Html as View
-use pkg::vx::events::Binding
+use pkg::vx::tree::{ Html, Listener }
 pub use pkg::vx::events::VxInput as Input
-pub use pkg::vx::tree::{ Html, VxEvent, map_html, transform_html }
 
 /// Produce a static data tree for hydration or for an external renderer.
 /// Listener functions stay in Voyd and are never evaluated.
 pub fn snapshot(tree: View) -> Html<void>
-  transform_html<Binding, void>(tree, (binding) => None {})
+  tree.filter_map_messages<void>((binding) => None {})
 
 /// Export inert markup as data. Never invoke or silently discard a callback.
 pub fn plain<M>(tree: View) -> Html<M>
-  transform_html<Binding, M>(tree, (binding) => panic("Cannot export a VX callback"))
+  tree.map_messages<M>((binding) => panic("Cannot export a VX callback"))
 
 /// Attach data-only children to an empty element for a host-managed view.
 pub fn node<M>(tree: View, children: Array<Html<M>>) -> Html<M>
@@ -27,6 +26,6 @@ pub fn on<M>(tree: View, { event: String, message: M }) -> Html<M>
   match plain<M>(tree)
     Element { tag, attrs, children, events, key }:
       var listeners = events
-      listeners.push(VxEvent<M> { event, message })
+      listeners.push(Listener<M> { event, message })
       Html::Element { tag, attrs, children, events: listeners, key }
     else: panic("Expected an element for on")

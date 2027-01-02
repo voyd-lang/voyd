@@ -23,7 +23,7 @@ export function distribution(samples) {
 // for the managed program, where the handlers stay inside the instance.
 export async function compileWorkload({ portable }) {
   const rows = (dataOnly) => {
-    const tree = dataOnly ? "portable::Html<i32>" : "Html";
+    const tree = dataOnly ? "tree::Html<i32>" : "Html";
     const button = dataOnly
       ? 'portable::on<i32>(<button key={"${i}"}>Row {i}</button>, event: "click", message: i)'
       : '<button key={"${i}"} on_click={() => messages::post<i32>(i)}>Row {i}</button>';
@@ -34,7 +34,7 @@ ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
   for index in 0..<size:
     let i = if count < 0: size - 1 - index else: index
     rows.push(${button})
-  ${dataOnly ? "portable::node<i32>(<div />, [portable::Html::Fragment<i32> { children: rows }])" : "<div>{rows}</div>"}
+  ${dataOnly ? "portable::node<i32>(<div />, [tree::Html::Fragment<i32> { children: rows }])" : "<div>{rows}</div>"}
 `;
   };
   const source = `

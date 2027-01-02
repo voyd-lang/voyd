@@ -1,5 +1,5 @@
 use pkg::web::all
-use pkg::vx::{ portable, ssr }
+use pkg::vx::{ ssr, tree }
 use src::site::{ PageData, site }
 use src::routes::Route
 use src::pages::{ home, profile, posts }
@@ -20,7 +20,7 @@ pub fn request(location: ssr::PageLocation) -> Optional<ssr::PageDocument<PageDa
   site().resolve(location, (route) => loads.run(route))
 // #endregion
 
-pub fn page(doc: ssr::PageDocument<PageData>) -> portable::Html<void>
+pub fn page(doc: ssr::PageDocument<PageData>) -> tree::Html<void>
   site().snapshot(doc)
 
 test "links round trip and missing pages stay missing"

@@ -327,7 +327,7 @@ impl<T, S> Site<T, S>
             else: body
 
   /// Produce public, listener-free markup with the same layout as the first frame.
-  fn snapshot(self, seed: PageDocument<S>) -> portable::Html<void>
+  fn snapshot(self, seed: PageDocument<S>) -> tree::Html<void>
     if not self.valid(seed):
       return portable::snapshot(<p role="alert">Unexpected page response</p>)
     portable::snapshot(self.view(self.compose(seed, [])))

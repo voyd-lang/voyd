@@ -176,7 +176,7 @@ function element(tag) {
       ordinary.push(`document: DocumentAttrs { ${metadata.join(", ")} }`);
     const body = [`  let attrs = Attrs { ${ordinary.join(", ")} }`];
     if (live) {
-      body.push("  var events = Array<VxEvent<Binding>>()");
+      body.push("  var events = Array<Listener<Binding>>()");
       if (tag === "a") {
         params.push("internal: bool = false");
         body.push(

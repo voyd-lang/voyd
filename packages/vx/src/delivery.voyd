@@ -1,6 +1,5 @@
 //! Deliver callbacks under their own message destination and component path.
 use pkg::vx::static::Html
-use pkg::vx::tree::VxEvent
 use pkg::vx::events::{ Binding, Snapshot, child_path }
 use pkg::vx::messages::{ Post, post }
 
@@ -30,23 +29,13 @@ pub fn map_page<A, B>(tree: Html, wrap: fn(A): () -> B, key: String): () -> Html
   map_tree<A, B>(tree, wrap, prefix: child_path(key), page: true)
 
 fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String, page: bool }) -> Html
-  match tree
-    Html::Text { value }: Html::Text { value }
-    Html::Fragment { children }:
-      Html::Fragment { children: children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page)) }
-    Html::Element { tag, attrs, children, events, key }:
-      var mapped = Array<VxEvent<Binding>>()
-      for item in events:
-        let binding = item.message
-        let scope = if page and (binding.page_bound ?? false): binding.scope else: prefix + binding.scope
-        let message = Binding {
-          page_bound: page,
-          kind: binding.kind, options: binding.options, scope,
-          handle: (data) => forward<A, B>(binding, data, wrap: wrap)
-        }
-        mapped.push(VxEvent<Binding> { event: item.event, message })
-      let nodes = children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page))
-      Html::Element { tag, attrs, children: nodes, events: mapped, key }
+  tree.map_messages<Binding> do(binding):
+    let scope = if page and (binding.page_bound ?? false): binding.scope else: prefix + binding.scope
+    Binding {
+      page_bound: page,
+      kind: binding.kind, options: binding.options, scope,
+      handle: (data) => forward<A, B>(binding, data, wrap: wrap)
+    }
 
 fn forward<A, B>(binding: Binding, data: Snapshot, { wrap: fn(A): () -> B }): (Post<B>, open) -> void
   try

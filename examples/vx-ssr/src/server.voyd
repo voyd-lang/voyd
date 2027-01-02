@@ -1,4 +1,4 @@
-use pkg::vx::portable
+use pkg::vx::tree
 use src::pages::{ feed, profile, media }
 use src::pages::feed::server::load as posts
 use src::pages::profile::server::load as people
@@ -22,5 +22,5 @@ pub fn request(path: String, revision: i32) -> ssr::PageDocument<PageData>
   with people::Directory = Fixture { revision }
     site().resolve(location, (route) => loaders.run(route)) ?? panic("Unknown path")
 
-pub fn page(doc: ssr::PageDocument<PageData>) -> portable::Html<void>
+pub fn page(doc: ssr::PageDocument<PageData>) -> tree::Html<void>
   site().snapshot(doc)

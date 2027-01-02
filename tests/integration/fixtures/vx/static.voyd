@@ -1,6 +1,6 @@
 //! Verify pure rendering in either runtime. Export the same cases to the DOM adapter.
 use pkg::vx::static::all
-use pkg::vx::portable
+use pkg::vx::tree
 
 obj Case { name: String, tree: Html, expected?: String }
 
@@ -139,10 +139,10 @@ pub fn main(): () -> i32
           panic("Rejected " + item.name + " with " + error)
   suite.len()
 
-pub obj Sample { name: String, tree: portable::Html<i32>, expected?: String }
+pub obj Sample { name: String, tree: tree::Html<i32>, expected?: String }
 
 /// Use a serializable message without evaluating the handlers.
 pub fn samples() -> Array<Sample>
   cases().map<Sample>((item) => Sample {
-    name: item.name, tree: portable::map_html(item.tree, (binding) => 1), expected: item.expected
+    name: item.name, tree: item.tree.map_messages((binding) => 1), expected: item.expected
   })

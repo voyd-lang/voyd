@@ -4499,7 +4499,7 @@ pub obj Seed { query: String, results: Array<String> }
 fn restored(seed: Seed) -> Model
   Model { query: seed.query, results: seed.results, pending: false }
 
-pub fn page(seed: Seed) -> portable::Html<void>
+pub fn page(seed: Seed) -> tree::Html<void>
   portable::snapshot(view(restored(seed)))
 
 pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
@@ -4598,7 +4598,7 @@ The [VX API index](/api/index.pkg.vx.html) has full declarations. The tables use
 | `markup::DocumentAttrs` | Fields specific to [document elements](#document-elements). Markup accepts them directly, as in `<html lang="en">`. |
 | `markup::child(value) -> Html` | Convert a `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32` or `f64` to text. An `Array<Html>` becomes a fragment. Markup calls this automatically. |
 | `fragment(children: Array<Html>) -> Html` | Group siblings without adding a wrapper element. An empty array renders nothing. |
-| `portable::snapshot(tree) -> portable::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
+| `portable::snapshot(tree) -> tree::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
 | `markup::static_html(tree) -> Optional<markup::StaticTree>` | Return `None` if any listener exists. A handler that posts nothing still counts. |
 | `content.embed() -> Html` | Reuse a checked `markup::StaticTree` in another view. |
 | `markup::without_events(tree) -> Html` | Explicitly discard all listeners, including live bindings, for a static projection. |
@@ -4930,7 +4930,7 @@ Keep platform services separate. For example, a picker that emits `Pick` and `Se
 
 Use a portable frame for a server-driven UI or an existing JavaScript-owned model. It contains `{ version: 1, root }` with a tree of data. The browser can dispatch messages to the server or call separate exported Voyd functions. Each export call has its own run. Use a [managed mount](#browser-runtime) when tasks or closures need to survive a redraw.
 
-For a JavaScript-owned model, export `portable::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. `portable::map_html<A, B>` transforms the stored data immediately. Use `portable::transform_html<A, B>` to return `Some` for a new payload or `None` to drop that listener. Each `portable::VxEvent<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
+For a JavaScript-owned model, export `tree::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. The unstable `view.map_messages(transform)` converts each message immediately. Use `view.filter_map_messages(convert)` to return `Some` for a new payload or `None` to drop that listener. Each `tree::Listener<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
 
 
 With `withEvent: true` the JavaScript adapter calls an exported `update(model, msg, input: portable::Input)`. The third argument contains `event: String`, `value: String` and `checked: bool`. Missing values default to `""` and `false`. The managed `run` API always passes two arguments to `update`.

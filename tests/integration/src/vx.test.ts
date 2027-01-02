@@ -23,10 +23,10 @@ pub union Msg
 
 pub type Model = { title: String, saving: bool }
 
-pub fn view(model: Model) -> portable::Html<Msg>
+pub fn view(model: Model) -> tree::Html<Msg>
   controls(model.title, model.saving)
 
-fn controls(title: String, saving: bool) -> portable::Html<Msg>
+fn controls(title: String, saving: bool) -> tree::Html<Msg>
   portable::node<Msg>(<section />, [
     portable::plain<Msg>(<h2>{title}</h2>),
     portable::on<Msg>(<button disabled={saving}>Save</button>, event: "click", message: Msg::Save {}),
@@ -38,7 +38,7 @@ pub fn update(model: Model, message: Msg) -> Model
     Save: { title: "Saving", saving: true }
     Cancel: { title: "Cancelled", saving: false }
 
-pub fn checkbox(model: Model) -> portable::Html<Msg>
+pub fn checkbox(model: Model) -> tree::Html<Msg>
   portable::node<Msg>(<label />, [
     portable::on<Msg>(<input aria-label="Ready" type="checkbox" checked={model.saving} />, event: "input", message: Msg::Save {}),
     portable::plain<Msg>(if model.saving: <strong>Ready</strong> else: <em>Off</em>)
