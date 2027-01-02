@@ -1,0 +1,196 @@
+//! Numerical helpers with checked integer arithmetic.
+
+/// The ratio between a circle's circumference and its diameter.
+pub let pi = 3.141592653589793
+
+/// Unstable. A complete turn in radians.
+pub let tau = 6.283185307179586
+
+/// Euler's number.
+pub let e = 2.718281828459045
+
+/// The smaller integer.
+pub fn min(a: i32, b: i32) -> i32 = if a < b: a else: b
+
+/// The smaller integer.
+pub fn min(a: i64, b: i64) -> i64 = if a < b: a else: b
+
+/// Unstable. The smaller unsigned integer.
+pub fn min(a: u32, b: u32) -> u32 = if a < b: a else: b
+
+/// Unstable. The smaller unsigned integer.
+pub fn min(a: u64, b: u64) -> u64 = if a < b: a else: b
+
+/// The smaller value. NaN propagates and negative zero sorts first.
+@intrinsic(id: "min")
+pub fn min(a: f32, b: f32) -> f32
+
+/// The smaller value. NaN propagates and negative zero sorts first.
+@intrinsic(id: "min")
+pub fn min(a: f64, b: f64) -> f64
+
+/// The larger integer.
+pub fn max(a: i32, b: i32) -> i32 = if a > b: a else: b
+
+/// The larger integer.
+pub fn max(a: i64, b: i64) -> i64 = if a > b: a else: b
+
+/// Unstable. The larger unsigned integer.
+pub fn max(a: u32, b: u32) -> u32 = if a > b: a else: b
+
+/// Unstable. The larger unsigned integer.
+pub fn max(a: u64, b: u64) -> u64 = if a > b: a else: b
+
+/// The larger value. NaN propagates and positive zero sorts last.
+@intrinsic(id: "max")
+pub fn max(a: f32, b: f32) -> f32
+
+/// The larger value. NaN propagates and positive zero sorts last.
+@intrinsic(id: "max")
+pub fn max(a: f64, b: f64) -> f64
+
+/// The absolute magnitude. The most negative i32 overflows.
+pub fn abs(n: i32) -> i32 = if n < 0: -n else: n
+
+/// The absolute magnitude. The most negative i64 overflows.
+pub fn abs(n: i64) -> i64 = if n < 0i64: -n else: n
+
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f32) -> f32
+
+/// Clear the sign bit, including on negative zero.
+@intrinsic(id: "abs")
+pub fn abs(n: f64) -> f64
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f32) -> f32
+
+/// Return the square root, or NaN for negative inputs.
+@intrinsic(id: "sqrt")
+pub fn sqrt(n: f64) -> f64
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f32) -> f32
+
+/// Round up toward positive infinity.
+@intrinsic(id: "ceil")
+pub fn ceil(n: f64) -> f64
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f32) -> f32
+
+/// Round down toward negative infinity.
+@intrinsic(id: "floor")
+pub fn floor(n: f64) -> f64
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f32) -> f32
+
+/// Discard the fractional part, rounding toward zero.
+@intrinsic(id: "trunc")
+pub fn trunc(n: f64) -> f64
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f32) -> f32
+
+/// Round to the nearest integer, choosing the even result for exact ties.
+@intrinsic(id: "nearest")
+pub fn round_ties_even(n: f64) -> f64
+
+/// Test for a NaN result.
+pub fn is_nan(n: f32) -> bool = n != n
+
+/// Test for a NaN result.
+pub fn is_nan(n: f64) -> bool = n != n
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f32) -> bool = n - n == 0.0f32
+
+/// Exclude positive and negative infinity and NaN.
+pub fn is_finite(n: f64) -> bool = n - n == 0.0
+
+/// Restrict a value to the closed interval from min to max.
+pub fn clamp(n: i32, { min low: i32, max high: i32 }) -> i32
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to the closed interval from min to max.
+pub fn clamp(n: i64, { min low: i64, max high: i64 }) -> i64
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Unstable. Restrict an unsigned integer to the closed interval from min to max.
+pub fn clamp(n: u32, { min low: u32, max high: u32 }) -> u32
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Unstable. Restrict an unsigned integer to the closed interval from min to max.
+pub fn clamp(n: u64, { min low: u64, max high: u64 }) -> u64
+  assert(low <= high, "Inverted clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to an ordered interval. Reject NaN bounds.
+pub fn clamp(n: f32, { min low: f32, max high: f32 }) -> f32
+  assert(low <= high, "Invalid clamp bounds")
+  min(max(n, low), high)
+
+/// Restrict a value to an ordered interval. Reject NaN bounds.
+pub fn clamp(n: f64, { min low: f64, max high: f64 }) -> f64
+  assert(low <= high, "Invalid clamp bounds")
+  min(max(n, low), high)
+
+/// Unstable. True for either infinity, false for NaN.
+pub fn is_infinite(n: f32) -> bool = not is_finite(n) and not is_nan(n)
+
+/// Unstable. True for either infinity, false for NaN.
+pub fn is_infinite(n: f64) -> bool = not is_finite(n) and not is_nan(n)
+
+/// Unstable. Linear interpolation. A fraction outside 0 through 1 extrapolates.
+pub fn lerp(start: f32, { to end: f32, at fraction: f32 }) -> f32
+  start * (1.0f32 - fraction) + end * fraction
+
+/// Linear interpolation. A fraction outside 0 through 1 extrapolates.
+pub fn lerp(start: f64, { to end: f64, at fraction: f64 }) -> f64
+  start * (1.0 - fraction) + end * fraction
+
+/// Euclid's algorithm. The result for two zero inputs is zero.
+pub fn gcd(left: i32, right: i32) -> i32
+  var a = left
+  var b = right
+  while b != 0:
+    if b == -1:
+      return 1
+    (a, b) = (b, a % b)
+  abs(a)
+
+/// Unstable. Greatest common divisor. Panics if the magnitude cannot fit in i64.
+pub fn gcd(left: i64, right: i64) -> i64
+  var a = left
+  var b = right
+  while b != 0i64:
+    if b == -1i64:
+      return 1i64
+    (a, b) = (b, a % b)
+  abs(a)
+
+/// Unstable. Greatest common divisor. Two zero inputs give zero.
+pub fn gcd(left: u32, right: u32) -> u32
+  var a = left
+  var b = right
+  while b != 0u32:
+    (a, b) = (b, a % b)
+  a
+
+/// Unstable. Greatest common divisor. Two zero inputs give zero.
+pub fn gcd(left: u64, right: u64) -> u64
+  var a = left
+  var b = right
+  while b != 0u64:
+    (a, b) = (b, a % b)
+  a

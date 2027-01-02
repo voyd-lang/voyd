@@ -1,0 +1,376 @@
+//! Unstable. Portable elementary functions. All angles are in radians.
+use std::math::scalar::{ abs, is_finite, is_nan, is_infinite, min, max, pi, round_ties_even, sqrt, trunc }
+use std::number::{ bits_u64, bits_f64, bit_and, bit_or, shift_left, shift_right_logical }
+
+let half_pi = pi / 2.0
+let quarter_pi = pi / 4.0
+let ln_two = 0.6931471805599453
+let ln_two_hi = 0.6931471803691238
+let ln_two_lo = 1.9082149292705877e-10
+let infinity = 1.0 / 0.0
+let nan = 0.0 / 0.0
+
+/// Unstable. Sine of an angle in radians. Infinite inputs give NaN.
+pub fn sin(angle: f32) -> f32
+  sin(angle.to_f64()).to_f32()
+
+/// Unstable. Sine of an angle in radians. Infinite inputs give NaN.
+pub fn sin(angle: f64) -> f64
+  if not is_finite(angle):
+    return nan
+  if angle == 0.0:
+    return angle
+  let (quadrant, x) = reduce_angle(abs(angle))
+  let value = sine(quadrant, x)
+  if angle < 0.0: -value else: value
+
+/// Unstable. Cosine of an angle in radians. Infinite inputs give NaN.
+pub fn cos(angle: f32) -> f32
+  cos(angle.to_f64()).to_f32()
+
+/// Unstable. Cosine of an angle in radians. Infinite inputs give NaN.
+pub fn cos(angle: f64) -> f64
+  if not is_finite(angle):
+    return nan
+  let (quadrant, x) = reduce_angle(abs(angle))
+  sine((quadrant + 1) % 4, x)
+
+/// Unstable. Tangent of an angle in radians. Infinite inputs give NaN.
+pub fn tan(angle: f32) -> f32
+  tan(angle.to_f64()).to_f32()
+
+/// Unstable. Tangent of an angle in radians. Infinite inputs give NaN.
+pub fn tan(angle: f64) -> f64
+  if not is_finite(angle):
+    return nan
+  if angle == 0.0:
+    return angle
+  let (quadrant, x) = reduce_angle(abs(angle))
+  let value = sine(quadrant, x) / sine((quadrant + 1) % 4, x)
+  if angle < 0.0: -value else: value
+
+/// Unstable. Inverse sine in [-pi/2, pi/2]. Outside [-1, 1] gives NaN.
+pub fn asin(x: f32) -> f32
+  asin(x.to_f64()).to_f32()
+
+/// Unstable. Inverse sine in [-pi/2, pi/2]. Outside [-1, 1] gives NaN.
+pub fn asin(x: f64) -> f64
+  atan2(x, sqrt((1.0 - x) * (1.0 + x)))
+
+/// Unstable. Inverse cosine in [0, pi]. Outside [-1, 1] gives NaN.
+pub fn acos(x: f32) -> f32
+  acos(x.to_f64()).to_f32()
+
+/// Unstable. Inverse cosine in [0, pi]. Outside [-1, 1] gives NaN.
+pub fn acos(x: f64) -> f64
+  atan2(sqrt((1.0 - x) * (1.0 + x)), x)
+
+/// Unstable. Inverse tangent in [-pi/2, pi/2].
+pub fn atan(x: f32) -> f32
+  atan(x.to_f64()).to_f32()
+
+/// Unstable. Inverse tangent in [-pi/2, pi/2].
+pub fn atan(x: f64) -> f64
+  if x == 0.0:
+    return x
+  let a = abs(x)
+  let value = if a > 1.0: half_pi - atan_unit(1.0 / a) else: atan_unit(a)
+  if x < 0.0: -value else: value
+
+/// Unstable. Signed angle of (x, y) in [-pi, pi]. The sign of y selects the half-plane.
+pub fn atan2(y: f32, x: f32) -> f32
+  atan2(y.to_f64(), x.to_f64()).to_f32()
+
+/// Unstable. Signed angle of (x, y) in [-pi, pi]. The sign of y selects the half-plane.
+pub fn atan2(y: f64, x: f64) -> f64
+  if is_nan(x) or is_nan(y):
+    return nan
+  let left = x < 0.0 or (x == 0.0 and 1.0 / x < 0.0)
+  if y == 0.0:
+    if not left:
+      return y
+    return if 1.0 / y < 0.0: -pi else: pi
+  let angle = if
+    x == 0.0: half_pi
+    is_infinite(x) and is_infinite(y): quarter_pi
+    else: atan(abs(y / x))
+  let value = if left: pi - angle else: angle
+  if y < 0.0: -value else: value
+
+/// Unstable. Euclidean length without overflowing or underflowing the intermediate squares.
+pub fn hypot(x: f32, y: f32) -> f32
+  hypot(x.to_f64(), y.to_f64()).to_f32()
+
+/// Unstable. Euclidean length without overflowing or underflowing the intermediate squares.
+pub fn hypot(x: f64, y: f64) -> f64
+  if is_infinite(x) or is_infinite(y):
+    return infinity
+  let high = max(abs(x), abs(y))
+  if high == 0.0:
+    return 0.0
+  let ratio = min(abs(x), abs(y)) / high
+  high * sqrt(1.0 + ratio * ratio)
+
+/// Unstable. Natural logarithm. Zero gives negative infinity and negatives give NaN.
+pub fn ln(x: f32) -> f32
+  ln(x.to_f64()).to_f32()
+
+/// Unstable. Natural logarithm. Zero gives negative infinity and negatives give NaN.
+pub fn ln(x: f64) -> f64
+  if x == 0.0:
+    return -infinity
+  if x < 0.0:
+    return nan
+  if not is_finite(x):
+    return x
+  let (m, power) = normalized(x)
+  let n = power.to_f64()
+  n * ln_two_hi + (ln_mantissa(m) + n * ln_two_lo)
+
+/// Unstable. Base-two logarithm. Exact for representable powers of two.
+pub fn log2(x: f32) -> f32
+  log2(x.to_f64()).to_f32()
+
+/// Unstable. Base-two logarithm. Exact for representable powers of two.
+pub fn log2(x: f64) -> f64
+  if x <= 0.0 or not is_finite(x):
+    return ln(x)
+  let (m, power) = normalized(x)
+  power.to_f64() + ln_mantissa(m) / ln_two
+
+/// Unstable. Base-ten logarithm.
+pub fn log10(x: f32) -> f32
+  log10(x.to_f64()).to_f32()
+
+/// Unstable. Base-ten logarithm.
+pub fn log10(x: f64) -> f64 = ln(x) / 2.302585092994046
+
+/// Unstable. Logarithm to a positive base other than one.
+pub fn log(x: f32, { base: f32 }) -> f32
+  log(x.to_f64(), base: base.to_f64()).to_f32()
+
+/// Unstable. Logarithm to a positive base other than one.
+pub fn log(x: f64, { base: f64 }) -> f64
+  if base <= 0.0 or base == 1.0 or not is_finite(base):
+    return nan
+  ln(x) / ln(base)
+
+/// Unstable. Raise e to x. Overflow gives positive infinity.
+pub fn exp(x: f32) -> f32
+  exp(x.to_f64()).to_f32()
+
+/// Unstable. Raise e to x. Overflow gives positive infinity.
+pub fn exp(x: f64) -> f64
+  if is_nan(x):
+    return x
+  if x > 709.782712893384:
+    return infinity
+  if x < -745.1332191019411:
+    return 0.0
+  let k = round_ties_even(x / ln_two)
+  let remainder = (x - k * ln_two_hi) - k * ln_two_lo
+  scale(exp_reduced(remainder), k.to_i32())
+
+/// Unstable. Two to the power x, including subnormal results.
+pub fn exp2(x: f32) -> f32
+  exp2(x.to_f64()).to_f32()
+
+/// Unstable. Two to the power x, including subnormal results.
+pub fn exp2(x: f64) -> f64
+  if is_nan(x):
+    return x
+  if x >= 1024.0:
+    return infinity
+  if x <= -1075.0:
+    return 0.0
+  let k = round_ties_even(x)
+  scale(exp_reduced((x - k) * ln_two), k.to_i32())
+
+/// Unstable. Raise a base to an exponent. A finite negative base needs a whole exponent.
+pub fn pow(base: f32, exponent: f32) -> f32
+  pow(base.to_f64(), exponent.to_f64()).to_f32()
+
+/// Unstable. Raise a base to an exponent. A finite negative base needs a whole exponent.
+pub fn pow(base: f64, exponent: f64) -> f64
+  if exponent == 0.0 or base == 1.0:
+    return 1.0
+  if is_nan(base) or is_nan(exponent):
+    return nan
+  let magnitude = abs(base)
+  if is_infinite(exponent):
+    if magnitude == 1.0:
+      return 1.0
+    return if (magnitude > 1.0) == (exponent > 0.0): infinity else: 0.0
+  let whole = trunc(exponent) == exponent
+  let odd = whole and abs(exponent) < 9007199254740992.0 and exponent.to_i64() % 2i64 != 0i64
+  if base == 0.0 or is_infinite(base):
+    let value = if (base == 0.0) == (exponent > 0.0): 0.0 else: infinity
+    let negative = base < 0.0 or (base == 0.0 and 1.0 / base < 0.0)
+    return if negative and odd: -value else: value
+  if base < 0.0 and not whole:
+    return nan
+  let value = if
+    whole and abs(exponent) <= 128.0: integer_power(magnitude, exponent.to_i32())
+    exponent == 0.5: sqrt(magnitude)
+    else:
+      // Avoid a log/exp round trip at exact overflow and underflow boundaries.
+      let (m, k) = normalized(magnitude)
+      if m == 1.0: exp2(exponent * k.to_f64()) else: exp(exponent * ln(magnitude))
+  if base < 0.0 and odd: -value else: value
+
+fn integer_power(base: f64, exponent: i32) -> f64
+  var remaining = abs(exponent)
+  var factor = if exponent < 0: 1.0 / base else: base
+  var value = 1.0
+  while remaining > 0:
+    if remaining % 2 == 1:
+      value *= factor
+    remaining /= 2
+    factor *= factor
+  value
+
+// x = m * 2^k with 1/sqrt(2) <= m <= sqrt(2). An exact scaling
+// brings every positive subnormal into the normal exponent range.
+fn normalized(x: f64) -> (f64, i32)
+  var bits = bits_u64(x)
+  var k = -1023
+  if bits < 0x0010000000000000u64:
+    bits = bits_u64(x * 4503599627370496.0)
+    k -= 52
+  k += shift_right_logical(bits, 52).to_i32()
+  let mantissa = bits_f64(bit_or(bit_and(bits, 0x000fffffffffffffu64), 0x3ff0000000000000u64))
+  if mantissa > 1.4142135623730951:
+    return (mantissa * 0.5, k + 1)
+  (mantissa, k)
+
+// ln(m) = 2 atanh(z). Here |z| <= 0.172.
+fn ln_mantissa(m: f64) -> f64
+  let z = (m - 1.0) / (m + 1.0)
+  let square = z * z
+  var sum = 0.0
+  var d = 21
+  while d >= 3:
+    sum = 1.0 / d.to_f64() + square * sum
+    d -= 2
+  2.0 * (z + z * square * sum)
+
+// Avoid intermediate infinity at the top and repeated subnormal rounding at the bottom.
+fn scale(x: f64, power: i32) -> f64
+  if power > 1023:
+    return (2.0 * x) * power_of_two(1023)
+  if power < -1022:
+    return (x * power_of_two(power + 1022)) * power_of_two(-1022)
+  x * power_of_two(power)
+
+fn power_of_two(power: i32) -> f64
+  bits_f64(shift_left((power + 1023).to_u64(), 52))
+
+// |x| <= ln(2)/2. Evaluate the exponential series from the smallest term.
+fn exp_reduced(x: f64) -> f64
+  var sum = 1.0
+  var d = 14
+  while d > 0:
+    sum = 1.0 + x * sum / d.to_f64()
+    d -= 1
+  sum
+
+// Two tangent identities reduce the alternating series to |x| <= tan(pi/8).
+fn atan_unit(x: f64) -> f64
+  if x > 0.41421356237309503:
+    return quarter_pi + atan_small((x - 1.0) / (x + 1.0))
+  atan_small(x)
+
+fn atan_small(x: f64) -> f64
+  let square = x * x
+  var sum = 0.0
+  var d = 43
+  while d >= 3:
+    sum = 1.0 / d.to_f64() - square * sum
+    d -= 2
+  x - x * square * sum
+
+// Sine or cosine on [-pi/4, pi/4]. The quadrant determines the sign.
+fn sine(quadrant: i32, x: f64) -> f64
+  let z = x * x
+  let value = if quadrant % 2 == 0:
+    var p = 1.0 / 355687428096000.0
+    p = -1.0 / 1307674368000.0 + z * p
+    p = 1.0 / 6227020800.0 + z * p
+    p = -1.0 / 39916800.0 + z * p
+    p = 1.0 / 362880.0 + z * p
+    p = -1.0 / 5040.0 + z * p
+    p = 1.0 / 120.0 + z * p
+    p = -1.0 / 6.0 + z * p
+    x + x * z * p
+  else:
+    var p = -1.0 / 6402373705728000.0
+    p = 1.0 / 20922789888000.0 + z * p
+    p = -1.0 / 87178291200.0 + z * p
+    p = 1.0 / 479001600.0 + z * p
+    p = -1.0 / 3628800.0 + z * p
+    p = 1.0 / 40320.0 + z * p
+    p = -1.0 / 720.0 + z * p
+    p = 1.0 / 24.0 + z * p
+    p = -0.5 + z * p
+    1.0 + z * p
+  if quadrant < 2: value else: -value
+
+fn reduce_angle(x: f64) -> (i32, f64)
+  if x <= quarter_pi:
+    return (0, x)
+  if x > 1048576.0:
+    return large_angle(x)
+  // Splitting pi/2 lets both leading products fit exactly in 53 bits.
+  let k = round_ties_even(x / half_pi)
+  let first = x - k * 1.5707963267341256
+  let second = first - k * 6.077100506303966e-11
+  (k.to_i32() % 4, second - k * 2.0222662487959506e-21)
+
+// Payne-Hanek reduction. The little-endian base 2^24 digits of
+// floor(2^1200 * 2/pi) leave over 170 guard bits at the largest f64.
+let two_over_pi = [
+  4652155, 5636912, 9264392, 6271263, 15363067, 9065106, 473591, 15825725, 13102053, 7677882,
+  6285869, 4155038, 12013382, 2607881, 3571407, 7151469, 9132554, 15675153, 366607, 9961438,
+  3874808, 12450088, 8675211, 3798172, 3769171, 3772886, 6258241, 7349940, 8710556, 3062596,
+  8533493, 10960616, 1880361, 16653803, 13734428, 3074569, 14681673, 4345298, 2387514, 12935607,
+  11263675, 16666979, 4427841, 9804092, 12639074, 16069853, 2578385, 1387004, 7228996, 10680707
+]
+
+fn large_angle(x: f64) -> (i32, f64)
+  let bits = bits_u64(x)
+  let exponent = shift_right_logical(bits, 52).to_i32() - 1023
+  let mantissa = bit_and(bits, 0x000fffffffffffffu64).to_i64() + 0x10000000000000i64
+  let cut = 1200 + 52 - exponent
+  let word = cut / 24
+  let offset = cut % 24
+  let product = multiply(mantissa)
+  let pair = product.at(word) + shift_left(product.at(word + 1), 24)
+  let quadrant = bit_and(shift_right_logical(pair, offset), 3i64).to_i32()
+  let digit = product.at((cut - 1) / 24)
+  let up = bit_and(shift_right_logical(digit, (cut - 1) % 24), 1i64) == 1i64
+  // Use the complement when rounding up, retaining precision near a multiple of pi/2.
+  var fraction = 0.0
+  for i in (word - 8)..word:
+    let limb = product.at(i)
+    let part = if up: 0xffffffi64 - limb else: limb
+    fraction = (fraction + part.to_f64()) / 16777216.0
+  let width = shift_left(1i64, offset)
+  let top = product.at(word) % width
+  let prefix = if up: width - 1i64 - top else: top
+  let angle = (prefix.to_f64() + fraction) / width.to_f64() * half_pi
+  if up: ((quadrant + 1) % 4, -angle) else: (quadrant, angle)
+
+fn multiply(mantissa: i64) -> Array<i64>
+  let digits = two_over_pi
+  var product = Array<i64>(capacity: digits.len() + 3)
+  for i in 0..(digits.len() + 3):
+    product.push(0i64)
+  for j in 0..3:
+    let chunk = bit_and(shift_right_logical(mantissa, j * 24), 0xffffffi64)
+    var carry = 0i64
+    for i in 0..digits.len():
+      let value = product.at(i + j) + digits.at(i).to_i64() * chunk + carry
+      product[i + j] = bit_and(value, 0xffffffi64)
+      carry = shift_right_logical(value, 24)
+    product[digits.len() + j] = carry
+  product

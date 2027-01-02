@@ -838,3 +838,76 @@ test "Sequences restart and iterator transforms consume only remaining items"
   var last = seq.iter()
   last.next()
   assert(last.reduce(0, (a, b) => a * 10 + b) == 234)
+
+test "Unsigned extrema and clamps compare the full magnitude"
+  let top = 0xffffffffffffffffu64
+  assert(math::min(top, 0u64) == 0u64)
+  assert(math::max(0u64, top) == top)
+  assert(math::min(0xffffffffu32, 2u32) == 2u32)
+  assert(math::max(1u32, 0xffffffffu32) == 0xffffffffu32)
+  assert(math::clamp(top, min: 0u64, max: top - 1u64) == top - 1u64)
+  assert(math::clamp(0u32, min: 9u32, max: 11u32) == 9u32)
+  assert(math::gcd(top, 15u64) == 15u64)
+  assert(math::gcd(0u32, 0u32) == 0u32)
+  assert(math::gcd(-9223372036854775808i64, -1i64) == 1i64)
+  assert(math::lerp(2.0f32, to: 12.0f32, at: 0.25f32) == 4.5f32)
+
+fn near(actual: f64, expected: f64) -> bool
+  math::abs(actual - expected) <= 1e-14 * math::max(1.0, math::abs(expected))
+
+test "Angles preserve quadrants, signed zeros and large argument reduction"
+  let pi = math::pi
+  let inf = 1.0 / 0.0
+  assert(math::tau == 2.0 * pi)
+  assert(1.0 / math::sin(-0.0) < 0.0 and 1.0 / math::tan(-0.0) < 0.0)
+  assert(math::atan2(-0.0, -0.0) == -pi)
+  assert(math::atan2(0.0, -1.0) == pi)
+  assert(math::atan2(inf, -inf) == 3.0 * pi / 4.0)
+  assert(near(math::asin(0.5), pi / 6.0))
+  assert(near(math::acos(-0.5), 2.0 * pi / 3.0))
+  assert(near(math::atan(1.0), pi / 4.0))
+  assert(near(math::tan(pi / 4.0), 1.0))
+  assert(math::is_nan(math::sin(inf)) and math::is_nan(math::acos(1.01)))
+  assert(near(math::sin(1e20), -0.6452512852657808))
+  assert(near(math::cos(1e300), -0.5753861119575491))
+  assert(near(math::sin(1.7976931348623157e308), 0.004961954789184062))
+  for i in -64..=64:
+    let x = i.to_f64() * 0.1
+    let s = math::sin(x)
+    let c = math::cos(x)
+    assert(near(s * s + c * c, 1.0))
+    assert(near(math::sin(-x), -s))
+
+test "Powers and logarithms retain the subnormal range and distinguish domains"
+  let inf = 1.0 / 0.0
+  let nan = 0.0 / 0.0
+  assert(math::is_infinite(inf) and not math::is_infinite(nan))
+  assert(math::ln(0.0) == -inf and math::is_nan(math::ln(-1.0)))
+  assert(math::exp(-inf) == 0.0 and math::exp(inf) == inf)
+  assert(math::exp2(-1074.0) == 5e-324 and math::log2(5e-324) == -1074.0)
+  assert(math::exp2(-1075.0) == 0.0)
+  assert(math::pow(2.0, 1024.0) == inf and math::pow(2.0, -1075.0) == 0.0)
+  assert(math::pow(-2.0, -3.0) == -0.125 and math::pow(-2.0, 4.0) == 16.0)
+  assert(math::pow(-0.0, -3.0) == -inf)
+  assert(math::pow(nan, 0.0) == 1.0 and math::pow(1.0, nan) == 1.0)
+  assert(math::is_nan(math::pow(-1.0, 0.25)))
+  assert(near(math::pow(27.0, 1.0 / 3.0), 3.0))
+  assert(near(math::exp(1.0), math::e) and near(math::ln(math::e), 1.0))
+  assert(near(math::log10(100.0), 2.0) and near(math::log(81.0, base: 3.0), 4.0))
+  assert(math::is_nan(math::log(2.0, base: 1.0)))
+  assert(near(math::hypot(3e200, 4e200) / 5e200, 1.0))
+  assert(near(math::hypot(3e-200, 4e-200) / 5e-200, 1.0))
+  assert(math::hypot(inf, nan) == inf)
+
+test "Single precision elementary operations return single precision"
+  let x = 0.5f32
+  assert(math::sin(x) == 0.47942555f32 and math::cos(x) == 0.87758255f32)
+  assert(math::tan(x) == 0.5463025f32)
+  assert(math::asin(x) == 0.5235988f32 and math::acos(x) == 1.0471976f32)
+  assert(math::atan(x) == 0.4636476f32 and math::atan2(x, x) == 0.7853982f32)
+  assert(math::pow(2.0f32, 3.0f32) == 8.0f32)
+  assert(math::hypot(3.0f32, 4.0f32) == 5.0f32)
+  assert(math::log(9.0f32, base: 3.0f32) == 2.0f32 and math::log10(100.0f32) == 2.0f32)
+  assert(math::log2(math::exp2(5.0f32)) == 5.0f32)
+  assert(math::ln(math::exp(1.0f32)) == 0.99999994f32)
+  assert(math::is_infinite(math::exp(100.0f32)))

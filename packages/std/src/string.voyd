@@ -264,7 +264,7 @@ impl StringSlice
   fn parse_f32(self) -> Result<f32, ParseNumberError>
     let wide = self.parse_f64()?
     let value = wide.to_f32()
-    if not std::math::is_finite(value):
+    if not std::math::scalar::is_finite(value):
       return invalid("Float overflow", self.byte_len())
     Ok { value }
 
