@@ -1,0 +1,45 @@
+//! Deliver callbacks under their own message destination and component path.
+use pkg::vx::static::Html
+use pkg::vx::events::{ Binding, Snapshot, child_path }
+use pkg::vx::messages::{ Post, post }
+
+obj Queue<M> { items: Ref<Array<M>> }
+
+impl<M> Post<M> for Queue<M>
+  fn send(self, message: M) -> void
+    self.items.update((~items) => items.push(message))
+
+/// Run a callback under a fresh destination, separate from scheduled work.
+pub fn deliver<M>(binding: Binding, data: Snapshot): (open) -> Array<M>
+  let queue = Queue<M> { items: Ref(Array<M>()) }
+  with Post<M> = queue
+    binding.handle(data)
+  queue.items.get()
+
+/// Map on delivery, preserving options and any nested component path.
+pub fn map_view<A, B>(tree: Html, wrap: fn(A): () -> B, { scope?: String }) -> Html
+  let prefix = match scope
+    Some { value }: child_path(value)
+    None: ""
+  map_tree<A, B>(tree, wrap, prefix: prefix, page: false)
+
+/// An outlet is already mapped to site messages. Its handlers must keep
+/// their own task paths even when embedded in a parent of the same Msg type.
+pub fn map_page<A, B>(tree: Html, wrap: fn(A): () -> B, key: String): () -> Html
+  map_tree<A, B>(tree, wrap, prefix: child_path(key), page: true)
+
+fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String, page: bool }) -> Html
+  tree.map_messages<Binding> do(binding):
+    let scope = if page and (binding.page_bound ?? false): binding.scope else: prefix + binding.scope
+    Binding {
+      page_bound: page,
+      kind: binding.kind, options: binding.options, scope,
+      handle: (data) => forward<A, B>(binding, data, wrap: wrap)
+    }
+
+fn forward<A, B>(binding: Binding, data: Snapshot, { wrap: fn(A): () -> B }): (Post<B>, open) -> void
+  try
+    binding.handle(data)
+  Post<A>::send(tail, message: A):
+    post<B>(wrap(message))
+    tail(void)

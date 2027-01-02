@@ -148,7 +148,7 @@ impl Output {
                     add(&mut content, "text/plain", json!({"type":"string"}));
                     content["text/html"] = json!({"schema":{"type":"string"}});
                 }
-                _ if id.starts_with("Html::") => {
+                _ if id.starts_with("pkg::vx::tree::Html::") => {
                     view = Some(meta.info(id)?.name.clone());
                     content["text/html"] = json!({"schema":{"type":"string"}});
                 }

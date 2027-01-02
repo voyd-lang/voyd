@@ -6,6 +6,16 @@ export const Input = defineCapability("voyd.std.input", {
 });
 export type InputHandlers = CapabilityImplementation<typeof Input.operations>;
 
+export const ReadStdin = defineCapability("voyd.std.input.bytes", {
+  ["readBytes"]: defineOperation<[max: number], { $variant: "Ok"; "value": { $variant: "Some"; "value": Uint8Array } | { $variant: "None" } } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.input.read_bytes","effect":"voyd.std.input.bytes","mode":"tail","params":[{"kind":"i32"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"bytes"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type ReadStdinHandlers = CapabilityImplementation<typeof ReadStdin.operations>;
+
+export const WriteStdout = defineCapability("voyd.std.output.bytes", {
+  ["writeBytes"]: defineOperation<[bytes: Uint8Array], { $variant: "Ok"; "value": number } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.output.write_bytes","effect":"voyd.std.output.bytes","mode":"tail","params":[{"kind":"bytes"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"i32"}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type WriteStdoutHandlers = CapabilityImplementation<typeof WriteStdout.operations>;
+
 export const Output = defineCapability("voyd.std.output", {
   ["write"]: defineOperation<[text: string], void>({"id":"voyd.std.output.write","effect":"voyd.std.output","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"void"}}),
 });
@@ -95,7 +105,12 @@ export const Write = defineCapability("voyd.std.fs.writer", {
 });
 export type WriteHandlers = CapabilityImplementation<typeof Write.operations>;
 
-export const VxRenderer = defineCapability("voyd.std.vx", {
-  ["render"]: defineOperation<[treeJson: string], { $variant: "Ok"; "value": string } | { $variant: "Err"; "error": string }>({"id":"voyd.std.vx.render","effect":"voyd.std.vx","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"string"}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"string"}}]}]}}),
+export const ReadAt = defineCapability("voyd.std.fs.range", {
+  ["readAt"]: defineOperation<[path: string, offset: bigint, max: number], { $variant: "Ok"; "value": { $variant: "Some"; "value": Uint8Array } | { $variant: "None" } } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.read_at","effect":"voyd.std.fs.range","mode":"tail","params":[{"kind":"string"},{"kind":"i64"},{"kind":"i32"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"bytes"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
 });
-export type VxRendererHandlers = CapabilityImplementation<typeof VxRenderer.operations>;
+export type ReadAtHandlers = CapabilityImplementation<typeof ReadAt.operations>;
+
+export const Append = defineCapability("voyd.std.fs.appender", {
+  ["append"]: defineOperation<[path: string, bytes: Uint8Array], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.append","effect":"voyd.std.fs.appender","mode":"tail","params":[{"kind":"string"},{"kind":"bytes"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type AppendHandlers = CapabilityImplementation<typeof Append.operations>;

@@ -239,7 +239,7 @@ it("hydrates from a public seed, preserves early edits and rejects mismatched ve
 it("revalidates after hydration and replaces stale reads on a named invalidation", async () => {
   const program = await compile(`
 use std::storage
-use std::vx::all
+use pkg::vx::all
 
 union Msg
   Refresh
@@ -357,7 +357,7 @@ it("gives the caller a validated step-up challenge without replaying the write",
 pub union ChallengeReply
   StepUpRequired { challenge: { id: String } }
 use std::json
-use std::vx::all
+use pkg::vx::all
 
 @derive(Messages)
 union Msg
@@ -897,7 +897,7 @@ it("reuses an interval through ticks and applies focus after committing the enab
 });
 
 const effects = `
-use std::vx::all
+use pkg::vx::all
 
 fn save(work: fn(): (open) -> i32): (schedule::Task<i32>, open) -> void
   perform_latest<i32>("save", work)

@@ -1,4 +1,7 @@
-//! Common outcomes of asynchronous operations.
+//! Public outcomes shared between asynchronous APIs.
 
-pub use std::async::types
-pub use std::async::types::{ Cancelled, Completion }
+/// An operation was cancelled before it completed.
+pub obj Cancelled {}
+
+/// Completion separates cancellation from a failure of the operation.
+pub type Completion<T, E> = Ok<T> | Err<E> | Cancelled

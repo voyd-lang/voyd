@@ -1,6 +1,6 @@
 use std::time::Time
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 use std::input::Input
 use std::output::Output
 use std::data::{ CustomDto, CustomDtoError }

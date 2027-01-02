@@ -285,7 +285,8 @@ pub obj DirEntry { info: EntryInfo }`);
   const sdk = createSelfHostedCompiler({ compiler: stage.module, runtime });
   const saved =
     "pub fn saved(entry: archive::DirEntry) -> archive::DirEntry = entry";
-  const list = `pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
+  const list = `use std::io
+pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, io::IoError>
   fs::read_dir("content")`;
   const child = { name: "item", is_file: true, is_dir: false };
   const reply = { $variant: "Ok", value: [child] } as const;
@@ -936,6 +937,12 @@ pub fn offset(bytes: Bytes) -> i32
       "3.4028235677973366e38",
       "1.7976931348623157e308",
       "1e309",
+      // Contextual float literals can exceed u64. The last bit breaks a tie.
+      "0x10000000000000800000000000",
+      "0x10000000000000800000000001",
+      "0b1" + "0".repeat(52) + "1" + "0".repeat(70) + "1",
+      "0x" + "f".repeat(256),
+      "0b1" + "0".repeat(1024),
     ]) {
       for (const single of [true, false]) {
         const n = single ? Math.fround(Number(text)) : Number(text);

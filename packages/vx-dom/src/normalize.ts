@@ -17,7 +17,7 @@ import {
 export { voidTags };
 import type { VNode, VxElementNode, VxEvent, VxRenderFrame } from "./types.js";
 
-/** Accept only the data protocol emitted by std::vx. Validate a whole tree
+/** Accept only the data protocol emitted by pkg::vx. Validate a whole tree
  * before changing the DOM or embedding any part of it in an HTML response. */
 export function normalizeRenderFrame(input: unknown): VxRenderFrame {
   const value = record(input, "frame");

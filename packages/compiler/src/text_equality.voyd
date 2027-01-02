@@ -1,5 +1,6 @@
 //! Lower comparisons after semantics has selected built-in equality.
 //! Byte spans compare by content. Only String can have literal operands.
+use std::number::{ bit_or, shift_left }
 use src::emit::emit
 use src::kinds::InstructionKind
 use src::metadata::intern

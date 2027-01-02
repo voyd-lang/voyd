@@ -1,9 +1,10 @@
 import { fork } from "node:child_process";
-import { Read, Write } from "@voyd-lang/sdk/grants";
+import { Append, Read, ReadAt, Write } from "@voyd-lang/sdk/grants";
 import type { Request, Response } from "./filesystem-worker.js";
 
 type Entry = { name: string; is_file: boolean; is_dir: boolean };
 type Unit = Record<string, never>;
+type Chunk = { $variant: "None" } | { $variant: "Some"; value: Uint8Array };
 
 /** One lazy filesystem worker per grant set. Inspection performs no I/O. */
 export function filesystemGrants() {
@@ -63,6 +64,19 @@ export function filesystemGrants() {
       case Read.read.contract.id:
         return Read.read((path) =>
           run<Uint8Array>(path, () => ({ op: "read", ...child(path) })),
+        );
+      case ReadAt.readAt.contract.id:
+        return ReadAt.readAt((path, offset, max) =>
+          run<Chunk>(path, () => ({
+            op: "read_at",
+            ...child(path),
+            offset,
+            max,
+          })),
+        );
+      case Append.append.contract.id:
+        return Append.append((path, bytes) =>
+          run(path, () => ({ op: "append", ...child(path), bytes })),
         );
       case Write.write.contract.id:
         return Write.write((path, bytes) =>
@@ -217,6 +231,7 @@ const messages: Record<string, string> = {
   EROFS: "Read-only filesystem",
   ENOENT: "Path does not exist",
   EACCES: "Access denied",
+  EINVAL: "Invalid argument",
   ENOTDIR: "Expected a directory",
   EISDIR: "Expected a regular file",
   ENOTEMPTY: "Directory is not empty",

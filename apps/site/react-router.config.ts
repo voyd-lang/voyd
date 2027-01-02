@@ -14,7 +14,7 @@ export default {
   basename,
   async buildEnd({ reactRouterConfig, viteConfig }) {
     if (basename === "/") return;
-    // Project Pages uploads the basename directory. Keep /std/ and the
+    // Project Pages uploads the basename directory. Keep /api/ and the
     // public assets beside the prerendered pages under that same prefix.
     const target = join(reactRouterConfig.buildDirectory, "client", basename);
     await cp(viteConfig.publicDir, target, { recursive: true });

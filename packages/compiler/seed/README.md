@@ -7,6 +7,19 @@ uses them to build stage 1, then verifies that the new compiler can reproduce it
 
 [The lock](current.json) selects a versioned directory and the SHA-256 of its `build.json`. Each manifest names the compiler, ordinary runtime and instrumented runtime by SHA-256. Keep the three Wasm files together with the manifest. These hashes detect mixed inputs. The source of trust is the reviewed repository revision.
 
+## Provenance of v4
+
+The [v4 manifest](v4/build.json) records the bridge revision
+`aa99431b2c842c9c39ec61f1b78b0c7de5115f09`. It builds the expanded
+standard library and bundled VX package with v3, before the compiler
+uses the new rune, ordering and numeric APIs. It uses runtime object
+format 4. With Node 26.15.1 and npm 11.21.3, run `npm ci`,
+`npm run bootstrap:selfhost` and
+`node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v4`
+at that revision. Compare all four files in `build/selfhost/candidate-v4`
+with this pin. Bootstrap probes cover byte positions, checked scalar
+encoding, byte ordering, number parsing and IEEE 754 bits on both runtimes.
+
 ## Provenance of v3
 
 The [v3 manifest](v3/build.json) records revision
@@ -50,7 +63,7 @@ npm run test:selfhost
 npm run test:distributions
 ```
 
-The [driver](../../../scripts/selfhost/bootstrap.mjs) checks the whole input set before executing it. It tests the layouts, unsigned arithmetic and bit operations, and an asynchronous cleanup that must run exactly once. Both runtime variants run the probes. It also parses compiler, runtime and bundled std and web sources, including files that the two entries do not reach.
+The [driver](../../../scripts/selfhost/bootstrap.mjs) checks the whole input set before executing it. It tests the layouts, unsigned arithmetic and bit operations, and an asynchronous cleanup that must run exactly once. Both runtime variants run the probes. It also parses compiler, runtime and bundled std, VX and web sources, including files that the two entries do not reach.
 
 The seed compiles the current compiler and the runtime builder against its own ordinary runtime. The builder assembles new objects with the checkout's libraries. The new compiler builds itself twice with the new runtime. Stages 2 and 3 must match. Stage 3 rebuilds the builder and reproduces both objects exactly. The driver checks imports, exports, the embedded library and the feature probes before replacing published files. The distribution suite rebuilds the installed compiler from the SDK's packaged virtual sources with the compiler import guard active.
 
@@ -58,17 +71,17 @@ The seed compiles the current compiler and the runtime builder against its own o
 
 1. Implement new features using the pinned subset. Keep the compiler, runtime builder and library sources compatible. Commit that bridge revision. Use a clean checkout so the recorded origin identifies the exact inputs.
 2. Add isolated probes to [the seed checks](../../../scripts/selfhost/seed.mjs) for the feature before adopting it. When the old compiler cannot run the new probe, check it on the candidate first. Keep support for reading the older runtime format through this step. If necessary, promote an intermediate version before changing the format again.
-3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v4`.
+3. Run the verification above, then prepare the candidate in a fresh directory. The following example uses the next free version `v5`.
 
 ```sh
-node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v4
-npm run bootstrap:selfhost -- --from build/selfhost/candidate-v4/compiler.wasm --out build/verify-v4
-cmp build/selfhost/candidate-v4/compiler.wasm build/verify-v4/stage3.wasm
-cmp build/selfhost/candidate-v4/runtime.wasm build/verify-v4/runtime.wasm
-cmp build/selfhost/candidate-v4/runtime-instrumented.wasm build/verify-v4/runtime-instrumented.wasm
+node --conditions=voyd-source --import tsx scripts/selfhost/candidate.mjs v5
+npm run bootstrap:selfhost -- --from build/selfhost/candidate-v5/compiler.wasm --out build/verify-v5
+cmp build/selfhost/candidate-v5/compiler.wasm build/verify-v5/stage3.wasm
+cmp build/selfhost/candidate-v5/runtime.wasm build/verify-v5/runtime.wasm
+cmp build/selfhost/candidate-v5/runtime-instrumented.wasm build/verify-v5/runtime-instrumented.wasm
 ```
 
-4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v4/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
+4. After successful verification, copy the candidate directory to a new `packages/compiler/seed/v5/`. Set `version` and the printed `manifestHash` in `current.json`. Keep the previous directory. Re-run the clean checkout checks with the new lock, including the probes on the new seed.
 5. Commit the pin separately. Only then adopt new syntax or APIs in compiler, builder or bundled sources. The PR workflow repeats the cold build before building the SDK.
 
 ## Recovery

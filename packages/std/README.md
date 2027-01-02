@@ -6,19 +6,13 @@ root](src/pkg.voyd) indexes the specialized modules.
 All implementations use the same compiler as application code. Only the
 bundled sources can declare runtime primitives.
 
-For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
-Import `std::vx::all` for [static pages](src/vx.voyd) and [managed applications](src/vx/app.voyd).
-Use `@derive(Messages)` on the message union to generate senders such as `Msg::save()`.
-The [VX reference](../reference/docs/language.md#vx-reference) lists the names in scope.
-Use `sub::every` for timers, `event::options` for listener behavior and `css::classes` for conditional styles.
-Use the optional [browser](src/vx/browser.voyd)
-and [canvas](src/vx/canvas.voyd) modules for host services.
-Declare `AppRuntime` on a managed entry. Add the narrowest effect for each
-[service](../reference/docs/language.md#mount-an-application), such as
-`browser::StorageRead` to load preferences or `canvas::CanvasDraw` to paint.
-`render_static(tree)` escapes an HTML fragment. Use
-`render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
-Both return `Result<String, String>` without a host grant.
+An **unstable** API is available to use and test. Its name, signature or
+behavior may change between releases. Look for `Unstable.` in the generated
+API documentation. See [library scope](../../docs/architecture/decisions/std-scope.md)
+for the criteria we use to add an API.
+
+For HTML or interactive applications, see the bundled [VX package](../vx/README.md).
+For HTTP services, see [web](../web/README.md).
 
 [Result](src/result.voyd) and [Optional](src/optional.voyd) expose `map`, `then`
 and `else` directly. Use `map_error` on a result and `filter` on an optional.
@@ -46,6 +40,80 @@ The native checks compile together. They cover algorithms and API behavior.
 The acceptance suite separately owns the language-level value, lending,
 iteration, handling and lookup rules. Run the full repository suite after
 changes to the runtime ABI.
+
+## Text and numbers
+
+Use the same methods on `String` and `StringSlice`. These examples use the
+**unstable** [parsing and rune APIs](src/string.voyd).
+
+```voyd
+use std::string::ParseNumberError
+
+pub fn hex_word(text: StringSlice) -> Result<u32, ParseNumberError>
+  text.trimmed().parse_u32(radix: 16)
+```
+
+- `parse_i32`, `parse_i64`, `parse_u32` and `parse_u64` accept base 2 through
+  36, defaulting to 10. A leading plus is optional. Only a signed parser
+  accepts a minus. Omit prefixes, spaces and underscores.
+- `parse_f64` and `parse_f32` accept signed decimal text including `.5`, `1.`
+  and `2.5e-3`. At least one mantissa digit is required. An exponent needs
+  at least one digit after its optional sign. The conversion rounds to
+  nearest with ties to even, first to `f64` and then to `f32` if requested.
+  Tiny values can round to signed zero. Overflow, `NaN` and infinities are errors.
+  JSON imposes its own stricter syntax before conversion.
+- Each parser consumes the whole input. `ParseNumberError.index` counts
+  bytes from the start of the supplied string or slice. Integer overflow
+  points at the first overflowing digit. A missing final digit and floating
+  overflow point one past the last byte. An invalid radix points at zero.
+
+Use `text.runes()` to traverse the Unicode scalars in one pass. Each is an
+`i32`. `text.rune_indices()` pairs the starting byte offset with each scalar.
+For `"éa"` the pairs are `(0, 233)` and `(2, 97)`. A slice starts at zero.
+`buffer.push_rune(value)` encodes one scalar into a `ByteBuffer`. A surrogate
+or an out-of-range value returns `Err` with [`InvalidRune`](src/bytes.voyd)
+and leaves the buffer unchanged.
+
+The unstable [ordering](src/order.voyd) API compares unsigned bytes with
+a shorter prefix first. Compare `Bytes` with `Bytes` or mix strings and
+slices for UTF-8 order. Import `use std::order::Ordering` and test for
+`Less`, `Equal` or `Greater`. For example,
+`names.sorted(by: (a, b) => a.compare(b) is Less)` gives the same ordering
+as directory listings. Unicode normalization and locale rules are separate
+choices. See the [runnable examples](../reference/docs/language.md#runes-and-byte-order).
+
+## Mathematics
+
+Import [`std::math`](src/math.voyd). The following additions are **unstable**.
+
+| Operation | Input |
+| --- | --- |
+| `min`, `max`, `clamp(n, min: low, max: high)` | Now include `u32` and `u64` |
+| `gcd(a, b)` | All four integer types. Two zeros give zero. A signed magnitude that cannot fit panics. |
+| `lerp(a, to: b, at: t)` | Now includes `f32`. Values of `t` outside 0 through 1 extrapolate. |
+| `tau`, `is_infinite(x)` | A full turn in radians as `f64`, and a test for either infinity in each float width |
+| `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2(y, x)` | Angles in radians. `atan2` respects signed zero on the axes. |
+| `hypot(x, y)` | Length of a vector, with scaling to avoid intermediate overflow |
+| `pow(x, y)`, `exp`, `exp2` | Powers of a base, of `e` and of two |
+| `ln`, `log2`, `log10`, `log(x, base: b)` | Natural, binary, decimal and general logarithms |
+
+[Elementary functions](src/math/float.voyd) return the same width as
+their inputs. `f32` calls evaluate in `f64` and round once on return.
+Zero has natural logarithm negative infinity. Negative arguments give
+NaN. A logarithm base must be finite, positive and different from one.
+A negative finite base raised to a finite fractional power gives NaN.
+Exponent zero gives one. Overflow can produce infinity. Check
+`is_finite` if the result will be converted to an integer.
+
+Use a tolerance appropriate to the calculation. Tests check representative
+`f64` values within `1e-14 * max(1, abs(expected))`, with separate cases for
+tiny values, signed zero, infinities and NaN. Results can differ in the last
+few digits across implementations. See the
+[vector example](../reference/docs/language.md#mathematics).
+
+For raw IEEE 754 words import [`std::number`](src/number.voyd). The unstable
+`bits_u32(f32)` and `bits_u64(f64)` preserve the sign of zero. `bits_f32` and
+`bits_f64` interpret unsigned words. Use `to_f32` and `to_f64` for numerical conversion.
 
 ## Debugging values
 
@@ -107,6 +175,13 @@ the first key when equal keys have different fields. Use a record when the
 wire format calls for a JSON object with known fields.
 
 ## Collections
+
+The unstable `map`, `filter` and `reduce` defaults work on both
+[sequences and iterators](src/traits.voyd). A sequence starts fresh.
+A writable iterator consumes its remaining items. `map` and `filter`
+produce arrays immediately in traversal order. `reduce(seed, combine)`
+folds left to right and returns the seed if there are no items. All three
+forward callback effects. Arrays keep their specialized implementations.
 
 ### Accumulating and editing values
 
@@ -221,7 +296,21 @@ after many deletions to release excess capacity before repeated traversals.
 It may reorder entries. Sets compare by membership, dictionaries by keys and
 their corresponding values. Values must support equality.
 
-## Typed storage
+## Storage
+
+Use [`std::storage::raw`](src/storage/raw.voyd) when the application already
+has a representation or a host needs only the wire contract. This unstable
+module depends on neither JSON nor MessagePack. It returns absent keys as
+`None` and reports host failures as `StoreError`.
+
+```voyd
+use std::storage::raw::{ PersistentRead, StoreError }
+
+pub fn theme(): PersistentRead -> Result<Optional<String>, StoreError>
+  PersistentRead::get("theme")
+```
+
+### Typed storage
 
 Use [`std::storage`](src/storage.voyd) for small typed values or collections
 of records. Declare a narrow read capability to load a preference. Use
@@ -395,6 +484,80 @@ write. The built-ins return `void` and host I/O failures fail the invocation.
 A fallible writer can choose `Result<Unit, E>` and let callers propagate
 errors with `print(text, to: file)?`.
 
+## Streaming bytes
+
+The [`std::io`](src/io.voyd) API is **unstable**. For a binary filter, keep
+the return type `void` so the CLI prints only the bytes you write.
+
+```voyd
+use std::io
+
+pub fn main(): io::Stdio -> void
+  match io::copy(io::stdin, to: stdout)
+    Ok: void
+    Err { error }: panic(error.message)
+```
+
+Run with `--grant input.bytes --grant output.bytes`. A read-only helper can
+declare just `io::ReadStdin`. Writing bytes needs `io::WriteStdout`. These
+grants are independent of line input and text output.
+
+- `source.read(max: n)` accepts a positive bound. `Some` contains one to
+  `n` bytes. `None` means EOF. `source.read_exact(n)` returns exactly
+  `n` bytes or an error. A short final prefix is consumed.
+- `dest.write(chunk)` reports the accepted byte count. `dest.write_all(chunk)`
+  retries a short write and rejects a writer that makes no progress.
+- `io::copy(source, to: dest, limit: 8192i64)` stops at EOF or the limit,
+  leaving later bytes unread. Omit `limit` to copy to EOF. `chunk_size`
+  defaults to 65,536. The result counts bytes as an `i64`.
+- Read and write errors propagate as `IoError`. A failure or cancellation
+  can leave a prefix written. An operation already handed to the OS can
+  finish after cancellation.
+
+Implement `io::ByteReader` or `io::ByteWriter` for a custom stream. In
+memory, use `io::Cursor(bytes)` and `io::Buffer()`. Copies share a position
+or destination. `buffer.as_bytes()` takes an immutable snapshot.
+
+### Streaming files
+
+The unstable `fs::Reader` and `fs::Appender` adapters implement the same
+interfaces. A file reader needs only `fs::ReadAt`. This example copies the
+bytes after an eight-byte header into an existing or new file. Give it
+`--grant fs.read_at:data.bin --grant fs.append:events.bin`.
+
+```voyd
+use std::fs
+use std::io
+
+pub fn extract(): (fs::ReadAt, fs::Append) -> Result<i64, io::IoError>
+  let data = fs::Reader("data.bin", offset: 8i64)
+  io::copy(data, to: fs::Appender("events.bin"))
+```
+
+Each chunk opens and checks the path again. Concurrent file changes can
+affect later reads. Two overlapping reads through the same cursor return
+`EBUSY` to the second caller. A failed read leaves the position unchanged.
+Use `fs::read_at(path, offset: 0i64, max: 128)` for independent lookups.
+`fs::append(path, text)` also accepts a string slice or raw bytes. Appends
+from different writers can interleave. Use distinct input and output paths
+when copying to EOF so the source cannot grow from the copy itself.
+
+## Updating existing code
+
+| Previous use | Current API |
+| --- | --- |
+| `std::vx` | [`pkg::vx::static::all`](../vx/README.md) for pure HTML, `pkg::vx::all` for managed applications |
+| `std::vx::portable::Html` | `pkg::vx::tree::Html` for generic data, `pkg::vx::portable` for conversions |
+| `portable::map_html` and `portable::transform_html` | `view.map_messages(transform)` and `view.filter_map_messages(convert)` on a typed tree |
+| `VxRenderer` and `vx.render` | Call `render_static` or `render_document` directly. Remove the renderer grant. |
+| `ParseIntError` | `use std::string::ParseNumberError` for all numeric parsers |
+| `fs::IoError` | `use std::io` and `io::IoError` for file and stream errors |
+| Implicit `Deque` or `FixedArray` | `use std::deque::Deque` or `use std::fixed_array::FixedArray` |
+| Implicit bit and wrapping operations | Import from `std::number`. For example, `use std::number::{ bit_and, wrapping_add }` |
+| Implicit `exit(code)` | `use std::process` and `process::exit(code)` |
+| `std::async::types` | `use std::async::{ Cancelled, Completion }` |
+| `std::test` | `assert` and `panic` are in the prelude and [`std::checks`](src/checks.voyd) |
+
 ## Logging and exit
 
 Import `use std::log` to send `log::debug`, `log::info`, `log::warn` or
@@ -403,7 +566,7 @@ message. A handler decides which records to keep, how to format them and
 where to send them. The [diagnostics example](../../examples/diagnostics.voyd)
 uses the CLI handler.
 
-Declare `process::Exit` to call `exit(code)` from a public entry. Its return
+Import `std::process` and declare `process::Exit` to call `process::exit(code)` from a public entry. Its return
 type is `never`. With the standard grant, a request from any task ends the
 whole invocation. The host cancels pending work, including detached tasks,
 and waits for `finally` blocks to unwind from the inside out on each stack.
@@ -420,13 +583,16 @@ ordinary value for the host to display.
 | `std::output` | `Stderr` | `voyd.std.stderr.write` |
 | `std::process` | `Exit` | `voyd.std.process.exit` |
 | `std::input` | `Input` | `voyd.std.input.read_line` |
+| `std::io` | `ReadStdin` | `voyd.std.input.read_bytes` |
+| `std::io` | `WriteStdout` | `voyd.std.output.write_bytes` |
 | `std::time` | `Clock` | `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::time` | `Sleep` | `voyd.std.time.sleep` |
+| `std::fs` | `ReadAt` | `voyd.std.fs.read_at` |
+| `std::fs` | `Append` | `voyd.std.fs.append` |
 | `std::fs` | `Read` | `voyd.std.fs.read`, `voyd.std.fs.read_dir` |
 | `std::fs` | `Write` | `voyd.std.fs.write`, `voyd.std.fs.create_dir`, `voyd.std.fs.remove_file`, `voyd.std.fs.remove_dir`, `voyd.std.fs.rename` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
-| `std::vx` | `VxRenderer` | `voyd.std.vx.render` |
 | `std::task` | `TaskRuntime` | Supplied by the runtime through [task intrinsics](src/task.voyd) |
 
 An input line without content is `Some { value: "" }`.
@@ -444,7 +610,7 @@ listing and reading all immediate files, or `fs.read:content/**` for the tree.
 
 ### Reading a directory
 
-`fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, fs::IoError>`.
+`fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, io::IoError>`.
 If a failed read should count as an empty directory, write
 `let entries = fs::read_dir("content") ?? []`. The empty array gets its
 element type from the result. Use `fs::read_dir("content")?` to pass the
@@ -463,13 +629,15 @@ For `content/notes.en.md` they return `"notes.en"` and `".md"`. To change
 only the suffix, use `path::with_extension(entry.path(), ".html")`.
 
 `fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
-`fs::Read` for listing and reading, `fs::Write` for creating, writing, renaming and removing,
-or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
-`fs::Fs` for both.
+`fs::Read` for listing and reading whole files, or `fs::Write` for creating,
+writing, renaming and removing. For [incremental transfers](#streaming-files)
+use `fs::ReadAt` and `fs::Append`. The
+[alias](../reference/docs/language.md#naming-a-group-of-effects) `fs::Fs`
+covers all four. Path grants still apply to each operation.
 
 ### Changing directory entries
 
-Each `fs::Write` operation returns `Result<Unit, fs::IoError>`.
+Each `fs::Write` operation returns `Result<Unit, io::IoError>`.
 A failure includes a stable `code` and explanatory `message`.
 
 | Call | CLI behavior |

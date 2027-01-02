@@ -8,14 +8,14 @@ export async function compileGrantDeclarations() {
   const program = await createSdk().compile({
     files: {
       "main.voyd": `pub use std::input::Input
+pub use std::io::{ ReadStdin, WriteStdout }
 pub use std::output::{ Output, Stderr }
 pub use std::process::Exit
 pub use std::time::{ Clock, Sleep }
 pub use std::log::Log
 pub use std::env::Env
-pub use std::storage::{ PersistentRead, PersistentWrite, TemporaryRead, TemporaryWrite, CollectionRead, VersionedScan, CollectionWrite }
-pub use std::fs::{ Read, Write }
-pub use std::vx::portable::VxRenderer
+pub use std::storage::raw::{ PersistentRead, PersistentWrite, TemporaryRead, TemporaryWrite, CollectionRead, VersionedScan, CollectionWrite }
+pub use std::fs::{ Read, Write, ReadAt, Append }
 pub use src::policy::policy_definition`,
       "policy.voyd": await readFile(policy, "utf8"),
     },

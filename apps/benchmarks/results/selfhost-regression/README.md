@@ -52,6 +52,15 @@ omits optional platform packages, so this run used `npm install --no-save`
 after `npm ci` rejected the lockfile. The producer, both runtime objects
 and their input digests matched exactly.
 
+## Standard library import
+
+The [bytecode workload](../../selfhost/compiler.voyd) imports wrapping
+arithmetic from `std::number`. The [comparison](../../../../scripts/selfhost/regression-policy.mjs)
+accepts the exact pair of source digests before and after that import. A
+[test](../../../../scripts/testing/regression-policy.test.mjs) removes the import
+and its blank line to verify the original digest. The archived compiler,
+other application inputs and all regression budgets stay unchanged.
+
 ## Results
 
 The initial three processes ran on an Apple M5 Ultra, macOS 27.3, Node 26.15.1 and Wasmtime 51.0.0. A [separate unchanged run](unchanged.json) passed all 32 comparisons. Lower is better in this table.

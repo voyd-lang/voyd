@@ -1,0 +1,23 @@
+{
+  "name": "@voyd-lang/vx",
+  "version": "0.3.1",
+  "private": false,
+  "description": "Voyd HTML, browser applications and server-rendered pages",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/voyd-lang/voyd"
+  },
+  "files": [
+    "src",
+    "!src/**/*.test.voyd"
+  ],
+  "scripts": {
+    "pretest": "node ../../scripts/bundle-sources.mjs",
+    "test": "node ../../apps/cli/bin/vt.js test src --fail-empty-tests",
+    "clean": "rm -rf dist",
+    "prepublishOnly": "node ../../scripts/release/enforce-workspace-release.mjs"
+  },
+  "dependencies": {
+    "@voyd-lang/std": "^0.3.1"
+  }
+}

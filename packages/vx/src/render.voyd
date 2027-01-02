@@ -1,8 +1,7 @@
 //! Static serialization. The only mutable output is a growing UTF-8 buffer.
 //! Fragments share the parent's sibling state, so no normalized tree is needed.
-use std::vx::markup::{ Attrs, DocumentAttrs }
-use std::vx::portable::{ Html, VxEvent }
-use std::vx::url
+use pkg::vx::tree::{ Attrs, DocumentAttrs, Html, Listener }
+use pkg::vx::url
 
 type Status = Result<Unit, String>
 
@@ -123,7 +122,7 @@ fn collect_text<M>(~bytes: ByteBuffer, children: Array<Html<M>>, { depth: i32, t
           return Err { error: "textarea can contain text only" }
   Ok { value: Unit {} }
 
-fn check_events<M>(tag: String, events: Array<VxEvent<M>>) -> Status
+fn check_events<M>(tag: String, events: Array<Listener<M>>) -> Status
   var names = Set<String>()
   for item in events:
     let name = item.event

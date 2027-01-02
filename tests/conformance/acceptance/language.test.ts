@@ -818,7 +818,7 @@ pub fn main() -> i32
 describe("Runtime", () => {
   check("an attached task returns a value", `
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 pub fn main(): task::TaskRuntime -> i32
   let child = task::spawn(() => 42)
   task::yield_now()
@@ -861,7 +861,7 @@ pub fn main(): Format -> i32
   1`)
 
   accepts("VX handlers can post messages from a pure view", `
-use std::vx::all
+use pkg::vx::all
 union Msg
   Save
   Cancel
@@ -876,7 +876,7 @@ pub fn main() -> i32
   0`)
 
   reject("the view cannot post during construction", /Post|effect/i, `
-use std::vx::all
+use pkg::vx::all
 fn view(n: i32): () -> Html
   messages::post<i32>(n) // error
   <span>{n}</span>
@@ -885,7 +885,7 @@ pub fn main() -> i32
   0`)
 
   reject("a VX callback must accept the event payload", /PointerEvent/, `
-use std::vx::all
+use pkg::vx::all
 union Msg
   Save
 fn view() -> Html

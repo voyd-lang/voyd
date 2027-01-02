@@ -30,11 +30,13 @@ writeFileSync(
   demo,
   `use pkg::web::all
 use std::input
+use std::io
 use std::log
 use std::output
+use std::process
 use std::time
 use std::task
-use std::vx::all
+use pkg::vx::all
 pub fn static_page(): () -> String
   let rejected: Html = <img src="data:image/svg+xml,test" />
   assert(render_static(rejected) is Err)
@@ -69,11 +71,11 @@ pub fn terminate(code: i32): (output::Output, output::Stderr, log::Log, process:
     print("out")
     log::info("hidden")
     log::warn("warning")
-    exit(code)
+    process::exit(code)
   finally:
     print("done", to: stderr)
 test "early exit"
-  exit(0)
+  process::exit(0)
 pub fn emit(): output::Output -> void
   output::Output::write("é")
 pub fn child(): task::TaskRuntime -> i32
@@ -99,6 +101,13 @@ pub fn server(): (HttpServer, output::Output) -> void
       assert(time::SystemTime::now().unix_millis() > 0i64)
       "clock"
   output::print("stopped")
+pub fn binary(): (input::Input, io::Stdio) -> void
+  assert(input::read_line() == Some { value: "start" })
+  let bytes = io::stdin.read_exact(3) ?? panic("short prefix")
+  assert(stdout.write_all(bytes) is Ok)
+  assert(input::read_line() == Some { value: "café" })
+  assert(io::copy(io::stdin, to: stdout, chunk_size: 4093) is Ok)
+
 pub fn console(): (input::Input, output::Output, time::Time) -> void
   let start = time::Instant::now()
   time::sleep(1i64)
@@ -132,13 +141,9 @@ assert.equal(
   "9",
 );
 
-// The same typed trees exercise the legacy Rust grant and the pure path.
+// Run the same HTML cases with no host grants under Wasmtime.
 const cases = resolve("tests/integration/fixtures/vx/static.voyd");
-assert(
-  Number(
-    cli("run", cases, "--runtime", "native", "-o", "--grant", "vx.render"),
-  ) > 0,
-);
+assert(Number(cli("run", cases, "--runtime", "native", "-o")) > 0);
 
 function checkExit(bin, args, code) {
   const result = spawnSync(
@@ -170,6 +175,44 @@ function checkExit(bin, args, code) {
 // Compare JSON numbers, decimal strings and nested boxes on the same binary.
 for (const runtime of ["native", "node"]) {
   checkExit(process.execPath, [bin, "run", emitted, "--runtime", runtime], 17);
+  const prefix = Buffer.from([0, 255, 13]);
+  const payload = Buffer.alloc(131073).map((_, i) => i % 256);
+  const input = Buffer.concat([
+    Buffer.from("start\r\n"),
+    prefix,
+    Buffer.from("café\n"),
+    payload,
+  ]);
+  const binary = [
+    bin,
+    "run",
+    emitted,
+    "--runtime",
+    runtime,
+    "--entry",
+    "binary",
+    "--grant",
+    "input",
+    "--grant",
+    "input.bytes",
+    "--grant",
+    "output.bytes",
+  ];
+  assert.deepEqual(
+    execFileSync(process.execPath, binary, { input, timeout: 30000 }),
+    Buffer.concat([prefix, payload]),
+  );
+  const limited = spawnSync(
+    process.execPath,
+    [...binary, "--max-output-bytes", "3"],
+    {
+      input,
+      timeout: 30000,
+    },
+  );
+  assert.equal(limited.status, 1, limited.stderr.toString());
+  assert.match(limited.stderr.toString(), /maxOutputBytes/);
+  assert.deepEqual(limited.stdout, prefix);
   const early = spawnSync(
     process.execPath,
     [bin, "test", demo, "--runtime", runtime, "--grant", "process.exit"],
@@ -211,9 +254,24 @@ writeFileSync(
   files,
   readFileSync("examples/static-files/main.voyd", "utf8") +
     `
-pub fn list(path: String): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
+pub fn stream(hard: String): (fs::ReadAt, fs::Append) -> bool
+  let source = fs::Reader("content/A.md", offset: 1i64)
+  assert((io::copy(source, to: fs::Appender("dist/log"), chunk_size: 2) ?? -1i64) == 3i64)
+  assert(fs::append("dist/log", " + ") is Ok)
+  assert(fs::append("dist/log", "café".as_slice()) is Ok)
+  assert((fs::read_at("content/bad.txt", offset: 0i64, max: 1) ?? panic("read failed")) is Some)
+  assert((fs::read_at("content/A.md", offset: 9223372036854775807i64, max: 1) ?? panic("read failed")) is None)
+  for path in ["outside.txt", "config.json", "content/link.md", "content/../outside.txt"]:
+    match fs::read_at(path, offset: 0i64, max: 1)
+      Err { error }: assert(error.code == "EACCES")
+      Ok: panic("unexpected read")
+  for path in [hard, "dist/link", "dist/pipe", "dist/../outside.txt", "outside.txt"]:
+    assert(code(fs::append(path, "x")) == "EACCES")
+  true
+
+pub fn list(path: String): fs::Read -> Result<Array<fs::DirEntry>, io::IoError>
   fs::read_dir(path)
-pub fn read(path: String): fs::Read -> Result<String, fs::IoError>
+pub fn read(path: String): fs::Read -> Result<String, io::IoError>
   fs::read_string(path)
 pub fn read_scopes(): fs::Read -> bool
   assert((read("content/A.md") ?? "") == "home")
@@ -233,11 +291,11 @@ pub fn read_scopes(): fs::Read -> bool
     )
   assert((read("content/A.md") ?? "") == "home")
   true
-pub fn write(path: String): fs::Write -> Result<Unit, fs::IoError>
+pub fn write(path: String): fs::Write -> Result<Unit, io::IoError>
   fs::write(path, "changed")
-pub fn remove(path: String): fs::Write -> Result<Unit, fs::IoError>
+pub fn remove(path: String): fs::Write -> Result<Unit, io::IoError>
   fs::remove_file(path)
-fn code(result: Result<Unit, fs::IoError>) -> String
+fn code(result: Result<Unit, io::IoError>) -> String
   match result
     Ok: "ok"
     Err { error }: error.code
@@ -352,6 +410,9 @@ for (const runtime of ["native", "node"]) {
   const hardLink = "dist/" + runtime + ".txt";
   linkSync(join(dir, "outside.txt"), join(dir, hardLink));
   assert.equal(invoke("write", hardLink).error.code, "EACCES");
+  writeFileSync(join(dir, "dist/log"), "h");
+  assert.equal(invoke("stream", hardLink), true);
+  assert.equal(readFileSync(join(dir, "dist/log"), "utf8"), "home + café");
   mkdirSync(join(dir, "dist/empty"));
   writeFileSync(join(dir, "dist/publish.tmp"), "new");
   writeFileSync(join(dir, "dist/published.html"), "stale");

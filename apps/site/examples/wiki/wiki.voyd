@@ -1,6 +1,6 @@
 //! A small wiki. Each save replaces one page in the in-memory library.
 
-use std::vx::all
+use pkg::vx::all
 
 obj Page { title: String, body: String }
 

@@ -1,6 +1,6 @@
 // #region app
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -59,7 +59,7 @@ pub obj Seed { query: String, results: Array<String> }
 fn restored(seed: Seed) -> Model
   Model { query: seed.query, results: seed.results, pending: false }
 
-pub fn page(seed: Seed) -> portable::Html<void>
+pub fn page(seed: Seed) -> tree::Html<void>
   portable::snapshot(view(restored(seed)))
 
 pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void

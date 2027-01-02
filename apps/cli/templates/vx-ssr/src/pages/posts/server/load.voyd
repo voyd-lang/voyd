@@ -1,4 +1,4 @@
-use std::vx::ssr
+use pkg::vx::ssr
 use src::pages::posts::Data
 use src::routes::Route
 

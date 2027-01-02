@@ -1,6 +1,7 @@
+use std::process
 use std::task
 use std::time
-use std::async::types::Cancelled
+use std::async::Cancelled
 use src::left::Meter as Left
 use src::right::Meter as Right
 
@@ -129,13 +130,13 @@ pub fn exit_child(detached: bool): (task::TaskRuntime, process::Exit, output::St
 
 fn leave(): (process::Exit, output::Stderr) -> i32
   try
-    exit(-7)
+    process::exit(-7)
   finally:
     print("child", to: stderr)
 
 pub fn exit_failure(): process::Exit -> void
   try
-    exit(0)
+    process::exit(0)
   finally:
     panic("release failed")
 

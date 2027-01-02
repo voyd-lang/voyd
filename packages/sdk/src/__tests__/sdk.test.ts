@@ -57,6 +57,37 @@ it("rejects incomplete or invalid declaration index rows", () => {
   expect(() => read()).toThrow("Incomplete declaration strings");
 });
 
+it("keeps VX out of std, and the application runtime out of static pages", () => {
+  const imports = (path: string) => {
+    const result = analyze({
+      source: `use ${path}\npub fn main() -> i32 = 42`,
+    });
+    expect(result.diagnostics).toEqual([]);
+    return Object.keys(result.modules).filter((name) =>
+      name.startsWith("pkg::vx"),
+    );
+  };
+  expect(imports("std::all")).toEqual([]);
+  expect(imports("pkg::vx::tree::Html")).toEqual(["pkg::vx::tree"]);
+  const page = imports("pkg::vx::static::all");
+  expect(page).toContain("pkg::vx::render");
+  expect(page).toContain("pkg::vx::url");
+  for (const name of ["app", "tasks", "browser", "canvas", "wire", "ssr"])
+    expect(page).not.toContain("pkg::vx::" + name);
+});
+
+it("loads the raw storage contract without opting into codecs", () => {
+  const { diagnostics, modules } = analyze({
+    source: `use std::storage::raw::{ PersistentRead, StoreError }
+pub fn theme(): PersistentRead -> Result<Optional<String>, StoreError>
+  PersistentRead::get("theme")`,
+  });
+  expect(diagnostics).toEqual([]);
+  expect(modules).toHaveProperty("std::storage::raw");
+  for (const name of ["storage", "json", "msgpack"])
+    expect(modules).not.toHaveProperty("std::" + name);
+});
+
 describe("synchronous editor sessions", () => {
   const entryPath = "/src/main.voyd";
   const source = "use pkg::prices::read\npub fn main() -> i32 = read()";
@@ -1265,6 +1296,7 @@ describe("the SDK capability boundary", () => {
         source: `use std::time
 use std::task
 use std::input
+use std::io
 
 @voyd::capability(id: "demo.database")
 pub trait Database
@@ -1295,6 +1327,9 @@ pub fn handled() -> String
 
 pub fn current(): time::Clock -> i64
   time::Clock::system_now()
+
+pub fn binary(): io::Stdio -> Result<i64, io::IoError>
+  io::copy(io::stdin, to: stdout, chunk_size: 3)
 
 pub fn line(): input::Input -> String
   input::read_line() ?? "eof"
@@ -1523,6 +1558,63 @@ test "lookup"
         request: { limits: { timeoutMs: 100 } },
       }),
     ).rejects.toThrow(/timeoutMs.*HTTP/);
+  });
+
+  it("separates byte grants, observes backpressure and counts output before delivery", async () => {
+    const entryName = "binary";
+    await expect(
+      program.run({
+        entryName,
+        grants: [grant.input(() => "text"), grant.output(() => {})],
+      }),
+    ).rejects.toMatchObject({ operation: { id: "voyd.std.input.read_bytes" } });
+
+    const output: number[] = [];
+    const sink = grant.outputBytes(async (bytes) => {
+      await Promise.resolve();
+      output.push(...bytes);
+    });
+    const source = () => {
+      const chunks = [Uint8Array.of(0, 255), Uint8Array.of(128), null];
+      return grant.inputBytes((max, signal) => {
+        expect(max).toBe(3);
+        expect(signal.aborted).toBe(false);
+        if (chunks.length === 2) expect(output).toEqual([0, 255]);
+        return chunks.shift();
+      });
+    };
+    await expect(
+      program.run({ entryName, grants: [source(), sink] }),
+    ).resolves.toEqual({ $variant: "Ok", value: 3n });
+    expect(output).toEqual([0, 255, 128]);
+    output.length = 0;
+    const limited = sdk.sandbox({
+      grants: [source(), sink],
+      limits: { maxOutputBytes: 2 },
+    });
+    await expect(limited.run(program, { entryName })).rejects.toMatchObject({
+      limit: "maxOutputBytes",
+    });
+    expect(output).toEqual([0, 255]);
+
+    for (const data of [new Uint8Array(), new Uint8Array(4)])
+      await expect(
+        program.run({
+          entryName,
+          grants: [grant.inputBytes(() => data), sink],
+        }),
+      ).resolves.toMatchObject({ $variant: "Err", error: { code: "EIO" } });
+    await expect(
+      program.run({
+        entryName,
+        grants: [
+          grant.inputBytes(() => Uint8Array.of(0)),
+          grant.outputBytes(() => {
+            throw new Error("closed");
+          }),
+        ],
+      }),
+    ).resolves.toMatchObject({ $variant: "Err", error: { code: "EIO" } });
   });
 
   it("provides input and time explicitly, including partial clocks", async () => {

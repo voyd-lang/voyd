@@ -57,7 +57,7 @@ nav a { display: flex; align-items: center; gap: .6rem; padding: .38rem .7rem }
 .modules .links { padding: 2rem 1.25rem 2rem 0 }
 .modules h2 { font-size: .72rem; color: var(--dim); letter-spacing: .1em; text-transform: uppercase; margin: 1.7rem .7rem .65rem }
 .modules a { border-radius: .45rem; font: .875rem/1.7 var(--mono) }
-.modules a:first-child { font-family: inherit; font-weight: 550 }
+.modules a.root { font-family: inherit; font-weight: 550 }
 .modules a svg { color: var(--dim); width: 1rem; height: 1rem }
 .modules a.nested { padding-left: 2rem }
 .modules a:hover, .results a:hover { background: var(--soft) }

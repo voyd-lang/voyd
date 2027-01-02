@@ -155,6 +155,22 @@ pub fn to_f64(value: u32) -> f64
 @intrinsic(id: "f64")
 pub fn to_f64(value: u64) -> f64
 
+/// Unstable. Read the raw IEEE 754 bits, including the sign of zero.
+@intrinsic(id: "reinterpret")
+pub fn bits_u32(value: f32) -> u32
+
+/// Unstable. Interpret a word as an IEEE 754 floating-point value.
+@intrinsic(id: "reinterpret")
+pub fn bits_f32(value: u32) -> f32
+
+/// Unstable. Read the raw IEEE 754 bits, including the sign of zero.
+@intrinsic(id: "reinterpret")
+pub fn bits_u64(value: f64) -> u64
+
+/// Unstable. Interpret a word as an IEEE 754 floating-point value.
+@intrinsic(id: "reinterpret")
+pub fn bits_f64(value: u64) -> f64
+
 /// Preserve the 32 bits and change their signedness.
 @intrinsic(id: "reinterpret")
 pub fn bits_i32(value: u32) -> i32

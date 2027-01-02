@@ -3,6 +3,8 @@
 //! body as an isolated entry in both compiler modes. Keep tests independent.
 //! Put invalid programs and multi-file examples in language.test.ts.
 
+use std::deque::Deque
+
 // MARK: Basics
 
 test "Basics / a block gives its last value"

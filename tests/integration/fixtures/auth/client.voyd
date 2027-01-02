@@ -1,5 +1,5 @@
 use src::shared::{ Login, Viewer }
-use std::vx::{ browser, ssr }
+use pkg::vx::{ browser, ssr }
 
 pub fn sign_in(input: Login): browser::ApiWrite -> Result<Viewer, String>
   ssr::post<Login, Viewer>("/api/login", input)

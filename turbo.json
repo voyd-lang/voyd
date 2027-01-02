@@ -10,6 +10,7 @@
     "packages/compiler/seed/**",
     "packages/compiler/src/**/*.voyd",
     "packages/std/src/**/*.voyd",
+    "packages/vx/src/**/*.voyd",
     "packages/web/src/**/*.voyd",
     "packages/auth/src/**/*.voyd",
     "apps/cli/templates/vx-static/src/*.voyd",

@@ -1,5 +1,6 @@
 //! Layout stays on the following token. Delimiters and blocks can therefore
 //! apply different newline rules without inserting synthetic indentation.
+use std::number::bit_and
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::identifiers::is_identifier
 use src::source::{
@@ -418,10 +419,8 @@ fn escape_byte(~s: Scanner, ~bytes: ByteBuffer, { start: Utf16Offset }) -> void
     if braced and step(~s) != 125:
       invalid(~s, start: start, width: 2, message: "Invalid character escape")
       return
-    if scalar > 1114111 or (scalar >= 55296 and scalar <= 57343):
+    if bytes.push_rune(scalar) is Err:
       invalid(~s, start: start, width: 2, message: "Expected a Unicode scalar")
-      return
-    encode_scalar(~bytes, scalar)
     return
   if
     c == 110: bytes.push(10)
@@ -432,23 +431,6 @@ fn escape_byte(~s: Scanner, ~bytes: ByteBuffer, { start: Utf16Offset }) -> void
     c == 48: bytes.push(0)
     c == 34 or c == 92 or c == 47 or c == 36: bytes.push(c)
     else: invalid(~s, start: start, width: 2, message: "Unknown escape sequence")
-
-pub fn encode_scalar(~bytes: ByteBuffer, scalar: i32) -> void
-  if scalar < 0x80:
-    bytes.push(scalar)
-    return
-  if scalar < 0x800:
-    bytes.push(bit_or(0xc0, shift_right_logical(scalar, 6)))
-  else:
-    if scalar < 0x10000:
-      bytes.push(bit_or(0xe0, shift_right_logical(scalar, 12)))
-    else:
-      bytes.push(bit_or(0xf0, shift_right_logical(scalar, 18)))
-      bytes.push(continuation(shift_right_logical(scalar, 12)))
-    bytes.push(continuation(shift_right_logical(scalar, 6)))
-  bytes.push(continuation(scalar))
-
-fn continuation(bits: i32) -> i32 = bit_or(0x80, bit_and(bits, 0x3f))
 
 fn starts_markup(s: Scanner) -> bool
   if s.tokens.len() == 0:

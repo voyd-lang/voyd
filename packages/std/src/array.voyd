@@ -1,5 +1,6 @@
 //! A resizable, ordered sequence. Reads are optional and writes check bounds.
 
+use std::fixed_array::FixedArray
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
 /// A homogeneous value collection indexed from zero.
@@ -252,15 +253,15 @@ impl<T> Array<T>
         merge_pass(right, ~left, width: width, by: before)
       from_left = not from_left
       // Bound both the doubled width and the final, possibly short run.
-      width += std::math::min(width, count - width)
+      width += std::math::scalar::min(width, count - width)
     if from_left: left else: right
 
 fn merge_pass<T>(source: Array<T>, ~dest: Array<T>, { width: i32, by before: fn(T, T): () -> bool }) -> void
   let count = source.len()
   var start = 0
   while start < count:
-    let middle = start + std::math::min(width, count - start)
-    let end = middle + std::math::min(width, count - middle)
+    let middle = start + std::math::scalar::min(width, count - start)
+    let end = middle + std::math::scalar::min(width, count - middle)
     var left = start
     var right = middle
     var out = start
@@ -321,5 +322,5 @@ impl<T> Iterator<Array<T>> for ChunkedItems<T>
     let remaining = self.items.len() - start
     if remaining == 0:
       return None {}
-    self.index += std::math::min(remaining, self.size)
+    self.index += std::math::scalar::min(remaining, self.size)
     Some { value: self.items[start..self.index] }

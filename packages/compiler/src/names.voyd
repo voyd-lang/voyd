@@ -1,5 +1,6 @@
 //! Type spellings use angle brackets for nested type lists. Split only at
 //! the current level so records, function types and tuples compose.
+use std::number::{ bit_and, bit_or, shift_left, shift_right_logical }
 use src::identifiers::is_identifier
 use src::source::{ decoded, digit_value, has_name, join_text, part, prefix }
 
@@ -226,7 +227,7 @@ fn legacy_names() -> Dict<String, String>
   var owners = Dict<String, String>()
   for group in [
     ["std::array", "Array"],
-    ["std::async::types", "Cancelled", "Completion"],
+    ["std::async", "Cancelled", "Completion"],
     ["std::bytes", "ByteBuffer", "Bytes"],
     ["std::data", "CustomDto", "CustomDtoError", "CustomDtoFailure", "DataArray", "DataBool", "DataBytes",
       "DataF32", "DataF64", "DataField", "DataI32", "DataI64", "DataNull", "DataObject",
@@ -240,8 +241,9 @@ fn legacy_names() -> Dict<String, String>
     ["std::encoding::errors", "EncodingError"],
     ["std::env", "Env"],
     ["std::fixed_array", "FixedArray"],
-    ["std::fs", "DirEntry", "Fs", "IoError", "Read", "Write"],
+    ["std::fs", "DirEntry", "Fs", "Read", "Write"],
     ["std::input", "Input"],
+    ["std::io", "IoError"],
     ["std::json", "JsonFailure"],
     ["std::json::errors", "JsonError"],
     ["std::log", "Entry", "Level", "Log"],
@@ -258,13 +260,11 @@ fn legacy_names() -> Dict<String, String>
     ["std::ref", "Ref", "RefConflict"],
     ["std::result", "Err", "Ok", "Result", "Unit"],
     ["std::set", "Set"],
-    ["std::string", "ParseIntError", "StringSlice", "Utf8Error"],
+    ["std::string", "StringSlice", "Utf8Error"],
     ["std::subscript", "SubscriptRead", "SubscriptWrite"],
     ["std::task", "Task", "TaskError", "TaskOutcome", "TaskRuntime"],
     ["std::time", "Clock", "Duration", "Instant", "Sleep", "SystemTime", "Time"],
-    ["std::traits", "Eq", "Hash", "Hasher", "Iterator", "Sequence", "StdCursor"],
-    ["std::vx::events", "VxInput"],
-    ["std::vx::portable", "Html", "VxEvent", "VxRenderer"]
+    ["std::traits", "Eq", "Hash", "Hasher", "Iterator", "Sequence", "StdCursor"]
   ]:
     let module = group.at(0)
     for i in 1..<group.len():

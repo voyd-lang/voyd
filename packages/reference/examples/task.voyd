@@ -1,6 +1,6 @@
 // #region status
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 
 fn status(): task::TaskRuntime -> String
   let child = task::spawn(() => "ready")

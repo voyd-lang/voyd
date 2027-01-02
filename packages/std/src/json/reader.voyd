@@ -80,7 +80,8 @@ impl Reader
         return self.failure("Unterminated string or unescaped control character")
       if self.take(92):
         let scalar = self.escape()?
-        write_scalar(~output, scalar)
+        if output.push_rune(scalar) is Err:
+          return self.failure("Invalid Unicode scalar")
       else:
         output.push(self.peek())
         self.index += 1
@@ -155,9 +156,9 @@ impl Reader
 
     let token = self.source.slice(bytes: start, len: self.index - start)
     if decimal:
-      match parse_f64(token)
-        Some { value }: return Ok { value: DataF64 { value } }
-        None: return self.failure("Non-finite JSON number")
+      match token.parse_f64()
+        Ok { value }: return Ok { value: DataF64 { value } }
+        Err: return self.failure("Non-finite JSON number")
     match token.parse_i64()
       Err: self.failure("JSON integer exceeds signed 64-bit range")
       Ok { value }:
@@ -198,25 +199,3 @@ impl Reader
     Err { error: JsonError { index: self.index, message } }
 
 fn digit(n: i32) -> bool = n >= 48 and n <= 57
-
-// Only a token that has already passed the JSON number grammar reaches this
-// operation. Conversion rounds to the nearest f64, breaking ties to even.
-@intrinsic(id: "string_parse_f64")
-fn parse_f64(text: StringSlice) -> Optional<f64>
-
-fn write_scalar(~output: ByteBuffer, n: i32) -> void
-  if
-    n < 128:
-      output.push(n)
-    n < 2048:
-      output.push(192 + n / 64)
-      output.push(128 + n % 64)
-    n < 65536:
-      output.push(224 + n / 4096)
-      output.push(128 + n / 64 % 64)
-      output.push(128 + n % 64)
-    else:
-      output.push(240 + n / 262144)
-      output.push(128 + n / 4096 % 64)
-      output.push(128 + n / 64 % 64)
-      output.push(128 + n % 64)

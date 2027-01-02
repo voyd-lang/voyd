@@ -28,7 +28,7 @@ export function runtimeInputs() {
   const patterns = [
     ...runtimeFiles().map((name) => "packages/compiler/src/" + name),
     "scripts/library-sources.mjs",
-    "packages/{std,web}/src/**/*.voyd",
+    "packages/{std,vx,web}/src/**/*.voyd",
     "packages/lib/src/lib/{compiler-assets,compiler-files,wasm-exports}.ts",
     "packages/compiler/seed/current.json",
     "packages/compiler/seed/**/{build.json,*.wasm}",

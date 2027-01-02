@@ -228,6 +228,8 @@ Return the token from `control.resume` once. A handler can return a promise
 for the token. Pass `control.signal` to cancellable work. For ordinary
 return values, a generated binding can handle resumption for you.
 
+The **unstable** byte stream grants work independently of text. `grant.inputBytes((max, signal) => ...)` returns a nonempty `Uint8Array` of at most `max` bytes or a nullish value at EOF. `grant.outputBytes((bytes, signal) => ...)` accepts a whole chunk. Both callbacks may be asynchronous. Observe the `AbortSignal` and wait for each write to finish before resolving. See [streaming bytes](language.md#streaming-bytes).
+
 For time operations, import `systemClock` from the SDK. Pass `grants: [grant.sleep(systemClock)]` for delays or `grants: [grant.clock(systemClock)]` for readings. The combined helper returns an array. Pass `grants: grant.time(systemClock)` on its own or spread `...grant.time(systemClock)` into a longer list.
 
 The standard `grant.exit()` ends only the current run. Catch `VoydExit` from the SDK and read its signed `code` after cleanup. A custom `grant.handler(Exit.exit, ...)` can return `control.exit(code)` or `control.end(value)` for an ordinary result matching the entry type. The embedding process stays alive in either case.

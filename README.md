@@ -71,7 +71,7 @@ Run `node apps/cli/bin/vt.js bootstrap my-project --template console` to create 
 - [Build a static blog in Voyd](packages/reference/docs/language.md#build-a-static-blog) with typed HTML and scoped filesystem access
 - [Install the VS Code extension or start the language server](docs/editor.md)
 - [Run the interactive playground](apps/site/README.md)
-- [Standard library](packages/std/README.md), [web](packages/web/README.md), [VX](packages/vx-dom/README.md) and [data formats](docs/architecture/data-interop.md)
+- [Standard library](packages/std/README.md), [web](packages/web/README.md), [VX](packages/vx/README.md), [DOM adapter](packages/vx-dom/README.md) and [data formats](docs/architecture/data-interop.md)
 - [Compiler boundary](docs/architecture/codegen-semantics-boundary.md), [runtime ABI](docs/architecture/wasm-abi.md) and [design decisions](docs/architecture/decisions/README.md)
 - [Test commands and prerequisites](docs/testing/README.md)
 - [HTTP server and raytracing benchmarks against JavaScript, Rust, Swift, Java and Go](apps/benchmarks/README.md)

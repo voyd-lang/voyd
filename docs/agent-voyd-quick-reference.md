@@ -58,7 +58,7 @@ pub fn main() -> i32
 - Use `Array<i32>(capacity: n)` or `Dict<String, i32>(capacity: n)` to reserve space for a known count. Both start empty.
 - Array and dictionary `get` and integer or key subscripts return optionals. Use `items.at(i)` for a checked array read, `items.insert(x, at: i)`, `items.remove(at: i)` and `items.split_off(at: i)` to edit in order.
 - Use `update(key, edit)` to lend an existing element. It returns false on a miss. Edits and `update_or_insert` defaults must finish synchronously. `try_insert_with(key, make)` accepts an effectful factory that runs only on a miss.
-- Sequence methods start fresh. Iterator methods consume from the current position. Use `each`, `find`, `any`, `all`, `position`, `filter_map` and `collect` on either. A `Dict` yields `DictEntry` values. See [collections](../packages/std/README.md#collections) for costs and conversions.
+- Sequence methods start fresh. Iterator methods consume from the current position. Use `each`, `find`, `any`, `all`, `position`, `map`, `filter`, `filter_map`, `reduce`, `reduce_into` and `collect` on either. A `Dict` yields `DictEntry` values. See [collections](../packages/std/README.md#collections) for costs and conversions.
 - Pair custom `Eq` with `Hash` on the same identity fields. `self.id.hash(into: into)` delegates to the field's hash. `Hasher.write(bytes: data)` accepts `Bytes` or checked byte integers.
 
 ## Variants and failure
@@ -110,9 +110,16 @@ pub fn main(): () -> i64
 - Align handler clauses with `try`. Each normal path in `Clock::now(tail):` ends in one `tail(...)`. A `resume fn` operation allows zero or one resumption. `try open` forwards unhandled operations.
 - Align [`finally:`](../packages/reference/docs/language.md#cleanup-with-finally) with `try`, after any handlers. Cleanup may wait. Handle resumable operations and ordinary errors inside cleanup. An outward `return`, `break`, `continue` or `?` there is an error.
 
+## Standard library imports
+
+- Consult the [migration table](../packages/std/README.md#updating-existing-code). Import `std::deque::Deque`, `std::fixed_array::FixedArray`, bit and wrapping helpers from `std::number` and `std::process` for `process::exit(code)`.
+- Strings and slices accept `parse_i32`, `parse_i64`, `parse_u32`, `parse_u64`, `parse_f32` and `parse_f64`. All return `Result`. Use `text.runes()` for scalars and `text.rune_indices()` for `(byte_offset, scalar)`. Import `std::order::Ordering` for `a.compare(b) is Less`.
+- Import `std::math` for numeric algorithms. Use radians. Import `std::io` for `io::IoError` and `io::copy`. Copy from `fs::Reader(path)` with `fs::ReadAt` or into `fs::Appender(path)` with `fs::Append`.
+- Mark new public contracts `/// Unstable.` and explain edge cases. See [library scope](architecture/decisions/std-scope.md).
+
 ## HTML and VX
 
-- Import `std::vx::all` for the [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
+- Use `pkg::vx::static::all` for pure HTML. Import `pkg::vx::all` for the full [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
 - Use `@derive(Messages)` on the union. In handlers call `Msg::edited(text: e.value)` or `messages::post<Msg>(value)`. Tasks and subscriptions return message values such as `Msg::Edited { text }`.
 - Start a managed app with `run(init: init, update: update, view: view)`. Use `event::options` for listeners, `sub::every` for timers and `css::classes` for styles. Static rendering uses `render_static` or `render_document`.
 

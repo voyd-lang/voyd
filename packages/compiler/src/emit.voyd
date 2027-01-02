@@ -260,6 +260,15 @@ pub fn emit(~em: Emitter, ~out: ByteBuffer, { value: IR, depth: i32, tail: bool 
       emit(~em, ~out, value: args.at(0), depth: depth)
       mark(~em.locations, WasmOffset { index: out.len() }, span: value.span, call: false)
       if value.name == "reinterpret":
+        // Signed and unsigned words share a Wasm type. Floating-point
+        // reinterpretations change the stack type without converting the value.
+        let from = args.at(0).ty
+        if
+          from == "f32": out.push(188)
+          from == "f64": out.push(189)
+          ty == "f32": out.push(190)
+          ty == "f64": out.push(191)
+          else: void
         return
       convert(~em, ~out, from: args.at(0).ty, to: ty, span: value.span)
     Unary:

@@ -122,7 +122,7 @@ export const links: Route.LinksFunction = () => [
 ];
 
 export function Layout({ children }: { children: React.ReactNode }) {
-  const stdDocsPath = useHref("/std/");
+  const apiDocsPath = useHref("/api/");
   const location = useLocation();
   const [themePreference, setThemePreference] = useState<ThemePreference>();
   // The inline script applies the stored theme before the first paint.
@@ -188,8 +188,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   <Link to="/playground/" className={NAV_LINK_CLASS}>
                     Playground
                   </Link>
-                  <a href={stdDocsPath} className={NAV_LINK_CLASS}>
-                    Std Docs
+                  <a href={apiDocsPath} className={NAV_LINK_CLASS}>
+                    API
                   </a>
                 </nav>
                 <ThemeToggle
@@ -210,8 +210,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
                 <Link to="/playground/" className={MOBILE_NAV_LINK_CLASS}>
                   Playground
                 </Link>
-                <a href={stdDocsPath} className={MOBILE_NAV_LINK_CLASS}>
-                  Std Docs
+                <a href={apiDocsPath} className={MOBILE_NAV_LINK_CLASS}>
+                  API
                 </a>
                 <a
                   href="https://github.com/voyd-lang/voyd"

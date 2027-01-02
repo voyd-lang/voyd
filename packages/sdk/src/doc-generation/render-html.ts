@@ -17,6 +17,7 @@ export const renderDocumentationHtml = ({
   model: DocumentationModel;
 }) => renderDocumentationSite({ model }).content;
 
+/** Unstable. Render a linked reference from public modules in navigation order. */
 export function renderDocumentationSite({
   model,
   htmlFileName,
@@ -51,14 +52,42 @@ export function renderDocumentationSite({
   const sections = modules.map((mod, position) =>
     renderModule({ mod, position, links, destinations, index }),
   );
-  const sidebar = modules
-    .map(({ id }, position) => {
-      const name = relativeName(id, model.entryModule);
-      return `${position === 1 ? "<h2>Modules</h2>" : ""}
-      <a href="${escape(links.get(id)!)}" data-module="module-${position}" class="${name.includes("::") ? "nested" : ""}">
-      ${icon(position ? "cube" : "book")}${position ? escape(name.split("::").at(-1)!) : "Overview"}</a>`;
-    })
-    .join("");
+  const rootOf = (id: string) => {
+    while (id.includes("::")) {
+      const parent = id.slice(0, id.lastIndexOf("::"));
+      if (!links.has(parent)) break;
+      id = parent;
+    }
+    return id;
+  };
+  const roots = modules.filter(({ id }) => id === rootOf(id));
+  const entries = modules.map(({ id }, position) => {
+    const root = rootOf(id);
+    const top = id === root;
+    const name = relativeName(id, root);
+    const label =
+      top && roots.length === 1
+        ? "Overview"
+        : top
+          ? id
+          : name.split("::").at(-1)!;
+    const style = top ? "root" : name.includes("::") ? "nested" : "";
+    const html = `<a href="${escape(links.get(id)!)}" data-module="module-${position}" class="${style}">
+      ${icon(top ? "book" : "cube")}${escape(label)}</a>`;
+    return { root, top, html };
+  });
+  const sidebar = (title: string) => {
+    const active = rootOf(title);
+    const libraries = entries.filter((item) => item.top);
+    const children = entries.filter(
+      (item) => !item.top && (!htmlFileName || item.root === active),
+    );
+    return (
+      libraries.map((item) => item.html).join("") +
+      (children.length ? "<h2>Modules</h2>" : "") +
+      children.map((item) => item.html).join("")
+    );
+  };
   const home = escape(links.get(modules[0].id)!);
   const search = JSON.stringify(index)
     .replaceAll("&", "&amp;")
@@ -83,7 +112,7 @@ export function renderDocumentationSite({
 <div class="layout">
   <nav class="modules" aria-label="Modules">
     <button aria-expanded="false">${icon("menu")}Modules</button>
-    <div class="links">${sidebar}</div>
+    <div class="links">${sidebar(title)}</div>
   </nav>
   <main>${body}</main>
 </div>

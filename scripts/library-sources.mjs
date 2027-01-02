@@ -8,6 +8,7 @@ export function librarySources() {
   const sources = {};
   for (const [pkg, prefix] of [
     ["std", "std"],
+    ["vx", "pkg::vx"],
     ["web", "pkg::web"],
   ]) {
     const dir = join(root, pkg, "src");

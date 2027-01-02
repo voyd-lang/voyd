@@ -5,7 +5,6 @@ use src::runtime_symbols::{ rt_array_lane, rt_item }
 use src::runtime_schema::{ field_columns, header_size, kind_scalar, kind_text, kind_void, roots, signature_columns, site_columns, type_columns }
 use src::binary::{ Runtime, blob, leb, read_blob, unsigned, word }
 use src::names::{ after, base_name, numeric, scalar, unsigned_type }
-use src::numbers::integer
 use src::source::{ Span, prefix }
 use src::types::TypeDescriptor
 use src::program::{ FunctionHeader, Headers, IR, Operation, ProgramCodegenView }
@@ -303,10 +302,12 @@ pub fn image(~m: Metadata, view: Headers) -> Image
   var i = 0
   for text in m.strings:
     // Only canonical decimal field labels identify tuple positions.
-    if text.byte_len() > 0 and text.byte_len() < 11 and text.to_bytes().at(0) != 48:
-      let index = integer(text)
-      if index.ok and index.value > 0i64 and index.value <= 2147483647i64:
-        indexed(~positions, key: i, value: to_i32(index.value))
+    if text.byte_len() > 0 and text.byte_len() < 11:
+      let first = text.to_bytes().at(0)
+      if first >= 49 and first <= 57:
+        let index = text.parse_i32() ?? 0
+        if index > 0:
+          indexed(~positions, key: i, value: index)
     data.extend(text.to_bytes())
     i += 1
   let indices = row(~m, positions)

@@ -1,5 +1,5 @@
 // #region page
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { title: String, text: String }
 

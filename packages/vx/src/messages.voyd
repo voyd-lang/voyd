@@ -1,4 +1,4 @@
-//! Typed message delivery. Import std::vx::messages::Post to provide a custom destination.
+//! Typed message delivery. Import pkg::vx::messages::Post to provide a custom destination.
 
 /// A destination available during event delivery. Posting never calls update recursively.
 pub trait Post<M>

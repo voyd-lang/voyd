@@ -121,11 +121,28 @@ pub fn main(n: i32) -> i32
     First: 0
     Last: indices.at(0).value + 1
 `;
-const bits = `pub fn main(x: u32, y: u64) -> bool
+const bits = `use std::number::all
+
+pub fn main(x: u32, y: u64) -> bool
   let high = shift_left(1u64, 63)
   let mask = bit_not(0u32)
   bit_and(x, mask) == 0xffffffffu32 and shift_right_logical(x, 31) == 1 and
     y > high and bit_or(bit_xor(y, high), high) == 0xffffffffffffffffu64 and y / high == 1
+`;
+const text = `use std::order::Ordering
+use std::number::{ bits_u32, bits_f32 }
+
+pub fn main() -> bool
+  let sample = "é🍐"
+  var out = ByteBuffer()
+  for (offset, rune) in sample.rune_indices():
+    if out.len() != offset or out.push_rune(rune) is Err:
+      return false
+  out.as_bytes() == sample.to_bytes() and sample.compare("🍐") is Less and
+    sample.runes().collect() == [233, 0x1f350] and
+    ("ff".parse_u32(radix: 16) ?? 0u32) == 255u32 and
+    ("-1.5e1".parse_f64() ?? 0.0) == -15.0 and
+    bits_u32(bits_f32(0x80000000u32)) == 0x80000000u32
 `;
 const cleanup = `@effect(id: "bootstrap.resource")
 pub trait Resource
@@ -190,6 +207,11 @@ export async function checkFeatures({ compiler, runtime, instrumented }) {
       42,
       "Attribute projection check failed",
     );
+    assert.equal(
+      await runWasm({ wasm: await build(text), entryName: "main" }),
+      true,
+      "UTF-8, ordering or numeric operations check failed",
+    );
     const released = [];
     const value = await runWasm({
       wasm: await build(cleanup),
@@ -214,6 +236,6 @@ export async function checkFeatures({ compiler, runtime, instrumented }) {
     );
   }
   console.log(
-    "Wrapper and union layouts, unsigned operations, derivations and suspending cleanup passed with both runtime objects.",
+    "Layouts, numeric operations, UTF-8, ordering, derivations and suspending cleanup passed with both runtime objects.",
   );
 }

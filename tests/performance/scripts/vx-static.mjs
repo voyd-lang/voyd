@@ -1,4 +1,4 @@
-import { withPosts, compactShell } from "./vx-posts.mjs";
+import { withPosts } from "./vx-posts.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -11,13 +11,11 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { cpus, platform, release, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { createSdk, vxRenderer } from "@voyd-lang/sdk";
+import { createSdk } from "@voyd-lang/sdk";
 import { runWasm, measureWasm } from "@voyd-lang/sdk/js-host";
-import { renderNodeToString } from "@voyd-lang/vx-dom/server";
 import { staticFiles } from "../../../apps/cli/src/static-template.ts";
 import { distribution } from "./vx-workload.mjs";
 
@@ -41,7 +39,6 @@ const revision = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: root,
   encoding: "utf8",
 }).trim();
-const previous = capture || baseline;
 const text = (path) => readFileSync(path, "utf8");
 const cases = [0, 1, 2, -48, 1000, 10000];
 const sdk = createSdk({ compilerCache: "none" });
@@ -57,23 +54,12 @@ const report = {
   fragments: [],
   sites: [],
 };
-if (capture) {
-  assert(
-    staticFiles["render.mjs"],
-    "Capture with the original starter checkout",
-  );
-  mkdirSync(capture);
-  writeFileSync(join(capture, "index.html"), staticFiles["index.html"]);
-}
+if (capture) mkdirSync(capture);
 if (baseline) report.baseline = JSON.parse(text(join(baseline, "build.json")));
 const temp = mkdtempSync(join(tmpdir(), "vx-static-"));
 try {
   const fixture = text(join(import.meta.dirname, "vx-static.voyd"));
-  const programs = await prepare("render", {
-    source: capture
-      ? fixture.replace("main(size: i32) ->", "main(size: i32): VxRenderer ->")
-      : fixture,
-  });
+  const programs = await prepare("render", { source: fixture });
   for (const size of cases) await fragment(programs, size);
   for (const pages of [3, 100, 1000]) await site(pages);
   report.peakRssKiB = process.resourceUsage().maxRSS;
@@ -113,7 +99,7 @@ async function prepare(name, options) {
     assert(measured.success, JSON.stringify(measured.diagnostics));
     writeFileSync(path + ".instrumented", measured.wasm);
   }
-  const files = [{ path, old: Boolean(capture) }];
+  const files = [{ path, old: false }];
   if (baseline)
     files.unshift({ path: join(baseline, name + ".wasm"), old: true });
   return Promise.all(
@@ -167,12 +153,10 @@ async function fragment(programs, size) {
   let expected;
   for (const program of programs) {
     program.samples = [];
-    program.grants = program.old ? [vxRenderer()] : [];
     const start = performance.now();
     const html = await runWasm({
       ...request,
       wasm: program.wasm,
-      grants: program.grants,
     });
     program.firstMs = performance.now() - start;
     expected ??= html;
@@ -182,44 +166,22 @@ async function fragment(programs, size) {
       const { value, ...metrics } = await measureWasm({
         ...request,
         wasm: readFileSync(instrumented),
-        grants: program.grants,
       });
       assert.equal(digest(value), digest(expected));
       program.metrics = metrics;
     }
-    program.jsonBytes = 0;
-    if (program.old) {
-      let wire;
-      const op = program.grants[0];
-      const captureGrant = {
-        ...op,
-        handler(control, json) {
-          wire = json;
-          return op.handler(control, json);
-        },
-      };
-      await runWasm({ ...request, wasm: program.wasm, grants: [captureGrant] });
-      assert(
-        wire,
-        "Capture from the old checkout's root so tsx resolves its SDK and std",
-      );
-      program.jsonBytes = Buffer.byteLength(wire);
-      program.host = hostWork(wire, expected);
-    }
   }
   if (values.cold) cold(programs, size, digest(expected));
-  await alternate(programs, async ({ wasm, grants }) => {
-    await runWasm({ ...request, wasm, grants });
+  await alternate(programs, async ({ wasm }) => {
+    await runWasm({ ...request, wasm });
     return {};
   });
   for (const program of programs) {
-    const { old, firstMs, jsonBytes, metrics, cold } = program;
+    const { old, firstMs, metrics, cold } = program;
     report.fragments.push({
       size,
       old,
       firstMs,
-      jsonBytes,
-      host: program.host,
       metrics,
       cold,
       sha256: digest(expected),
@@ -231,11 +193,7 @@ async function fragment(programs, size) {
     const output = JSON.parse(
       execFileSync(
         runner,
-        [
-          String(size),
-          String(count),
-          ...programs.flatMap((p) => [p.path, p.old ? "vx" : "pure"]),
-        ],
+        [String(size), String(count), ...programs.map((p) => p.path)],
         { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 },
       ),
     );
@@ -258,35 +216,12 @@ async function fragment(programs, size) {
   }
 }
 
-// Measure the two operations inside vxRenderer separately on the actual
-// payload. Keep these timers and output checks out of the paired timings.
-function hostWork(json, expected) {
-  const times = [];
-  for (let i = -3; i < count; i++) {
-    const start = performance.now();
-    const tree = JSON.parse(json);
-    const decoded = performance.now();
-    const html = renderNodeToString(tree);
-    const end = performance.now();
-    assert.equal(html, expected);
-    if (i >= 0)
-      times.push({ parseMs: decoded - start, renderMs: end - decoded });
-  }
-  return summarize(times);
-}
-
 function cold(programs, size, sha256) {
   const runner = join(import.meta.dirname, "vx-static-cold.mjs");
   for (const p of programs) p.startups = [];
   for (let i = 0; i < 5; i++) {
     for (const p of i % 2 ? programs.toReversed() : programs) {
-      const args = [
-        ...process.execArgv,
-        runner,
-        p.path,
-        p.old ? "vx" : "pure",
-        String(size),
-      ];
+      const args = [...process.execArgv, runner, p.path, String(size)];
       const { sha256: actual, ...sample } = JSON.parse(
         execFileSync(process.execPath, args, { encoding: "utf8" }),
       );
@@ -312,50 +247,7 @@ async function site(pages) {
   for (const program of programs) {
     const dir = mkdtempSync(join(temp, "journal-"));
     program.dir = dir;
-    if (program.old) {
-      const shell = text(join(previous, "index.html"));
-      program.run = async () => {
-        const start = performance.now();
-        const trees = await runWasm({
-          wasm: program.wasm,
-          entryName: "pages",
-          args: [],
-        });
-        const decoded = performance.now();
-        const documents = new Map();
-        for (const { file, title, body } of trees) {
-          assert(/^[a-z0-9-]+\.html$/.test(file) && !documents.has(file));
-          const heading = renderNodeToString({
-            $variant: "Text",
-            value: title,
-          });
-          documents.set(
-            file,
-            shell
-              .replace("<!--title-->", () => heading)
-              .replace("<!--page-->", () => renderNodeToString(body)),
-          );
-        }
-        assert(documents.has("index.html"));
-        const rendered = performance.now();
-        await mkdir("dist", { recursive: true });
-        for (const [file, html] of documents)
-          await writeFile("dist/" + file, html, { flag: "wx" });
-        return {
-          treeAndTransferMs: decoded - start,
-          renderMs: rendered - decoded,
-          fsMs: performance.now() - rendered,
-        };
-      };
-      const trees = await runWasm({
-        wasm: program.wasm,
-        entryName: "pages",
-        args: [],
-      });
-      program.treeJsonBytes = Buffer.byteLength(JSON.stringify(trees));
-    } else {
-      program.run = await generator(program.wasm);
-    }
+    program.run = await generator(program.wasm);
     await inProject(program);
     const documents = readdirSync(join(dir, "dist"))
       .filter((name) => name.endsWith(".html"))
@@ -366,14 +258,8 @@ async function site(pages) {
       (sum, [, html]) => sum + Buffer.byteLength(html),
       0,
     );
-    // The original shell indented the head and body, leaving the VX body
-    // itself untouched. Restrict whitespace equivalence to those boundaries.
-    const normalized = documents.map(([name, html]) => [
-      name,
-      program.old ? compactShell(html) : html,
-    ]);
-    reference ??= normalized;
-    assert.deepEqual(normalized, reference);
+    reference ??= documents;
+    assert.deepEqual(documents, reference);
   }
   const clean = ({ dir }) =>
     rmSync(join(dir, "dist"), { recursive: true, force: true });
@@ -382,15 +268,12 @@ async function site(pages) {
     const result = {
       pages,
       old: program.old,
-      treeJsonBytes: program.treeJsonBytes,
       sha256: digest(JSON.stringify(reference)),
       ...stats(program, program.bytes, pages),
     };
-    if (!program.old) {
-      program.samples = [];
-      await alternate([program], inProject);
-      result.unchanged = stats(program, program.bytes, pages);
-    }
+    program.samples = [];
+    await alternate([program], inProject);
+    result.unchanged = stats(program, program.bytes, pages);
     report.sites.push(result);
   }
 }
@@ -405,7 +288,6 @@ async function inProject({ dir, run }) {
   }
 }
 
-// Import lazily so the same file can record the pre-FileChanges baseline.
 // Use the actual CLI implementation, including its private worker and IPC.
 async function generator(wasm) {
   const { filesystemGrants } =
@@ -431,10 +313,13 @@ async function generator(wasm) {
       "rename",
       "remove_file",
     ].map((name) => {
-      const op = filesystem.grant(
-        "voyd.std.fs." + name,
-        name === "read_dir" ? "public" : "dist",
-      );
+      const op = filesystem.grant("voyd.std.fs." + name, [
+        name === "read_dir"
+          ? "public"
+          : name === "create_dir"
+            ? "dist"
+            : "dist/*",
+      ]);
       return {
         ...op,
         async handler(control, ...args) {

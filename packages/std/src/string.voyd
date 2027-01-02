@@ -1,5 +1,7 @@
 //! Text APIs make the distinction between UTF-8 bytes and Unicode scalars explicit.
 
+use std::order::Ordering
+
 /// A stable span whose lifetime keeps its backing text alive.
 @intrinsic(id: "string_slice")
 pub obj StringSlice {}
@@ -12,6 +14,22 @@ pub obj Utf8Error { message: String }
 pub fn from_utf8(bytes: Bytes) -> Result<String, Utf8Error>
 
 impl String
+  /// Unstable. Traverse Unicode scalar values in a single pass.
+  fn runes(self) -> Sequence<i32>
+    self.as_slice().runes()
+
+  /// Unstable. Traverse (UTF-8 byte offset, scalar) pairs relative to this text.
+  fn rune_indices(self) -> Sequence<(i32, i32)>
+    self.as_slice().rune_indices()
+
+  /// Unstable. Compare UTF-8 bytes without normalization or locale rules.
+  fn compare(self, other: StringSlice) -> Ordering
+    self.as_slice().compare(other)
+
+  /// Unstable. Compare UTF-8 bytes without normalization or locale rules.
+  fn compare(self, other: String) -> Ordering
+    self.compare(other.as_slice())
+
   /// Count UTF-8 bytes.
   @intrinsic(id: "string_byte_len")
   fn byte_len(self) -> i32
@@ -85,14 +103,46 @@ impl String
     self.as_slice().trimmed()
 
   /// Parse a signed 32-bit integer with optional leading + or -.
-  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseNumberError>
     self.as_slice().parse_i32(radix: radix)
 
   /// Parse a signed 64-bit integer with optional leading + or -.
-  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseNumberError>
     self.as_slice().parse_i64(radix: radix)
 
+  /// Unstable. Parse an unsigned integer in base 2 through 36.
+  fn parse_u32(self, { radix: i32 = 10 }) -> Result<u32, ParseNumberError>
+    self.as_slice().parse_u32(radix: radix)
+
+  /// Unstable. Parse an unsigned integer in base 2 through 36.
+  fn parse_u64(self, { radix: i32 = 10 }) -> Result<u64, ParseNumberError>
+    self.as_slice().parse_u64(radix: radix)
+
+  /// Unstable. Read a finite decimal, rounding through f64 like a Voyd literal.
+  fn parse_f32(self) -> Result<f32, ParseNumberError>
+    self.as_slice().parse_f32()
+
+  /// Unstable. Read a finite decimal with an optional sign and exponent.
+  fn parse_f64(self) -> Result<f64, ParseNumberError>
+    self.as_slice().parse_f64()
+
 impl StringSlice
+  /// Unstable. Traverse Unicode scalar values in a single pass.
+  fn runes(self) -> Sequence<i32>
+    Runes { bytes: self.to_bytes(), index: 0 }
+
+  /// Unstable. Traverse (UTF-8 byte offset, scalar) pairs relative to this text.
+  fn rune_indices(self) -> Sequence<(i32, i32)>
+    RuneIndices { runes: Runes { bytes: self.to_bytes(), index: 0 } }
+
+  /// Unstable. Compare UTF-8 bytes without normalization or locale rules.
+  fn compare(self, other: StringSlice) -> Ordering
+    self.to_bytes().compare(other.to_bytes())
+
+  /// Unstable. Compare UTF-8 bytes without normalization or locale rules.
+  fn compare(self, other: String) -> Ordering
+    self.compare(other.as_slice())
+
   /// View the selected text as a String. This keeps the backing storage alive.
   @intrinsic(id: "string_to_string")
   fn to_string(self) -> String
@@ -193,16 +243,66 @@ impl StringSlice
     self.slice(bytes: start, len: end - start)
 
   /// Parse a signed 32-bit integer. Invalid and out-of-range input is recoverable.
-  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseIntError>
+  fn parse_i32(self, { radix: i32 = 10 }) -> Result<i32, ParseNumberError>
     let n = parse_signed(self.to_bytes(), radix: radix, max: 2147483647i64)?
     Ok { value: n.to_i32() }
 
   /// Parse a signed 64-bit integer. Invalid and out-of-range input is recoverable.
-  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseIntError>
+  fn parse_i64(self, { radix: i32 = 10 }) -> Result<i64, ParseNumberError>
     parse_signed(self.to_bytes(), radix: radix, max: 9223372036854775807i64)
 
-/// A parsing failure and the corresponding UTF-8 byte position.
-pub obj ParseIntError { message: String, index: i32 }
+  /// Unstable. A leading plus is accepted. A minus is always an error.
+  fn parse_u32(self, { radix: i32 = 10 }) -> Result<u32, ParseNumberError>
+    let n = parse_unsigned(self.to_bytes(), radix: radix, max: 0xffffffffu64)?
+    Ok { value: n.to_u32() }
+
+  /// Unstable. A leading plus is accepted. A minus is always an error.
+  fn parse_u64(self, { radix: i32 = 10 }) -> Result<u64, ParseNumberError>
+    parse_unsigned(self.to_bytes(), radix: radix, max: 0xffffffffffffffffu64)
+
+  /// Unstable. Reject overflow after rounding to f32. Preserve negative zero.
+  fn parse_f32(self) -> Result<f32, ParseNumberError>
+    let wide = self.parse_f64()?
+    let value = wide.to_f32()
+    if not std::math::scalar::is_finite(value):
+      return invalid("Float overflow", self.byte_len())
+    Ok { value }
+
+  /// Unstable. Consume the entire slice. At least one mantissa digit is required.
+  fn parse_f64(self) -> Result<f64, ParseNumberError>
+    let bytes = self.to_bytes()
+    let first = bytes.get(0) ?? -1
+    let start = if first == 43 or first == 45: 1 else: 0
+    var i = digits_end(bytes, start)
+    let whole = i > start
+    if bytes.get(i) == Some { value: 46 }:
+      let fraction = i + 1
+      i = digits_end(bytes, fraction)
+      if not whole and i == fraction:
+        return invalid("Expected digits", i)
+    else:
+      if not whole:
+        return invalid("Expected digits", i)
+    let marker = bytes.get(i) ?? -1
+    if marker == 69 or marker == 101:
+      i += 1
+      let sign = bytes.get(i) ?? -1
+      if sign == 43 or sign == 45:
+        i += 1
+      let exponent = i
+      i = digits_end(bytes, exponent)
+      if i == exponent:
+        return invalid("Expected exponent digits", i)
+    if i != bytes.len():
+      return invalid("Invalid decimal", i)
+    // The conversion intrinsic takes a validated decimal without leading plus.
+    let token = if first == 43: self.slice(bytes: 1, len: i - 1) else: self
+    match decimal_value(token)
+      Some { value }: Ok { value }
+      None: invalid("Float overflow", i)
+
+/// Unstable. UTF-8 byte position relative to the input. Its length denotes the end.
+pub obj ParseNumberError { message: String, index: i32 }
 
 impl Array<String>
   /// Join the elements of an Array<String> with a separator between items.
@@ -310,10 +410,10 @@ fn digit_value(byte: i32) -> i32
     byte >= 97 and byte <= 122: byte - 97 + 10
     else: -1
 
-fn invalid(message: String, index: i32) -> Err<ParseIntError>
-  Err { error: ParseIntError { message, index } }
+fn invalid(message: String, index: i32) -> Err<ParseNumberError>
+  Err { error: ParseNumberError { message, index } }
 
-fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseIntError>
+fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseNumberError>
   if radix < 2 or radix > 36:
     return invalid("Expected a radix between 2 and 36", 0)
   let first = bytes.get(0) ?? 0
@@ -339,3 +439,69 @@ fn parse_signed(bytes: Bytes, { radix: i32, max: i64 }) -> Result<i64, ParseIntE
     acc = scaled - n
   let value = if negative: acc else: -acc
   Ok { value }
+
+fn parse_unsigned(bytes: Bytes, { radix: i32, max: u64 }) -> Result<u64, ParseNumberError>
+  if radix < 2 or radix > 36:
+    return invalid("Expected a radix between 2 and 36", 0)
+  let start = if bytes.get(0) == Some { value: 43 }: 1 else: 0
+  if start == bytes.len():
+    return invalid("Expected digits", start)
+  let base = radix.to_u64()
+  let cutoff = max / base
+  let last = max % base
+  var value = 0u64
+  for i in start..bytes.len():
+    let digit = digit_value(bytes.at(i))
+    if digit < 0 or digit >= radix:
+      return invalid("Invalid digit", i)
+    let n = digit.to_u64()
+    if value > cutoff or (value == cutoff and n > last):
+      return invalid("Integer overflow", i)
+    value = value * base + n
+  Ok { value }
+
+// A String and its slices are already validated. A traversal advances over
+// each byte once and never indexes from the beginning for the next scalar.
+obj Runes { bytes: Bytes, index: i32 }
+
+impl Sequence<i32> for Runes
+  fn iter(self) -> Iterator<i32> = self
+
+impl Runes
+  fn read(~self) -> Optional<i32>
+    let lead = self.bytes.get(self.index)?
+    self.index += 1
+    if lead < 128:
+      return Some { value: lead }
+    let count = if lead < 224: 1 else: if lead < 240: 2 else: 3
+    var code = if count == 1: lead % 32 else: if count == 2: lead % 16 else: lead % 8
+    for i in 0..count:
+      code = code * 64 + self.bytes.at(self.index) % 64
+      self.index += 1
+    Some { value: code }
+
+impl Iterator<i32> for Runes
+  fn next(~self) -> Optional<i32> = self.read()
+
+obj RuneIndices { runes: Runes }
+
+impl Sequence<(i32, i32)> for RuneIndices
+  fn iter(self) -> Iterator<(i32, i32)> = self
+
+impl Iterator<(i32, i32)> for RuneIndices
+  fn next(~self) -> Optional<(i32, i32)>
+    let offset = self.runes.index
+    let rune = self.runes.read()?
+    Some { value: (offset, rune) }
+
+fn digits_end(bytes: Bytes, start: i32) -> i32
+  var i = start
+  while i < bytes.len():
+    let byte = bytes.at(i)
+    if byte < 48 or byte > 57:
+      break
+    i += 1
+  i
+
+@intrinsic(id: "string_parse_f64")
+fn decimal_value(text: StringSlice) -> Optional<f64>

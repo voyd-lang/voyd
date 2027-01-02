@@ -1,6 +1,16 @@
 import { adapter, external } from "./adapters.js";
 import { bindCapability, handler, operation } from "./operations.js";
-import { clock, sleep, exit, input, output, stderr, time } from "./standard.js";
+import {
+  clock,
+  sleep,
+  exit,
+  input,
+  inputBytes,
+  output,
+  outputBytes,
+  stderr,
+  time,
+} from "./standard.js";
 import type {
   CapabilityBinding,
   CapabilityGrant,
@@ -15,7 +25,9 @@ export const grant = Object.freeze({
   external,
   adapter,
   input,
+  inputBytes,
   output,
+  outputBytes,
   stderr,
   exit,
   clock,

@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 obj Author { name: String }
 obj Post { author: Author }

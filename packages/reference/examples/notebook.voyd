@@ -1,5 +1,5 @@
 // #region provider
-use std::vx::all
+use pkg::vx::all
 
 trait Notes
   fn search(self, text: String) -> Array<String>

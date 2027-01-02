@@ -1,5 +1,5 @@
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 
 trait Tick
   fn next(self) -> i32

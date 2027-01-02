@@ -1,5 +1,5 @@
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 
 trait Query
   fn get(self) -> i32

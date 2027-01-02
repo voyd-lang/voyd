@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build:std": "node ../cli/bin/vt.js doc ../../packages/std/src --namespace std --format html --out public/std/index.html",
-    "prebuild": "npm -w @voyd-lang/reference run build && npm run build:std",
+    "build:api": "node --conditions=voyd-source --import tsx scripts/build-api.mjs",
+    "prebuild": "npm -w @voyd-lang/reference run build && npm run build:api",
     "build": "react-router build",
-    "dev": "npm run build:std && node ./scripts/dev.mjs",
+    "dev": "npm run build:api && node ./scripts/dev.mjs",
     "start": "react-router-serve ./build/server/index.js",
     "preview": "npm run build && react-router-serve ./build/server/index.js",
     "typecheck": "react-router typegen && tsc -p tsconfig.typecheck.json",

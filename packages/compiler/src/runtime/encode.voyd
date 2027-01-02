@@ -1,5 +1,6 @@
 //! Encode the runtime's WasmGC instruction set. Label depths count all
 //! enclosing control instructions including anonymous if expressions.
+use std::number::bit_and
 use src::binary::{ float_bytes, signed, unsigned }
 use src::float_literal::float_bits
 use src::runtime::declarations::Routine

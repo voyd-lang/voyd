@@ -409,6 +409,27 @@ Descriptors have no access to the host until bound. `grant.input(readLine)` trea
 real time. Spread `...grant.time(systemClock)` inside a longer grant list. Use `grant.time(createDeterministicRuntime())` for a host-driven
 clock. To supply only the wall clock, use `Clock.systemNow(() => 123n)`.
 
+### Streaming bytes
+
+The [binary I/O API](../std/README.md#streaming-bytes) is unstable.
+`grant.inputBytes((max, signal) => ...)` accepts a synchronous or async
+reader. Return a nonempty `Uint8Array` up to the requested size, or
+`null` or `undefined` at EOF. `grant.outputBytes((bytes, signal) => ...)`
+waits for the whole chunk to be accepted. Both callbacks receive an
+`AbortSignal`. A rejected operation becomes an `IoError` in Voyd.
+Cancellation ends the run.
+
+Use `ReadStdin.readBytes` and `WriteStdout.writeBytes` for direct control
+over the typed results, including custom I/O errors and short writes.
+Output limits count the bytes offered on each call before dispatch.
+
+For files, grant `ReadAt.readAt` and `Append.append` independently. A
+handler for `ReadAt.readAt` receives a path, a `bigint` byte offset and a
+positive `number` bound. Return an `Ok` with `Some` bytes or `None` for EOF,
+or an `Err` with an `IoError`. An `Append.append` handler takes the path and
+a `Uint8Array`. Check the path for each operation before accessing it.
+See [streaming files](../std/README.md#streaming-files).
+
 ### Handling diagnostics and exit
 
 Each stream takes its own callback. Use the typed `Log.write` binding to
@@ -517,7 +538,7 @@ for package layout, platform implementations and component bindings.
 - `runManaged` returns an `outcome` promise, `cancel(reason)`, `stats()`
   and detached failures. Local cancellation is cooperative.
 - `limits.maxTasks` counts child and detached task creations across the run.
-  `limits.maxOutputBytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. The
+  `limits.maxOutputBytes` counts binary output plus UTF-8 bytes in stdout, stderr and log messages before filtering. The
   write that would exceed the limit never reaches the handler.
 - `limits.timeoutMs` starts a fresh worker and sets a wall-clock deadline
   including startup. `isolation: "worker"` opts into a worker without a

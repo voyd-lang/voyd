@@ -1,5 +1,7 @@
 //! Compile a module of immutable, typed bindings to stack bytecode.
 //! Only the source text survives between invocations.
+use std::number::{ wrapping_add, wrapping_sub, wrapping_mul }
+
 let sources = Ref(Array<String>())
 
 pub fn load(source: String) -> void

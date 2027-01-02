@@ -1,6 +1,6 @@
-use std::vx::all
+use pkg::vx::all
 use src::routes::Route
-use std::vx::ssr::Page
+use pkg::vx::ssr::Page
 
 pub obj Data { headline: String }
 

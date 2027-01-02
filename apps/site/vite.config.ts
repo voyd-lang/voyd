@@ -24,13 +24,13 @@ export default defineConfig({
   server: { fs: { allow: [repoRoot] } },
   plugins: [
     {
-      name: "std-docs-index",
+      name: "api-docs-index",
       configureServer(server) {
         // Vite serves explicit files in public/, while a static host also
         // resolves directory URLs to index.html.
         server.middlewares.use((request, _response, next) => {
-          if (request.url?.split("?")[0] === "/std/")
-            request.url = "/std/index.html";
+          if (request.url?.split("?")[0] === "/api/")
+            request.url = "/api/index.html";
           next();
         });
       },

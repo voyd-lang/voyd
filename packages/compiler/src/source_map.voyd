@@ -1,6 +1,7 @@
 //! Source Map v3 encodes Wasm as a single generated line. The byte offset
 //! is relative to the entire module, including the code section header.
 //! Original positions are UTF-16. No source text is embedded in the map.
+use std::number::{ bit_and, bit_or, shift_right_logical }
 use src::binary::blob
 use src::json::write_names
 use src::source::{ SourceFile, Span, Utf16Offset, units_for_byte }

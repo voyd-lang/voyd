@@ -90,10 +90,11 @@ test "inferred clock"
 
 // #region groups
 use std::fs
+use std::io
 
 type BuildEffects = fs::Fs & output::Stderr
 
-pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+pub fn publish(text: String): BuildEffects -> Result<Unit, io::IoError>
   fs::create_dir("dist")?
   let title = fs::read_string("title.txt")?
   fs::write("dist/page.txt", title + text)?

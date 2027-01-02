@@ -1,9 +1,10 @@
 use pkg::markdown::{ FrontmatterFailure, Markdown, parse_frontmatter }
-use std::vx::all
+use pkg::vx::static::all
+use pkg::vx::{ portable, tree }
 
 pub obj PostMetadata { title: String, date: String, tags: Array<String> }
 
-pub fn main(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
+pub fn main(source: String) -> Result<tree::Html<void>, FrontmatterFailure>
   let post = parse_frontmatter<PostMetadata>(source)?
   let meta = post.metadata
   var tags = Array<Html>()

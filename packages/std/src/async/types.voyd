@@ -1,7 +1,0 @@
-//! Public outcomes shared between asynchronous APIs.
-
-/// An operation was cancelled before it completed.
-pub obj Cancelled {}
-
-/// Completion separates cancellation from a failure of the operation.
-pub type Completion<T, E> = Ok<T> | Err<E> | Cancelled

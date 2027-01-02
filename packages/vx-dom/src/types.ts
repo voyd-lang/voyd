@@ -1,4 +1,4 @@
-/** The public data representation of std::vx::Html<Msg> at the SDK boundary. */
+/** The public data representation of pkg::vx::tree::Html<Msg> at the SDK boundary. */
 export type VNode<Msg = unknown> =
   | VxTextNode
   | VxFragmentNode<Msg>

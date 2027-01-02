@@ -141,15 +141,17 @@ Returning to the original indentation ends the chain. Inside a nested block, suc
 
 Integer literals default to `i32` and floating-point literals to `f64`. A suffix selects a type explicitly. An expected type can also select a type for a literal that fits, as in `let n: i64 = 42`. Before applying defaults, Voyd looks for a type from another operand, range bound, array entry, branch or return value. For example, `[[], [2147483648], [1i64]]` has type `Array<Array<i64>>`. A variable that already has a type needs an explicit conversion, as in `to_i64(count)` above. Use underscores to group digits, `0x` for hexadecimal and `0b` for binary.
 
-Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, `wrapping_add`, `wrapping_sub` and `wrapping_mul` keep the low 32 or 64 bits.
+Integer division truncates toward zero. For example, `7 / 3` is `2` and the remainder `7 % 3` is `1`. Integer overflow and integer division by zero cause a [panic](#panics) in both debug and release builds. This includes dividing the most negative signed integer by `-1`. For intentional wraparound, import `wrapping_add`, `wrapping_sub` or `wrapping_mul` from `std::number`. These keep the low 32 or 64 bits.
 
 Unsigned integers range from zero through 4,294,967,295 for `u32` and 18,446,744,073,709,551,615 for `u64`. A decimal, hexadecimal or binary literal outside its type's range is a compile error. Arithmetic and comparisons require operands of the same type. Unsigned comparison, division and remainder use the nonnegative magnitude. Subtracting below zero panics. Unsigned integers have no unary minus.
 
 ### Conversions and bit operations
 
-Use `to_i32`, `to_i64`, `to_u32` or `to_u64` to convert a value. These operations panic if the result is out of range. For floating-point inputs, they truncate toward zero first and reject infinities and NaN. `to_f32` and `to_f64` round to the nearest representable value with ties to even. Use `bits_u32`, `bits_i32`, `bits_u64` or `bits_i64` to preserve the bits when switching signedness at the same width. For example, `bits_u32(-1)` is `4294967295u32`.
+Use `to_i32`, `to_i64`, `to_u32` or `to_u64` to convert a value. These operations panic if the result is out of range. For floating-point inputs, they truncate toward zero first and reject infinities and NaN. `to_f32` and `to_f64` round to the nearest representable value with ties to even. Import bit operations with `use std::number::all` or select just the functions you need. Use `bits_u32`, `bits_i32`, `bits_u64` or `bits_i64` to preserve the bits when switching signedness at the same width. For example, `bits_u32(-1)` is `4294967295u32`.
 
 All four integer types support `bit_and`, `bit_or`, `bit_xor` and `bit_not`. The second argument to `shift_left`, `shift_right_logical` and `shift_right_arithmetic` is an `i32` distance modulo the word width. Shifting by the width leaves the value unchanged. A distance of `-1` shifts by 31 or 63. Left and logical right shifts fill with zeros. Arithmetic right shift copies the top bit, including for unsigned values. Shifted-out bits are discarded. `count_ones`, `leading_zeros` and `trailing_zeros` return an `i32`. For an all-zero word both zero counts return its width.
+
+The **unstable** floating-point overloads preserve the IEEE 754 representation. For example, `bits_u32(-0.0f32)` gives `0x80000000u32`. Use `bits_f32(word)` or `bits_f64(word)` to interpret an unsigned word of the same width as a float.
 
 ### Strings
 
@@ -176,6 +178,53 @@ let same = text.slice(bytes: 3, len: 2)           // "é"
 Both forms start counting at zero. A byte slice must start and end on rune boundaries. A `StringSlice` keeps the source text alive. Call `accent.to_string()` to view the same bytes as a string or `accent.to_owned()` to keep just the selection.
 
 Strings and slices support `contains`, `starts_with`, `ends_with` and `split(on: separator)`. `find` returns an [optional](#optionals-and-errors) byte offset measured from the start of the text you searched. Use `Bytes` for binary data.
+
+### Runes and byte order
+
+The following APIs are **unstable**. Use `runes()` when you only need the scalar values. Use `rune_indices()` to get each rune’s starting byte offset as well. Both return sequences and work on strings and slices. The first rune in a slice starts at zero.
+
+<!-- example: basics.voyd#runes -->
+```voyd
+test "positions within a slice"
+  let word = "a café".slice(runes: 2, len: 4)
+  let accents = word.rune_indices().filter((pair) => pair.1 > 127)
+  assert(accents == [(3, 233)])
+  var bytes = ByteBuffer()
+  for rune in word.runes():
+    assert(bytes.push_rune(rune) is Ok)
+  assert(bytes.as_bytes() == word.to_bytes())
+```
+
+`push_rune` appends the UTF-8 encoding of a scalar. A surrogate or an integer outside 0 through `0x10ffff` gives `Err` with the rejected value and leaves the buffer unchanged.
+
+Strings, slices and `Bytes` have a `compare` method. Its result is `Less`, `Equal` or `Greater`. Text comparison uses unsigned UTF-8 bytes, with a shorter prefix first. It does no normalization or locale-specific sorting.
+
+<!-- example: basics.voyd#ordering -->
+```voyd
+use std::order::Ordering
+
+test "sort names by their encoded bytes"
+  let names = ["é", "z", "A", "élan"]
+  let sorted = names.sorted(by: (a, b) => a.compare(b) is Less)
+  assert(sorted == ["A", "z", "é", "élan"])
+```
+
+### Parsing numbers
+
+On a string or slice, use `parse_i32` or `parse_i64` for signed integers. The unsigned and floating-point parsers and the shared `std::string::ParseNumberError` are **unstable**. Each parser consumes the whole input. Call `trimmed()` first to discard surrounding ASCII whitespace.
+
+<!-- example: basics.voyd#parsing -->
+```voyd
+test "read a port and a duration"
+  let port = "1F90".parse_u32(radix: 16) ?? 0u32
+  let seconds = " 2.5e-3 ".trimmed().parse_f64() ?? 0.0
+  assert(port == 8080u32 and seconds == 0.0025)
+  match "12ms".parse_u64()
+    Err { error }: assert(error.index == 2)
+    Ok: panic("Unexpected unit")
+```
+
+Integer bases run from 2 through 36 and default to 10. A leading `+` is allowed. Only signed parsers accept `-`. Omit base prefixes and digit separators. `parse_f32` and `parse_f64` accept decimal digits with an optional sign, point and exponent. Both `.5` and `1.` work. An exponent needs digits. Overflow and nonfinite inputs are errors. The error index is a UTF-8 byte offset within the supplied text. It can equal the input length.
 
 ## Control flow
 
@@ -2213,17 +2262,18 @@ A closed row lists the capabilities the function may require. An open row permit
 ### Naming a group of effects
 
 Use `&` to combine traits in a type alias. In an effect row, the compiler
-expands the alias into its individual traits. For example, `fs::Fs` already
-combines `fs::Read` and `fs::Write`. Add diagnostics to name the requirements
-shared by several publishing functions.
+expands the alias into its individual traits. For example, `fs::Fs` combines
+`fs::Read`, `fs::Write`, `fs::ReadAt` and `fs::Append`. Add diagnostics to
+name the requirements shared by several publishing functions.
 
 <!-- example: clock.voyd#groups -->
 ```voyd
 use std::fs
+use std::io
 
 type BuildEffects = fs::Fs & output::Stderr
 
-pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+pub fn publish(text: String): BuildEffects -> Result<Unit, io::IoError>
   fs::create_dir("dist")?
   let title = fs::read_string("title.txt")?
   fs::write("dist/page.txt", title + text)?
@@ -2517,7 +2567,7 @@ The first lookup for each word returns `None`, so the count starts at zero. A wr
 
 ### Arrays and dictionaries
 
-Use `Array<i32>(capacity: 100)` or `Dict<String, i32>(capacity: 100)` to reserve room for an estimated count. Both start empty and can grow. A `Set<T>` holds distinct elements. A `Deque<T>` supports adding and removing elements at either end. `FixedArray<T>` provides fixed-length storage for low-level code and supports indexed reads, copying ranges and iteration.
+Use `Array<i32>(capacity: 100)` or `Dict<String, i32>(capacity: 100)` to reserve room for an estimated count. Both start empty and can grow. A `Set<T>` holds distinct elements. Import `std::deque::Deque` to add and remove elements at either end. Import `std::fixed_array::FixedArray` for fixed-length storage with indexed reads, range copies and iteration.
 
 An array literal takes its element type from its entries or its context. An empty literal can use the array type of another `match` arm, `if` branch, return value or sibling array entry, in either order. For example, `[[], [1]]` has type `Array<Array<i32>>`. If every alternative is empty, supply a type such as `let names: Array<String> = []`. Structural entries with different fields need a common compatible shape. Supply it explicitly when inference cannot determine one.
 
@@ -2637,7 +2687,7 @@ trait Iterator<T>
   fn next(~self): () -> Optional<T>
 ```
 
-Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
+Both traits provide `each`, `collect`, `find`, `position`, `any`, `all`, `filter_map` and `reduce_into`. The **unstable** defaults for `map` and `filter` return arrays immediately. `reduce(seed, combine)` folds from left to right and returns the seed for empty input. `each` calls a `fn(T) -> void` callback once per item in traversal order, forwards its effects and returns `void`. Sequence operations start a fresh traversal. Iterator operations require a writable cursor and consume only as far as needed. `position` counts from the start of that operation. `reduce_into` lends one writable copy of the seed to each step and returns the final value.
 
 `Array.extend` accepts any sequence. `enumerate`, `zip` and `chunk` produce arrays immediately. `lazy_enumerate`, `lazy_zip`, `lazy_chunk`, `Dict.lazy_keys` and `Dict.lazy_values` retain a snapshot and produce items on demand. Both forms of zip stop at the shorter input. Both forms of chunk keep a partial final group.
 
@@ -2744,7 +2794,7 @@ Tasks cooperate on one event loop. A task can wait while other tasks run. `task:
 <!-- example: task.voyd#status -->
 ```voyd
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 
 fn status(): task::TaskRuntime -> String
   let child = task::spawn(() => "ready")
@@ -2760,7 +2810,27 @@ Use `task::cancel(child)` to request cancellation and `task::yield_now()` to giv
 
 ## Standard library
 
-The **prelude** is a set of automatic imports. Browse the [standard library API](/std/) for signatures and module paths. For example, you can use `Array`, `Dict`, `Optional`, `Result`, `Ref`, `print` and `assert` directly. Import other modules by their `std::` path. See [Paths and imports](#paths-and-imports) for selective imports and `#!no_prelude`.
+The **prelude** is a set of automatic imports. Browse the [standard library API](/api/) for signatures and module paths. For example, you can use `Array`, `Dict`, `Optional`, `Result`, `Ref`, `print` and `assert` directly. Import other modules by their `std::` path. See [Paths and imports](#paths-and-imports) for selective imports and `#!no_prelude`.
+
+### Mathematics
+
+Import `std::math` for arithmetic helpers. `min`, `max` and `clamp` work at all six numeric widths. `gcd` accepts each integer type. The unsigned overloads, new `gcd` widths, `tau`, `is_infinite`, `f32` interpolation and elementary functions are **unstable**. An unstable API may change between releases.
+
+<!-- example: basics.voyd#math -->
+```voyd
+use std::math
+
+test "measure a vector"
+  let x = 3.0
+  let y = 4.0
+  let radius = math::hypot(x, y)
+  let angle = math::atan2(y, x)
+  assert(radius == 5.0)
+  assert(math::abs(radius * math::sin(angle) - y) < 1e-12)
+  assert(math::clamp(300u32, min: 0u32, max: 255u32) == 255u32)
+```
+
+Angles are in radians. `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `hypot`, `pow`, `exp`, `exp2`, `ln`, `log2`, `log10` and `log(value, base: b)` accept `f32` or `f64` and return the same type. Compare approximate results with a tolerance. Check `math::is_finite(value)` when a domain error or overflow matters.
 
 ### Reading a line
 
@@ -2783,7 +2853,32 @@ Save the program as `hello.voyd`. Run `node apps/cli/bin/vt.js run --grant input
 
 Import `use std::log` for structured logging. With `--grant log`, the CLI writes records to stderr. Set `--log-level` to `debug`, `info` (default), `warn` or `error` to choose the lowest severity to include. Direct stderr writes need their own `--grant stderr`.
 
-With `--grant process.exit`, `exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+After `use std::process` and with `--grant process.exit`, `process::exit(2)` ends the invocation with status 2. The function returns `never`. An exit from a child also cancels the rest of the run and waits for [cleanup](#cleanup-during-cancellation). Returning `2` from `main` prints the value and completes successfully.
+
+### Streaming bytes
+
+The **unstable** `std::io` module connects byte readers to byte writers. Read in chunks to limit how much data you hold at once. Here `header` reads exactly eight bytes from a file. The test copies a prefix into a buffer without touching the filesystem.
+
+<!-- example: basics.voyd#stream -->
+```voyd
+use std::fs
+use std::io
+use std::io::ByteReader
+
+fn header(path: String): fs::ReadAt -> Result<Bytes, io::IoError>
+  fs::Reader(path).read_exact(8)
+
+test "copy one record at a time"
+  let source = io::Cursor("one-two".to_bytes())
+  let dest = io::Buffer()
+  let count = io::copy(source, to: dest, limit: 3i64) ?? 0i64
+  assert(count == 3i64 and dest.as_bytes() == "one".to_bytes())
+  assert((source.read_exact(4) ?? panic("Short input")) == "-two".to_bytes())
+```
+
+`read(max: n)` returns a nonempty chunk or `None` at EOF. `read_exact(n)` fails with code `"EOF"` if it runs out of input. For a custom destination implement `io::ByteWriter`. Its `write_all(bytes)` method retries partial writes. `io::copy` returns the number of bytes copied or the first I/O error. A prefix may already have been written.
+
+For a binary pipeline, `io::copy(io::stdin, to: stdout)` needs `io::Stdio` and the two grants `input.bytes` and `output.bytes`. A `void` entry avoids printing an extra return value. `fs::Appender(path)` writes at the end of a file. Each file operation checks the path again. Concurrent changes can affect later reads.
 
 ### Choosing a host service
 
@@ -2791,10 +2886,14 @@ Importing a module makes its names visible. A local [implementation](#installing
 
 | Module | Capability | Example |
 | --- | --- | --- |
+| `std::io` | `ReadStdin` | `io::stdin.read(max: 1024)` |
+| `std::io` | `WriteStdout` | `stdout.write_all(bytes)` |
+| `std::fs` | `ReadAt` | `fs::read_at("data.bin", offset: 0i64, max: 128)` |
+| `std::fs` | `Append` | `fs::append("events.log", text)` |
 | `std::input` | `Input` | `input::read_line()` |
 | `std::output` | `Output` | `print("ready")` |
 | `std::output` | `Stderr` | `print("invalid", to: stderr)` |
-| `std::process` | `Exit` | `exit(2)` |
+| `std::process` | `Exit` | `process::exit(2)` |
 | `std::time` | `Clock` | `time::Instant::now()` |
 | `std::time` | `Sleep` | `time::sleep(250i64)` |
 | `std::fs` | `Read` | `fs::read_string("content/notes.txt")`, `fs::read_dir("content")` |
@@ -2816,6 +2915,8 @@ The first grant lists all immediate entries. The second permits reading matching
 
 | Grant | Scope |
 | --- | --- |
+| `fs.read_at:data.bin` | Read bounded ranges of this file |
+| `fs.append:events.log` | Append to this file or create it |
 | `fs.read:articles/**` | List directories and read files throughout the tree |
 | `fs.create_dir:dist` | Create the output directory in an existing parent |
 | `fs.write_file:dist/*.html` | Create or overwrite direct HTML files |
@@ -2849,8 +2950,9 @@ Use `fs::read_dir` to list a directory. Each `fs::DirEntry` remembers its parent
 <!-- example: static-files/main.voyd -->
 ```voyd
 use std::fs
+use std::io
 
-pub fn main(): fs::Fs -> Result<i32, fs::IoError>
+pub fn main(): fs::Fs -> Result<i32, io::IoError>
   let entries = fs::read_dir("content")?
   fs::create_dir("dist")?
   var pages = 0
@@ -2872,7 +2974,7 @@ voyd run main.voyd --grant fs.read_dir:content --grant 'fs.read_file:content/*.m
   --grant fs.create_dir:dist --grant 'fs.write_file:dist/*.html'
 ```
 
-Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `fs::IoError` to the caller.
+Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `io::IoError` to the caller.
 
 | For `content/notes.md` | Value or result type |
 | --- | --- |
@@ -2882,8 +2984,8 @@ Open `dist/notes.html` to see the result. Listing a directory and reading a file
 | `entry.stem()` | `"notes"` |
 | `entry.extension()` | `".md"` |
 | `entry.is_file`, `entry.is_dir` | `true`, `false` |
-| `entry.read_string()` | `Result<String, fs::IoError>`, with an error for invalid UTF-8 |
-| `entry.read_bytes()` | `Result<Bytes, fs::IoError>` |
+| `entry.read_string()` | `Result<String, io::IoError>`, with an error for invalid UTF-8 |
+| `entry.read_bytes()` | `Result<Bytes, io::IoError>` |
 
 The CLI lists immediate children in UTF-8 byte order. It includes hidden files and excludes `.` and `..`. Both flags are false for symlinks and special files. The host checks access again on each read.
 
@@ -3114,7 +3216,7 @@ A **view** is a function that turns data into a tree of elements and text. Save 
 
 <!-- example: article.voyd#page -->
 ```voyd
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { title: String, text: String }
 
@@ -3130,7 +3232,7 @@ fn page() -> Html
   <main><Article post={post} /></main>
 ```
 
-`use std::vx::all` brings the standard tags into scope. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
+`use pkg::vx::static::all` brings the tags and renderers into scope without loading the application runtime. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
 
 `Html` is the result of building markup. Pass it to `render_static` to validate the tree and escape text and attribute values. Match the `Result` to handle rendering errors.
 
@@ -3166,7 +3268,7 @@ Open the [counter in the playground](/playground/?example=counter) and choose **
 
 <!-- example: counter.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 @derive(Messages)
 union Msg
@@ -3223,7 +3325,7 @@ The playground supplies time and canvas access. In a local project, choose the [
 
 ### Compose markup
 
-Importing `std::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
+Importing `pkg::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
 
 Use an uppercase function name for a component. A parameter labeled `children` receives an array of child nodes. A component without that parameter accepts no children. A self-closing tag passes an empty array when the constructor takes children.
 
@@ -3235,7 +3337,7 @@ Let's build a note picker. The model remembers the current filter and the select
 
 <!-- example: picker.voyd#picker -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, selected: String }
 
@@ -3347,7 +3449,7 @@ The journal builds a `Site` in memory. Each call to `site.add` pairs an output f
 <!-- example: vx-static/journal.voyd#routes -->
 ```voyd
 use src::lib::site::Site
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { slug: String, title: String, date: String, text: String }
 
@@ -3550,7 +3652,7 @@ The model stores the text, the last set of matches and whether a search is in pr
 <!-- example: notes.voyd#app -->
 ```voyd
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -3640,7 +3742,7 @@ The search above is an ordinary function. When several features need a replaceab
 
 <!-- example: notebook.voyd#provider -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 trait Notes
   fn search(self, text: String) -> Array<String>
@@ -3687,8 +3789,8 @@ A subscription describes a source of future messages for the **current** model. 
 
 <!-- example: timer.voyd#tick -->
 ```voyd
-use std::vx::all
-use std::vx::browser::{ Document, element_ref }
+use pkg::vx::all
+use pkg::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
 
@@ -3748,7 +3850,7 @@ Each editor owns a `Draft` and emits `Edit` messages. It uses the same local tas
 <!-- example: editors.voyd#child -->
 ```voyd
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Draft { text: String, preview: String }
 
@@ -3911,8 +4013,8 @@ Build a small notes filter that follows the URL, remembers a preference and rese
 
 <!-- example: browser.voyd#model -->
 ```voyd
-use std::vx::all
-use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+use pkg::vx::all
+use pkg::vx::browser::{ LocationRead, Navigation, Routing, Document,
   StorageRead, StorageWrite, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
@@ -4014,7 +4116,7 @@ An `ElementRef` identifies one element inside the mount. Use `element_ref("headi
 
 Call `after_render` to focus, scroll or select text in a newly created node. Use `perform` instead when the result should change the model. The browser service operations below return `Status`, an alias for `Result<Unit, String>`, unless another result is shown.
 
-| Operation in `std::vx::browser` | Effect |
+| Operation in `pkg::vx::browser` | Effect |
 | --- | --- |
 | `Document::title(text)` | Change the page title. |
 | `Document::focus(target)`, `Document::blur(target)` | Move focus to or away from an element. Use `tabindex={-1}` to focus a heading from code. |
@@ -4032,7 +4134,7 @@ Call `after_render` to focus, scroll or select text in a newly created node. Use
 
 Use `Area::Local {}` for local storage and `Area::Session {}` for session storage. Keys, values, channel names and clipboard contents are strings. Choose a prefix for keys shared by apps on the same origin.
 
-| Operation in `std::vx::browser` | Result |
+| Operation in `pkg::vx::browser` | Result |
 | --- | --- |
 | `StorageRead::read(area, key)` | `Result<Optional<String>, String>`. `Ok` with `None` means the key was absent. |
 | `StorageWrite::write(area, key, value)`, `StorageWrite::remove(area, key)` | `Status`. Also update the local model. Browsers send storage events to other documents. |
@@ -4048,9 +4150,9 @@ A canvas frame is a complete list of drawing operations. Schedule it after the v
 
 <!-- example: canvas.voyd#draw -->
 ```voyd
-use std::vx::all
-use std::vx::browser::element_ref
-use std::vx::canvas::{ CanvasDraw, Draw, draw }
+use pkg::vx::all
+use pkg::vx::browser::element_ref
+use pkg::vx::canvas::{ CanvasDraw, Draw, draw }
 
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }
@@ -4146,7 +4248,7 @@ Open `src/routes.voyd`. Both programs import the same route family.
 
 <!-- example: vx-ssr/routes.voyd -->
 ```voyd
-use std::vx::routing::{ Routes, route }
+use pkg::vx::routing::{ Routes, route }
 
 @derive(Routes)
 pub union Route
@@ -4171,7 +4273,7 @@ A page receives the part of the URL that matched it and the public data its load
 
 <!-- example: vx-ssr/pages/posts.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 use src::routes::{ Route, path }
 
 pub obj Data { titles: Array<String> }
@@ -4193,7 +4295,7 @@ The loader lives beside the page in `src/pages/posts/server/load.voyd`. It reads
 
 <!-- example: vx-ssr/pages/posts/server/load.voyd -->
 ```voyd
-use std::vx::ssr
+use pkg::vx::ssr
 use src::pages::posts::Data
 use src::routes::Route
 
@@ -4209,7 +4311,7 @@ The profile owns an editable draft. Its `Page` arguments are the route variant, 
 
 <!-- example: vx-ssr/pages/profile.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 use src::routes::{ Route, path }
 
 pub obj Data { bio: String }
@@ -4272,7 +4374,7 @@ pub fn site(): () -> ssr::Site<Route, PageData>
     .layout(shell, status: status)
 ```
 
-`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `std::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
+`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `pkg::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
 
 For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages.add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
 
@@ -4326,7 +4428,7 @@ The server calls `site().snapshot(doc)` to produce the initial tree without list
 
 <!-- example: vx-ssr/browser.voyd -->
 ```voyd
-use std::vx::ssr
+use pkg::vx::ssr
 use src::site::{ PageData, site }
 
 @capability(id: "app.pages")
@@ -4397,7 +4499,7 @@ pub obj Seed { query: String, results: Array<String> }
 fn restored(seed: Seed) -> Model
   Model { query: seed.query, results: seed.results, pending: false }
 
-pub fn page(seed: Seed) -> portable::Html<void>
+pub fn page(seed: Seed) -> tree::Html<void>
   portable::snapshot(view(restored(seed)))
 
 pub fn restore(seed: Seed): (AppRuntime, time::Sleep) -> void
@@ -4455,7 +4557,7 @@ Deploy the contents of `dist/` together. Serve `.wasm` files as `application/was
 
 Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications](#vx-applications) for the update cycle and [VX browser services](#vx-browser-services) for complete browser examples.
 
-`use std::vx::all` imports the names below. The module names let you reach related operations, such as `sub::every`, without importing each function. For a static page with explicit imports, `use std::vx::{ Html, markup, render_document }` supplies the tree type, the [markup provider](#markup-providers) and the document renderer.
+`use pkg::vx::all` imports the names below. The module names let you reach related operations, such as `sub::every`, without importing each function. For a static page with explicit imports, `use pkg::vx::static::{ Html, markup, render_document }` supplies the tree type, the [markup provider](#markup-providers) and the document renderer.
 
 | Area | Names in scope |
 | --- | --- |
@@ -4466,6 +4568,8 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 
 | Module | Use it for |
 | --- | --- |
+| `static` | HTML, event types, CSS helpers and pure rendering. |
+| `tree` | Serializable trees with a message type chosen by the caller. |
 | `markup` | [Tags and attributes](#elements-and-attributes), [document elements](#document-elements), child conversions and tree helpers |
 | `routing`, `ssr` | [Routes, pages, loaders, API calls and hydration](#serve-interactive-pages) |
 | `css` | [Classes and inline styles](#compute-attributes) |
@@ -4483,7 +4587,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 | `@voyd-lang/vx-dom/host` | [Implement a UI host](#implement-a-ui-host) |
 | `@voyd-lang/vx-dom/server` | [Server output](#server-output) |
 
-The [standard library index](/std/) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
+The [VX API index](/api/index.pkg.vx.html) has full declarations. The `static` and `tree` modules are **unstable**. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
 
 ### HTML trees
 
@@ -4494,7 +4598,7 @@ The [standard library index](/std/) has full declarations. The tables use `M` fo
 | `markup::DocumentAttrs` | Fields specific to [document elements](#document-elements). Markup accepts them directly, as in `<html lang="en">`. |
 | `markup::child(value) -> Html` | Convert a `String`, `bool`, `i32`, `i64`, `u32`, `u64`, `f32` or `f64` to text. An `Array<Html>` becomes a fragment. Markup calls this automatically. |
 | `fragment(children: Array<Html>) -> Html` | Group siblings without adding a wrapper element. An empty array renders nothing. |
-| `portable::snapshot(tree) -> portable::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
+| `portable::snapshot(tree) -> tree::Html<void>` | Produce a data-only copy for an external renderer or hydration. |
 | `markup::static_html(tree) -> Optional<markup::StaticTree>` | Return `None` if any listener exists. A handler that posts nothing still counts. |
 | `content.embed() -> Html` | Reuse a checked `markup::StaticTree` in another view. |
 | `markup::without_events(tree) -> Html` | Explicitly discard all listeners, including live bindings, for a static projection. |
@@ -4590,7 +4694,7 @@ Use `charset="utf-8"` at most once. Other `meta` tags need `content` and one of 
 
 Supply one relationship and a nonempty `href` on a `link`. Images and document links accept relative or HTTP(S) URLs. Only the exact empty icon `<link rel="icon" href="data:," />` can use a data URL. Ordinary anchors also accept `mailto:` and `tel:`. Choose trusted stylesheet URLs. Escaping a URL cannot establish trust in a remote resource.
 
-Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML. Existing Wasm artifacts that call `voyd.std.vx.render` still need the `vx` grant until recompiled.
+Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML.
 
 ### Controls and events
 
@@ -4623,7 +4727,7 @@ The following events have their own element lists.
 
 ### Event handlers
 
-A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `std::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
+A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `pkg::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
 
 | Operation | When to use it |
 | --- | --- |
@@ -4752,7 +4856,7 @@ fn list_item(id: String) -> Html
 
 ### Drawing commands
 
-Import `std::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
+Import `pkg::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
 
 Each entry below names a `Draw` variant followed by its fields. Use `Draw::Save {}` for a variant with no fields. Numbers are finite `f64` values. Angles are in radians. Text, color, cap, join, mode, font, align and baseline are strings.
 
@@ -4826,9 +4930,8 @@ Keep platform services separate. For example, a picker that emits `Pick` and `Se
 
 Use a portable frame for a server-driven UI or an existing JavaScript-owned model. It contains `{ version: 1, root }` with a tree of data. The browser can dispatch messages to the server or call separate exported Voyd functions. Each export call has its own run. Use a [managed mount](#browser-runtime) when tasks or closures need to survive a redraw.
 
-For a JavaScript-owned model, export `portable::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. `portable::map_html<A, B>` transforms the stored data immediately. Use `portable::transform_html<A, B>` to return `Some` for a new payload or `None` to drop that listener. Each `portable::VxEvent<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
+For a JavaScript-owned model, export `tree::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. The unstable `view.map_messages(transform)` converts each message immediately. Use `view.filter_map_messages(convert)` to return `Some` for a new payload or `None` to drop that listener. Each `tree::Listener<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
 
-The legacy `portable::VxRenderer` effect accepts a JSON tree through `voyd.std.vx.render`. Use [`render_static`](#html-trees) for new Voyd programs.
 
 With `withEvent: true` the JavaScript adapter calls an exported `update(model, msg, input: portable::Input)`. The third argument contains `event: String`, `value: String` and `checked: bool`. Missing values default to `""` and `false`. The managed `run` API always passes two arguments to `update`.
 

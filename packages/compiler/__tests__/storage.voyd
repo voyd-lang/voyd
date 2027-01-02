@@ -1,3 +1,4 @@
+use std::deque::Deque
 use std::meta::shape_of
 use std::traits::Hasher
 

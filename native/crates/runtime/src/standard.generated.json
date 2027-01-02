@@ -27,6 +27,125 @@
       }
     },
     {
+      "id": "voyd.std.input.read_bytes",
+      "effect": "voyd.std.input.bytes",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "i32"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "bytes"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.output.write_bytes",
+      "effect": "voyd.std.output.bytes",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "bytes"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "i32"
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "id": "voyd.std.output.write",
       "effect": "voyd.std.output",
       "mode": "tail",
@@ -1613,12 +1732,18 @@
       }
     },
     {
-      "id": "voyd.std.vx.render",
-      "effect": "voyd.std.vx",
+      "id": "voyd.std.fs.read_at",
+      "effect": "voyd.std.fs.range",
       "mode": "tail",
       "params": [
         {
           "kind": "string"
+        },
+        {
+          "kind": "i64"
+        },
+        {
+          "kind": "i32"
         }
       ],
       "result": {
@@ -1630,7 +1755,24 @@
               {
                 "name": "value",
                 "schema": {
-                  "kind": "string"
+                  "kind": "union",
+                  "variants": [
+                    {
+                      "name": "Some",
+                      "fields": [
+                        {
+                          "name": "value",
+                          "schema": {
+                            "kind": "bytes"
+                          }
+                        }
+                      ]
+                    },
+                    {
+                      "name": "None",
+                      "fields": []
+                    }
+                  ]
                 }
               }
             ]
@@ -1641,7 +1783,76 @@
               {
                 "name": "error",
                 "schema": {
-                  "kind": "string"
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voyd.std.fs.append",
+      "effect": "voyd.std.fs.appender",
+      "mode": "tail",
+      "params": [
+        {
+          "kind": "string"
+        },
+        {
+          "kind": "bytes"
+        }
+      ],
+      "result": {
+        "kind": "union",
+        "variants": [
+          {
+            "name": "Ok",
+            "fields": [
+              {
+                "name": "value",
+                "schema": {
+                  "kind": "record",
+                  "fields": []
+                }
+              }
+            ]
+          },
+          {
+            "name": "Err",
+            "fields": [
+              {
+                "name": "error",
+                "schema": {
+                  "kind": "record",
+                  "fields": [
+                    {
+                      "name": "code",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    },
+                    {
+                      "name": "message",
+                      "schema": {
+                        "kind": "string"
+                      }
+                    }
+                  ]
                 }
               }
             ]
@@ -3614,6 +3825,36 @@
       "directory": false
     },
     {
+      "id": "voyd.std.input.read_bytes",
+      "names": [
+        "input.bytes",
+        "input.read_bytes",
+        "voyd.std.input.bytes",
+        "voyd.std.input.read_bytes"
+      ],
+      "operations": [
+        "voyd.std.input.read_bytes"
+      ],
+      "capabilities": [],
+      "request": false,
+      "directory": false
+    },
+    {
+      "id": "voyd.std.output.write_bytes",
+      "names": [
+        "output.bytes",
+        "output.write_bytes",
+        "voyd.std.output.bytes",
+        "voyd.std.output.write_bytes"
+      ],
+      "operations": [
+        "voyd.std.output.write_bytes"
+      ],
+      "capabilities": [],
+      "request": false,
+      "directory": false
+    },
+    {
       "id": "voyd.std.output.write",
       "names": [
         "output",
@@ -3674,21 +3915,6 @@
       "directory": false
     },
     {
-      "id": "voyd.std.vx.render",
-      "names": [
-        "vx.render",
-        "voyd.std.vx.render",
-        "vx",
-        "voyd.std.vx"
-      ],
-      "operations": [
-        "voyd.std.vx.render"
-      ],
-      "capabilities": [],
-      "request": true,
-      "directory": false
-    },
-    {
       "id": "voyd.std.fs.read",
       "names": [
         "fs.read_file",
@@ -3709,6 +3935,32 @@
       ],
       "operations": [
         "voyd.std.fs.write"
+      ],
+      "capabilities": [],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.read_at",
+      "names": [
+        "fs.read_at",
+        "voyd.std.fs.read_at"
+      ],
+      "operations": [
+        "voyd.std.fs.read_at"
+      ],
+      "capabilities": [],
+      "request": false,
+      "directory": true
+    },
+    {
+      "id": "voyd.std.fs.append",
+      "names": [
+        "fs.append",
+        "voyd.std.fs.append"
+      ],
+      "operations": [
+        "voyd.std.fs.append"
       ],
       "capabilities": [],
       "request": false,
@@ -3787,10 +4039,12 @@
       ],
       "operations": [
         "voyd.std.fs.read",
-        "voyd.std.fs.read_dir"
+        "voyd.std.fs.read_dir",
+        "voyd.std.fs.read_at"
       ],
       "capabilities": [
-        "voyd.std.fs.reader"
+        "voyd.std.fs.reader",
+        "voyd.std.fs.range"
       ],
       "request": false,
       "directory": true
@@ -3806,10 +4060,12 @@
         "voyd.std.fs.create_dir",
         "voyd.std.fs.remove_file",
         "voyd.std.fs.remove_dir",
-        "voyd.std.fs.rename"
+        "voyd.std.fs.rename",
+        "voyd.std.fs.append"
       ],
       "capabilities": [
-        "voyd.std.fs.writer"
+        "voyd.std.fs.writer",
+        "voyd.std.fs.appender"
       ],
       "request": false,
       "directory": true
@@ -3823,15 +4079,19 @@
       "operations": [
         "voyd.std.fs.read",
         "voyd.std.fs.read_dir",
+        "voyd.std.fs.read_at",
         "voyd.std.fs.write",
         "voyd.std.fs.create_dir",
         "voyd.std.fs.remove_file",
         "voyd.std.fs.remove_dir",
-        "voyd.std.fs.rename"
+        "voyd.std.fs.rename",
+        "voyd.std.fs.append"
       ],
       "capabilities": [
         "voyd.std.fs.reader",
-        "voyd.std.fs.writer"
+        "voyd.std.fs.range",
+        "voyd.std.fs.writer",
+        "voyd.std.fs.appender"
       ],
       "request": false,
       "directory": true

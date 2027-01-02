@@ -5819,6 +5819,15 @@
           }
         },
         {
+          "id": "runtime.unsigned.float-bits",
+          "title": "IEEE floating-point bit casts preserve signs, subnormals and full-width magnitudes",
+          "entryName": "float_bits",
+          "expect": {
+            "kind": "equals",
+            "value": true
+          }
+        },
+        {
           "id": "runtime.unsigned.containers",
           "title": "collections, display and reflection retain unsigned type identity",
           "entryName": "containers",

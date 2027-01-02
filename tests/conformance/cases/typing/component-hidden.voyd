@@ -1,8 +1,8 @@
-use std::vx::all
+use pkg::vx::all
 use self::parts::all
 
 mod parts
-  use std::vx::all
+  use pkg::vx::all
   fn Secret() -> Html = <p>Private</p>
 
 pub fn main() -> Html = <Secret />

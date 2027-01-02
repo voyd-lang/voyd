@@ -1,3 +1,5 @@
+use std::fixed_array::FixedArray
+
 fn accept_fractions(bounds: Range<f64>) -> i32
   9
 

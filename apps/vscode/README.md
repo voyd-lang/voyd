@@ -21,7 +21,7 @@ fn tick(): (Clock) -> i64
 - Delete `now()` and request a completion after `Clock::`. Type a period after
   a local variable to see visible fields and methods.
 - Type `IoE` in a return type and select `IoError` to add
-  `use std::fs::IoError`. For a missing name, **Quick Fix…** also offers
+  `use std::io::IoError`. For a missing name, **Quick Fix…** also offers
   imports from bundled libraries and sibling modules.
 - Remove `: (Clock)` from `tick`. With the cursor in the function, choose
   **Refactor… → Make inferred effects explicit** to put it back. The same

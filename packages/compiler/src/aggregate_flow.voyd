@@ -1,6 +1,7 @@
 //! Connect each record expression to its producers and consumers.
 //! All members of a connected component must agree on one representation,
 //! including loop back edges, branch joins and mutually recursive calls.
+use std::number::bit_or
 use src::aggregate_sources::{ Sources, AggregateUses, constructor, field_equality }
 use src::kinds::{ InstructionKind, TypeKind }
 use src::types::{ TypeDescriptor, field_index }

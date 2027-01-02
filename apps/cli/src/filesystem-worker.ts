@@ -12,6 +12,7 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
+  readSync,
   readdirSync,
   renameSync,
   rmdirSync,
@@ -24,8 +25,9 @@ import {
 export type Request = { root: string } & (
   | { op: "create" | "list" }
   | { op: "read"; name: string }
+  | { op: "read_at"; name: string; offset: bigint; max: number }
   | { op: "remove_file" | "remove_dir"; name: string }
-  | { op: "write"; name: string; bytes: Uint8Array }
+  | { op: "write" | "append"; name: string; bytes: Uint8Array }
   | { op: "rename"; name: string; to: string }
 );
 export type Response = { value: unknown } | { code: string };
@@ -115,11 +117,15 @@ function perform(input: Request) {
     case "create":
       break;
     case "read":
+    case "read_at":
+    case "append":
     case "write": {
-      const write = input.op === "write";
+      const write = input.op === "write" || input.op === "append";
       file(input.name, write);
       const mode = write
-        ? constants.O_WRONLY | constants.O_CREAT
+        ? constants.O_WRONLY |
+          constants.O_CREAT |
+          (input.op === "append" ? constants.O_APPEND : 0)
         : constants.O_RDONLY;
       const fd = openSync(
         input.name,
@@ -129,7 +135,17 @@ function perform(input: Request) {
         // Never truncate before checking the opened file.
         regular(fstatSync(fd));
         if (input.op === "read") return new Uint8Array(readFileSync(fd));
-        ftruncateSync(fd);
+        if (input.op === "read_at") {
+          if (input.offset < 0n || input.max <= 0) fail("EINVAL");
+          if (input.offset >= fstatSync(fd, { bigint: true }).size)
+            return { $variant: "None" };
+          const bytes = new Uint8Array(Math.min(input.max, 65536));
+          const n = readSync(fd, bytes, 0, bytes.length, input.offset);
+          return n === 0
+            ? { $variant: "None" }
+            : { $variant: "Some", value: bytes.slice(0, n) };
+        }
+        if (input.op === "write") ftruncateSync(fd);
         writeFileSync(fd, input.bytes);
       } finally {
         closeSync(fd);

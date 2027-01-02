@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 // Application names stay available even when the derive uses Post and post.
 obj Post { title: String }
@@ -21,6 +21,27 @@ test "a derived sender posts each variant to the active destination"
       Clear: titles.update((~items) => items.push("clear"))
     tail()
   assert(titles.get().join(separator: ",") == "Tides,clear")
+
+test "mapping a data tree keeps keyed children and filters only the chosen listeners"
+  let first = portable::on<i32>(<button key="a">Open</button>, event: "click", message: 1)
+  let second = portable::on<i32>(<button key="b">Close</button>, event: "click", message: 2)
+  let group: tree::Html<i32> = tree::Html::Fragment { children: [first, second] }
+  let updated = group.map_messages((n) => n + 1).filter_map_messages<String> do(n):
+    if n == 2: Some { value: "open" } else: None {}
+  match updated
+    tree::Html::Fragment { children }:
+      assert(children.len() == 2)
+      match children.at(0)
+        tree::Html::Element { key, events }:
+          assert(key == Some { value: "a" })
+          assert(events == [tree::Listener<String> { event: "click", message: "open" }])
+        else: panic("Lost the first button")
+      match children.at(1)
+        tree::Html::Element { key, events }:
+          assert(key == Some { value: "b" })
+          assert(events.is_empty())
+        else: panic("Lost the second button")
+    else: panic("Lost the fragment")
 
 fn page(metadata: Html) -> Html
   <html><head><title>Page</title>{metadata}</head><body /></html>
@@ -94,7 +115,7 @@ test "static rendering bounds nesting and keeps the original listener check"
     nested = fragment([nested])
   assert(render_static(nested) is Err)
 
-use std::vx::routing::{ Routes, route }
+use pkg::vx::routing::{ Routes, route }
 
 @derive(Routes)
 pub union TestRoute

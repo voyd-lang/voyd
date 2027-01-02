@@ -1,8 +1,8 @@
-use std::vx::all
+use pkg::vx::all
 use self::parts::{ Heading as Title, Panel }
 
 mod parts
-  use std::vx::all
+  use pkg::vx::all
   pub type View = Html
 
   pub fn Heading({ title: String }) -> View

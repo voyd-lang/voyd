@@ -128,7 +128,7 @@ The default address is `127.0.0.1:5173`. Set persistent defaults in the `server`
 In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA and SSR starters also scan their HTML entry points. The SSR stylesheet lives in `client/`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 pub fn story(title: String, text: String) -> Html
   <article class="prose prose-lg mx-auto px-6">
@@ -145,12 +145,13 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 
 | Selector | Access |
 | --- | --- |
-| `output` | Write to standard output. |
+| `output` | Write text to standard output. |
+| `output.bytes` | Unstable. Write raw bytes to stdout. Unavailable in HTTP requests. |
 | `stderr` | Write text directly to standard error. |
 | `log` | Send structured application logs to standard error. |
 | `process.exit` | End this program with a status code. Unavailable in HTTP requests. |
-| `vx.render` | Legacy `voyd.std.vx.render` requests from previously compiled programs. Pure `render_static` and `render_document` need no grants. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
+| `input.bytes` | Unstable. Read [bounded binary chunks](../../packages/std/README.md#streaming-bytes) from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time.clock` | Read the monotonic and system clocks. |
 | `time` | Both clock readings and sleep. |
@@ -163,13 +164,15 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `auth.passkey`, `auth.oidc` | Provide WebAuthn or request-local OpenID Connect operations. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
-| `fs.read:content` | List `content` and read its immediate files. |
+| `fs.read_at:input.bin` | Unstable. Read bounded ranges of this file. |
+| `fs.read:content` | List `content` and read whole files or ranges of its immediate files. |
 | `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
 | `fs.write_file:dist/*.html` | Create or overwrite matching files. |
+| `fs.append:dist/log` | Unstable. Create this file or append to it without replacing its contents. |
 | `fs.remove_file:dist/*.html` | Remove matching regular files. |
 | `fs.remove_dir:dist/cache` | Remove this directory if empty. |
 | `fs.rename:dist/*` | Move or replace regular files between matching names in the same directory. |
-| `fs.write:dist` | Create `dist` and write, rename or remove direct children. Includes empty child directory removal. |
+| `fs.write:dist` | Create `dist` and write, append to, rename or remove direct children. Includes empty child directory removal. |
 | `fs:dist` | Both `fs.read:dist` and `fs.write:dist`. |
 | `external:example:catalog/items@1::count` | One method with an empty capability row. |
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |
@@ -232,7 +235,7 @@ The first call prints `Ready` on stdout and two log records on stderr. The secon
 
 `--log-level` selects the minimum severity in ascending order of `debug`, `info` (default), `warn` and `error`. It works with inline grants or a grants file. Filtering applies only to logs. Each retained record is one write like `[warn] Using defaults` followed by a line feed. Granting `log` gives no direct stream access.
 
-`exit(code)` requests cooperative shutdown. The CLI waits for cleanup, prints no return value or panic for the exit, and uses the low eight bits as the process status. Use 0–255 for portable statuses. An ordinary integer returned by `main` is still printed with a successful status. In a test, even `exit(0)` fails the case because the test body did not finish.
+`process::exit(code)` requests cooperative shutdown. The CLI waits for cleanup, prints no return value or panic for the exit, and uses the low eight bits as the process status. Use 0–255 for portable statuses. An ordinary integer returned by `main` is still printed with a successful status. In a test, even `exit(0)` fails the case because the test body did not finish.
 
 ### Scoped file access
 
@@ -354,7 +357,7 @@ The listener defaults to loopback and the application's port. Use `--port 0` for
 
 Startup uses `--grant`. Requests use `--request-grant` and begin with fresh limits. Neither scope inherits authority from the other. Unhandled requests return a generic 500 and the host reports the cause locally.
 
-- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts UTF-8 bytes in stdout, stderr and log messages before filtering. Host-added log labels and line feeds are excluded. Each test has its own budget.
+- `--max-tasks` counts child and detached tasks created over a run. `--max-output-bytes` counts binary output plus UTF-8 bytes in stdout, stderr and log messages before filtering. Host-added log labels and line feeds are excluded. Each test has its own budget.
 - Use `--request-max-tasks` and `--request-max-output-bytes` for individual requests.
 - `--timeout-ms` sets a deadline per run or test, including synchronous guest loops. Node uses a worker. The native runner terminates the invocation process. HTTP listeners and callbacks do not support deadlines.
 

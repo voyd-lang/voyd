@@ -1,7 +1,7 @@
 # Voyd website
 
 The site builds language documentation from `@voyd-lang/reference`, an API
-index from the standard library and an in-browser editor using the same
+index for the standard library, VX and web and an in-browser editor using the same
 Voyd grammar as the VS Code extension.
 
 ## Run from a checkout
@@ -66,7 +66,7 @@ npm -w voyd.dev start
 
 The build prerenders the routes to `apps/site/build/client`. Set
 `GITHUB_PAGES_BASE_PATH` to the URL prefix when building for a project site.
-The development server and build both generate `/std/` with the Voyd CLI.
+The development server and build both [generate `/api/`](scripts/build-api.mjs) from public imports of the bundled libraries.
 The test suite exercises the compiler worker protocol and bundled examples
 through the browser SDK. The opt-in browser check serves the compiled site on
 loopback and starts an isolated headless Chrome session. Set `VOYD_BROWSER`

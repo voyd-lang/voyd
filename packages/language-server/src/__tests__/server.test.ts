@@ -98,7 +98,7 @@ it("publishes versioned diagnostics, clears them on an incremental edit and answ
       }),
     ).toMatchObject([{ label: "now" }]);
     const view = [
-      "use std::vx::all",
+      "use pkg::vx::all",
       "fn card() -> Html",
       "  <main><button dis",
     ];

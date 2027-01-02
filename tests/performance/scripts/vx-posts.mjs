@@ -1,5 +1,3 @@
-import assert from "node:assert/strict";
-
 export function withPosts(source, pages) {
   return pages === 3
     ? source
@@ -13,17 +11,4 @@ export function withPosts(source, pages) {
 
 `,
       );
-}
-
-// Only the old shell adds indentation. Keep every byte of the VX body.
-export function compactShell(html) {
-  const start = html.indexOf("<main ");
-  const end = html.lastIndexOf("</main>") + 7;
-  assert(start > 0 && end > start);
-  const compact = (part) => part.replace(/\n */g, "");
-  return (
-    compact(html.slice(0, start)) +
-    html.slice(start, end) +
-    compact(html.slice(end))
-  );
 }

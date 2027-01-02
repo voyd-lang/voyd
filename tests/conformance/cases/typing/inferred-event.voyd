@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 fn Save() = <button on_click={() => messages::post<String>("save")}>Save</button>
 

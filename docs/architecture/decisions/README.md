@@ -4,6 +4,7 @@ Start with the [language reference](../../../packages/reference/docs/language.md
 
 | Decision | What it protects |
 | --- | --- |
+| [Standard library scope](std-scope.md) | Prelude, explicit imports, shared contracts and package boundaries |
 | [Declarative implementation templates](derivations.md) | Structural queries, scope, bounded expansion and bootstrap compatibility |
 | [Type checking and call resolution](typing.md) | Overload selection, generic specialization, snapshots and editor queries |
 | [Effect inference and exclusive access](effects.md) | Callback requirements, handler paths, loans and child tasks |

@@ -51,7 +51,7 @@ export function prepareResponse({
   const canonical = (key: string) => types[key]?.canonical ?? key;
   const type = canonical(shape);
   const info = types[shape];
-  // Unions flatten, so a route returning portable::Html<Msg> | Response presents
+  // Unions flatten, so a route returning tree::Html<Msg> | Response presents
   // the three nominal HTML variants alongside Response. Project the actual
   // variant's data, then restore the VX discriminator at the view boundary.
   const alternatives = info?.variants ?? [shape];
@@ -64,7 +64,7 @@ export function prepareResponse({
     if (id === "void") continue;
     const result = planFor(types, key);
     readsUserData ||= hasCustomConversion(result);
-    if (id.startsWith("Html::") && result.kind === "record") {
+    if (id.startsWith("pkg::vx::tree::Html::") && result.kind === "record") {
       views.set(id, types[id].name);
       content["text/html"] ??= { schema: { type: "string" } };
     } else if (id === "String") add("text/plain", { type: "string" });

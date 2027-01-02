@@ -1,10 +1,10 @@
 //! Typed server-rendered pages and interactive navigation.
 //! A document contains only the public data for the matched branch.
 use std::time
-use std::vx::all
-use std::vx::browser::{ Api, ApiRead, ApiWrite }
-use std::vx::events::map_page
-use std::vx::routing::RouteParser
+use pkg::vx::all
+use pkg::vx::browser::{ Api, ApiRead, ApiWrite }
+use pkg::vx::delivery::map_page
+use pkg::vx::routing::RouteParser
 use std::json
 
 pub obj Param { name: String, value: String }
@@ -327,7 +327,7 @@ impl<T, S> Site<T, S>
             else: body
 
   /// Produce public, listener-free markup with the same layout as the first frame.
-  fn snapshot(self, seed: PageDocument<S>) -> portable::Html<void>
+  fn snapshot(self, seed: PageDocument<S>) -> tree::Html<void>
     if not self.valid(seed):
       return portable::snapshot(<p role="alert">Unexpected page response</p>)
     portable::snapshot(self.view(self.compose(seed, [])))

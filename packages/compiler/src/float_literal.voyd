@@ -1,159 +1,51 @@
-//! Convert the exact source ratio to a positive IEEE-754 bit pattern. A
-//! negative result indicates overflow. The sign is kept separately so a
-//! literal negative zero survives conversion, including after underflow.
-use src::source::{ digit_value, prefix }
+//! Return the positive IEEE 754 magnitude, or -1 on overflow. The sign
+//! travels separately, preserving negative zero even after underflow.
+use std::math::scalar::is_finite
+use std::number::{ bit_or, bits_u32, bits_u64, bits_f64, shift_left }
+use src::source::digit_value
 
 pub fn float_bits(text: String, { narrow: bool }) -> i64
-  let bits = binary64(text)
-  if bits <= 0i64 or not narrow:
-    return bits
-  // The language first rounds to f64, then demotes to f32.
-  let power = to_i32(shift_right_logical(bits, 52)) - 1023
-  if power > 127:
+  let start = if text.starts_with("-"): 1 else: 0
+  let magnitude = text.slice(bytes: start, len: text.byte_len() - start)
+  let radix = literal_radix(magnitude)
+  let wide = if radix == 10:
+    magnitude.parse_f64() ?? -1.0
+  else:
+    based(magnitude, radix: radix)
+  if wide < 0.0 or not is_finite(wide):
     return -1i64
-  if power < -150:
-    return 0i64
-  // Keep 23 fraction bits, discarding more for a subnormal. Addition
-  // carries the implicit leading bit (and any rounding) into the exponent.
-  let hidden = shift_left(1i64, 52)
-  let significand = bit_or(hidden, bit_and(bits, hidden - 1i64))
-  let extra = if power < -126: -126 - power else: 0
-  let shift = 52 - 23 + extra
-  let exponent = if power < -126: 0 else: power + 126
-  var value = shift_left(to_i64(exponent), 23) + shift_right_logical(significand, shift)
-  let remainder = bit_and(significand, shift_left(1i64, shift) - 1i64)
-  let half = shift_left(1i64, shift - 1)
-  if remainder > half or (remainder == half and bit_and(value, 1i64) == 1i64):
-    value += 1i64
-  if value >= 0x7f800000i64: -1i64 else: value
+  if not narrow:
+    return bits_u64(wide).to_i64()
+  // As for parse_f32, the language rounds to f64 before demoting to f32.
+  let value = wide.to_f32()
+  if is_finite(value): bits_u32(value).to_i64() else: -1i64
 
-fn binary64(text: String) -> i64
-  let data = text.to_bytes()
-  var i = if prefix(text, "-"): 1 else: 0
-  var radix = 10
-  if i + 1 < data.len() and data.at(i) == 48:
-    let c = data.at(i + 1)
-    if c == 120 or c == 88:
-      radix = 16
-    if c == 98 or c == 66:
-      radix = 2
-    if radix != 10:
-      i += 2
-  var numerator = [0]
-  var denominator = [1]
-  var digits = 0
-  var fraction = false
-  var scale = 0
-  var sticky = false
-  while i < data.len():
-    let c = data.at(i)
-    i += 1
-    if radix == 10:
-      if c == 46:
-        fraction = true
-        continue
-      if c == 101 or c == 69:
-        scale += exponent(data, i)
-        break
-    let digit = digit_value(c)
-    if digit < 0 or digit >= radix:
-      return -1i64
-    if fraction:
-      scale -= 1
-    if digits == 0 and digit == 0:
-      continue
-    // Every binary64 rounding boundary terminates within 768 significant
-    // decimal digits. Later nonzero digits can only break a tie.
-    if radix == 10 and digits == 800:
-      sticky = sticky or digit != 0
-      scale += 1
-    else:
-      digits += 1
-      if radix != 10 and digits > 1024:
-        return -1i64
-      multiply(~numerator, radix, add: digit)
-  if digits == 0:
-    return 0i64
-  if radix == 10 and digits + scale > 309:
-    return -1i64
-  if radix == 10 and digits + scale < -323:
-    return 0i64
-  while scale > 0:
-    multiply(~numerator, 10)
-    scale -= 1
-  while scale < 0:
-    multiply(~denominator, 10)
-    scale += 1
-  rounded(~numerator, ~denominator, sticky: sticky)
+pub fn literal_radix(magnitude: StringSlice) -> i32
+  if magnitude.starts_with("0x") or magnitude.starts_with("0X"):
+    return 16
+  if magnitude.starts_with("0b") or magnitude.starts_with("0B"):
+    return 2
+  10
 
-fn exponent(data: Bytes, from: i32) -> i32
-  var i = from
-  let negative = data.at(i) == 45
-  if negative or data.at(i) == 43:
-    i += 1
-  var value = 0
-  while i < data.len():
-    if value <= 100000000:
-      value = value * 10 + data.at(i) - 48
-    i += 1
-  if negative: -value else: value
-
-fn rounded(~n: Array<i32>, ~d: Array<i32>, { sticky: bool }) -> i64
+// A binary or hex integer in float context may exceed u64. Keep at least
+// 55 significant bits, so the low bit is below the rounding bit of f64.
+// Record a nonzero tail there, round once and scale by an exact power of two.
+fn based(text: StringSlice, { radix: i32 }) -> f64
+  let bytes = text.to_bytes()
+  let width = if radix == 16: 4 else: 1
+  var prefix = 0u64
   var power = 0
-  while compare(n, d) >= 0:
-    multiply(~d, 2)
-    power += 1
-    if power > 1024:
-      return -1i64
-  while power > -1022 and compare(n, d) < 0:
-    multiply(~n, 2)
-    power -= 1
-  // Divide one bit at a time. The leading bit is zero for a subnormal.
-  var value = 0i64
-  var i = 0
-  while i < 53:
-    value *= 2i64
-    if compare(n, d) >= 0:
-      subtract(~n, d)
-      value += 1i64
-    multiply(~n, 2)
-    i += 1
-  let comparison = compare(n, d)
-  if comparison > 0 or (comparison == 0 and (sticky or bit_and(value, 1i64) == 1i64)):
-    value += 1i64
-  // The leading bit contributes one to the biased exponent.
-  let bits = shift_left(to_i64(power + 1022), 52) + value
-  if bits >= 0x7ff0000000000000i64: -1i64 else: bits
-
-// Little-endian base 2^26 leaves room for a multiply by sixteen in i32.
-fn multiply(~limbs: Array<i32>, factor: i32, { add: i32 = 0 }) -> void
-  var carry = add
-  var i = 0
-  while i < limbs.len():
-    let n = limbs.at(i) * factor + carry
-    limbs[i] = bit_and(n, 0x3ffffff)
-    carry = shift_right_logical(n, 26)
-    i += 1
-  if carry != 0:
-    limbs.push(carry)
-
-fn compare(a: Array<i32>, b: Array<i32>) -> i32
-  if a.len() != b.len():
-    return a.len() - b.len()
-  var i = a.len() - 1
-  while i >= 0:
-    if a.at(i) != b.at(i):
-      return a.at(i) - b.at(i)
-    i -= 1
-  0
-
-fn subtract(~a: Array<i32>, b: Array<i32>) -> void
-  var i = 0
-  var borrow = 0
-  while i < a.len():
-    let n = a.at(i) - (b[i] ?? 0) - borrow
-    borrow = if n < 0: 1 else: 0
-    a[i] = bit_and(n, 0x3ffffff)
-    i += 1
-  while a.len() > 1 and a.at(a.len() - 1) == 0:
-    a.pop()
+  for i in 2..bytes.len():
+    let digit = digit_value(bytes.at(i))
+    if digit < 0 or digit >= radix:
+      return -1.0
+    if prefix < 0x40000000000000u64:
+      prefix = shift_left(prefix, width) + digit.to_u64()
+    else:
+      if digit != 0:
+        prefix = bit_or(prefix, 1u64)
+      power += width
+      if power > 1023:
+        return -1.0
+  let bits = bits_u64(prefix.to_f64()) + shift_left(power.to_u64(), 52)
+  if bits >= 0x7ff0000000000000u64: -1.0 else: bits_f64(bits)

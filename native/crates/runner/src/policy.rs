@@ -558,6 +558,11 @@ impl Host<'_> {
                 if !self.standard.has(id) {
                     match id.as_str() {
                         "voyd.std.input.read_line" => self.standard.input()?,
+                        "voyd.std.input.read_bytes" => self.standard.input_bytes()?,
+                        "voyd.std.output.write_bytes" if self.measure => {
+                            self.standard.write_bytes_to(std::io::stderr())?
+                        }
+                        "voyd.std.output.write_bytes" => self.standard.output_bytes()?,
                         "voyd.std.output.write" if self.measure => {
                             self.standard.write_to(std::io::stderr())?
                         }
@@ -565,7 +570,6 @@ impl Host<'_> {
                         "voyd.std.stderr.write" => self.standard.stderr()?,
                         "voyd.std.log.write" => logger(&mut self.standard, self.log_level)?,
                         "voyd.std.process.exit" => self.standard.exit()?,
-                        "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
                         "voyd.std.time.sleep" => self.standard.sleep()?,
                         "voyd.std.time.monotonic_now" | "voyd.std.time.system_now" => {
                             self.standard.clock()?

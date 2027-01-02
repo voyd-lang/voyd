@@ -2,7 +2,8 @@
 
 use src::library::{ Loan, branch, preview }
 use pkg::web::all
-use std::vx::all
+use pkg::vx::static::all
+use pkg::vx::{ portable, tree }
 
 type BookRequest = { params: { id: i32 }, query: { paris?: bool } }
 obj Reply { pub loan?: Loan, pub error?: String }
@@ -17,7 +18,7 @@ pub union Selection
   London
   Paris
 
-pub fn view(selection: Selection) -> portable::Html<Selection>
+pub fn view(selection: Selection) -> tree::Html<Selection>
   let paris = selection is Selection::Paris
   match preview(branch(paris), 1)
     Err: portable::plain<Selection>(<p>Book unavailable</p>)

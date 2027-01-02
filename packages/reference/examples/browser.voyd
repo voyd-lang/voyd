@@ -1,6 +1,6 @@
 // #region model
-use std::vx::all
-use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+use pkg::vx::all
+use pkg::vx::browser::{ LocationRead, Navigation, Routing, Document,
   StorageRead, StorageWrite, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }

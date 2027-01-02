@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 use src::routes::{ Route, path }
 
 pub obj Data { titles: Array<String> }
