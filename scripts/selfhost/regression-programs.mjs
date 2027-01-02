@@ -38,8 +38,20 @@ export async function programs({ stage, out, reverse }) {
       optimizationLevel: "release",
     });
     assert(result.success, JSON.stringify(result.diagnostics));
+    // The frozen bytecode workload predates the narrower prelude. Retain
+    // the actual digest and prove the only change is this exact import.
+    const original =
+      name === "compiler"
+        ? source.replace(
+            /^use std::number::\{ wrapping_add, wrapping_sub, wrapping_mul \}\n\n/m,
+            "",
+          )
+        : source;
     artifacts[name] = {
       source: fingerprint(source),
+      ...(source === original
+        ? {}
+        : { beforeNumberImport: fingerprint(original) }),
       sha256: fingerprint(result.wasm),
       bytes: result.wasm.length,
     };

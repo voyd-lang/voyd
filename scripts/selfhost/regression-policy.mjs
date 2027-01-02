@@ -89,8 +89,12 @@ export function compare(reference, candidate, { control = reference } = {}) {
       head.workload,
       "Different application inputs",
     );
-    for (const [name, app] of Object.entries(base.artifacts))
-      assert.equal(head.artifacts[name].source, app.source, name);
+    for (const [name, app] of Object.entries(base.artifacts)) {
+      const input = head.artifacts[name];
+      if (name === "compiler" && input.beforeNumberImport === app.source)
+        continue;
+      assert.equal(input.source, app.source, name);
+    }
   }
   const matched = isDeepStrictEqual(
     reference.environment,
