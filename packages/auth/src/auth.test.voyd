@@ -1,4 +1,4 @@
-use src::{ session, password, challenge, lifetime, rate_limit, totp, Error }
+use src::{ session, password, challenge, lifetime, totp, Error }
 use src::platform::{ Password, Totp, Seed }
 use std::time
 
@@ -80,17 +80,56 @@ test "TOTP setup requires proof in the original context and records the first ac
       let next = totp::verify(stored, "match") ?? panic("next step")
       assert(totp::verify(next, "match") is Err)
 
-test "Expiry, invalid duration, backwards clocks and full rate windows fail closed"
+test "Challenge expiry and invalid durations fail closed"
   let interval = time::Duration::from_millis(50i64)
   assert(lifetime::expires(9223372036854775806i64, interval) is Err)
   assert(lifetime::expires(5i64, time::Duration::from_millis(0i64)) is Err)
-  let old = rate_limit::Window { count: 2, started: 20i64, expires: 70i64 }
-  for at in [19i64, 20i64, 69i64, 70i64]:
-    let next = rate_limit::next(Some { value: old }, now: at, limit: 2, interval: interval)
-    assert((next is Ok) == (at == 70i64))
   let pending = challenge::Record<i64> {
     subject: 1i64, purpose: "step", device: "a", started: 20i64, expires: 70i64,
     remaining: 1, verifier: "keyed"
   }
   with time::Clock = Fixed { now: 70i64 }
     assert(challenge::reserve(pending, purpose: "step", device: "a") is Err)
+
+use src::platform::Lookup
+use pkg::web::{ CredentialRead, WebError }
+use std::storage
+
+obj PrivateSubject { priv id: String }
+obj Reader {}
+
+impl CredentialRead for Reader
+  fn get(self, name: String) -> Result<Optional<String>, WebError>
+    assert(name == "__Host-session")
+    Ok { value: Some { value: "ticket" } }
+
+impl Lookup for Reader
+  fn digest(self, domain: String, credential: String) -> Result<String, Error>
+    assert(domain == "session" and credential == "ticket")
+    Ok { value: "digest" }
+
+impl storage::CollectionRead for Reader
+  fn get(self, collection: String, key: String) -> Result<Optional<storage::Versioned<Bytes>>, storage::StoreError>
+    assert(collection == "logins" and key == "digest")
+    let row = storage::Versioned<Bytes> { value: "member".to_bytes(), revision: "v1" }
+    Ok { value: Some { value: row } }
+
+  fn scan(self, collection: String, query: storage::Scan) -> Result<storage::Page<Bytes>, storage::StoreError>
+    panic("unexpected scan")
+
+test "A labeled session store keeps the codec for private subjects and uses the default cookie"
+  let codec = storage::Codec<session::Record<PrivateSubject>> {
+    encode: (row) => panic("unexpected write"),
+    decode: (bytes) => Ok { value: session::Record<PrivateSubject> {
+      subject: PrivateSubject { id: from_utf8(bytes) ?? panic("invalid id") },
+      issued_at_ms: 10i64, expires_at_ms: 20i64
+    } }
+  }
+  let store = session::collection<PrivateSubject>("logins", codec: codec)
+  let sessions = session::cookie(ttl: time::Duration::from_secs(60i64), store: store)
+  with CredentialRead = Reader {}
+    with Lookup = Reader {}
+      with storage::CollectionRead = Reader {}
+        with time::Clock = Fixed { now: 15i64 }
+          let active = sessions.require() ?? panic("missing session")
+          assert(active.subject.id == "member")

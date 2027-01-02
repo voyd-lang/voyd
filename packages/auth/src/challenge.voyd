@@ -48,7 +48,12 @@ pub fn reserve<T>(record: Record<T>, { purpose: String, device: String }): Clock
   next.remaining -= 1
   Ok { value: next }
 
-pub obj Challenges<T> { priv records: storage::Collection<Record<T>> }
+pub obj Challenges<T> {
+  priv records: storage::Collection<Record<T>>,
+  priv ttl: Duration,
+  priv attempts: i32
+}
+
 pub obj Proof<T> {
   subject: T,
   priv records: storage::Collection<Record<T>>,
@@ -58,8 +63,22 @@ pub obj Proof<T> {
   priv expires: i64
 }
 
+let default_ttl = Duration::from_secs(300i64)
+let default_attempts = 5
+
+/// Configure the issuance policy once. Purpose and device remain bound per request.
+pub fn service<T>({ ttl: Duration = default_ttl, attempts: i32 = default_attempts }) -> Challenges<T>
+  service(store: storage::collection<Record<T>>("challenges"), ttl: ttl, attempts: attempts)
+
+pub fn service<T>({
+  store: storage::Collection<Record<T>>,
+  ttl: Duration = default_ttl,
+  attempts: i32 = default_attempts
+}) -> Challenges<T>
+  Challenges<T> { records: store, ttl, attempts }
+
 pub fn collection<T>(name: String) -> Challenges<T>
-  Challenges<T> { records: storage::collection<Record<T>>(name) }
+  service<T>(store: storage::collection<Record<T>>(name))
 
 impl<T> Proof<T>
   /// Stage redemption alongside the protected changes. Do not grant access
@@ -71,8 +90,8 @@ impl<T> Proof<T>
     Ok { value: Unit {} }
 
 impl<T> Challenges<T>
-  fn start(self, subject: T, { purpose: String, device: String, ttl: Duration, attempts: i32 }): (Issue, storage::CollectionWrite) -> Result<Delivery, Failure>
-    let pending = issue(subject, purpose: purpose, device: device, ttl: ttl, attempts: attempts)?
+  fn start(self, subject: T, { purpose: String, device: String, ttl?: Duration, attempts?: i32 }): (Issue, storage::CollectionWrite) -> Result<Delivery, Failure>
+    let pending = issue(subject, purpose: purpose, device: device, ttl: ttl ?? self.ttl, attempts: attempts ?? self.attempts)?
     self.records.insert(pending.key, pending.record)?
     Ok { value: Delivery { ticket: pending.ticket, code: pending.code } }
 

@@ -6,11 +6,9 @@ pub use self::platform::Error
 pub use self::password
 pub use self::token
 pub use self::session
-pub use self::web
 
 pub use self::challenge
 pub use self::totp
 pub use self::recovery
-pub use self::rate_limit
 pub use self::passkey
 pub use self::oidc

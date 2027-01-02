@@ -63,7 +63,7 @@ Write routes under src/server/ and register them in src/server.voyd.
 Use pkg::auth for passwords, tokens and sessions, and std::storage for
 your own records. Only API handlers get these grants and a clock.
 The browser sends the CSRF header on ssr::post. Call
-RequestProtection::check_write() before mutations, including login.
+check_write() before mutations, including login.
 
 Dev and preview share local LMDB data in .data/collections. The API can
 access users, sessions and limits and use the __Host-session credential

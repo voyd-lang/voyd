@@ -14,7 +14,11 @@ const backup = "__Host-backup-oidc";
 await withIssuer(
   async ({ provider, register, counters, callbacks, loopbackCertificate }) => {
     const extra = (origin) => ({
-      web: { navigationCookies: [binding, backup], redirects: true },
+      web: {
+        navigationCookies: [binding, backup],
+        credentialCookies: ["__Host-session"],
+        redirects: true,
+      },
       adapters: {
         providers: [
           { ...provider, redirectUri: origin + path },
@@ -164,7 +168,7 @@ await withIssuer(
             ),
           );
           const session = cookies
-            .find((s) => s.startsWith("__Host-journal="))
+            .find((s) => s.startsWith("__Host-session="))
             .split(";")[0];
           const current = await (
             await request("/inbox", { headers: { cookie: session } })
@@ -218,7 +222,7 @@ await withIssuer(
             const before = counters.tokens;
             const logout = await postLogout(sent);
             assert.equal(logout.status, 200);
-            for (const name of [binding, backup, "__Host-journal"])
+            for (const name of [binding, backup, "__Host-session"])
               assert.ok(
                 logout.headers
                   .getSetCookie()
@@ -399,7 +403,7 @@ async function browserRedirect({ origin, loopbackCertificate }) {
     assert.equal((await pageResult.json()).value.member, "employee-47");
     const cookies = await page.context().cookies();
     assert.equal(cookies.length, 1);
-    assert.equal(cookies[0].name, "__Host-journal");
+    assert.equal(cookies[0].name, "__Host-session");
     assert.ok(cookies[0].httpOnly && cookies[0].secure);
     assert.equal(await page.evaluate(() => document.cookie), "");
     const read = await page.reload();

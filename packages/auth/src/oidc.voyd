@@ -8,7 +8,7 @@ use std::storage
 use std::time::{ Clock, Duration }
 use pkg::web::{ Response, text }
 
-pub obj Provider { priv name: String }
+pub obj Provider { priv name: String, priv flows: storage::Collection<Flow> }
 pub obj Flow { priv record: Stored }
 type Stored = { provider: String, started: i64, expires: i64, sealed: String }
 pub type Failure = Error | storage::StorageError
@@ -46,8 +46,11 @@ impl Proof
     batch.remove_if_revision(self.flows, self.key, revision: self.revision)?
     Ok { value: Unit {} }
 
-pub fn provider(name: String) -> Provider
-  Provider { name }
+/// Keep begin, verification and cancellation on the same flow store.
+pub fn provider(name: String, {
+  store: storage::Collection<Flow> = storage::collection<Flow>("pending_sso", codec: flow_codec())
+}) -> Provider
+  Provider { name, flows: store }
 
 pub fn flow_codec() -> storage::Codec<Flow>
   storage::Codec<Flow> {
@@ -57,6 +60,9 @@ pub fn flow_codec() -> storage::Codec<Flow>
 
 impl Provider
   /// Persist the flow before publishing a binding or issuing the redirect.
+  fn begin(self, { callback: String }): Begin -> Result<Response, Failure>
+    self.begin(self.flows, callback: callback)
+
   fn begin(self, flows: storage::Collection<Flow>, { callback: String }): Begin -> Result<Response, Failure>
     let started = lifetime::now()
     let expires = lifetime::expires(started, Duration::from_secs(300i64))?
@@ -78,6 +84,9 @@ impl Provider
 
   /// Check the browser before spending the state. A duplicate, cancelled or
   /// failed exchange cannot re-use it. Begin again after a provider failure.
+  fn verify(self, query: Callback): Finish -> Result<Proof, Failure>
+    self.verify(self.flows, query)
+
   fn verify(self, flows: storage::Collection<Flow>, query: Callback): Finish -> Result<Proof, Failure>
     OpenId::check(self.name, query)?
     let key = token::lookup(query.state, purpose: "oidc/" + self.name)?
@@ -120,6 +129,9 @@ impl Provider
 
   /// Complete identity verification by itself. For session admission, use
   /// verify and redeem the proof in the session's transaction instead.
+  fn finish(self, query: Callback): Finish -> Result<Identity, Failure>
+    self.finish(self.flows, query)
+
   fn finish(self, flows: storage::Collection<Flow>, query: Callback): Finish -> Result<Identity, Failure>
     let proof = self.verify(flows, query)?
     var batch = storage::Batch()
@@ -128,6 +140,9 @@ impl Provider
     Ok { value: proof.identity }
 
   /// Call on a protected write to stop this browser's pending exchange.
+  fn cancel(self): (OpenId, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
+    self.cancel(self.flows)
+
   fn cancel(self, flows: storage::Collection<Flow>): (OpenId, Lookup, storage::CollectionWrite) -> Result<Unit, Failure>
     match OpenId::cancel(self.name)?
       None: void

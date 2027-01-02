@@ -4353,7 +4353,6 @@ Choose **Get a tip** on Home. This interaction needs a small response without re
 <!-- example: vx-ssr/server/api.voyd -->
 ```voyd
 use pkg::web::all
-use pkg::web::RequestProtection
 use src::pages::home::{ Tip, Save }
 
 type TipRequest = { params: { id: i32 } }
@@ -4369,7 +4368,7 @@ pub fn routes(): Routes -> void
     else:
       json(Tip { text: "Unknown tip", saved: false }, status: 404)
   post("/api/tips/:id") do(req: { params: { id: i32 }, body: Save }):
-    if RequestProtection::check_write() is Err:
+    if check_write() is Err:
       return json(Tip { text: "Forbidden", saved: false }, status: 403)
     if req.params.id == 1:
       tip.update() do(~item):
@@ -4383,7 +4382,7 @@ Follow `Ask` in `src/pages/home.voyd`. `ssr::revalidate<Tip, Msg>("/api/tips/1",
 
 **Save tip** shows the proposed value immediately and runs `ssr::post<Save, Tip>("/api/tips/1", Save { saved })` inside `perform_latest`. Reusing the key `"tip"` supersedes an older read. The page allows one save at a time. A successful response replaces the tip with the server's value. A network error, unsuccessful HTTP status or invalid response gives an `Err` and the page shows the last confirmed value again. Cancelling a task cannot undo a server write. Recheck the tip if the outcome is uncertain.
 
-The starter enables `api.read` and `api.write` with same-origin credentials under `/api/`, disables caching and refuses redirects. On JSON POSTs the client sends `X-Voyd-CSRF: 1`. The server checks that header and the exact browser origin with `RequestProtection::check_write()`. Use the localhost URL printed by Vite. The demo shares a single in-memory tip. For private data, also authenticate the caller and authorize the operation in the handler.
+The starter enables `api.read` and `api.write` with same-origin credentials under `/api/`, disables caching and refuses redirects. On JSON POSTs the client sends `X-Voyd-CSRF: 1`. The server checks that header and the exact browser origin with `check_write()`. Use the localhost URL printed by Vite. The demo shares a single in-memory tip. For private data, also authenticate the caller and authorize the operation in the handler.
 
 To add a page, start with a new route variant. Define a page and loader, include its `Data` in `PageData`, register the page under its parent and pair it with the loader in `request`. Add a link in the parent or shell. Test a direct visit, an internal click and Back. Run `npm test`, `npm run check`, `npm run build` and `npm run preview` to try the optimized build locally. Keep `dist/server.wasm` private. Serving `dist/client` alone omits the server.
 
