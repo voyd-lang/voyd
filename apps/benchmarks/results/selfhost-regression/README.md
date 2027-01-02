@@ -55,10 +55,11 @@ and their input digests matched exactly.
 ## Standard library import
 
 The [bytecode workload](../../selfhost/compiler.voyd) imports wrapping
-arithmetic from `std::number`. The runner records the compiled source digest
-and a second digest with only that exact import and blank line removed.
-Either must match the pinned bytecode input. The archived compiler, other
-application inputs and all regression budgets stay unchanged.
+arithmetic from `std::number`. The [comparison](../../../../scripts/selfhost/regression-policy.mjs)
+accepts the exact pair of source digests before and after that import. A
+[test](../../../../scripts/testing/regression-policy.test.mjs) removes the import
+and its blank line to verify the original digest. The archived compiler,
+other application inputs and all regression budgets stay unchanged.
 
 ## Results
 

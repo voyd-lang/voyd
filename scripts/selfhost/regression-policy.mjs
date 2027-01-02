@@ -90,10 +90,18 @@ export function compare(reference, candidate, { control = reference } = {}) {
       "Different application inputs",
     );
     for (const [name, app] of Object.entries(base.artifacts)) {
-      const input = head.artifacts[name];
-      if (name === "compiler" && input.beforeNumberImport === app.source)
+      // One explicit std::number import in the bytecode workload. Pin
+      // both inputs so another change still requires a reviewed control.
+      const source = head.artifacts[name].source;
+      if (
+        name === "compiler" &&
+        app.source ===
+          "24cbd81150a921e7312e8f43464ffddcad72aac8a7b29d70290b94a028e804ea" &&
+        source ===
+          "1e4da154ef3032b6f64010d440dce13e8115d606ff77960f8f8440a3a3f1e714"
+      )
         continue;
-      assert.equal(input.source, app.source, name);
+      assert.equal(source, app.source, name);
     }
   }
   const matched = isDeepStrictEqual(

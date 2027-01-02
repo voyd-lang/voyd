@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { expect, it } from "vitest";
+import { fingerprint } from "../selfhost/inputs.mjs";
 import { compare, decisions } from "../selfhost/regression-policy.mjs";
 
 const time = (value, mad = 0) => ({ value, mad, kind: "ms" });
@@ -79,7 +80,24 @@ it("pins the migrated compiler and application inputs to the original producer a
   candidate.source = "changed";
   expect(check).toThrow(/Different compiler input/);
   candidate.source = control.source;
-  candidate.rounds[0].apps.artifacts.ray.source = "changed";
+  const program = readFileSync(
+    new URL("../../apps/benchmarks/selfhost/compiler.voyd", import.meta.url),
+    "utf8",
+  );
+  const original = program.replace(
+    "use std::number::{ wrapping_add, wrapping_sub, wrapping_mul }\n\n",
+    "",
+  );
+  expect(fingerprint(original)).toBe(
+    control.rounds[0].apps.artifacts.compiler.source,
+  );
+  const { compiler, ray } = candidate.rounds[0].apps.artifacts;
+  compiler.source = fingerprint(program);
+  expect(limits(check())).toEqual(limits(compare(reference, reference)));
+  compiler.source = fingerprint(program + " ");
+  expect(check).toThrow(/compiler/);
+  compiler.source = fingerprint(program);
+  ray.source = "changed";
   expect(check).toThrow(/ray/);
   control.producer.compiler = "different";
   expect(check).toThrow(/compiler/);
