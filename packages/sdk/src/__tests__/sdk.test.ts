@@ -76,6 +76,18 @@ it("keeps VX out of std, and the application runtime out of static pages", () =>
     expect(page).not.toContain("pkg::vx::" + name);
 });
 
+it("loads the raw storage contract without opting into codecs", () => {
+  const { diagnostics, modules } = analyze({
+    source: `use std::storage::raw::{ PersistentRead, StoreError }
+pub fn theme(): PersistentRead -> Result<Optional<String>, StoreError>
+  PersistentRead::get("theme")`,
+  });
+  expect(diagnostics).toEqual([]);
+  expect(modules).toHaveProperty("std::storage::raw");
+  for (const name of ["storage", "json", "msgpack"])
+    expect(modules).not.toHaveProperty("std::" + name);
+});
+
 describe("synchronous editor sessions", () => {
   const entryPath = "/src/main.voyd";
   const source = "use pkg::prices::read\npub fn main() -> i32 = read()";

@@ -210,7 +210,21 @@ after many deletions to release excess capacity before repeated traversals.
 It may reorder entries. Sets compare by membership, dictionaries by keys and
 their corresponding values. Values must support equality.
 
-## Typed storage
+## Storage
+
+Use [`std::storage::raw`](src/storage/raw.voyd) when the application already
+has a representation or a host needs only the wire contract. This unstable
+module depends on neither JSON nor MessagePack. It returns absent keys as
+`None` and reports host failures as `StoreError`.
+
+```voyd
+use std::storage::raw::{ PersistentRead, StoreError }
+
+pub fn theme(): PersistentRead -> Result<Optional<String>, StoreError>
+  PersistentRead::get("theme")
+```
+
+### Typed storage
 
 Use [`std::storage`](src/storage.voyd) for small typed values or collections
 of records. Declare a narrow read capability to load a preference. Use
