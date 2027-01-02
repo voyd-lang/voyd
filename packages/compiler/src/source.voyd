@@ -1,6 +1,7 @@
 //! The compiler's public input and diagnostic types. Span is the wire
 //! format shared by diagnostics, the SDK and tools. Both ends count UTF-16.
-use std::number::{ bit_and, bit_or, shift_left, shift_right_logical }
+use std::number::{ bit_and, shift_left, shift_right_logical }
+use std::order::Ordering
 
 pub obj SourceFile { file: String, source: String }
 pub obj Span { file: String, start: i32, end: i32 }
@@ -64,34 +65,10 @@ pub fn through(first: Span, last: Span) -> Span
   Span { file: first.file, start: first.start, end: last.end }
 
 pub fn prefix(text: String, head: String) -> bool
-  if text.byte_len() < head.byte_len():
-    return false
-  let a = text.to_bytes()
-  let b = head.to_bytes()
-  var i = 0
-  while i < b.len():
-    if a.at(i) != b.at(i):
-      return false
-    i += 1
-  true
+  text.starts_with(head)
 
 pub fn part(text: String, { start: i32, end: i32 }) -> String
   text.slice(bytes: start, len: end - start).to_string()
-
-// Source text is valid UTF-8. The caller supplies the initial byte and
-// leaves the cursor at the next byte, ready to consume any continuation.
-pub fn scalar_at(bytes: Bytes, ~i: i32, { lead: i32 }) -> i32
-  if lead < 128:
-    return lead
-  let mask = if lead >= 0xf0: 0x07 else: if lead >= 0xe0: 0x0f else: 0x1f
-  var code = bit_and(lead, mask)
-  while i < bytes.len():
-    let byte = bytes.at(i)
-    if bit_and(byte, 0xc0) != 0x80:
-      break
-    code = bit_or(shift_left(code, 6), bit_and(byte, 0x3f))
-    i += 1
-  code
 
 pub fn decoded(bytes: Bytes) -> String
   match from_utf8(bytes)
@@ -113,27 +90,10 @@ pub fn digit_value(c: i32) -> i32
   -1
 
 pub fn has_name(names: Array<String>, name: String) -> bool
-  for item in names:
-    if item == name:
-      return true
-  false
+  names.contains(name)
 
 pub fn join_text(parts: Array<String>, separator: String) -> String
-  var text = ""
-  var i = 0
-  while i < parts.len():
-    if i > 0:
-      text += separator
-    text += parts.at(i)
-    i += 1
-  text
+  parts.join(separator: separator)
 
 pub fn before(left: String, right: String) -> bool
-  let a = left.to_bytes()
-  let b = right.to_bytes()
-  var i = 0
-  while i < a.len() and i < b.len():
-    if a.at(i) != b.at(i):
-      return a.at(i) < b.at(i)
-    i += 1
-  a.len() < b.len()
+  left.compare(right) is Less

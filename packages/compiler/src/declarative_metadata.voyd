@@ -102,8 +102,7 @@ fn validate_literal(~check: Check, e: Expr, { ty: String }) -> void
   if ty == "i32" and e.kind is ExprKind::Number:
     let parts = number_parts(e.name)
     if parts.whole and (parts.ty == "" or parts.ty == "i32"):
-      let parsed = integer(parts.text)
-      if not parsed.ok or parsed.value < -2147483648i64 or parsed.value > 2147483647i64:
+      if integer(parts.text, ty: "i32") is Err:
         reject(~check, e.span, message: "Integer literal outside i32 range")
       return
   reject(~check, e.span, message: "Expected a literal of type " + ty)

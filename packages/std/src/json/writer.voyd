@@ -3,7 +3,7 @@
 use std::data::all
 use std::encoding::base64
 use std::json::errors::JsonError
-use std::math
+use std::math::scalar::is_finite
 
 /// Write a dynamic value. Records with duplicate fields and non-finite
 /// numbers are rejected before the text is returned.
@@ -66,7 +66,7 @@ impl Writer
     Ok { value: Unit {} }
 
   priv fn write_float(~self, n: f64) -> Result<Unit, JsonError>
-    if not math::is_finite(n):
+    if not is_finite(n):
       return self.failure("Non-finite JSON number")
     // A token without a decimal point or exponent denotes an integer. Preserve
     // the floating-point representation even for integers outside the i64 range.

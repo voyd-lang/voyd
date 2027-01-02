@@ -5,8 +5,8 @@ use src::cursor::{
 }
 use src::expressions::{ expression, string_literal }
 use src::kinds::ExprKind
-use src::lexer::{ TokenKind, encode_scalar }
-use src::source::{ Span, decoded, digit_value, has_name, part, scalar_at }
+use src::lexer::TokenKind
+use src::source::{ Span, decoded, digit_value, has_name, part }
 use src::tree::{ Expr, node }
 
 pub fn element(~p: Cursor) -> Expr
@@ -83,29 +83,28 @@ fn markup_name(~p: Cursor) -> String
 // edges adjacent to a line break, then separate nonempty lines by a space.
 // Decode entities last so an explicit nonbreaking space always survives.
 fn text(raw: String) -> String
-  let data = raw.to_bytes()
+  if not raw.contains("\n") and not raw.contains("\r"):
+    return entities(raw)
   var lines = Array<String>()
-  var i = 0
   var start = 0
-  var end = 0
-  while i < data.len():
-    let pos = i
-    let lead = data.at(i)
-    i += 1
-    let c = scalar_at(data, ~i, lead: lead)
+  var trailing = -1
+  for (pos, c) in raw.rune_indices():
     if
       c == 10 or c == 13:
-        if end > start:
+        let end = if trailing < 0: pos else: trailing
+        if start >= 0 and end > start:
           lines.push(part(raw, start: start, end: end))
-        start = i
-        end = i
+        start = -1
+        trailing = -1
       whitespace(c):
-        if start > 0 and start == pos:
-          start = i
+        if trailing < 0:
+          trailing = pos
       else:
-        end = i
-  if start < data.len():
-    lines.push(part(raw, start: start, end: data.len()))
+        if start < 0:
+          start = pos
+        trailing = -1
+  if start >= 0 and start < raw.byte_len():
+    lines.push(part(raw, start: start, end: raw.byte_len()))
   entities(lines.join(separator: " "))
 
 fn whitespace(c: i32) -> bool
@@ -128,8 +127,7 @@ fn entities(raw: String) -> String
       if end < data.len() and data.at(end) == 59:
         let name = part(raw, start: i + 1, end: end)
         let scalar = entity(name)
-        if scalar >= 0:
-          encode_scalar(~out, scalar)
+        if scalar >= 0 and out.push_rune(scalar) is Ok:
           i = end + 1
           continue
     out.push(c)
@@ -149,16 +147,8 @@ fn entity(name: String) -> i32
     return -1
   let hex = data.at(1) == 120
   let base = if hex: 16 else: 10
-  var i = if hex: 2 else: 1
-  var scalar = 0
-  if i == data.len():
+  let start = if hex: 2 else: 1
+  // Numeric references have no sign. push_rune checks the scalar range.
+  if start == data.len() or digit_value(data.at(start)) < 0:
     return -1
-  while i < data.len():
-    let digit = digit_value(data.at(i))
-    if digit < 0 or digit >= base:
-      return -1
-    scalar = scalar * base + digit
-    if scalar > 1114111:
-      return -1
-    i += 1
-  if scalar >= 55296 and scalar <= 57343: -1 else: scalar
+  name.slice(bytes: start, len: data.len() - start).parse_i32(radix: base) ?? -1
