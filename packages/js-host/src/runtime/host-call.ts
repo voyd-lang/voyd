@@ -81,6 +81,10 @@ function dispatch({
     if (typeof values[0] !== "string")
       throw new TypeError("Output.write expects text");
     ctx.scope.task.group.output(values[0]);
+  } else if (op.id === "voyd.std.output.write_bytes") {
+    if (!(values[0] instanceof Uint8Array))
+      throw new TypeError("WriteStdout.write_bytes expects bytes");
+    ctx.scope.task.group.output(values[0]);
   } else if (op.id === "voyd.std.log.write") {
     const message = (values[0] as { message?: unknown })?.message;
     if (typeof message !== "string")

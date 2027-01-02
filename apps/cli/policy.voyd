@@ -87,6 +87,8 @@ fn standard_grants() -> Array<StandardGrant>
     files.push(id)
   var grants = [
     operation("input.read_line", alias: "input", request: false),
+    operation("input.read_bytes", alias: "input.bytes", request: false),
+    operation("output.write_bytes", alias: "output.bytes", request: false),
     operation("output.write", alias: "output", request: true),
     operation("stderr.write", alias: "stderr", request: true),
     operation("log.write", alias: "log", request: true),

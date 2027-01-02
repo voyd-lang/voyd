@@ -7,6 +7,8 @@ import {
   Exit,
   Input,
   Output,
+  ReadStdin,
+  WriteStdout,
   Sleep,
   Stderr,
 } from "./standard.generated.js";
@@ -34,6 +36,58 @@ export function input(
       line == null ? { $variant: "None" } : { $variant: "Some", value: line },
     );
   });
+}
+
+type Chunk = Uint8Array | null | undefined;
+
+/** Unstable. Return a nonempty chunk of at most max bytes, or nullish at EOF. */
+export function inputBytes(
+  read: (max: number, signal: AbortSignal) => Chunk | Promise<Chunk>,
+): OperationGrant {
+  return handler(ReadStdin.readBytes, async (control, max) => {
+    if (max <= 0)
+      return control.resume(ioError("EINVAL", "Expected a positive read size"));
+    const { signal } = control;
+    let bytes: Chunk;
+    try {
+      bytes = await read(max, signal);
+    } catch {
+      signal.throwIfAborted();
+      return control.resume(ioError("EIO", "Could not read standard input"));
+    }
+    if (bytes != null && (!bytes.byteLength || bytes.byteLength > max))
+      return control.resume(
+        ioError("EIO", "Reader returned an invalid chunk size"),
+      );
+    return control.resume({
+      $variant: "Ok",
+      value:
+        bytes == null
+          ? { $variant: "None" }
+          : { $variant: "Some", value: bytes },
+    });
+  });
+}
+
+/** Unstable. Resolve after accepting the entire chunk, including any backpressure. */
+export function outputBytes(
+  write: (bytes: Uint8Array, signal: AbortSignal) => void | Promise<void>,
+): OperationGrant {
+  return handler(WriteStdout.writeBytes, async (control, bytes) => {
+    const { signal } = control;
+    const size = bytes.byteLength;
+    try {
+      if (size) await write(bytes, signal);
+    } catch {
+      signal.throwIfAborted();
+      return control.resume(ioError("EIO", "Could not write standard output"));
+    }
+    return control.resume({ $variant: "Ok", value: size });
+  });
+}
+
+function ioError(code: string, message: string) {
+  return { $variant: "Err", error: { code, message } } as const;
 }
 
 /** The scheduler travels with Sleep. A timer alone grants no clock readings. */

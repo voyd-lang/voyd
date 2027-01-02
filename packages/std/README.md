@@ -398,6 +398,40 @@ write. The built-ins return `void` and host I/O failures fail the invocation.
 A fallible writer can choose `Result<Unit, E>` and let callers propagate
 errors with `print(text, to: file)?`.
 
+## Streaming bytes
+
+The [`std::io`](src/io.voyd) API is **unstable**. For a binary filter, keep
+the return type `void` so the CLI prints only the bytes you write.
+
+```voyd
+use std::io
+
+pub fn main(): io::Stdio -> void
+  match io::copy(io::stdin, to: stdout)
+    Ok: void
+    Err { error }: panic(error.message)
+```
+
+Run with `--grant input.bytes --grant output.bytes`. A read-only helper can
+declare just `io::ReadStdin`. Writing bytes needs `io::WriteStdout`. These
+grants are independent of line input and text output.
+
+- `source.read(max: n)` accepts a positive bound. `Some` contains one to
+  `n` bytes. `None` means EOF. `source.read_exact(n)` returns exactly
+  `n` bytes or an error. A short final prefix is consumed.
+- `dest.write(chunk)` reports the accepted byte count. `dest.write_all(chunk)`
+  retries a short write and rejects a writer that makes no progress.
+- `io::copy(source, to: dest, limit: 8192i64)` stops at EOF or the limit,
+  leaving later bytes unread. Omit `limit` to copy to EOF. `chunk_size`
+  defaults to 65,536. The result counts bytes as an `i64`.
+- Read and write errors propagate as `IoError`. A failure or cancellation
+  can leave a prefix written. An operation already handed to the OS can
+  finish after cancellation.
+
+Implement `io::ByteReader` or `io::ByteWriter` for a custom stream. In
+memory, use `io::Cursor(bytes)` and `io::Buffer()`. Copies share a position
+or destination. `buffer.as_bytes()` takes an immutable snapshot.
+
 ## Logging and exit
 
 Import `use std::log` to send `log::debug`, `log::info`, `log::warn` or
@@ -406,7 +440,7 @@ message. A handler decides which records to keep, how to format them and
 where to send them. The [diagnostics example](../../examples/diagnostics.voyd)
 uses the CLI handler.
 
-Declare `process::Exit` to call `exit(code)` from a public entry. Its return
+Import `std::process` and declare `process::Exit` to call `process::exit(code)` from a public entry. Its return
 type is `never`. With the standard grant, a request from any task ends the
 whole invocation. The host cancels pending work, including detached tasks,
 and waits for `finally` blocks to unwind from the inside out on each stack.
@@ -423,6 +457,8 @@ ordinary value for the host to display.
 | `std::output` | `Stderr` | `voyd.std.stderr.write` |
 | `std::process` | `Exit` | `voyd.std.process.exit` |
 | `std::input` | `Input` | `voyd.std.input.read_line` |
+| `std::io` | `ReadStdin` | `voyd.std.input.read_bytes` |
+| `std::io` | `WriteStdout` | `voyd.std.output.write_bytes` |
 | `std::time` | `Clock` | `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::time` | `Sleep` | `voyd.std.time.sleep` |
 | `std::fs` | `Read` | `voyd.std.fs.read`, `voyd.std.fs.read_dir` |

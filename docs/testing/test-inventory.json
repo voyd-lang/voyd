@@ -198,6 +198,12 @@
     "rationale": "Browser and memory providers must agree on key lifetimes, ordered cursor paging, revision checks and atomic changes."
   },
   {
+    "file": "packages/std/src/io.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "Stream defaults own bounded reads, write progress, shared cursors and local capability handlers."
+  },
+  {
     "file": "packages/std/src/library.test.voyd",
     "owner": "voyd-library",
     "disposition": "library-local",

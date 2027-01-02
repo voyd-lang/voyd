@@ -30,6 +30,7 @@ writeFileSync(
   demo,
   `use pkg::web::all
 use std::input
+use std::io
 use std::log
 use std::output
 use std::time
@@ -99,6 +100,13 @@ pub fn server(): (HttpServer, output::Output) -> void
       assert(time::SystemTime::now().unix_millis() > 0i64)
       "clock"
   output::print("stopped")
+pub fn binary(): (input::Input, io::Stdio) -> void
+  assert(input::read_line() == Some { value: "start" })
+  let bytes = io::stdin.read_exact(3) ?? panic("short prefix")
+  assert(stdout.write_all(bytes) is Ok)
+  assert(input::read_line() == Some { value: "café" })
+  assert(io::copy(io::stdin, to: stdout, chunk_size: 4093) is Ok)
+
 pub fn console(): (input::Input, output::Output, time::Time) -> void
   let start = time::Instant::now()
   time::sleep(1i64)
@@ -166,6 +174,44 @@ function checkExit(bin, args, code) {
 // Compare JSON numbers, decimal strings and nested boxes on the same binary.
 for (const runtime of ["native", "node"]) {
   checkExit(process.execPath, [bin, "run", emitted, "--runtime", runtime], 17);
+  const prefix = Buffer.from([0, 255, 13]);
+  const payload = Buffer.alloc(131073).map((_, i) => i % 256);
+  const input = Buffer.concat([
+    Buffer.from("start\r\n"),
+    prefix,
+    Buffer.from("café\n"),
+    payload,
+  ]);
+  const binary = [
+    bin,
+    "run",
+    emitted,
+    "--runtime",
+    runtime,
+    "--entry",
+    "binary",
+    "--grant",
+    "input",
+    "--grant",
+    "input.bytes",
+    "--grant",
+    "output.bytes",
+  ];
+  assert.deepEqual(
+    execFileSync(process.execPath, binary, { input, timeout: 30000 }),
+    Buffer.concat([prefix, payload]),
+  );
+  const limited = spawnSync(
+    process.execPath,
+    [...binary, "--max-output-bytes", "3"],
+    {
+      input,
+      timeout: 30000,
+    },
+  );
+  assert.equal(limited.status, 1, limited.stderr.toString());
+  assert.match(limited.stderr.toString(), /maxOutputBytes/);
+  assert.deepEqual(limited.stdout, prefix);
   const early = spawnSync(
     process.execPath,
     [bin, "test", demo, "--runtime", runtime, "--grant", "process.exit"],

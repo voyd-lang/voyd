@@ -2,9 +2,7 @@
 //! The host chooses which operations and paths to grant.
 
 use std::path as paths
-
-/// A failed file operation. The host supplies a stable code and explanation.
-pub obj IoError { code: String, message: String }
+pub use std::io::IoError
 
 /// One child name, without its parent path. Links and special files
 /// have both flags clear. Listing a link never follows its target.

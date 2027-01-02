@@ -10,7 +10,6 @@ use std::{
     rc::Rc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 use voyd_abi::{Metadata, Operation, adapter::Port, data};
 
@@ -30,6 +29,7 @@ struct Standard {
 }
 
 mod standard;
+mod stdio;
 pub use standard::StandardGrant;
 
 // Generated from the SDK's typed operations and CLI grant declarations.
@@ -64,6 +64,7 @@ pub(crate) enum Response {
 #[derive(Clone, Default)]
 pub struct Grants {
     handlers: Rc<HashMap<String, Handler>>,
+    stdin: Option<stdio::Requests<stdio::Input>>,
     pub(crate) cancellation: Option<CancellationToken>,
     pub adapters: crate::Adapters,
     pub max_tasks: Option<usize>,
@@ -294,34 +295,6 @@ impl Grants {
             out.write_all(text.as_bytes())?;
             out.flush()?;
             Ok(Value::Null)
-        })
-    }
-
-    pub fn input(&mut self) -> Result<()> {
-        // A pending stdin read must not keep a cancelled run alive. Use one
-        // serial reader, independent from Tokio's joined blocking pool.
-        let (send, receive) =
-            std::sync::mpsc::channel::<oneshot::Sender<io::Result<Option<String>>>>();
-        std::thread::Builder::new()
-            .name("voyd-stdin".into())
-            .spawn(move || {
-                let mut lines = io::stdin().lines();
-                for request in receive {
-                    if !request.is_closed() {
-                        let _ = request.send(lines.next().transpose());
-                    }
-                }
-            })?;
-        self.grant("voyd.std.input.read_line", move |_| {
-            let (answer, reply) = oneshot::channel();
-            let sent = send.send(answer);
-            async move {
-                ensure!(sent.is_ok(), "Input closed");
-                Ok(match reply.await?? {
-                    Some(line) => json!({"$variant":"Some","value":line}),
-                    None => json!({"$variant":"None"}),
-                })
-            }
         })
     }
 }

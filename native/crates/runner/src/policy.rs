@@ -558,6 +558,11 @@ impl Host<'_> {
                 if !self.standard.has(id) {
                     match id.as_str() {
                         "voyd.std.input.read_line" => self.standard.input()?,
+                        "voyd.std.input.read_bytes" => self.standard.input_bytes()?,
+                        "voyd.std.output.write_bytes" if self.measure => {
+                            self.standard.write_bytes_to(std::io::stderr())?
+                        }
+                        "voyd.std.output.write_bytes" => self.standard.output_bytes()?,
                         "voyd.std.output.write" if self.measure => {
                             self.standard.write_to(std::io::stderr())?
                         }

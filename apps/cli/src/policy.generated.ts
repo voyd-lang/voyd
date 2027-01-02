@@ -95,6 +95,32 @@ export const standardGrants: readonly StandardGrant[] = [
     directory: false,
   },
   {
+    id: "voyd.std.input.read_bytes",
+    names: [
+      "input.bytes",
+      "input.read_bytes",
+      "voyd.std.input.bytes",
+      "voyd.std.input.read_bytes",
+    ],
+    operations: ["voyd.std.input.read_bytes"],
+    capabilities: [],
+    request: false,
+    directory: false,
+  },
+  {
+    id: "voyd.std.output.write_bytes",
+    names: [
+      "output.bytes",
+      "output.write_bytes",
+      "voyd.std.output.bytes",
+      "voyd.std.output.write_bytes",
+    ],
+    operations: ["voyd.std.output.write_bytes"],
+    capabilities: [],
+    request: false,
+    directory: false,
+  },
+  {
     id: "voyd.std.output.write",
     names: [
       "output",

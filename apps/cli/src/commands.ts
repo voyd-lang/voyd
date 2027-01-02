@@ -300,7 +300,7 @@ function authority(command: Command) {
     )
     .addHelpText(
       "after",
-      "\n  Grants start empty. Use --grant output, stderr, log, process.exit or input.\n  time includes time.clock (monotonic_now and system_now) and time.sleep.\n  fs.read:articles lists articles and reads its immediate files.\n  fs.write:dist creates dist and allows changes to immediate entries.\n  fs:dist/** includes both groups recursively. Quote globs in the shell.\n  For individual operations use fs.read_file, fs.read_dir, fs.create_dir,\n  fs.write_file, fs.remove_file, fs.remove_dir or fs.rename with a path,\n  e.g. --grant 'fs.read_file:articles/*.md'. Repeat for distinct scopes.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
+      "\n  Grants start empty. Use --grant output, stderr, log, process.exit or input.\n  Binary pipelines use input.bytes and output.bytes.\n  time includes time.clock (monotonic_now and system_now) and time.sleep.\n  fs.read:articles lists articles and reads its immediate files.\n  fs.write:dist creates dist and allows changes to immediate entries.\n  fs:dist/** includes both groups recursively. Quote globs in the shell.\n  For individual operations use fs.read_file, fs.read_dir, fs.create_dir,\n  fs.write_file, fs.remove_file, fs.remove_dir or fs.rename with a path,\n  e.g. --grant 'fs.read_file:articles/*.md'. Repeat for distinct scopes.\n  Use --grant external:<interface>::<method> for one pure method or\n  --grant adapter:<interface> for pure methods on that interface.\n  Put approvals for effectful methods in --grants <file>. A file replaces\n  inline grants and limits. Inspect the program before granting access.",
     )
     .addOption(
       new Option(
@@ -350,7 +350,7 @@ function execution(command: Command) {
     )
     .option(
       "--max-output-bytes <number>",
-      "UTF-8 byte limit for stdout, stderr and log messages per run",
+      "Byte limit for stdout, stderr and log messages per run",
       parseLimit,
     );
 }

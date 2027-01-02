@@ -1,0 +1,97 @@
+//! Binary stream contracts, independent of host policy.
+use std::io
+use std::io::{ ByteReader, ByteWriter, IoError }
+
+obj ShortWriter { output: io::Buffer, size: i32 }
+
+impl ByteWriter for ShortWriter
+  fn write(self, bytes: Bytes) -> Result<i32, IoError>
+    assert(not bytes.is_empty())
+    if self.size < 0:
+      return Err { error: IoError { code: "busy", message: "Try again" } }
+    if self.size == 0:
+      return Ok { value: 0 }
+    if self.size > bytes.len():
+      return self.output.write(bytes)
+    self.output.write(bytes.slice(from: 0, len: self.size))
+
+test "Copy respects both the byte limit and a short destination"
+  let input = io::Cursor("αβγδε".to_bytes())
+  let output = io::Buffer()
+  let writer = ShortWriter { output, size: 2 }
+  assert((io::copy(input, to: writer, limit: 6i64, chunk_size: 5) ?? -1i64) == 6i64)
+  let first = output.as_bytes()
+  assert(first == "αβγ".to_bytes())
+  assert((io::copy(input, to: writer) ?? -1i64) == 4i64)
+  assert(first == "αβγ".to_bytes() and output.as_bytes() == "αβγδε".to_bytes())
+  assert((io::copy(input, to: writer) ?? -1i64) == 0i64)
+  assert(writer.write_all("".to_bytes()) is Ok)
+
+test "Read exact distinguishes empty input from a short prefix"
+  let input = io::Cursor("abc".to_bytes())
+  let other = input
+  assert(input.read(max: 0) is Err)
+  assert(input.read_exact(-1) is Err)
+  assert((input.read_exact(0) ?? "x".to_bytes()).is_empty())
+  assert((input.read_exact(2) ?? "".to_bytes()) == "ab".to_bytes())
+  match other.read_exact(2)
+    Err { error }: assert(error.code == "EOF")
+    Ok: panic("Short input")
+  assert((input.read(max: 1) ?? panic("Read failed")) is None)
+
+test "An error or a non-progressing writer stops the copy before another read"
+  for size in -1..=0:
+    let input = io::Cursor("abc".to_bytes())
+    let writer = ShortWriter { output: io::Buffer(), size }
+    assert(io::copy(input, to: writer, chunk_size: 0) is Err)
+    assert(io::copy(input, to: writer, limit: -1i64) is Err)
+    assert((io::copy(input, to: writer, limit: 0i64) ?? -1i64) == 0i64)
+    match io::copy(input, to: writer, chunk_size: 1)
+      Err { error }: assert(error.code == (if size == 0: "EIO" else: "busy"))
+      Ok: panic("Invalid write")
+    assert((input.read_exact(2) ?? "".to_bytes()) == "bc".to_bytes())
+
+obj BadSource { bytes: Bytes }
+
+impl ByteReader for BadSource
+  fn read(self, { max: i32 }) -> Result<Optional<Bytes>, IoError>
+    Ok { value: Some { value: self.bytes } }
+
+obj BadSink {}
+
+impl ByteWriter for BadSink
+  fn write(self, bytes: Bytes) -> Result<i32, IoError>
+    Ok { value: bytes.len() + 1 }
+
+test "Malformed stream implementations fail without spinning or writing an oversized chunk"
+  let output = io::Buffer()
+  for text in ["", "ab"]:
+    let input = BadSource { bytes: text.to_bytes() }
+    assert(io::copy(input, to: output, chunk_size: 1) is Err)
+  assert(output.as_bytes().is_empty())
+  assert(BadSink {}.write_all("a".to_bytes()) is Err)
+
+// These exports keep both the narrow effect and the combined pipeline checked.
+pub fn prefix(): io::ReadStdin -> Result<Bytes, IoError>
+  io::stdin.read_exact(3)
+
+pub fn pipe(): io::Stdio -> Result<i64, IoError>
+  io::copy(io::stdin, to: stdout)
+
+obj Source { input: io::Cursor }
+impl io::ReadStdin for Source
+  fn read_bytes(self, max: i32) -> Result<Optional<Bytes>, IoError>
+    self.input.read(max: max)
+
+obj Destination { writer: ShortWriter }
+impl io::WriteStdout for Destination
+  fn write_bytes(self, bytes: Bytes) -> Result<i32, IoError>
+    self.writer.write(bytes)
+
+test "Narrow and combined host operations can be supplied locally"
+  let output = io::Buffer()
+  with io::ReadStdin = Source { input: io::Cursor("abc123".to_bytes()) }
+    assert((prefix() ?? "".to_bytes()) == "abc".to_bytes())
+    with io::WriteStdout = Destination { writer: ShortWriter { output, size: 1 } }
+      assert((pipe() ?? -1i64) == 3i64)
+  assert(output.as_bytes() == "123".to_bytes())

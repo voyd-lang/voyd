@@ -1,10 +1,12 @@
 import { dirname } from "node:path";
-import { createInterface, type Interface } from "node:readline";
+import { standardInput, writeBytes } from "./streams.js";
 import {
   describeVoydPackageAdapters,
   loadVoydPackageAdapters,
   grant,
   Input,
+  ReadStdin,
+  WriteStdout,
   Output,
   Stderr,
   Exit,
@@ -243,22 +245,19 @@ export async function withGrants<T>(
         providers: plan.providers,
       })
     : [];
-  let lines: Interface | undefined;
-  let inputLines: AsyncIterator<string> | undefined;
+  const stdin = standardInput();
+  const stdout = machineOutput ? process.stderr : process.stdout;
   const io: IO = {
     error: (text) => {
       process.stderr.write(text);
     },
     logLevel,
     filesystem: filesystemGrants(),
-    read: async () => {
-      lines ??= createInterface({ input: process.stdin, crlfDelay: Infinity });
-      inputLines ??= lines[Symbol.asyncIterator]();
-      const line = await inputLines.next();
-      return line.done ? undefined : line.value;
-    },
-    write: (text: string) => {
-      (machineOutput ? process.stderr : process.stdout).write(text);
+    read: stdin.line,
+    readBytes: stdin.bytes,
+    writeBytes: (bytes) => writeBytes(stdout, bytes),
+    write: (text) => {
+      stdout.write(text);
     },
   };
   const scope = (
@@ -300,7 +299,7 @@ export async function withGrants<T>(
     return await execute(scope(plan.run, false), request);
   } finally {
     io.filesystem.close();
-    lines?.close();
+    stdin.close();
     await provider?.close();
   }
 }
@@ -333,6 +332,8 @@ const inspectionIO: IO = {
   error: () => {},
   logLevel: "info",
   read: async () => undefined,
+  readBytes: async () => undefined,
+  writeBytes: async () => {},
   write: () => {},
 };
 
@@ -381,7 +382,9 @@ type IO = {
   auth?: readonly CapabilityGrant[];
   logLevel: LogLevel;
   error(text: string): void;
-  read(): Promise<string | undefined>;
+  read(signal: AbortSignal): Promise<string | undefined>;
+  readBytes(max: number, signal: AbortSignal): Promise<Uint8Array | undefined>;
+  writeBytes(bytes: Uint8Array): Promise<void>;
   write(text: string): void;
 };
 
@@ -435,6 +438,10 @@ function standard(names: string[], io: IO) {
         });
       }
       if (name === Input.readLine.contract.id) return grant.input(io.read);
+      if (name === ReadStdin.readBytes.contract.id)
+        return grant.inputBytes(io.readBytes);
+      if (name === WriteStdout.writeBytes.contract.id)
+        return grant.outputBytes(io.writeBytes);
       const capabilities = standardGrant(name)?.capabilities;
       if (capabilities?.length)
         return capabilities.map((id) => {

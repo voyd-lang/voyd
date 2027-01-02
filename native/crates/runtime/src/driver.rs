@@ -285,6 +285,13 @@ impl<M: Machine> Context<M> {
         args: Vec<Value>,
     ) -> Result<Value> {
         if grants.has(&op.id) {
+            if op.id == "voyd.std.output.write_bytes"
+                && self.group.grants.max_output_bytes.is_some()
+            {
+                let bytes = args.first().context("Expected bytes")?;
+                self.group
+                    .output(voyd_abi::data::bytes(bytes, "$")?.len())?;
+            }
             let text = match op.id.as_str() {
                 "voyd.std.output.write" | "voyd.std.stderr.write" => args.first(),
                 "voyd.std.log.write" => args.first().and_then(|entry| entry.get("message")),

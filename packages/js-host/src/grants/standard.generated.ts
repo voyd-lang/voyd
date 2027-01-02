@@ -6,6 +6,16 @@ export const Input = defineCapability("voyd.std.input", {
 });
 export type InputHandlers = CapabilityImplementation<typeof Input.operations>;
 
+export const ReadStdin = defineCapability("voyd.std.input.bytes", {
+  ["readBytes"]: defineOperation<[max: number], { $variant: "Ok"; "value": { $variant: "Some"; "value": Uint8Array } | { $variant: "None" } } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.input.read_bytes","effect":"voyd.std.input.bytes","mode":"tail","params":[{"kind":"i32"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"bytes"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type ReadStdinHandlers = CapabilityImplementation<typeof ReadStdin.operations>;
+
+export const WriteStdout = defineCapability("voyd.std.output.bytes", {
+  ["writeBytes"]: defineOperation<[bytes: Uint8Array], { $variant: "Ok"; "value": number } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.output.write_bytes","effect":"voyd.std.output.bytes","mode":"tail","params":[{"kind":"bytes"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"i32"}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type WriteStdoutHandlers = CapabilityImplementation<typeof WriteStdout.operations>;
+
 export const Output = defineCapability("voyd.std.output", {
   ["write"]: defineOperation<[text: string], void>({"id":"voyd.std.output.write","effect":"voyd.std.output","mode":"tail","params":[{"kind":"string"}],"result":{"kind":"void"}}),
 });

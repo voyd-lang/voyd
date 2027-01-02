@@ -57,14 +57,18 @@ export class TaskGroup {
     }
   }
 
-  output(text: string) {
+  output(value: string | Uint8Array) {
     const maximum = this.grants.policy?.limits.maxOutputBytes;
     if (maximum === undefined) return;
-    if (
-      text.length > maximum - this.#outputBytes ||
-      (this.#outputBytes += encoder.encode(text).byteLength) > maximum
-    )
-      this.#exceed("maxOutputBytes", maximum);
+    const remaining = maximum - this.#outputBytes;
+    // Reject obviously oversized text before allocating its UTF-8 encoding.
+    if (value.length > remaining) this.#exceed("maxOutputBytes", maximum);
+    const bytes =
+      typeof value === "string"
+        ? encoder.encode(value).byteLength
+        : value.byteLength;
+    if (bytes > remaining) this.#exceed("maxOutputBytes", maximum);
+    this.#outputBytes += bytes;
   }
 
   spawn() {

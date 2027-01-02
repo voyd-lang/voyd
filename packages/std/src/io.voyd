@@ -1,0 +1,129 @@
+//! Unstable. Incremental binary I/O. Reads and writes can be shorter than requested.
+//! A stream has one position shared by all copies of the handle.
+
+use std::math::scalar::min
+use std::output::StdoutWriter
+pub use std::output::stdout
+
+/// A recoverable I/O failure with a stable code and a human-readable explanation.
+pub obj IoError { code: String, message: String }
+
+/// Unstable. Read at most max bytes, or None at EOF. A successful chunk is never empty.
+pub trait ByteReader
+  fn read(self, { max: i32 }): (open) -> Result<Optional<Bytes>, IoError>
+
+  /// Unstable. Consume exactly len bytes or fail with EOF after consuming a short prefix.
+  fn read_exact(self, len: i32): (open) -> Result<Bytes, IoError>
+    if len < 0:
+      return Err { error: invalid("Negative read length") }
+    let out = Buffer()
+    let count = copy(self, to: out, limit: len.to_i64())?
+    if count < len.to_i64():
+      return Err { error: IoError { code: "EOF", message: "Unexpected end of input" } }
+    Ok { value: out.as_bytes() }
+
+/// Unstable. Return the number of leading bytes accepted. Only an empty write may return zero.
+pub trait ByteWriter
+  fn write(self, bytes: Bytes): (open) -> Result<i32, IoError>
+
+  /// Unstable. Retry short writes. An error leaves the accepted prefix in the destination.
+  fn write_all(self, bytes: Bytes): (open) -> Result<Unit, IoError>
+    var offset = 0
+    while offset < bytes.len():
+      let left = bytes.len() - offset
+      let chunk = if offset == 0: bytes else: bytes.slice(from: offset, len: left)
+      let n = self.ByteWriter::write(chunk)?
+      if n <= 0 or n > left:
+        return Err { error: failed("Writer returned an invalid byte count") }
+      offset += n
+    Ok { value: Unit {} }
+
+/// Unstable. Copy to EOF or stop at limit without consuming the next byte.
+/// A failed write may leave a partial result. No further reads follow an error.
+pub fn copy<R: ByteReader, W: ByteWriter>(source: R, {
+  to: W, limit?: i64, chunk_size: i32 = 65536
+}): (open) -> Result<i64, IoError>
+  let end = limit ?? 9223372036854775807i64
+  if end < 0i64 or chunk_size <= 0:
+    return Err { error: invalid("Expected a nonnegative limit and positive chunk size") }
+  var copied = 0i64
+  while copied < end:
+    let max = min(end - copied, chunk_size.to_i64()).to_i32()
+    let chunk = source.ByteReader::read(max: max)?
+    match chunk
+      None: break
+      Some { value }:
+        if value.is_empty() or value.len() > max:
+          return Err { error: failed("Reader returned an invalid chunk size") }
+        to.ByteWriter::write_all(value)?
+        copied += value.len().to_i64()
+  Ok { value: copied }
+
+fn invalid(message: String) -> IoError = IoError { code: "EINVAL", message }
+fn failed(message: String) -> IoError = IoError { code: "EIO", message }
+
+/// Unstable. An in-memory reader. Construct a new cursor for an independent position.
+pub obj Cursor { priv bytes: Bytes, priv offset: Ref<i32> }
+
+impl Cursor
+  fn init(bytes: Bytes) -> Cursor
+    Cursor { bytes, offset: Ref(0) }
+
+impl ByteReader for Cursor
+  fn read(self, { max: i32 }) -> Result<Optional<Bytes>, IoError>
+    if max <= 0:
+      return Err { error: invalid("Expected a positive read size") }
+    let start = self.offset.get()
+    let len = min(max, self.bytes.len() - start)
+    if len == 0:
+      return Ok { value: None {} }
+    let chunk = self.bytes.slice(from: start, len: len)
+    self.offset.update((~n) => n += len)
+    Ok { value: Some { value: chunk } }
+
+/// Unstable. A shared destination for incremental writes, like StringBuffer for bytes.
+pub obj Buffer { priv bytes: Ref<ByteBuffer> }
+
+impl Buffer
+  fn init() -> Buffer = Buffer { bytes: Ref(ByteBuffer()) }
+
+  /// Unstable. A stable snapshot that excludes subsequent writes.
+  fn as_bytes(self) -> Bytes = self.bytes.get().as_bytes()
+
+impl ByteWriter for Buffer
+  fn write(self, bytes: Bytes) -> Result<i32, IoError>
+    self.bytes.update((~out) => out.extend(bytes))
+    Ok { value: bytes.len() }
+
+/// Unstable. Request raw input without decoding text or reading ahead to a newline.
+@capability(id: "voyd.std.input.bytes")
+pub trait ReadStdin
+  @operation(id: "voyd.std.input.read_bytes")
+  fn read_bytes(self, max: i32) -> Result<Optional<Bytes>, IoError>
+
+/// Unstable. Send a chunk of binary data to standard output.
+@capability(id: "voyd.std.output.bytes")
+pub trait WriteStdout
+  @operation(id: "voyd.std.output.write_bytes")
+  fn write_bytes(self, bytes: Bytes) -> Result<i32, IoError>
+
+/// Unstable. Both directions of a binary pipeline. Each requires its own grant.
+pub type Stdio = ReadStdin & WriteStdout
+
+/// Unstable. A handle to the host input stream.
+pub obj Stdin {}
+
+/// Unstable. Standard input as a byte reader.
+pub let stdin = Stdin {}
+
+impl ByteReader for Stdin
+  fn read(self, { max: i32 }): ReadStdin -> Result<Optional<Bytes>, IoError>
+    if max <= 0:
+      return Err { error: invalid("Expected a positive read size") }
+    ReadStdin::read_bytes(max)
+
+impl ByteWriter for StdoutWriter
+  fn write(self, bytes: Bytes): WriteStdout -> Result<i32, IoError>
+    if bytes.is_empty():
+      return Ok { value: 0 }
+    WriteStdout::write_bytes(bytes)
