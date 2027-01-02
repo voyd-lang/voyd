@@ -26,6 +26,12 @@ The new `static` and `tree` module paths are **unstable**.
 | [`pkg::vx::portable`](src/portable.voyd) | Convert a view to data, take an inert snapshot or attach a serializable message. |
 | [`pkg::vx::all`](src/pkg.voyd) | The static API plus the [application loop](src/app.voyd), components, routing, browser, canvas and [server-rendered pages](src/ssr.voyd). |
 
+On a `tree::Html<M>` value, `view.map_messages(transform)` converts every
+stored message. Use `view.filter_map_messages(convert)` when a conversion
+can return `None` to drop a listener. Both preserve child order and keys.
+For a live view, `map_view` applies the conversion when a message is posted.
+See [portable frames](../reference/docs/language.md#portable-frames).
+
 In a managed application, `@derive(Messages)` on a message union generates
 senders such as `Msg::save()`. Declare `AppRuntime` on the entry and add
 only the [services](../reference/docs/language.md#mount-an-application)

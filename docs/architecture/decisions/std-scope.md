@@ -55,7 +55,7 @@ can start life as a package even when we expect most users to want it.
    `pkg::vx::static` can validate URLs and render HTML without browser
    services, the app loop or server rendering. `std::all` must stay free
    of VX. Check this with [SDK analysis](../../../packages/sdk/src/analysis.ts).
-   The source graph measures dependencies, not output size.
+   Measure output size separately from source dependencies.
 4. Mark new public contracts **Unstable** in the API documentation. Specify
    expected behavior and test it before broadening the audience. Use
    [library tests or conformance](../../testing/ownership.md) according to

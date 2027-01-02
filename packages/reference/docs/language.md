@@ -2262,9 +2262,9 @@ A closed row lists the capabilities the function may require. An open row permit
 ### Naming a group of effects
 
 Use `&` to combine traits in a type alias. In an effect row, the compiler
-expands the alias into its individual traits. For example, `fs::Fs` already
-combines `fs::Read` and `fs::Write`. Add diagnostics to name the requirements
-shared by several publishing functions.
+expands the alias into its individual traits. For example, `fs::Fs` combines
+`fs::Read`, `fs::Write`, `fs::ReadAt` and `fs::Append`. Add diagnostics to
+name the requirements shared by several publishing functions.
 
 <!-- example: clock.voyd#groups -->
 ```voyd
@@ -4587,7 +4587,7 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 | `@voyd-lang/vx-dom/host` | [Implement a UI host](#implement-a-ui-host) |
 | `@voyd-lang/vx-dom/server` | [Server output](#server-output) |
 
-The [VX API index](/api/index.pkg.vx.html) has full declarations. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
+The [VX API index](/api/index.pkg.vx.html) has full declarations. The `static` and `tree` modules are **unstable**. The tables use `M` for a message type, `A` and `B` for two different message types, and `T` for an arbitrary result. An optional label may be omitted.
 
 ### HTML trees
 

@@ -146,12 +146,12 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | Selector | Access |
 | --- | --- |
 | `output` | Write text to standard output. |
-| `output.bytes` | Write raw bytes to stdout. Unavailable in HTTP requests. |
+| `output.bytes` | Unstable. Write raw bytes to stdout. Unavailable in HTTP requests. |
 | `stderr` | Write text directly to standard error. |
 | `log` | Send structured application logs to standard error. |
 | `process.exit` | End this program with a status code. Unavailable in HTTP requests. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
-| `input.bytes` | Read [bounded binary chunks](../../packages/std/README.md#streaming-bytes) from stdin. Unavailable in HTTP requests. |
+| `input.bytes` | Unstable. Read [bounded binary chunks](../../packages/std/README.md#streaming-bytes) from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time.clock` | Read the monotonic and system clocks. |
 | `time` | Both clock readings and sleep. |
@@ -164,11 +164,11 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `auth.passkey`, `auth.oidc` | Provide WebAuthn or request-local OpenID Connect operations. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
-| `fs.read_at:input.bin` | Read bounded ranges of this file. |
+| `fs.read_at:input.bin` | Unstable. Read bounded ranges of this file. |
 | `fs.read:content` | List `content` and read whole files or ranges of its immediate files. |
 | `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
 | `fs.write_file:dist/*.html` | Create or overwrite matching files. |
-| `fs.append:dist/log` | Create this file or append to it without replacing its contents. |
+| `fs.append:dist/log` | Unstable. Create this file or append to it without replacing its contents. |
 | `fs.remove_file:dist/*.html` | Remove matching regular files. |
 | `fs.remove_dir:dist/cache` | Remove this directory if empty. |
 | `fs.rename:dist/*` | Move or replace regular files between matching names in the same directory. |

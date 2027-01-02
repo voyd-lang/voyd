@@ -107,7 +107,8 @@ Exponent zero gives one. Overflow can produce infinity. Check
 
 Use a tolerance appropriate to the calculation. Tests check representative
 `f64` values within `1e-14 * max(1, abs(expected))`, with separate cases for
-tiny values, signed zero, infinities and NaN. Results can differ in the last few digits across implementations. See the
+tiny values, signed zero, infinities and NaN. Results can differ in the last
+few digits across implementations. See the
 [vector example](../reference/docs/language.md#mathematics).
 
 For raw IEEE 754 words import [`std::number`](src/number.voyd). The unstable
@@ -547,6 +548,7 @@ when copying to EOF so the source cannot grow from the copy itself.
 | --- | --- |
 | `std::vx` | [`pkg::vx::static::all`](../vx/README.md) for pure HTML, `pkg::vx::all` for managed applications |
 | `std::vx::portable::Html` | `pkg::vx::tree::Html` for generic data, `pkg::vx::portable` for conversions |
+| `portable::map_html` and `portable::transform_html` | `view.map_messages(transform)` and `view.filter_map_messages(convert)` on a typed tree |
 | `VxRenderer` and `vx.render` | Call `render_static` or `render_document` directly. Remove the renderer grant. |
 | `ParseIntError` | `use std::string::ParseNumberError` for all numeric parsers |
 | `fs::IoError` | `use std::io` and `io::IoError` for file and stream errors |
@@ -627,9 +629,11 @@ For `content/notes.en.md` they return `"notes.en"` and `".md"`. To change
 only the suffix, use `path::with_extension(entry.path(), ".html")`.
 
 `fs::create_dir("dist")` returns `Ok` for an existing directory. Declare
-`fs::Read` for listing and reading, `fs::Write` for creating, writing, renaming and removing,
-or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
-`fs::Fs` for both.
+`fs::Read` for listing and reading whole files, or `fs::Write` for creating,
+writing, renaming and removing. For [incremental transfers](#streaming-files)
+use `fs::ReadAt` and `fs::Append`. The
+[alias](../reference/docs/language.md#naming-a-group-of-effects) `fs::Fs`
+covers all four. Path grants still apply to each operation.
 
 ### Changing directory entries
 
