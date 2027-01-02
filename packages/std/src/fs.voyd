@@ -2,7 +2,7 @@
 //! The host chooses which operations and paths to grant.
 
 use std::path as paths
-pub use std::io::IoError
+use std::io::{ ByteReader, ByteWriter, IoError }
 
 /// One child name, without its parent path. Links and special files
 /// have both flags clear. Listing a link never follows its target.
@@ -23,6 +23,9 @@ impl DirEntry
 
   /// Reading a listed entry requires the same grant as reading its path.
   fn read_bytes(self): Read -> Result<Bytes, IoError> = read_bytes(self.path())
+
+  /// Unstable. Start an independent byte cursor. The first read opens the file.
+  fn reader(self) -> Reader = Reader(self.path())
 
   /// Read this entry as strict UTF-8, propagating file and decoding errors.
   fn read_string(self): Read -> Result<String, IoError> = read_string(self.path())
@@ -54,8 +57,84 @@ pub trait Write
   @operation(id: "voyd.std.fs.rename")
   fn rename(self, path: String, to: String) -> Result<Unit, IoError>
 
-/// Both read and write access.
-pub type Fs = Read & Write
+/// Unstable. Read a bounded region of a file without listing its directory.
+@capability(id: "voyd.std.fs.range")
+pub trait ReadAt
+  @operation(id: "voyd.std.fs.read_at")
+  fn read_at(self, path: String, offset: i64, max: i32) -> Result<Optional<Bytes>, IoError>
+
+/// Unstable. Add bytes to the end of a file without replacing existing content.
+@capability(id: "voyd.std.fs.appender")
+pub trait Append
+  @operation(id: "voyd.std.fs.append")
+  fn append(self, path: String, bytes: Bytes) -> Result<Unit, IoError>
+
+/// All directory and file operations, including incremental transfers.
+pub type Fs = Read & Write & ReadAt & Append
+
+/// Unstable. Read at most max bytes at a nonnegative offset. None means EOF.
+pub fn read_at(path: String, { offset: i64, max: i32 }): ReadAt -> Result<Optional<Bytes>, IoError>
+  if offset < 0i64 or max <= 0:
+    return Err { error: IoError { code: "EINVAL", message: "Invalid file range" } }
+  let chunk = ReadAt::read_at(path, offset, max)?
+  match chunk
+    Some { value }:
+      if value.is_empty() or value.len() > max:
+        return Err { error: IoError { code: "EIO", message: "Invalid file chunk size" } }
+    None: void
+  Ok { value: chunk }
+
+/// Unstable. Copies share one position. Each read resolves the path afresh.
+/// This is a cursor on a path, so changes to the file may appear between reads.
+pub obj Reader { priv path: String, priv position: Ref<Optional<i64>> }
+
+impl Reader
+  fn init(path: String, { offset: i64 = 0i64 }) -> Reader
+    Reader { path, position: Ref<Optional<i64>>(Some { value: offset }) }
+
+impl ByteReader for Reader
+  fn read(self, { max: i32 }): ReadAt -> Result<Optional<Bytes>, IoError>
+    let offset = match self.position.get()
+      Some { value }: value
+      None: return Err { error: IoError { code: "EBUSY", message: "Another file read is pending" } }
+    self.position.update((~p) => p = None {})
+    var next = offset
+    try
+      let chunk = read_at(self.path, offset: offset, max: max)?
+      match chunk
+        Some { value }:
+          let len = value.len().to_i64()
+          if offset > 9223372036854775807i64 - len:
+            return Err { error: IoError { code: "EOVERFLOW", message: "File position overflow" } }
+          next += len
+        None: void
+      Ok { value: chunk }
+    finally:
+      self.position.update((~p) => p = Some { value: next })
+
+/// Unstable. Append bytes, creating the file if absent. Each call resolves the path.
+pub fn append(path: String, bytes: Bytes): Append -> Result<Unit, IoError>
+  Append::append(path, bytes)
+
+/// Unstable. Append UTF-8 text without adding a newline.
+pub fn append(path: String, text: String): Append -> Result<Unit, IoError>
+  append(path, text.to_bytes())
+
+/// Unstable. Append the selected UTF-8 bytes without adding a newline.
+pub fn append(path: String, text: StringSlice): Append -> Result<Unit, IoError>
+  append(path, text.to_bytes())
+
+/// Unstable. A byte writer that opens the path in append mode for each chunk.
+pub obj Appender { priv path: String }
+
+impl Appender
+  fn init(path: String) -> Appender = Appender { path }
+
+impl ByteWriter for Appender
+  fn write(self, bytes: Bytes): Append -> Result<i32, IoError>
+    if not bytes.is_empty():
+      append(self.path, bytes)?
+    Ok { value: bytes.len() }
 
 /// Read the entire file without interpreting its contents.
 pub fn read_bytes(path: String): Read -> Result<Bytes, IoError>

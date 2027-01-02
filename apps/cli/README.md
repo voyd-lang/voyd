@@ -164,13 +164,15 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `auth.passkey`, `auth.oidc` | Provide WebAuthn or request-local OpenID Connect operations. |
 | `fs.read_dir:content` | List names and entry kinds in `content`. |
 | `fs.read_file:config.json` | Read this file in the working directory. |
-| `fs.read:content` | List `content` and read its immediate files. |
+| `fs.read_at:input.bin` | Read bounded ranges of this file. |
+| `fs.read:content` | List `content` and read whole files or ranges of its immediate files. |
 | `fs.create_dir:dist` | Create `dist` if absent. Its parent must exist. |
 | `fs.write_file:dist/*.html` | Create or overwrite matching files. |
+| `fs.append:dist/log` | Create this file or append to it without replacing its contents. |
 | `fs.remove_file:dist/*.html` | Remove matching regular files. |
 | `fs.remove_dir:dist/cache` | Remove this directory if empty. |
 | `fs.rename:dist/*` | Move or replace regular files between matching names in the same directory. |
-| `fs.write:dist` | Create `dist` and write, rename or remove direct children. Includes empty child directory removal. |
+| `fs.write:dist` | Create `dist` and write, append to, rename or remove direct children. Includes empty child directory removal. |
 | `fs:dist` | Both `fs.read:dist` and `fs.write:dist`. |
 | `external:example:catalog/items@1::count` | One method with an empty capability row. |
 | `adapter:example:catalog/items@1` | The interface's methods with empty capability rows. |

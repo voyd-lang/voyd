@@ -6,6 +6,7 @@ use std::data::{ DataArray, DataString, DecodeError }
 use std::dict::DuplicatePolicy
 use std::encoding::{ ascii, base64, hex }
 use std::fs
+use std::io
 use std::json
 use std::math
 use std::optional
@@ -628,26 +629,26 @@ test "An installed clock controls both local sleep and elapsed time"
 obj MemoryFile { priv contents: Ref<Bytes> }
 
 impl fs::Read for MemoryFile
-  fn read(self, path: String) -> Result<Bytes, fs::IoError>
+  fn read(self, path: String) -> Result<Bytes, io::IoError>
     if path != "content/notes.md":
-      return Err { error: fs::IoError { code: "missing", message: path } }
+      return Err { error: io::IoError { code: "missing", message: path } }
     Ok { value: self.contents.get() }
 
-  fn read_dir(self, path: String) -> Result<Array<fs::EntryInfo>, fs::IoError>
+  fn read_dir(self, path: String) -> Result<Array<fs::EntryInfo>, io::IoError>
     if path != "content/":
-      return Err { error: fs::IoError { code: "missing", message: path } }
+      return Err { error: io::IoError { code: "missing", message: path } }
     Ok { value: [fs::EntryInfo { name: "notes.md", is_file: true, is_dir: false }] }
 
-fn unsupported(path: String) -> Result<Unit, fs::IoError>
-  Err { error: fs::IoError { code: "unsupported", message: path } }
+fn unsupported(path: String) -> Result<Unit, io::IoError>
+  Err { error: io::IoError { code: "unsupported", message: path } }
 
 impl fs::Write for MemoryFile
-  fn create_dir(self, path: String) -> Result<Unit, fs::IoError> = unsupported(path)
-  fn remove_file(self, path: String) -> Result<Unit, fs::IoError> = unsupported(path)
-  fn remove_dir(self, path: String) -> Result<Unit, fs::IoError> = unsupported(path)
-  fn rename(self, path: String, to: String) -> Result<Unit, fs::IoError> = unsupported(path)
+  fn create_dir(self, path: String) -> Result<Unit, io::IoError> = unsupported(path)
+  fn remove_file(self, path: String) -> Result<Unit, io::IoError> = unsupported(path)
+  fn remove_dir(self, path: String) -> Result<Unit, io::IoError> = unsupported(path)
+  fn rename(self, path: String, to: String) -> Result<Unit, io::IoError> = unsupported(path)
 
-  fn write(self, path: String, bytes: Bytes) -> Result<Unit, fs::IoError>
+  fn write(self, path: String, bytes: Bytes) -> Result<Unit, io::IoError>
     self.contents.update() do(~contents):
       contents = bytes
     Ok { value: Unit {} }

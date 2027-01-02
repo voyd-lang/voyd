@@ -15,7 +15,7 @@ pub use std::time::{ Clock, Sleep }
 pub use std::log::Log
 pub use std::env::Env
 pub use std::storage::raw::{ PersistentRead, PersistentWrite, TemporaryRead, TemporaryWrite, CollectionRead, VersionedScan, CollectionWrite }
-pub use std::fs::{ Read, Write }
+pub use std::fs::{ Read, Write, ReadAt, Append }
 pub use src::policy::policy_definition`,
       "policy.voyd": await readFile(policy, "utf8"),
     },

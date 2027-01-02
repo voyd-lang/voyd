@@ -2220,10 +2220,11 @@ shared by several publishing functions.
 <!-- example: clock.voyd#groups -->
 ```voyd
 use std::fs
+use std::io
 
 type BuildEffects = fs::Fs & output::Stderr
 
-pub fn publish(text: String): BuildEffects -> Result<Unit, fs::IoError>
+pub fn publish(text: String): BuildEffects -> Result<Unit, io::IoError>
   fs::create_dir("dist")?
   let title = fs::read_string("title.txt")?
   fs::write("dist/page.txt", title + text)?
@@ -2849,8 +2850,9 @@ Use `fs::read_dir` to list a directory. Each `fs::DirEntry` remembers its parent
 <!-- example: static-files/main.voyd -->
 ```voyd
 use std::fs
+use std::io
 
-pub fn main(): fs::Fs -> Result<i32, fs::IoError>
+pub fn main(): fs::Fs -> Result<i32, io::IoError>
   let entries = fs::read_dir("content")?
   fs::create_dir("dist")?
   var pages = 0
@@ -2872,7 +2874,7 @@ voyd run main.voyd --grant fs.read_dir:content --grant 'fs.read_file:content/*.m
   --grant fs.create_dir:dist --grant 'fs.write_file:dist/*.html'
 ```
 
-Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `fs::IoError` to the caller.
+Open `dist/notes.html` to see the result. Listing a directory and reading a file both use `fs::Read`. The CLI grants each operation separately. The `?` after each call returns the first `io::IoError` to the caller.
 
 | For `content/notes.md` | Value or result type |
 | --- | --- |
@@ -2882,8 +2884,8 @@ Open `dist/notes.html` to see the result. Listing a directory and reading a file
 | `entry.stem()` | `"notes"` |
 | `entry.extension()` | `".md"` |
 | `entry.is_file`, `entry.is_dir` | `true`, `false` |
-| `entry.read_string()` | `Result<String, fs::IoError>`, with an error for invalid UTF-8 |
-| `entry.read_bytes()` | `Result<Bytes, fs::IoError>` |
+| `entry.read_string()` | `Result<String, io::IoError>`, with an error for invalid UTF-8 |
+| `entry.read_bytes()` | `Result<Bytes, io::IoError>` |
 
 The CLI lists immediate children in UTF-8 byte order. It includes hidden files and excludes `.` and `..`. Both flags are false for symlinks and special files. The host checks access again on each read.
 

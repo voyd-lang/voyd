@@ -104,3 +104,13 @@ export const Write = defineCapability("voyd.std.fs.writer", {
   ["rename"]: defineOperation<[path: string, to: string], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.rename","effect":"voyd.std.fs.writer","mode":"tail","params":[{"kind":"string"},{"kind":"string"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
 });
 export type WriteHandlers = CapabilityImplementation<typeof Write.operations>;
+
+export const ReadAt = defineCapability("voyd.std.fs.range", {
+  ["readAt"]: defineOperation<[path: string, offset: bigint, max: number], { $variant: "Ok"; "value": { $variant: "Some"; "value": Uint8Array } | { $variant: "None" } } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.read_at","effect":"voyd.std.fs.range","mode":"tail","params":[{"kind":"string"},{"kind":"i64"},{"kind":"i32"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"union","variants":[{"name":"Some","fields":[{"name":"value","schema":{"kind":"bytes"}}]},{"name":"None","fields":[]}]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type ReadAtHandlers = CapabilityImplementation<typeof ReadAt.operations>;
+
+export const Append = defineCapability("voyd.std.fs.appender", {
+  ["append"]: defineOperation<[path: string, bytes: Uint8Array], { $variant: "Ok"; "value": Record<string, never> } | { $variant: "Err"; "error": { "code": string; "message": string } }>({"id":"voyd.std.fs.append","effect":"voyd.std.fs.appender","mode":"tail","params":[{"kind":"string"},{"kind":"bytes"}],"result":{"kind":"union","variants":[{"name":"Ok","fields":[{"name":"value","schema":{"kind":"record","fields":[]}}]},{"name":"Err","fields":[{"name":"error","schema":{"kind":"record","fields":[{"name":"code","schema":{"kind":"string"}},{"name":"message","schema":{"kind":"string"}}]}}]}]}}),
+});
+export type AppendHandlers = CapabilityImplementation<typeof Append.operations>;

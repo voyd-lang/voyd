@@ -432,6 +432,30 @@ Implement `io::ByteReader` or `io::ByteWriter` for a custom stream. In
 memory, use `io::Cursor(bytes)` and `io::Buffer()`. Copies share a position
 or destination. `buffer.as_bytes()` takes an immutable snapshot.
 
+### Streaming files
+
+The unstable `fs::Reader` and `fs::Appender` adapters implement the same
+interfaces. A file reader needs only `fs::ReadAt`. This example copies the
+bytes after an eight-byte header into an existing or new file. Give it
+`--grant fs.read_at:data.bin --grant fs.append:events.bin`.
+
+```voyd
+use std::fs
+use std::io
+
+pub fn extract(): (fs::ReadAt, fs::Append) -> Result<i64, io::IoError>
+  let data = fs::Reader("data.bin", offset: 8i64)
+  io::copy(data, to: fs::Appender("events.bin"))
+```
+
+Each chunk opens and checks the path again. Concurrent file changes can
+affect later reads. Two overlapping reads through the same cursor return
+`EBUSY` to the second caller. A failed read leaves the position unchanged.
+Use `fs::read_at(path, offset: 0i64, max: 128)` for independent lookups.
+`fs::append(path, text)` also accepts a string slice or raw bytes. Appends
+from different writers can interleave. Use distinct input and output paths
+when copying to EOF so the source cannot grow from the copy itself.
+
 ## Logging and exit
 
 Import `use std::log` to send `log::debug`, `log::info`, `log::warn` or
@@ -461,6 +485,8 @@ ordinary value for the host to display.
 | `std::io` | `WriteStdout` | `voyd.std.output.write_bytes` |
 | `std::time` | `Clock` | `voyd.std.time.monotonic_now`, `voyd.std.time.system_now` |
 | `std::time` | `Sleep` | `voyd.std.time.sleep` |
+| `std::fs` | `ReadAt` | `voyd.std.fs.read_at` |
+| `std::fs` | `Append` | `voyd.std.fs.append` |
 | `std::fs` | `Read` | `voyd.std.fs.read`, `voyd.std.fs.read_dir` |
 | `std::fs` | `Write` | `voyd.std.fs.write`, `voyd.std.fs.create_dir`, `voyd.std.fs.remove_file`, `voyd.std.fs.remove_dir`, `voyd.std.fs.rename` |
 | `std::env` | `Env` | `voyd.std.env.get` |
@@ -482,7 +508,7 @@ listing and reading all immediate files, or `fs.read:content/**` for the tree.
 
 ### Reading a directory
 
-`fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, fs::IoError>`.
+`fs::read_dir("content")` returns `Result<Array<fs::DirEntry>, io::IoError>`.
 If a failed read should count as an empty directory, write
 `let entries = fs::read_dir("content") ?? []`. The empty array gets its
 element type from the result. Use `fs::read_dir("content")?` to pass the
@@ -507,7 +533,7 @@ or the [alias](../reference/docs/language.md#naming-a-group-of-effects)
 
 ### Changing directory entries
 
-Each `fs::Write` operation returns `Result<Unit, fs::IoError>`.
+Each `fs::Write` operation returns `Result<Unit, io::IoError>`.
 A failure includes a stable `code` and explanatory `message`.
 
 | Call | CLI behavior |

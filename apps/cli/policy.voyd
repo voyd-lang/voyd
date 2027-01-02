@@ -77,10 +77,12 @@ fn standard_grants() -> Array<StandardGrant>
   let clock = qualified("time.clock")
   let reader = qualified("fs.reader")
   let writer = qualified("fs.writer")
-  let reads = [qualified("fs.read"), qualified("fs.read_dir")]
+  let range = qualified("fs.range")
+  let appender = qualified("fs.appender")
+  let reads = [qualified("fs.read"), qualified("fs.read_dir"), qualified("fs.read_at")]
   let writes = [
     qualified("fs.write"), qualified("fs.create_dir"), qualified("fs.remove_file"),
-    qualified("fs.remove_dir"), qualified("fs.rename")
+    qualified("fs.remove_dir"), qualified("fs.rename"), qualified("fs.append")
   ]
   var files = reads
   for id in writes:
@@ -95,6 +97,8 @@ fn standard_grants() -> Array<StandardGrant>
     operation("process.exit", short: "exit", request: false),
     file_operation("fs.read", "fs.read_file"),
     file_operation("fs.write", "fs.write_file"),
+    operation("fs.read_at", request: false, directory: true),
+    operation("fs.append", request: false, directory: true),
     operation("fs.read_dir", request: false, directory: true),
     operation("fs.create_dir", request: false, directory: true),
     operation("fs.remove_file", request: false, directory: true),
@@ -102,15 +106,15 @@ fn standard_grants() -> Array<StandardGrant>
     operation("fs.rename", request: false, directory: true),
     StandardGrant {
       id: reader, names: ["fs.read", reader], operations: reads,
-      capabilities: [reader], request: false, directory: true
+      capabilities: [reader, range], request: false, directory: true
     },
     StandardGrant {
       id: writer, names: ["fs.write", writer], operations: writes,
-      capabilities: [writer], request: false, directory: true
+      capabilities: [writer, appender], request: false, directory: true
     },
     StandardGrant {
       id: qualified("fs"), names: ["fs", qualified("fs")], operations: files,
-      capabilities: [reader, writer], request: false, directory: true
+      capabilities: [reader, range, writer, appender], request: false, directory: true
     },
     sleep,
     monotonic,

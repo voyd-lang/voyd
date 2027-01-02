@@ -90,27 +90,30 @@ mod unix {
     use std::{
         fs::File,
         io::{self, ErrorKind, Read, Write},
-        os::unix::fs::MetadataExt,
+        os::unix::fs::{FileExt, MetadataExt},
         sync::Arc,
     };
     use voyd_abi::data;
 
     pub(crate) fn install(target: &mut Grants, id: &str, patterns: HashSet<String>) -> Result<()> {
-        let decode: fn(Option<&Value>) -> Result<Op> = match id {
+        let decode: fn(&[Value]) -> Result<Op> = match id {
             "voyd.std.fs.read" => |_| Ok(Op::Read),
-            "voyd.std.fs.write" => |arg| {
-                Ok(Op::Write(data::bytes(
-                    arg.context("Expected file contents")?,
-                    "$",
-                )?))
+            "voyd.std.fs.read_at" => |args| {
+                Ok(Op::ReadAt {
+                    offset: data::i64_value(args.get(1).context("Expected offset")?, "$")?,
+                    max: data::i32_value(args.get(2).context("Expected read size")?, "$")?,
+                })
             },
+            "voyd.std.fs.write" => |args| Ok(Op::Write(contents(args)?)),
+            "voyd.std.fs.append" => |args| Ok(Op::Append(contents(args)?)),
             "voyd.std.fs.read_dir" => |_| Ok(Op::List),
             "voyd.std.fs.create_dir" => |_| Ok(Op::Create),
             "voyd.std.fs.remove_file" => |_| Ok(Op::RemoveFile),
             "voyd.std.fs.remove_dir" => |_| Ok(Op::RemoveDir),
-            "voyd.std.fs.rename" => |arg| {
+            "voyd.std.fs.rename" => |args| {
                 Ok(Op::Rename(
-                    arg.and_then(Value::as_str)
+                    args.get(1)
+                        .and_then(Value::as_str)
                         .context("Expected a destination")?
                         .to_owned(),
                 ))
@@ -126,7 +129,7 @@ mod unix {
                     .and_then(Value::as_str)
                     .context("Expected a path")?
                     .to_owned();
-                let op = decode(args.get(1))?;
+                let op = decode(&args)?;
                 Ok(
                     tokio::task::spawn_blocking(move || match perform(op, &patterns, &path) {
                         Ok(value) => json!({"$variant": "Ok", "value": value}),
@@ -138,8 +141,13 @@ mod unix {
         })
     }
 
+    fn contents(args: &[Value]) -> Result<Vec<u8>> {
+        data::bytes(args.get(1).context("Expected file contents")?, "$")
+    }
+
     fn failure(path: &str, error: ErrorKind) -> Value {
         let (code, reason) = match error {
+            ErrorKind::InvalidInput => ("EINVAL", "Invalid argument"),
             ErrorKind::NotFound => ("ENOENT", "Path does not exist"),
             ErrorKind::PermissionDenied => ("EACCES", "Access denied"),
             ErrorKind::IsADirectory => ("EISDIR", "Expected a regular file"),
@@ -158,6 +166,8 @@ mod unix {
 
     enum Op {
         Read,
+        ReadAt { offset: i64, max: i32 },
+        Append(Vec<u8>),
         Write(Vec<u8>),
         List,
         Create,
@@ -193,18 +203,34 @@ mod unix {
                     return list(dir);
                 }
             }
-            Op::Read | Op::Write(_) => {
-                let file = name(root, path)?;
-                let dir = directory(root, false)?;
-                let mut file = child(&dir, file, matches!(op, Op::Write(_)))?;
-                if let Op::Write(bytes) = op {
-                    file.set_len(0)?;
-                    file.write_all(&bytes)?;
-                } else {
-                    let mut contents = Vec::new();
-                    file.read_to_end(&mut contents)?;
-                    return Ok(Value::String(data::base64(&contents)));
+            Op::Read => {
+                let mut contents = Vec::new();
+                child(root, path, OFlags::RDONLY)?.read_to_end(&mut contents)?;
+                return Ok(Value::String(data::base64(&contents)));
+            }
+            Op::ReadAt { offset, max } => {
+                if offset < 0 || max <= 0 {
+                    return Err(ErrorKind::InvalidInput.into());
                 }
+                let file = child(root, path, OFlags::RDONLY)?;
+                if offset as u64 >= file.metadata()?.len() {
+                    return Ok(json!({"$variant":"None"}));
+                }
+                let mut bytes = vec![0; (max as usize).min(65536)];
+                let n = file.read_at(&mut bytes, offset as u64)?;
+                return Ok(if n == 0 {
+                    json!({"$variant":"None"})
+                } else {
+                    json!({"$variant":"Some", "value":data::base64(&bytes[..n])})
+                });
+            }
+            Op::Write(bytes) => {
+                let mut file = child(root, path, OFlags::WRONLY)?;
+                file.set_len(0)?;
+                file.write_all(&bytes)?;
+            }
+            Op::Append(bytes) => {
+                child(root, path, OFlags::WRONLY | OFlags::APPEND)?.write_all(&bytes)?;
             }
             Op::RemoveDir => {
                 let entry = name(root, path)?;
@@ -297,15 +323,19 @@ mod unix {
         }
     }
 
-    fn child(dir: &OwnedFd, name: &str, write: bool) -> io::Result<File> {
-        regular(dir, name, write)?;
-        let flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let (access, mode) = if write {
-            (OFlags::WRONLY | OFlags::CREATE, Mode::from_raw_mode(0o666))
+    fn child(root: &str, path: &str, access: OFlags) -> io::Result<File> {
+        let name = name(root, path)?;
+        let dir = directory(root, false)?;
+        let write = access.contains(OFlags::WRONLY);
+        regular(&dir, name, write)?;
+        let mut flags = OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC | access;
+        let mode = if write {
+            flags |= OFlags::CREATE;
+            Mode::from_raw_mode(0o666)
         } else {
-            (OFlags::RDONLY, Mode::empty())
+            Mode::empty()
         };
-        let file = File::from(openat(dir, name, flags | access, mode)?);
+        let file = File::from(openat(&dir, name, flags, mode)?);
         let info = file.metadata()?;
         if !info.is_file() || info.nlink() != 1 {
             return Err(ErrorKind::PermissionDenied.into());

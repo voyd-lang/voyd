@@ -285,7 +285,8 @@ pub obj DirEntry { info: EntryInfo }`);
   const sdk = createSelfHostedCompiler({ compiler: stage.module, runtime });
   const saved =
     "pub fn saved(entry: archive::DirEntry) -> archive::DirEntry = entry";
-  const list = `pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, fs::IoError>
+  const list = `use std::io
+pub fn list(): fs::Read -> Result<Array<fs::DirEntry>, io::IoError>
   fs::read_dir("content")`;
   const child = { name: "item", is_file: true, is_dir: false };
   const reply = { $variant: "Ok", value: [child] } as const;

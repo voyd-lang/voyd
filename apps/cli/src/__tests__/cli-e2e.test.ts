@@ -451,7 +451,8 @@ test "start with fresh memory"
     writeFileSync(
       input,
       `use std::fs
-pub fn main(): fs::Write -> Result<Unit, fs::IoError>
+use std::io
+pub fn main(): fs::Write -> Result<Unit, io::IoError>
   fs::rename("site/new", to: "site/page")?
   fs::remove_file("site/old")?
   fs::remove_dir("site/empty")`,

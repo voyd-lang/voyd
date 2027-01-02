@@ -1283,7 +1283,7 @@ pub fn main() -> String = Msg::saved()`;
     expect(items).toMatchObject([
       {
         label: "IoError",
-        additionalTextEdits: [{ newText: "use std::fs::IoError\r\n" }],
+        additionalTextEdits: [{ newText: "use std::io::IoError\r\n" }],
       },
     ]);
     const [item] = items;
@@ -1298,7 +1298,7 @@ pub fn main() -> String = Msg::saved()`;
       },
     ]);
     expect(edited).toBe(
-      "//! Posts.\r\nuse std::fs::IoError\r\nfn load_posts() -> Result<Array<i32>, IoError",
+      "//! Posts.\r\nuse std::io::IoError\r\nfn load_posts() -> Result<Array<i32>, IoError",
     );
     expect(
       project(edited + ">\r\n  Ok { value: Array<i32>() }").analysis
@@ -1326,10 +1326,10 @@ pub fn main() -> String = Msg::saved()`;
       context: { only: ["quickfix"], diagnostics },
     });
     expect(fixes).toMatchObject([
-      { title: "Import std::fs::IoError", kind: "quickfix", diagnostics },
+      { title: "Import std::io::IoError", kind: "quickfix", diagnostics },
     ]);
     const edited = TextDocument.applyEdits(doc, fixes[0]!.edit!.changes![uri]!);
-    expect(edited).toBe("use std::fs::IoError\n" + code);
+    expect(edited).toBe("use std::io::IoError\n" + code);
     expect(project(edited).analysis.diagnostics).toMatchObject([
       { message: "Expected String but found i32" },
     ]);

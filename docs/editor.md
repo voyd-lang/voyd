@@ -58,8 +58,8 @@ missing effects in one edit, preserving existing entries and keeping `open`
 last. You can also choose it from **Refactor…** in the function.
 
 In a return type such as `Result<Array<i32>, IoError>`, type `IoE` and select
-`IoError` from `std::fs` to insert `use std::fs::IoError`. If you've already
-typed the full name, choose **Quick Fix… → Import std::fs::IoError** on the
+`IoError` from `std::io` to insert `use std::io::IoError`. If you've already
+typed the full name, choose **Quick Fix… → Import std::io::IoError** on the
 unknown type diagnostic. Other errors in the function can stay while you
 fix the import.
 

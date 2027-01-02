@@ -92,6 +92,7 @@
       "operations": [
         "voyd.std.fs.read:site/content/*",
         "voyd.std.fs.read_dir:site/content",
+        "voyd.std.fs.read_at:site/content/*",
         "voyd.std.fs.read_dir:public",
         "voyd.std.fs.read:dist/*.html",
         "voyd.std.fs.read:config.json",
@@ -118,11 +119,13 @@
       "operations": [
         "voyd.std.fs.read:out/**/*",
         "voyd.std.fs.read_dir:out/**",
+        "voyd.std.fs.read_at:out/**/*",
         "voyd.std.fs.write:out/**/*",
         "voyd.std.fs.create_dir:out/**",
         "voyd.std.fs.remove_file:out/**/*",
         "voyd.std.fs.remove_dir:out/**/*",
-        "voyd.std.fs.rename:out/**/*"
+        "voyd.std.fs.rename:out/**/*",
+        "voyd.std.fs.append:out/**/*"
       ],
       "selections": [],
       "limits": {},
