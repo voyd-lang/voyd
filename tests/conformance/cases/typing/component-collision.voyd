@@ -1,13 +1,13 @@
-use std::vx::all
+use pkg::vx::all
 use self::first::Card
 use self::second::Card
 
 mod first
-  use std::vx::all
+  use pkg::vx::all
   pub fn Card() -> Html = <p>One</p>
 
 mod second
-  use std::vx::all
+  use pkg::vx::all
   pub fn Card({ title: String }) -> Html = <p>{title}</p>
 
 pub fn main() -> Html = <Card />

@@ -1,6 +1,6 @@
-use std::vx::all
+use pkg::vx::all
 use src::pages::{ feed, profile, media }
-use std::vx::ssr::{ Site, SiteMsg, link }
+use pkg::vx::ssr::{ Site, SiteMsg, link }
 use src::routes::{ Route, path }
 
 pub type PageData = feed::Data | profile::Data | media::Data

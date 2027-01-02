@@ -11,8 +11,6 @@ import {
   Log,
   type CapabilityGrant,
   type OperationGrant,
-  VxRenderer,
-  vxRenderer,
   systemClock,
   type Analysis,
   type Inspection,
@@ -437,7 +435,6 @@ function standard(names: string[], io: IO) {
         });
       }
       if (name === Input.readLine.contract.id) return grant.input(io.read);
-      if (name === VxRenderer.render.contract.id) return vxRenderer();
       const capabilities = standardGrant(name)?.capabilities;
       if (capabilities?.length)
         return capabilities.map((id) => {

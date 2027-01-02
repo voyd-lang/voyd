@@ -2,7 +2,7 @@
 
 **Decision** — Adopt a single managed Voyd run per mounted application and use scoped effects to schedule work. Keep static rendering, server-driven interaction and the JavaScript-owned adapter available independently. See the [VX guide](../../packages/reference/docs/language.md#html-and-vx) for usage.
 
-The [earlier framework](https://github.com/voyd-lang/voyd/blob/4d3996b095fb14c45f5d8d9c439ddca9c665721a/packages/reference/docs/vx.md) is the feature baseline. We want to recover the applications people could build with it. The version 1 data protocol and renderer grants remain available to hosts. Older compiler hooks and command payloads are outside that compatibility promise.
+The [earlier framework](https://github.com/voyd-lang/voyd/blob/4d3996b095fb14c45f5d8d9c439ddca9c665721a/packages/reference/docs/vx.md) is the feature baseline. We want to recover the applications people could build with it. The version 1 data protocol supports server pages and JavaScript-owned applications. Static rendering runs in Voyd.
 
 ## The application boundary
 
@@ -11,7 +11,7 @@ A model holds state. A message represents something that happened. The applicati
 A counter can keep its existing [functions](../../packages/reference/examples/counter.voyd) and add an entry point.
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 pub fn main(): AppRuntime -> void
   run(init: init, update: update, view: view)
@@ -25,7 +25,7 @@ A notes app captures the current query and a snapshot of the notes. Updating the
 
 ```voyd
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -87,11 +87,11 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 ## Views and composition
 
-`std::vx::all` exposes the [application API](../../packages/reference/docs/language.md#vx-reference) and the `markup` provider. The provider owns all tag constructors and converts text, scalars and arrays of nodes with `markup::child`. Applications use `sub` for sources, `event` for payloads and options, `css` for styling and `schedule` for explicit transition effects. The runtime keeps listener tables, event snapshots and subscription records internal.
+`pkg::vx::all` exposes the [application API](../../packages/reference/docs/language.md#vx-reference) and the `markup` provider. The provider owns all tag constructors and converts text, scalars and arrays of nodes with `markup::child`. Applications use `sub` for sources, `event` for payloads and options, `css` for styling and `schedule` for explicit transition effects. The runtime keeps listener tables, event snapshots and subscription records internal.
 
 - Use one `Html` type for static and interactive markup. The public alias fixes the payload to a Voyd callback binding. The host-facing `portable::Html<M>` representation still supports serializable data messages. Use `portable::snapshot` for a static export to JavaScript.
 - Let the attribute signature determine the type of an event argument. Register `on_click={() => Msg::clear()}` or `on_input={(e) => Msg::edited(text: e.value)}`. Keep options separate, for example `submit_options={event::options(prevent_default: true)}`.
-- A message constructor produces data. The library defines [`Messages`](../../packages/std/src/vx/messages.voyd) as a derivation template. `@derive(Messages)` generates methods such as `Msg::edited(text: value)` that call `messages::post<Msg>` with that data. Applications can use `Post` as a domain type.
+- A message constructor produces data. The library defines [`Messages`](../../packages/vx/src/messages.voyd) as a derivation template. `@derive(Messages)` generates methods such as `Msg::edited(text: value)` that call `messages::post<Msg>` with that data. Applications can use `Post` as a domain type.
 - Preserve deferred callback effects as they travel through factory results, recursive child lists, mutable arrays and frame dictionaries. The checker rejects unhandled destinations at `run`. `map_view<A, B>` handles `messages::Post<A>` locally and forwards each mapped message under `messages::Post<B>`, in order with any direct parent posts.
 - Use familiar controls and labels at the rendering boundary. Components expose application actions such as `on_choose`. Another toolkit can bind these actions to its own controls. [The host protocol](../../packages/reference/docs/language.md#implement-a-ui-host) carries typed values, frame identities and slots. The browser implements HTML semantics, navigation and optional services. Keep DOM references out of application state and event snapshots.
 - Map a child's view, subscription and scheduled answers to parent messages. Key task and subscription identities by mount and child path. Removing a child retires its input routes and cancels its work. Reopening it creates a fresh lifetime. Keep shared state explicit. Local component state initializes once per keyed identity and survives reorder. Its lifetime ends when the identity disappears.
@@ -109,7 +109,7 @@ A search for “f” followed by “fe” invalidates the first timer. Another e
 
 ### Browser services
 
-The core `Ui` grant presents validated frames, receives events and coordinates tasks. Publish separate grants for privileged browser services. Static render permissions confer no live browser access. The standard browser host accepts explicit opt-ins. Application services can use scoped implementations with deterministic substitutes in tests.
+The core `Ui` grant presents validated frames, receives events and coordinates tasks. Publish separate grants for privileged browser services. Rendering static HTML requires no permissions. The standard browser host accepts explicit opt-ins. Application services can use scoped implementations with deterministic substitutes in tests.
 
 A preference loader can declare `fn load(): StorageRead -> String`. A settings screen that also saves uses `pub fn main(): (AppRuntime, Storage) -> void`. `Storage` combines `StorageRead & StorageWrite`. Install the two traits separately. Apply the same split to clipboard access and to measuring text versus drawing a canvas. `Routing` combines `LocationRead & Navigation` and leaves `ExternalNavigation` explicit. Keep `Document`, `Channels` and `Ui` cohesive.
 
@@ -125,29 +125,28 @@ A preference loader can declare `fn load(): StorageRead -> String`. A settings s
 
 ### Transport and rendering
 
-Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../architecture/data-interop.md), `voyd.std.vx.render` and version 1 hydration decoder stable. Allocate new operation IDs. Use a separate version 2 presentation with preorder nodes, child counts and data-only handler slots. Send only populated attributes and nondefault event options. Validate structure, bounds, identities, tags, event combinations and options before patching. Keep full frames until measurements justify incremental transport.
+Keep the [Wasm ABI](../architecture/wasm-abi.md), [typed data boundary](../architecture/data-interop.md), and version 1 hydration decoder stable. Allocate new operation IDs. Use a separate version 2 presentation with preorder nodes, child counts and data-only handler slots. Send only populated attributes and nondefault event options. Validate structure, bounds, identities, tags, event combinations and options before patching. Keep full frames until measurements justify incremental transport.
 
 | Mode | Ownership |
 | --- | --- |
-| Static generation | Pure `render_static` for fragments, `render_document` for complete pages. No listeners or startup actions. Only legacy Wasm calls require `--grant vx.render`. |
+| Static generation | Pure `render_static` for fragments, `render_document` for complete pages. No listeners or startup actions. |
 | Server interaction | Existing version 1 frames and external message dispatch, as in [Reading Room](../../examples/reading-room/README.md). Validate every submitted message on the server. |
 | Client application | One managed run per mount. Browser input and presentation data cross the boundary. Models and callbacks stay in the instance. |
 | Hydrated application | Server projects an initial view and a versioned public seed. A restore entry builds fresh bindings and subscriptions. Preserve early edits. Report mismatches. Never repeat cold startup mutations or expose private model fields. |
 
 ### Static pages
 
-The [Voyd renderer](../../packages/std/src/vx/render.voyd) writes a tree into one growing UTF-8 buffer. Text and quoted attributes copy spans between ASCII escapes in one pass. A fragment shares its parent's key set, selection and leading-newline state. This preserves the behavior of flattened siblings without building a second normalized tree. Only controls that compare adjacent text need a temporary buffer. An invalid tree returns an error and never publishes partial output. Nesting is bounded at 256 levels below the root, counting fragments.
+The [Voyd renderer](../../packages/vx/src/render.voyd) writes a tree into one growing UTF-8 buffer. Text and quoted attributes copy spans between ASCII escapes in one pass. A fragment shares its parent's key set, selection and leading-newline state. This preserves the behavior of flattened siblings without building a second normalized tree. Only controls that compare adjacent text need a temporary buffer. An invalid tree returns an error and never publishes partial output. Nesting is bounded at 256 levels below the root, counting fragments.
 
 Use `render_static(tree)` for any `Html`, including a view whose bindings contain closures. It checks event names and placement without reading the payload. Keep `markup::without_events` for projection and `markup::static_html` for checking that a tree already has no listeners. Use `render_document(page)` for a [complete document](../../packages/reference/docs/language.md#document-elements). An ordinary `Html` lets existing components, inferred children, arrays and fragments compose directly. A wrapper type alone would still allow invalid children through the public `Html::Element` constructor. Checking one root, head order, metadata, title contents and body policy at the rendering boundary also protects manually built trees. Document constructors return `Html` and don't add tags to the interactive DOM policy.
 
-The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common allowlists. Run `npm run generate:vx` and `node scripts/native/abi.mjs` after changing it. The [shared cases](../../tests/integration/fixtures/vx/static.voyd) compare exact output or rejection in Voyd and both legacy hosts. Error wording depends on the renderer. A few implementation boundaries matter.
+The [element policy](../../packages/vx-dom/src/policy.ts) supplies the common allowlists. Run `npm run generate:vx` and `node scripts/native/abi.mjs` after changing it. The [shared cases](../../tests/integration/fixtures/vx/static.voyd) compare exact output or rejection in Voyd on both runtimes and in the DOM adapter. Error wording depends on the renderer. A few implementation boundaries matter.
 
-- The [URL check](../../packages/std/src/vx/url.voyd) uses the same HTTPS base and [URL parsing rules](https://url.spec.whatwg.org/) for scheme detection, slash handling, authorities and numeric hosts. It checks the parsed scheme and escapes the original input. Validation does not verify a resource's origin or contents.
-- For international hosts, [Voyd](../../packages/std/src/vx/idna.voyd) uses [generated character classes](../../scripts/vx-hosts.mjs) for [domain mapping and validity](https://www.unicode.org/reports/tr46/), [canonical order and composition](https://www.unicode.org/reports/tr15/), [bidirectional labels](https://www.rfc-editor.org/rfc/rfc5893#section-2), [joiners](https://www.rfc-editor.org/rfc/rfc5892#appendix-A) and [Punycode](https://www.rfc-editor.org/rfc/rfc3492#section-6.2) in mixed hosts. Only distinctions that affect validation are retained. This code cannot supply a normalized hostname for display, comparison or access control. The ordinary relative URL path never consults the tables.
+- The [URL check](../../packages/vx/src/url.voyd) uses the same HTTPS base and [URL parsing rules](https://url.spec.whatwg.org/) for scheme detection, slash handling, authorities and numeric hosts. It checks the parsed scheme and escapes the original input. Validation does not verify a resource's origin or contents.
+- For international hosts, [Voyd](../../packages/vx/src/idna.voyd) uses [generated character classes](../../scripts/vx-hosts.mjs) for [domain mapping and validity](https://www.unicode.org/reports/tr46/), [canonical order and composition](https://www.unicode.org/reports/tr15/), [bidirectional labels](https://www.rfc-editor.org/rfc/rfc5893#section-2), [joiners](https://www.rfc-editor.org/rfc/rfc5892#appendix-A) and [Punycode](https://www.rfc-editor.org/rfc/rfc3492#section-6.2) in mixed hosts. Only distinctions that affect validation are retained. This code cannot supply a normalized hostname for display, comparison or access control. The ordinary relative URL path never consults the tables.
 - Regenerate with `node scripts/vx-hosts.mjs` when updating Unicode. We used Node 26.15.1 with Ada 4.1.1 and Unicode 17.0. The generator refuses an older parser that skips direction checks on other labels. As an extra check we wrapped the 6,389 source names from the [Unicode 17 test data](https://www.unicode.org/Public/17.0.0/idna/IdnaTestV2.txt) in HTTPS URLs. Voyd and Node 26.15.1 agreed on acceptance, both with those names alone and with an extra `.é` suffix. This compares VX link validation with a particular host. It does not test the output of a general IDNA converter.
 - URL libraries differ. Voyd, Rust and Node 26.15.1 reject `https://0a.א/`, which Node 26.15.0 with Ada 4.0.0 accepts. Rust accepts the nested encoded prefix in `https://xn--xn---epa.é/` which both Node versions and Voyd reject. Both Node versions accept some malformed all-ASCII labels such as `https://xn--a/` that Rust rejects. Voyd follows Node's ASCII path on that example. Use canonical domain names for interoperability.
-- CSS declaration names use JavaScript's whitespace rules. The legacy Rust host also trims U+0085 and leaves U+FEFF intact, while JavaScript does the reverse. All three restrict values to the same narrow ASCII set.
-- JSON depth limits and the requirement for portable message values still apply when using the legacy wire interface. A previously compiled module continues to request `voyd.std.vx.render` on `voyd.std.vx`. Recompile to remove the host call, then drop the `vx.render` grant.
+- CSS declaration names use JavaScript's whitespace rules. The Rust web renderer also trims U+0085 and leaves U+FEFF intact, while JavaScript does the reverse. All three restrict values to the same narrow ASCII set.
 
 Voyd could eventually serve as the reference implementation for hosts that already have a tree in a guest. A host holding a JavaScript object or Rust value would need to instantiate or retain another module and transfer the tree back into it. Hydration and patching still require a checked, normalized tree. Keep those existing paths and share policy and tests until measurements justify another crossing.
 
@@ -235,7 +234,7 @@ Three initial [CPU profiles](../../tests/performance/README.md#profile-a-managed
 
 The largest saving came from the [host bridge](../../packages/js-host/src/runtime/bridge.ts). It prepares field readers once per Wasm instance and copies records, arrays, tagged variants and optional fields directly into checked host values. Effect arguments get the same reader even if `main` returns `void`. Older modules without the accessor and values with custom conversions keep the graph reader.
 
-[Frame construction](../../packages/std/src/vx/wire.voyd) indexes handler slots during the existing traversal. Generated element builders skip absent handlers before constructing their callbacks. It checks the common absent case first for listeners and attributes. The [renderer](../../packages/vx-dom/src/dom.ts) tracks the first unplaced sibling during reordering and updates a single text child in place. Validation still finishes before DOM mutation.
+[Frame construction](../../packages/vx/src/wire.voyd) indexes handler slots during the existing traversal. Generated element builders skip absent handlers before constructing their callbacks. It checks the common absent case first for listeners and attributes. The [renderer](../../packages/vx-dom/src/dom.ts) tracks the first unplaced sibling during reordering and updates a single text child in place. Validation still finishes before DOM mutation.
 
 ## Acceptance
 

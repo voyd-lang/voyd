@@ -128,7 +128,7 @@ The default address is `127.0.0.1:5173`. Set persistent defaults in the `server`
 In each project, `style.css` explicitly scans `src/**/*.voyd`. The SPA and SSR starters also scan their HTML entry points. The SSR stylesheet lives in `client/`. Add another `@source` line for components outside `src/`. Write complete utility names so Tailwind can find them. Typography styles nested headings, links and paragraphs through a single wrapper, including content from the [Markdown component](../../packages/markdown/README.md#render-a-view).
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 pub fn story(title: String, text: String) -> Html
   <article class="prose prose-lg mx-auto px-6">
@@ -149,7 +149,6 @@ Repeat `--grant` once per selection. For a missing standard operation, text insp
 | `stderr` | Write text directly to standard error. |
 | `log` | Send structured application logs to standard error. |
 | `process.exit` | End this program with a status code. Unavailable in HTTP requests. |
-| `vx.render` | Legacy `voyd.std.vx.render` requests from previously compiled programs. Pure `render_static` and `render_document` need no grants. |
 | `input` | Read one line at a time from stdin. Unavailable in HTTP requests. |
 | `time.sleep`, `time.monotonic_now`, `time.system_now` | One clock operation. The fully qualified operation ID also works. |
 | `time.clock` | Read the monotonic and system clocks. |

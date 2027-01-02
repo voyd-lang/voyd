@@ -1,6 +1,6 @@
 // #region child
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Draft { text: String, preview: String }
 

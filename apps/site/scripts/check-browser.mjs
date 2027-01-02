@@ -179,7 +179,7 @@ async function checkReference(page) {
   const modules = page.getByRole("navigation", { name: "Modules" });
   await button(page, "Modules").click();
   await modules.getByRole("link", { name: "vx", exact: true }).click();
-  await page.getByRole("heading", { name: "std::vx", exact: true }).waitFor();
+  await page.getByRole("heading", { name: "pkg::vx", exact: true }).waitFor();
   await button(page, "On this page").click();
   const contents = page.getByRole("navigation", { name: "On this page" });
   await contents.getByRole("link", { name: "Functions", exact: true }).click();

@@ -4,8 +4,8 @@
 use std::task
 use std::time
 use std::async::Cancelled
-use std::vx::wire::Ui
-use std::vx::events::child_path
+use pkg::vx::wire::Ui
+use pkg::vx::events::child_path
 
 /// A scoped message destination. The runner installs it during init and update.
 pub trait Schedule<Msg>

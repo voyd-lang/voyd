@@ -67,6 +67,7 @@
   },
   "dependencies": {
     "@voyd-lang/package-adapter": "^0.3.1",
-    "@voyd-lang/std": "^0.3.1"
+    "@voyd-lang/std": "^0.3.1",
+    "@voyd-lang/vx": "^0.3.1"
   }
 }

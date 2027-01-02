@@ -1,27 +1,11 @@
 //! Live bindings stay in the application. Only event snapshots cross the host boundary.
 
-use std::vx::{ Html, portable }
-use std::vx::messages::{ Post, post }
-
 /// Control state for portable data exports and host snapshots.
 pub obj VxInput {
   event: String,
   value: String,
   checked: bool
 }
-
-obj Queue<M> { items: Ref<Array<M>> }
-
-impl<M> Post<M> for Queue<M>
-  fn send(self, message: M) -> void
-    self.items.update((~items) => items.push(message))
-
-/// Run a callback under a fresh destination, separate from scheduled work.
-pub fn deliver<M>(binding: Binding, data: Snapshot): (open) -> Array<M>
-  let queue = Queue<M> { items: Ref(Array<M>()) }
-  with Post<M> = queue
-    binding.handle(data)
-  queue.items.get()
 
 /// Synchronous decisions made by the browser before the event reaches Voyd.
 pub obj EventOptions {
@@ -95,41 +79,3 @@ pub fn child_path(key: String) -> String
   if key.is_empty():
     panic("Empty VX child key")
   "${key.byte_len()}:" + key
-
-/// Map on delivery, preserving options and any nested component path.
-pub fn map_view<A, B>(tree: Html, wrap: fn(A): () -> B, { scope?: String }) -> Html
-  let prefix = match scope
-    Some { value }: child_path(value)
-    None: ""
-  map_tree<A, B>(tree, wrap, prefix: prefix, page: false)
-
-/// An outlet is already mapped to site messages. Its handlers must keep
-/// their own task paths even when embedded in a parent of the same Msg type.
-pub fn map_page<A, B>(tree: Html, wrap: fn(A): () -> B, key: String): () -> Html
-  map_tree<A, B>(tree, wrap, prefix: child_path(key), page: true)
-
-fn map_tree<A, B>(tree: Html, wrap: fn(A): () -> B, { prefix: String, page: bool }) -> Html
-  match tree
-    Html::Text { value }: Html::Text { value }
-    Html::Fragment { children }:
-      Html::Fragment { children: children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page)) }
-    Html::Element { tag, attrs, children, events, key }:
-      var mapped = Array<portable::VxEvent<Binding>>()
-      for item in events:
-        let binding = item.message
-        let scope = if page and (binding.page_bound ?? false): binding.scope else: prefix + binding.scope
-        let message = Binding {
-          page_bound: page,
-          kind: binding.kind, options: binding.options, scope,
-          handle: (data) => forward<A, B>(binding, data, wrap: wrap)
-        }
-        mapped.push(portable::VxEvent<Binding> { event: item.event, message })
-      let nodes = children.map<Html>((child) => map_tree<A, B>(child, wrap, prefix: prefix, page: page))
-      Html::Element { tag, attrs, children: nodes, events: mapped, key }
-
-fn forward<A, B>(binding: Binding, data: Snapshot, { wrap: fn(A): () -> B }): (Post<B>, open) -> void
-  try
-    binding.handle(data)
-  Post<A>::send(tail, message: A):
-    post<B>(wrap(message))
-    tail(void)

@@ -6,19 +6,8 @@ root](src/pkg.voyd) indexes the specialized modules.
 All implementations use the same compiler as application code. Only the
 bundled sources can declare runtime primitives.
 
-For user interfaces, start with [HTML and VX](../reference/docs/language.md#html-and-vx).
-Import `std::vx::all` for [static pages](src/vx.voyd) and [managed applications](src/vx/app.voyd).
-Use `@derive(Messages)` on the message union to generate senders such as `Msg::save()`.
-The [VX reference](../reference/docs/language.md#vx-reference) lists the names in scope.
-Use `sub::every` for timers, `event::options` for listener behavior and `css::classes` for conditional styles.
-Use the optional [browser](src/vx/browser.voyd)
-and [canvas](src/vx/canvas.voyd) modules for host services.
-Declare `AppRuntime` on a managed entry. Add the narrowest effect for each
-[service](../reference/docs/language.md#mount-an-application), such as
-`browser::StorageRead` to load preferences or `canvas::CanvasDraw` to paint.
-`render_static(tree)` escapes an HTML fragment. Use
-`render_document(page)` for a [complete HTML page](../reference/docs/language.md#document-elements).
-Both return `Result<String, String>` without a host grant.
+For HTML or interactive applications, see the bundled [VX package](../vx/README.md).
+For HTTP services, see [web](../web/README.md).
 
 [Result](src/result.voyd) and [Optional](src/optional.voyd) expose `map`, `then`
 and `else` directly. Use `map_error` on a result and `filter` on an optional.
@@ -426,7 +415,6 @@ ordinary value for the host to display.
 | `std::fs` | `Write` | `voyd.std.fs.write`, `voyd.std.fs.create_dir`, `voyd.std.fs.remove_file`, `voyd.std.fs.remove_dir`, `voyd.std.fs.rename` |
 | `std::env` | `Env` | `voyd.std.env.get` |
 | `std::log` | `Log` | `voyd.std.log.write` |
-| `std::vx` | `VxRenderer` | `voyd.std.vx.render` |
 | `std::task` | `TaskRuntime` | Supplied by the runtime through [task intrinsics](src/task.voyd) |
 
 An input line without content is `Some { value: "" }`.

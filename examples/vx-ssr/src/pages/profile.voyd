@@ -1,6 +1,6 @@
-use std::vx::all
+use pkg::vx::all
 use src::routes::Route
-use std::vx::ssr::{ Page, link }
+use pkg::vx::ssr::{ Page, link }
 
 pub obj Data { name: String, bio: String }
 

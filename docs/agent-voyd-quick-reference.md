@@ -112,7 +112,7 @@ pub fn main(): () -> i64
 
 ## HTML and VX
 
-- Import `std::vx::all` for the [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
+- Use `pkg::vx::static::all` for pure HTML. Import `pkg::vx::all` for the full [VX API](../packages/reference/docs/language.md#vx-reference). Return `Html` from static and interactive views. Embed `Array<Html>` directly as a child. A component such as `<Article />` calls an uppercase function.
 - Use `@derive(Messages)` on the union. In handlers call `Msg::edited(text: e.value)` or `messages::post<Msg>(value)`. Tasks and subscriptions return message values such as `Msg::Edited { text }`.
 - Start a managed app with `run(init: init, update: update, view: view)`. Use `event::options` for listeners, `sub::every` for timers and `css::classes` for styles. Static rendering uses `render_static` or `render_document`.
 

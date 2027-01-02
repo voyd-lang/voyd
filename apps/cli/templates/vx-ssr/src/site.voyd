@@ -1,5 +1,5 @@
-use std::vx::all
-use std::vx::ssr::LoadState
+use pkg::vx::all
+use pkg::vx::ssr::LoadState
 use src::routes::{ Route, path }
 use src::pages::{ home, profile, posts }
 

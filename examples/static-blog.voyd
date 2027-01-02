@@ -1,6 +1,6 @@
 // Run with --grant external:voyd:markdown/renderer@2::to_static
 use pkg::markdown::Markdown
-use std::vx::all
+use pkg::vx::static::all
 
 type Post = { title: String, date: String, tags: Array<String>, body: String }
 

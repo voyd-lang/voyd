@@ -1,6 +1,6 @@
 // #region routes
 use src::lib::site::Site
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { slug: String, title: String, date: String, text: String }
 

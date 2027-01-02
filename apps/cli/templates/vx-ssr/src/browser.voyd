@@ -1,4 +1,4 @@
-use std::vx::ssr
+use pkg::vx::ssr
 use src::site::{ PageData, site }
 
 @capability(id: "app.pages")

@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 @derive(Messages)
 union Msg

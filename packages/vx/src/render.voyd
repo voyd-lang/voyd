@@ -1,8 +1,7 @@
 //! Static serialization. The only mutable output is a growing UTF-8 buffer.
 //! Fragments share the parent's sibling state, so no normalized tree is needed.
-use std::vx::markup::{ Attrs, DocumentAttrs }
-use std::vx::portable::{ Html, VxEvent }
-use std::vx::url
+use pkg::vx::tree::{ Attrs, DocumentAttrs, Html, VxEvent }
+use pkg::vx::url
 
 type Status = Result<Unit, String>
 

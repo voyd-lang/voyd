@@ -91,7 +91,6 @@ fn standard_grants() -> Array<StandardGrant>
     operation("stderr.write", alias: "stderr", request: true),
     operation("log.write", alias: "log", request: true),
     operation("process.exit", short: "exit", request: false),
-    operation("vx.render", short: "vx", request: true),
     file_operation("fs.read", "fs.read_file"),
     file_operation("fs.write", "fs.write_file"),
     operation("fs.read_dir", request: false, directory: true),

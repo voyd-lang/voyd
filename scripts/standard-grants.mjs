@@ -13,10 +13,10 @@ const { operations, grants } = model;
 // Browser-only capabilities stay outside the standard CLI and native grants.
 const browser = await createSdk().compile({
   files: {
-    "main.voyd": `pub use std::vx::Ui
-pub use std::vx::browser::{ LocationRead, Navigation, ExternalNavigation, Document,
+    "main.voyd": `pub use pkg::vx::Ui
+pub use pkg::vx::browser::{ LocationRead, Navigation, ExternalNavigation, Document,
   StorageRead, StorageWrite, ClipboardRead, ClipboardWrite, Channels, ApiRead, ApiWrite }
-pub use std::vx::canvas::{ CanvasDraw, CanvasMeasure }`,
+pub use pkg::vx::canvas::{ CanvasDraw, CanvasMeasure }`,
   },
 });
 if (!browser.success) throw new Error(JSON.stringify(browser.diagnostics));

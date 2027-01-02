@@ -1,6 +1,6 @@
 //! Describe the sources needed by the current model. Stable keys keep resources alive.
 
-use std::vx::events::{ Snapshot, KeyEvent, Location, StorageChange, WindowSize, child_path }
+use pkg::vx::events::{ Snapshot, KeyEvent, Location, StorageChange, WindowSize, child_path }
 
 /// Resource identity is the combination of scope and key.
 pub obj Source<Msg> {

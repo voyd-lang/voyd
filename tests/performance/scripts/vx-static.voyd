@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::static::all
 
 fn article(text: String) -> Html
   <main class="prose prose-lg">

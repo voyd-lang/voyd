@@ -34,7 +34,7 @@ use std::log
 use std::output
 use std::time
 use std::task
-use std::vx::all
+use pkg::vx::all
 pub fn static_page(): () -> String
   let rejected: Html = <img src="data:image/svg+xml,test" />
   assert(render_static(rejected) is Err)
@@ -132,13 +132,9 @@ assert.equal(
   "9",
 );
 
-// The same typed trees exercise the legacy Rust grant and the pure path.
+// Run the same HTML cases with no host grants under Wasmtime.
 const cases = resolve("tests/integration/fixtures/vx/static.voyd");
-assert(
-  Number(
-    cli("run", cases, "--runtime", "native", "-o", "--grant", "vx.render"),
-  ) > 0,
-);
+assert(Number(cli("run", cases, "--runtime", "native", "-o")) > 0);
 
 function checkExit(bin, args, code) {
   const result = spawnSync(

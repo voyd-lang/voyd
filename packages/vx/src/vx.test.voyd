@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 // Application names stay available even when the derive uses Post and post.
 obj Post { title: String }
@@ -94,7 +94,7 @@ test "static rendering bounds nesting and keeps the original listener check"
     nested = fragment([nested])
   assert(render_static(nested) is Err)
 
-use std::vx::routing::{ Routes, route }
+use pkg::vx::routing::{ Routes, route }
 
 @derive(Routes)
 pub union TestRoute

@@ -1,6 +1,6 @@
 //! A canvas display list uses CSS pixels. Each frame starts with fresh drawing state.
 
-use std::vx::browser::{ ElementRef, Status }
+use pkg::vx::browser::{ ElementRef, Status }
 
 pub union Draw
   Save

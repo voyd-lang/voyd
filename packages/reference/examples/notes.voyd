@@ -1,6 +1,6 @@
 // #region app
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 

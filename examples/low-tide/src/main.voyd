@@ -1,6 +1,7 @@
 //! Return complete VX views for the static renderer in one call.
 use src::stories::{ Story, stories }
-use std::vx::all
+use pkg::vx::static::all
+use pkg::vx::portable
 
 pub obj Page { file: String, title: String, body: portable::Html<void> }
 

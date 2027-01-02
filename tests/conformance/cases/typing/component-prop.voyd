@@ -1,4 +1,4 @@
-use std::vx::all
+use pkg::vx::all
 
 fn Heading({ title: String }) -> Html = <h1>{title}</h1>
 

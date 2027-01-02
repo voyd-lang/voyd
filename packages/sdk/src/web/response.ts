@@ -64,7 +64,7 @@ export function prepareResponse({
     if (id === "void") continue;
     const result = planFor(types, key);
     readsUserData ||= hasCustomConversion(result);
-    if (id.startsWith("Html::") && result.kind === "record") {
+    if (id.startsWith("pkg::vx::tree::Html::") && result.kind === "record") {
       views.set(id, types[id].name);
       content["text/html"] ??= { schema: { type: "string" } };
     } else if (id === "String") add("text/plain", { type: "string" });

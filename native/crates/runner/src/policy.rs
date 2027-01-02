@@ -565,7 +565,6 @@ impl Host<'_> {
                         "voyd.std.stderr.write" => self.standard.stderr()?,
                         "voyd.std.log.write" => logger(&mut self.standard, self.log_level)?,
                         "voyd.std.process.exit" => self.standard.exit()?,
-                        "voyd.std.vx.render" => voyd_web::grant_vx_renderer(&mut self.standard)?,
                         "voyd.std.time.sleep" => self.standard.sleep()?,
                         "voyd.std.time.monotonic_now" | "voyd.std.time.system_now" => {
                             self.standard.clock()?

@@ -39,7 +39,7 @@ const library = [
   "  fn now(self) -> i64",
   "pub trait Supply<T>",
   "  fn take(self, index: i32) -> T",
-  "use std::vx::{ Html, markup }",
+  "use pkg::vx::{ Html, markup }",
   "pub fn Badge({ mood: String, aria_label?: String }) -> Html = markup::child(mood)",
 ].join("\n");
 
@@ -384,7 +384,7 @@ pub fn main() -> String = Msg::saved()`;
 
   it("finds trait dependencies, narrowed cases and member tokens inside unfinished expressions", () => {
     const start = [
-      "use std::vx::all",
+      "use pkg::vx::all",
       "use src::model::{Stage, Clock}",
       "trait Device: Clock",
       "  fn reset(~self) -> void",
@@ -803,7 +803,7 @@ pub fn main() -> String = Msg::saved()`;
 
   it("offers only visible element builders and their unsupplied attribute labels", () => {
     const start =
-      "use src::model::Badge as Tile\nuse std::vx::{ Html, markup }\nfn card() -> Html = ";
+      "use src::model::Badge as Tile\nuse pkg::vx::{ Html, markup }\nfn card() -> Html = ";
     const items = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length));
@@ -874,7 +874,7 @@ pub fn main() -> String = Msg::saved()`;
   });
 
   it("offers document constructors and validates their head attributes", () => {
-    const start = "use std::vx::all\nfn layout() -> Html = <html><head>";
+    const start = "use pkg::vx::all\nfn layout() -> Html = <html><head>";
     const labels = (tail: string) => {
       const code = start + tail;
       return completionsAtPosition(project(code).at(code.length)).map(
@@ -903,7 +903,7 @@ pub fn main() -> String = Msg::saved()`;
 
   it("links an inferred component to its source and shows the markup result", () => {
     const code = [
-      "use std::vx::all",
+      "use pkg::vx::all",
       "fn Article({ title: String }) = <h1>{title}</h1>",
       'fn page() -> Html = <Article title="Hello" />',
       'fn preview() -> Html = <Article title="Edit" />',
@@ -924,7 +924,7 @@ pub fn main() -> String = Msg::saved()`;
   it("rechecks callers when editing only a component body changes a posted type", () => {
     const workspace = new Workspace();
     const page = [
-      "use std::vx::all",
+      "use pkg::vx::all",
       "fn Title() = <button on_click={() => messages::post<i32>(0)}>Read</button>",
       "fn home(count: i32) -> Html = <Title />",
       "pub fn main(): AppRuntime -> void",
@@ -943,7 +943,7 @@ pub fn main() -> String = Msg::saved()`;
 
   it("completes names inside unfinished markup, including nested tags and event expressions", () => {
     const start = [
-      "use std::vx::all",
+      "use pkg::vx::all",
       "union Action",
       "  Select",
       "  Close",

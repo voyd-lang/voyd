@@ -1,6 +1,6 @@
 // #region tick
-use std::vx::all
-use std::vx::browser::{ Document, element_ref }
+use pkg::vx::all
+use pkg::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
 

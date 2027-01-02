@@ -11,7 +11,7 @@ struct Options {
     #[arg(allow_negative_numbers = true)]
     size: i32,
     samples: usize,
-    #[arg(required = true, num_args = 2..)]
+    #[arg(required = true, num_args = 1..)]
     modules: Vec<String>,
 }
 
@@ -29,23 +29,13 @@ struct Report {
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let opts = Options::parse();
-    ensure!(
-        opts.modules.len().is_multiple_of(2),
-        "expected path and mode pairs"
-    );
     let args = [Value::from(opts.size)];
     let mut programs = Vec::new();
     let mut reports = Vec::new();
-    for [path, mode] in opts.modules.as_chunks::<2>().0 {
+    for path in &opts.modules {
         let wasm = fs::read(path)?;
-        let mut grants = Grants::default();
-        if mode == "vx" {
-            voyd_web::grant_vx_renderer(&mut grants)?;
-        } else {
-            ensure!(mode == "pure");
-        }
         let start = Instant::now();
-        programs.push((Program::compile(&wasm, Collection::default())?, grants));
+        programs.push(Program::compile(&wasm, Collection::default())?);
         reports.push(Report {
             compile_ms: start.elapsed().as_secs_f64() * 1000.0,
             first_ms: 0.0,
@@ -58,12 +48,12 @@ async fn main() -> Result<()> {
     for round in 0..3 + opts.samples {
         for offset in 0..programs.len() {
             let index = (round + offset) % programs.len();
-            let (program, grants) = &programs[index];
+            let program = &programs[index];
             let row = &mut reports[index];
             let start = Instant::now();
             let app = Runtime::new(program.instantiate()?);
             let instantiate_ms = start.elapsed().as_secs_f64() * 1000.0;
-            let html = app.run("main", &args, grants.clone(), None).await?;
+            let html = app.run("main", &args, Grants::default(), None).await?;
             let ms = start.elapsed().as_secs_f64() * 1000.0;
             if round == 0 {
                 row.first_ms = ms;

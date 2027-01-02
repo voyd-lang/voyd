@@ -3114,7 +3114,7 @@ A **view** is a function that turns data into a tree of elements and text. Save 
 
 <!-- example: article.voyd#page -->
 ```voyd
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { title: String, text: String }
 
@@ -3130,7 +3130,7 @@ fn page() -> Html
   <main><Article post={post} /></main>
 ```
 
-`use std::vx::all` brings the standard tags into scope. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
+`use pkg::vx::static::all` brings the tags and renderers into scope without loading the application runtime. Inside a tag, literal text becomes a text node. Braces embed a Voyd expression. Here `post.title` supplies text and `<Article post={post} />` calls a function with the labeled argument `post`. A component is an ordinary function, so the same article can appear on a page of its own or inside a longer list.
 
 `Html` is the result of building markup. Pass it to `render_static` to validate the tree and escape text and attribute values. Match the `Result` to handle rendering errors.
 
@@ -3166,7 +3166,7 @@ Open the [counter in the playground](/playground/?example=counter) and choose **
 
 <!-- example: counter.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 @derive(Messages)
 union Msg
@@ -3223,7 +3223,7 @@ The playground supplies time and canvas access. In a local project, choose the [
 
 ### Compose markup
 
-Importing `std::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
+Importing `pkg::vx::all` brings the VX [markup provider](#markup-providers) into scope. Attribute names correspond to argument labels. Write a literal string in quotes, or put an expression such as `disabled={count == 0}` in braces. Use `{"Count: ${count}"}` to format a number as text. Use `{" "}` for an explicit space between adjacent elements.
 
 Use an uppercase function name for a component. A parameter labeled `children` receives an array of child nodes. A component without that parameter accepts no children. A self-closing tag passes an empty array when the constructor takes children.
 
@@ -3235,7 +3235,7 @@ Let's build a note picker. The model remembers the current filter and the select
 
 <!-- example: picker.voyd#picker -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, selected: String }
 
@@ -3347,7 +3347,7 @@ The journal builds a `Site` in memory. Each call to `site.add` pairs an output f
 <!-- example: vx-static/journal.voyd#routes -->
 ```voyd
 use src::lib::site::Site
-use std::vx::all
+use pkg::vx::static::all
 
 obj Post { slug: String, title: String, date: String, text: String }
 
@@ -3550,7 +3550,7 @@ The model stores the text, the last set of matches and whether a search is in pr
 <!-- example: notes.voyd#app -->
 ```voyd
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String, results: Array<String>, pending: bool }
 
@@ -3640,7 +3640,7 @@ The search above is an ordinary function. When several features need a replaceab
 
 <!-- example: notebook.voyd#provider -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 trait Notes
   fn search(self, text: String) -> Array<String>
@@ -3687,8 +3687,8 @@ A subscription describes a source of future messages for the **current** model. 
 
 <!-- example: timer.voyd#tick -->
 ```voyd
-use std::vx::all
-use std::vx::browser::{ Document, element_ref }
+use pkg::vx::all
+use pkg::vx::browser::{ Document, element_ref }
 
 obj Model { running: bool, ticks: i32 }
 
@@ -3748,7 +3748,7 @@ Each editor owns a `Draft` and emits `Edit` messages. It uses the same local tas
 <!-- example: editors.voyd#child -->
 ```voyd
 use std::time
-use std::vx::all
+use pkg::vx::all
 
 obj Draft { text: String, preview: String }
 
@@ -3911,8 +3911,8 @@ Build a small notes filter that follows the URL, remembers a preference and rese
 
 <!-- example: browser.voyd#model -->
 ```voyd
-use std::vx::all
-use std::vx::browser::{ LocationRead, Navigation, Routing, Document,
+use pkg::vx::all
+use pkg::vx::browser::{ LocationRead, Navigation, Routing, Document,
   StorageRead, StorageWrite, Storage, Area, Status, element_ref }
 
 obj Model { path: String, filter: String, status: String }
@@ -4014,7 +4014,7 @@ An `ElementRef` identifies one element inside the mount. Use `element_ref("headi
 
 Call `after_render` to focus, scroll or select text in a newly created node. Use `perform` instead when the result should change the model. The browser service operations below return `Status`, an alias for `Result<Unit, String>`, unless another result is shown.
 
-| Operation in `std::vx::browser` | Effect |
+| Operation in `pkg::vx::browser` | Effect |
 | --- | --- |
 | `Document::title(text)` | Change the page title. |
 | `Document::focus(target)`, `Document::blur(target)` | Move focus to or away from an element. Use `tabindex={-1}` to focus a heading from code. |
@@ -4032,7 +4032,7 @@ Call `after_render` to focus, scroll or select text in a newly created node. Use
 
 Use `Area::Local {}` for local storage and `Area::Session {}` for session storage. Keys, values, channel names and clipboard contents are strings. Choose a prefix for keys shared by apps on the same origin.
 
-| Operation in `std::vx::browser` | Result |
+| Operation in `pkg::vx::browser` | Result |
 | --- | --- |
 | `StorageRead::read(area, key)` | `Result<Optional<String>, String>`. `Ok` with `None` means the key was absent. |
 | `StorageWrite::write(area, key, value)`, `StorageWrite::remove(area, key)` | `Status`. Also update the local model. Browsers send storage events to other documents. |
@@ -4048,9 +4048,9 @@ A canvas frame is a complete list of drawing operations. Schedule it after the v
 
 <!-- example: canvas.voyd#draw -->
 ```voyd
-use std::vx::all
-use std::vx::browser::element_ref
-use std::vx::canvas::{ CanvasDraw, Draw, draw }
+use pkg::vx::all
+use pkg::vx::browser::element_ref
+use pkg::vx::canvas::{ CanvasDraw, Draw, draw }
 
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }
@@ -4146,7 +4146,7 @@ Open `src/routes.voyd`. Both programs import the same route family.
 
 <!-- example: vx-ssr/routes.voyd -->
 ```voyd
-use std::vx::routing::{ Routes, route }
+use pkg::vx::routing::{ Routes, route }
 
 @derive(Routes)
 pub union Route
@@ -4171,7 +4171,7 @@ A page receives the part of the URL that matched it and the public data its load
 
 <!-- example: vx-ssr/pages/posts.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 use src::routes::{ Route, path }
 
 pub obj Data { titles: Array<String> }
@@ -4193,7 +4193,7 @@ The loader lives beside the page in `src/pages/posts/server/load.voyd`. It reads
 
 <!-- example: vx-ssr/pages/posts/server/load.voyd -->
 ```voyd
-use std::vx::ssr
+use pkg::vx::ssr
 use src::pages::posts::Data
 use src::routes::Route
 
@@ -4209,7 +4209,7 @@ The profile owns an editable draft. Its `Page` arguments are the route variant, 
 
 <!-- example: vx-ssr/pages/profile.voyd -->
 ```voyd
-use std::vx::all
+use pkg::vx::all
 use src::routes::{ Route, path }
 
 pub obj Data { bio: String }
@@ -4272,7 +4272,7 @@ pub fn site(): () -> ssr::Site<Route, PageData>
     .layout(shell, status: status)
 ```
 
-`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `std::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
+`ssr::pages<Route, PageData>()` starts an empty tree. Each `.add` returns a new builder, so you can reuse the empty one for each group of children. The route type supplies the parser. `@derive(Routes)` implements `pkg::vx::routing::RouteParser<Route>` with a static `parse(path: String) -> Optional<Route>` method. VX selects that method when you call `.layout`. A custom route family can implement the same trait directly.
 
 For `/people/ada/posts`, VX matches the profile at `/people/ada` and Posts at the full pathname. It renders Posts first, passes that result to Profile and passes the composed profile to `shell(outlet)`. The shell renders the navigation shared by all pages. Add further levels with `children: pages.add(...)`. Each parent must match a complete URL prefix. Register each route once. A duplicate matching sibling or loader is a configuration error detected when that route is used.
 
@@ -4326,7 +4326,7 @@ The server calls `site().snapshot(doc)` to produce the initial tree without list
 
 <!-- example: vx-ssr/browser.voyd -->
 ```voyd
-use std::vx::ssr
+use pkg::vx::ssr
 use src::site::{ PageData, site }
 
 @capability(id: "app.pages")
@@ -4455,7 +4455,7 @@ Deploy the contents of `dist/` together. Serve `.wasm` files as `application/was
 
 Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications](#vx-applications) for the update cycle and [VX browser services](#vx-browser-services) for complete browser examples.
 
-`use std::vx::all` imports the names below. The module names let you reach related operations, such as `sub::every`, without importing each function. For a static page with explicit imports, `use std::vx::{ Html, markup, render_document }` supplies the tree type, the [markup provider](#markup-providers) and the document renderer.
+`use pkg::vx::all` imports the names below. The module names let you reach related operations, such as `sub::every`, without importing each function. For a static page with explicit imports, `use pkg::vx::static::{ Html, markup, render_document }` supplies the tree type, the [markup provider](#markup-providers) and the document renderer.
 
 | Area | Names in scope |
 | --- | --- |
@@ -4466,6 +4466,8 @@ Use [HTML and VX](#html-and-vx) for the first page and counter, [VX applications
 
 | Module | Use it for |
 | --- | --- |
+| `static` | HTML, event types, CSS helpers and pure rendering. |
+| `tree` | Serializable trees with a message type chosen by the caller. |
 | `markup` | [Tags and attributes](#elements-and-attributes), [document elements](#document-elements), child conversions and tree helpers |
 | `routing`, `ssr` | [Routes, pages, loaders, API calls and hydration](#serve-interactive-pages) |
 | `css` | [Classes and inline styles](#compute-attributes) |
@@ -4590,7 +4592,7 @@ Use `charset="utf-8"` at most once. Other `meta` tags need `content` and one of 
 
 Supply one relationship and a nonempty `href` on a `link`. Images and document links accept relative or HTTP(S) URLs. Only the exact empty icon `<link rel="icon" href="data:," />` can use a data URL. Ordinary anchors also accept `mailto:` and `tel:`. Choose trusted stylesheet URLs. Escaping a URL cannot establish trust in a remote resource.
 
-Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML. Existing Wasm artifacts that call `voyd.std.vx.render` still need the `vx` grant until recompiled.
+Both renderers are pure. They flatten fragments, preserve text whitespace and reject invalid attributes, null characters, duplicate sibling keys, unsupported events and trees deeper than 256 levels below the root. An error returns no partial HTML.
 
 ### Controls and events
 
@@ -4623,7 +4625,7 @@ The following events have their own element lists.
 
 ### Event handlers
 
-A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `std::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
+A handler has type `fn(Event): (open) -> void`. A lambda may omit its parameter when it ignores the event. The callback runs under the `messages::Post<M>` handler installed by `run`. Voyd can infer this effect on private methods. An exported method that posts a message declares it explicitly, as in `fn clear(): messages::Post<Msg> -> void`. Import `pkg::vx::messages::Post` to use the short name. Other effects must be handled locally or declared by the entry point. Schedule work from `update`.
 
 | Operation | When to use it |
 | --- | --- |
@@ -4752,7 +4754,7 @@ fn list_item(id: String) -> Html
 
 ### Drawing commands
 
-Import `std::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
+Import `pkg::vx::canvas`. Grant `canvas.draw` to draw and `canvas.measure` to measure text. `draw(target, width:, height:, commands:)` calls `CanvasDraw::paint(target, frame)` with a version 1 `Drawing` and returns `Status`. Use an `ElementRef` identifying one canvas, positive `i32` dimensions in CSS pixels and an `Array<Draw>`. `CanvasMeasure::measure(font, text)` returns `Result<Metrics, String>` with `width`, `ascent` and `descent` as `f64`.
 
 Each entry below names a `Draw` variant followed by its fields. Use `Draw::Save {}` for a variant with no fields. Numbers are finite `f64` values. Angles are in radians. Text, color, cap, join, mode, font, align and baseline are strings.
 
@@ -4828,7 +4830,6 @@ Use a portable frame for a server-driven UI or an existing JavaScript-owned mode
 
 For a JavaScript-owned model, export `portable::Html<M>` with serializable messages. Use `portable::plain<M>(tree)` for inert markup, `portable::on<M>(tree, event: "click", message: value)` for a data listener and `portable::node<M>(emptyElement, children)` to assemble the tree. `portable::map_html<A, B>` transforms the stored data immediately. Use `portable::transform_html<A, B>` to return `Some` for a new payload or `None` to drop that listener. Each `portable::VxEvent<M>` holds an event name and a message. Use `portable::snapshot(tree)` to strip all handlers when only static content is needed.
 
-The legacy `portable::VxRenderer` effect accepts a JSON tree through `voyd.std.vx.render`. Use [`render_static`](#html-trees) for new Voyd programs.
 
 With `withEvent: true` the JavaScript adapter calls an exported `update(model, msg, input: portable::Input)`. The third argument contains `event: String`, `value: String` and `checked: bool`. Missing values default to `""` and `false`. The managed `run` API always passes two arguments to `update`.
 

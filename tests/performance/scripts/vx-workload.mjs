@@ -38,7 +38,7 @@ ${dataOnly ? "pub fn view" : "fn controls"}(count: i32) -> ${tree}
 `;
   };
   const source = `
-use std::vx::all
+use pkg::vx::all
 
 ${portable ? "pub " : ""}fn update(count: i32, message: i32) -> i32 = -count
 ${portable ? rows(true) : ""}

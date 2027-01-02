@@ -76,7 +76,7 @@ function sampleShares(nodes) {
 
 function classify({ functionName: name, url }) {
   if (name === "(garbage collector)") return "gc";
-  if (/std::vx::wire::(presentation|encode|flatten)/.test(name))
+  if (/pkg::vx::wire::(presentation|encode|flatten)/.test(name))
     return "encodeFrame";
   if (name === "resume" && url.endsWith("/runtime/requests.ts")) return "guest";
   if (

@@ -1,5 +1,5 @@
-use std::vx::all
-use std::vx::browser::{ Area, Channels, ClipboardWrite, Document,
+use pkg::vx::all
+use pkg::vx::browser::{ Area, Channels, ClipboardWrite, Document,
   StorageRead, StorageWrite, Storage, element_ref }
 
 obj Model {

@@ -19,7 +19,7 @@ const source = `
 use src::post as article
 use pkg::markdown::{ StaticHtml, Markdown, to_static, from_static, Frontmatter, FrontmatterFailure, parse_frontmatter }
 use std::data::{ DecodeOptions, IgnoreUnknownFields }
-use std::vx::all
+use pkg::vx::all
 
 pub fn page(source: String) -> Result<portable::Html<void>, FrontmatterFailure>
   article::main(source)

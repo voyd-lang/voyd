@@ -13,7 +13,8 @@ test "greets a reader"
 `;
 
 const webSource = `use pkg::web::all
-use std::vx::all
+use pkg::vx::static::all
+use pkg::vx::portable
 
 type UserRequest = { params: { id: i32 } }
 
@@ -39,7 +40,7 @@ test "greets a reader"
   assert(greeting("Ada") == "Hello, Ada!")
 `;
 
-const vxSource = `use std::vx::all
+const vxSource = `use pkg::vx::all
 
 @derive(Messages)
 pub union Msg

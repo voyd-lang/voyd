@@ -3,7 +3,8 @@ import { existsSync } from "node:fs";
 import { sdk } from "../../sdk.js";
 import { join } from "node:path";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { vxRenderer, type CompileSuccessResult } from "@voyd-lang/sdk";
+import type { CompileSuccessResult } from "@voyd-lang/sdk";
+import { renderNodeToString } from "@voyd-lang/vx-dom/server";
 import {
   createVoydVxAppRuntime,
   hydrateVxApp,
@@ -14,7 +15,7 @@ import { Window } from "happy-dom";
 import { expect, it, vi } from "vitest";
 
 const controls = `
-use std::vx::all
+use pkg::vx::all
 
 pub union Msg
   Save
@@ -160,7 +161,7 @@ it.each([false, true])(
   },
 );
 
-it("checks the shared static cases against the published VX operation", async () => {
+it("renders the same static cases in Voyd without grants and in the DOM adapter", async () => {
   const program = await compile(
     await readFile(
       join(import.meta.dirname, "../fixtures/vx/static.voyd"),
@@ -168,13 +169,22 @@ it("checks the shared static cases against the published VX operation", async ()
     ),
     true,
   );
-  const call = { entryName: "main" };
-  await expect(program.run(call)).rejects.toMatchObject({
-    name: "UnhandledCapabilityError",
-  });
-  await expect(
-    program.run({ ...call, grants: [vxRenderer()] }),
-  ).resolves.toBeGreaterThan(0);
+  const samples = (await program.run({ entryName: "samples" })) as {
+    name: string;
+    tree: unknown;
+    expected?: string;
+  }[];
+  expect(samples.length).toBeGreaterThan(0);
+  await expect(program.run({ entryName: "main" })).resolves.toBe(
+    samples.length,
+  );
+  for (const { name, tree, expected } of samples) {
+    if (expected === undefined) {
+      expect(() => renderNodeToString(tree), name).toThrow();
+    } else {
+      expect(renderNodeToString(tree), name).toBe(expected);
+    }
+  }
 });
 
 it("lowers a different element library through ordinary functions in source order", async () => {
@@ -701,9 +711,9 @@ if (process.env.VOYD_BROWSER || process.env.VOYD_BROWSER_TEST === "1") {
 
       const invalid = await compile(
         `
-use std::vx::all
-use std::vx::browser::element_ref
-use std::vx::canvas::{ Canvas, CanvasMeasure, Draw, draw }
+use pkg::vx::all
+use pkg::vx::browser::element_ref
+use pkg::vx::canvas::{ Canvas, CanvasMeasure, Draw, draw }
 
 fn init() -> String
   perform<String>() do:

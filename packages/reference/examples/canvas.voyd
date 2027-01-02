@@ -1,7 +1,7 @@
 // #region draw
-use std::vx::all
-use std::vx::browser::element_ref
-use std::vx::canvas::{ CanvasDraw, Draw, draw }
+use pkg::vx::all
+use pkg::vx::browser::element_ref
+use pkg::vx::canvas::{ CanvasDraw, Draw, draw }
 
 obj Point { x: f64, y: f64 }
 obj Model { dot: Point, held?: i32, error: String }

@@ -16,7 +16,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { distribution } from "./vx-workload.mjs";
-import { withPosts, compactShell } from "./vx-posts.mjs";
+import { withPosts } from "./vx-posts.mjs";
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -48,7 +48,7 @@ try {
     // always start with a clean dist, including for the incremental builder.
     for (let round = 0; round <= count; round++) {
       for (const item of round % 2 ? copies.toReversed() : copies) {
-        const { copy, old, times } = item;
+        const { copy, times } = item;
         const dist = join(copy, "dist");
         const time = (key, file, args) => {
           rmSync(dist, { recursive: true, force: true });
@@ -67,11 +67,7 @@ try {
           const hash = createHash("sha256");
           for (const name of files) {
             const html = readFileSync(join(dist, name), "utf8");
-            hash
-              .update(name)
-              .update("\0")
-              .update(old ? compactShell(html) : html)
-              .update("\0");
+            hash.update(name).update("\0").update(html).update("\0");
           }
           const digest = hash.digest("hex");
           expected ??= digest;
@@ -85,7 +81,7 @@ try {
         if (values.memory) {
           // The preload changes process startup. Keep these observations out
           // of the timings and check the generated files just as strictly.
-          for (const script of old ? ["build"] : ["build", "releaseBuild"]) {
+          for (const script of ["build", "releaseBuild"]) {
             rmSync(dist, { recursive: true, force: true });
             const peaks = buildMemory(copy, script);
             verify(true);
@@ -102,39 +98,36 @@ try {
         ]);
         npm("build");
         verify(true);
-        if (!old) {
-          npm("releaseBuild");
-          verify(true);
-          if (values.native) {
-            const runner = resolve(
-              import.meta.dirname,
-              "../../../native/target/release/voyd-native",
-            );
-            const grants = [
-              "read_dir:public",
-              "create_dir:dist",
-              "read:dist",
-              "write:dist",
-              "rename:dist",
-              "remove_file:dist",
-            ];
-            time("native", runner, [
-              "app.wasm",
-              ...grants.flatMap((s) => ["--grant", "fs." + s]),
-            ]);
-            verify(false);
-          }
+        npm("releaseBuild");
+        verify(true);
+        if (values.native) {
+          const runner = resolve(
+            import.meta.dirname,
+            "../../../native/target/release/voyd-native",
+          );
+          const grants = [
+            "read_dir:public",
+            "create_dir:dist",
+            "read:dist",
+            "write:dist",
+            "rename:dist",
+            "remove_file:dist",
+          ];
+          time("native", runner, [
+            "app.wasm",
+            ...grants.flatMap((s) => ["--grant", "fs." + s]),
+          ]);
+          verify(false);
         }
       }
     }
-    for (const { dir, copy, times, old } of copies) {
+    for (const { dir, copy, times } of copies) {
       const timings = Object.fromEntries(
         Object.entries(times).map(([k, ms]) => [k, distribution(ms)]),
       );
       reports.push({
         pages,
         project: dir,
-        old,
         samples: count,
         sha256: expected,
         ...(values.memory
@@ -195,15 +188,12 @@ function prepare(dir, copy, pages) {
   }
   const path = join(copy, "package.json");
   const pkg = JSON.parse(readFileSync(path, "utf8"));
-  const old = pkg.scripts.build.includes("render.mjs");
-  if (!old) {
-    // Match the original Binaryen setting in addition to timing defaults.
-    assert(pkg.scripts.build.includes("--opt-level voyd"));
-    pkg.scripts.releaseBuild = pkg.scripts.build.replace(
-      "--opt-level voyd",
-      "--opt",
-    );
-    writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
-  }
-  return { dir, copy, old, times: {} };
+  // Measure release optimization alongside the starter default.
+  assert(pkg.scripts.build.includes("--opt-level voyd"));
+  pkg.scripts.releaseBuild = pkg.scripts.build.replace(
+    "--opt-level voyd",
+    "--opt",
+  );
+  writeFileSync(path, JSON.stringify(pkg, null, 2) + "\n");
+  return { dir, copy, times: {} };
 }

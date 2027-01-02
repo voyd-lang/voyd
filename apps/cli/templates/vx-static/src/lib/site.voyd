@@ -1,6 +1,6 @@
 //! Static HTML publishing for this project. The application supplies complete documents.
 use std::fs
-use std::vx::{ Html, markup, render_document }
+use pkg::vx::static::{ Html, markup, render_document }
 
 obj Page { file: String, document: Html }
 type Status = Result<Unit, String>

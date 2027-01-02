@@ -1,6 +1,6 @@
-//! One set of typed trees and expected bytes for Voyd and both legacy hosts.
-use std::json
-use std::vx::all
+//! Verify pure rendering in either runtime. Export the same cases to the DOM adapter.
+use pkg::vx::static::all
+use pkg::vx::portable
 
 obj Case { name: String, tree: Html, expected?: String }
 
@@ -127,21 +127,22 @@ fn cases() -> Array<Case>
     rejects("backslash authority", <a href={"\\\\bad host/"} />)
   ]
 
-fn check(item: Case, { result: Result<String, String>, renderer: String }) -> void
-  match result
-    Ok { value }:
-      if item.expected != Some { value }:
-        panic(renderer + " rendered " + item.name + " as " + value)
-    Err { error }:
-      if item.expected is Some:
-        panic(renderer + " rejected " + item.name + " with " + error)
-
-pub fn main(): portable::VxRenderer -> i32
+pub fn main(): () -> i32
   let suite = cases()
   for item in suite:
-    check(item, result: render_static(item.tree), renderer: "Voyd")
-    let data: portable::Html<i32> = portable::map_html(item.tree, (binding) => 1)
-    match json::encode<portable::Html<i32>>(data)
-      Ok { value }: check(item, result: portable::VxRenderer::render(value), renderer: "host")
-      Err: panic("encoding failed for " + item.name)
+    match render_static(item.tree)
+      Ok { value }:
+        if item.expected != Some { value }:
+          panic("Rendered " + item.name + " as " + value)
+      Err { error }:
+        if item.expected is Some:
+          panic("Rejected " + item.name + " with " + error)
   suite.len()
+
+pub obj Sample { name: String, tree: portable::Html<i32>, expected?: String }
+
+/// Use a serializable message without evaluating the handlers.
+pub fn samples() -> Array<Sample>
+  cases().map<Sample>((item) => Sample {
+    name: item.name, tree: portable::map_html(item.tree, (binding) => 1), expected: item.expected
+  })

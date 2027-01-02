@@ -1,10 +1,10 @@
 //! Version 2 is a flat presentation, independent of the application's model and messages.
 
-use std::vx::Html
-use std::vx::markup::Attrs
-use std::vx::events::{ Binding, EventOptions, Snapshot, options }
-use std::vx::messages::post
-use std::vx::subscriptions::Sub
+use pkg::vx::static::Html
+use pkg::vx::tree::Attrs
+use pkg::vx::events::{ Binding, EventOptions, Snapshot, options }
+use pkg::vx::messages::post
+use pkg::vx::subscriptions::Sub
 
 pub obj Listener { event: String, slot: i32, kind: String, options?: EventOptions }
 

@@ -1,6 +1,6 @@
 # Nested VX pages
 
-For a new project start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages). This example uses the same [page library](../../packages/std/src/vx/ssr.voyd) with a fixture transport so tests can control the clock and the data returned on refresh.
+For a new project start with [the SSR starter](../../apps/cli/README.md#serve-interactive-pages). This example uses the same [page library](../../packages/vx/src/ssr.voyd) with a fixture transport so tests can control the clock and the data returned on refresh.
 
 Run these commands from the repository root after building.
 
@@ -12,7 +12,7 @@ node --conditions=voyd-source --import tsx examples/vx-ssr/probes.ts
 
 ## Follow one request
 
-1. The [route union](src/routes.voyd) derives its parser and URL builder from [`std::vx::routing`](../../packages/std/src/vx/routing.voyd). The media path captures Ada's handle.
+1. The [route union](src/routes.voyd) derives its parser and URL builder from [`pkg::vx::routing`](../../packages/vx/src/routing.voyd). The media path captures Ada's handle.
 2. The [site](src/social.voyd) defines a flat union of public records and registers Media under Profile. The same tree drives both programs.
 3. [The server](src/server.voyd) pairs each page with a loader. It supplies a fixture directory to the [profile loader](src/pages/profile/server/load.voyd). The resolved document contains a profile followed by a media record.
 4. The profile view inserts its outlet under the tabs. The gallery layout wraps the media view. The server snapshots this tree and [the browser](src/browser.voyd) hydrates from the same document.

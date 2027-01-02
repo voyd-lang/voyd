@@ -1,7 +1,7 @@
 //! Optional browser services. Grant each service explicitly at mount time.
 
-pub use std::vx::events::{ Location, StorageChange }
-use std::vx::events::child_path
+pub use pkg::vx::events::{ Location, StorageChange }
+use pkg::vx::events::child_path
 
 /// An element ID resolved inside this mount after a successful render.
 pub obj ElementRef { id: String }

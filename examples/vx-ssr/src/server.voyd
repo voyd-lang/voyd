@@ -1,9 +1,9 @@
-use std::vx::portable
+use pkg::vx::portable
 use src::pages::{ feed, profile, media }
 use src::pages::feed::server::load as posts
 use src::pages::profile::server::load as people
 use src::pages::media::server::load as photos
-use std::vx::ssr
+use pkg::vx::ssr
 use src::routes::Route
 use src::social::{ PageData, site }
 

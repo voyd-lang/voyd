@@ -1613,43 +1613,6 @@
       }
     },
     {
-      "id": "voyd.std.vx.render",
-      "effect": "voyd.std.vx",
-      "mode": "tail",
-      "params": [
-        {
-          "kind": "string"
-        }
-      ],
-      "result": {
-        "kind": "union",
-        "variants": [
-          {
-            "name": "Ok",
-            "fields": [
-              {
-                "name": "value",
-                "schema": {
-                  "kind": "string"
-                }
-              }
-            ]
-          },
-          {
-            "name": "Err",
-            "fields": [
-              {
-                "name": "error",
-                "schema": {
-                  "kind": "string"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
       "id": "voyd.auth.password.hash",
       "effect": "voyd.auth.password",
       "mode": "tail",
@@ -3671,21 +3634,6 @@
       ],
       "capabilities": [],
       "request": false,
-      "directory": false
-    },
-    {
-      "id": "voyd.std.vx.render",
-      "names": [
-        "vx.render",
-        "voyd.std.vx.render",
-        "vx",
-        "voyd.std.vx"
-      ],
-      "operations": [
-        "voyd.std.vx.render"
-      ],
-      "capabilities": [],
-      "request": true,
       "directory": false
     },
     {

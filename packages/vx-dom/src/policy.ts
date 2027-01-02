@@ -1,4 +1,4 @@
-/** Shared by std::vx, SSR, hydration and the native renderer. Regenerate
+/** Shared by pkg::vx, SSR, hydration and the native renderer. Regenerate
  * with npm run generate:vx and node scripts/native/abi.mjs after edits. */
 export const elements = new Set([
   "section",

@@ -137,14 +137,6 @@ export const standardGrants: readonly StandardGrant[] = [
     directory: false,
   },
   {
-    id: "voyd.std.vx.render",
-    names: ["vx.render", "voyd.std.vx.render", "vx", "voyd.std.vx"],
-    operations: ["voyd.std.vx.render"],
-    capabilities: [],
-    request: true,
-    directory: false,
-  },
-  {
     id: "voyd.std.fs.read",
     names: ["fs.read_file", "voyd.std.fs.read"],
     operations: ["voyd.std.fs.read"],

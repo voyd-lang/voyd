@@ -23,6 +23,7 @@ function npm(directory, settings = {}) {
 
 export const releaseTargets = {
   "@voyd-lang/std": npm("packages/std", { tsRoot: null, voyd: true }),
+  "@voyd-lang/vx": npm("packages/vx", { tsRoot: null, voyd: true }),
   "@voyd-lang/web": npm("packages/web", { tsRoot: null, voyd: true }),
   "@voyd-lang/auth": npm("packages/auth", { tsRoot: null, voyd: true }),
   "@voyd-lang/package-adapter": npm("packages/package-adapter"),

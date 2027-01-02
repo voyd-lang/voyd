@@ -7,7 +7,7 @@ Start with [HTML and VX](../reference/docs/language.md#html-and-vx), then [build
 The [counter](../reference/examples/counter.voyd) and [debounced search](../reference/examples/notes.voyd) both call `run(init: init, update: update, view: view)`. A single Wasm instance holds the model and handlers for the lifetime of the mount. The view returns `Html`. A callback may post zero or more messages. VX calls `update` in posting order and presents one new frame after the last update.
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 obj Model { query: String }
 
@@ -92,7 +92,7 @@ VX sends `true` when installing a subscription and `false` for later changes. Ke
 A static renderer, JavaScript-owned application or web server can use a portable tree where every message is serializable. For example, the following controls send one of two messages.
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 pub union Msg
   Save
@@ -122,7 +122,7 @@ Use `portable::plain<M>` for markup with no listeners. `portable::on<M>` attache
 Define a module function with an uppercase name. A component can declare `Html` or let the compiler infer it from markup.
 
 ```voyd
-use std::vx::all
+use pkg::vx::all
 
 fn PageHeader({ title: String }) -> Html
   <header><h1>{title}</h1></header>
@@ -135,7 +135,7 @@ The equivalent direct call is `PageHeader(title: title)`. The editor follows a t
 
 Export a component with `pub` and import it by name, by wildcard or with an UpperCamelCase alias. Only the imported spelling is in scope. Methods and private functions in other modules stay out of the search. Two eligible declarations for one tag are ambiguous before the compiler checks props. Use distinct import aliases to choose between them.
 
-Import `std::vx::all` for the VX provider or select `std::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. See the [VX reference](../reference/docs/language.md#vx-reference) for the import list. Components use their visible UpperCamelCase names.
+Import `pkg::vx::all` for the VX provider or select `pkg::vx::markup` alongside the names you need. The provider exports the lowercase tags, including document tags. See the [VX reference](../reference/docs/language.md#vx-reference) for the import list. Components use their visible UpperCamelCase names.
 
 ## Static HTML from Voyd
 
@@ -149,7 +149,6 @@ node apps/cli/bin/vt.js run examples/static-blog.voyd --entry about --grant exte
 
 `render_static(tree)` returns an escaped fragment. `render_document(page)` requires a [complete page](../reference/docs/language.md#document-elements) and writes the doctype. Both return `Result<String, String>` and run entirely in Voyd. The Markdown grant above is for converting the post body to a tree. A live view can pass through `render_static` directly because the renderer validates event names without reading messages. Use `markup::without_events(tree)` to remove handlers from an `Html` value or `portable::snapshot(tree)` to export `portable::Html<void>`.
 
-Already compiled programs that request `voyd.std.vx.render` keep the `vx` grant or `grants: [vxRenderer()]` from `@voyd-lang/sdk`. When updating source, remove `VxRenderer` from effect rows that only used it for static rendering. Recompile before dropping the grant. JavaScript callers of `renderNodeToString` and hydration APIs keep their existing renderer.
 
 ## Boundary decisions
 
@@ -213,7 +212,7 @@ See [Markup providers](../reference/docs/language.md#markup-providers) for a com
 ## Verification
 
 The [renderer policy](src/policy.ts) also defines the ordered fields, element
-parameters and event names for [std::vx](../std/src/vx.voyd). After editing
+parameters and event names for [pkg::vx](../vx/src/static.voyd). After editing
 the policy run `npm run generate:vx`, `node scripts/native/abi.mjs` and
 `npm run bundle:sources` from the repository root. `npm run generate:vx -- --check`
 renders every supported element with all its attributes and checks the

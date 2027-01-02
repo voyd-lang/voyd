@@ -38,4 +38,3 @@ pub use std::task
 pub use std::time
 pub use std::traits
 pub use std::version
-pub use std::vx

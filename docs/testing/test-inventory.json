@@ -210,12 +210,6 @@
     "rationale": "Typed storage must encode keys and collections, report damaged records and preserve failed batch preconditions."
   },
   {
-    "file": "packages/std/src/vx.test.voyd",
-    "owner": "voyd-library",
-    "disposition": "library-local",
-    "rationale": "The static renderer owns document structure, metadata escaping, depth limits and separation from fragment rendering."
-  },
-  {
     "file": "packages/storage-lmdb/src/__tests__/provider.test.ts",
     "owner": "package-unit",
     "disposition": "package-local",
@@ -256,6 +250,12 @@
     "owner": "package-unit",
     "disposition": "package-local",
     "rationale": "Server rendering owns independent escaping, hydration payloads, form markup and void elements."
+  },
+  {
+    "file": "packages/vx/src/vx.test.voyd",
+    "owner": "voyd-library",
+    "disposition": "library-local",
+    "rationale": "VX owns HTML validation, rendering, message delivery and typed routing."
   },
   {
     "file": "packages/web/src/responses.test.voyd",

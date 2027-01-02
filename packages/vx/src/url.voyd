@@ -1,7 +1,7 @@
 //! Validate the parts of a VX URL that can fail or change its protocol.
 //! Like the hosts, resolve against https://voyd.invalid/ for validation only.
 //! The renderer always escapes and emits the original spelling.
-use std::vx::idna
+use pkg::vx::idna
 
 pub fn protocol(input: String) -> Optional<String>
   let bytes = clean(input.to_bytes())

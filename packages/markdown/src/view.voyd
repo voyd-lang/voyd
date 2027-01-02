@@ -1,6 +1,6 @@
 //! Build a VX forest with no event handlers.
 
-use std::vx::{ Html, fragment, markup }
+use pkg::vx::static::{ Html, fragment, markup }
 use super::external::{ StaticAttrs, StaticHtml, StaticHtmlNode, to_static }
 
 /// Use <Markdown source={source} /> inside a typed view.

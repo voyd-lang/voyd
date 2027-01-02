@@ -1,10 +1,10 @@
 //! Typed server-rendered pages and interactive navigation.
 //! A document contains only the public data for the matched branch.
 use std::time
-use std::vx::all
-use std::vx::browser::{ Api, ApiRead, ApiWrite }
-use std::vx::events::map_page
-use std::vx::routing::RouteParser
+use pkg::vx::all
+use pkg::vx::browser::{ Api, ApiRead, ApiWrite }
+use pkg::vx::delivery::map_page
+use pkg::vx::routing::RouteParser
 use std::json
 
 pub obj Param { name: String, value: String }

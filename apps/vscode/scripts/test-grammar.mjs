@@ -42,7 +42,7 @@ function hasScope(tokens, text, scope) {
 const code = [
   "#!no_prelude",
   "//! A tiny view.",
-  "use std::vx::all",
+  "use pkg::vx::all",
   "/// Button state.",
   "pub attribute caption(name: String) on field",
   "@voyd::derive(Labels)",

@@ -71,7 +71,7 @@ it("links compile errors and native test failures to their editor lines", async 
 it("supports a portable preview and clears it after a failed rebuild", async () => {
   const send = worker();
   const portable = `
-use std::vx::all
+use pkg::vx::all
 pub fn init() -> String = ""
 pub fn view(query: String) -> portable::Html<String>
   portable::on<String>(<input value={query} />, event: "input", message: "search")

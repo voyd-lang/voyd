@@ -1,5 +1,5 @@
 use pkg::web::all
-use std::vx::all
+use pkg::vx::all
 
 union Action
   Save

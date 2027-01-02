@@ -57,6 +57,25 @@ it("rejects incomplete or invalid declaration index rows", () => {
   expect(() => read()).toThrow("Incomplete declaration strings");
 });
 
+it("keeps VX out of std, and the application runtime out of static pages", () => {
+  const imports = (path: string) => {
+    const result = analyze({
+      source: `use ${path}\npub fn main() -> i32 = 42`,
+    });
+    expect(result.diagnostics).toEqual([]);
+    return Object.keys(result.modules).filter((name) =>
+      name.startsWith("pkg::vx"),
+    );
+  };
+  expect(imports("std::all")).toEqual([]);
+  expect(imports("pkg::vx::tree::Html")).toEqual(["pkg::vx::tree"]);
+  const page = imports("pkg::vx::static::all");
+  expect(page).toContain("pkg::vx::render");
+  expect(page).toContain("pkg::vx::url");
+  for (const name of ["app", "tasks", "browser", "canvas", "wire", "ssr"])
+    expect(page).not.toContain("pkg::vx::" + name);
+});
+
 describe("synchronous editor sessions", () => {
   const entryPath = "/src/main.voyd";
   const source = "use pkg::prices::read\npub fn main() -> i32 = read()";
