@@ -59,7 +59,7 @@ The installed CLI uses the compiler packaged with the SDK. [Rebuilding from the 
 
 ```sh
 node apps/cli/bin/vt.js check example.voyd --compiler build/selfhost/stage3.wasm
-node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/seed/v2/compiler.wasm
+node apps/cli/bin/vt.js check example.voyd --compiler packages/compiler/seed/v4/compiler.wasm
 ```
 
 Use only trusted compiler and runtime files. Pass the compiler path with `runtime.wasm` beside it. Measured builds also need `runtime-instrumented.wasm`. The [SDK guide](../sdk/README.md#self-hosted-compiler) covers disk and in-memory compilation. Tools needing editor navigation can use the [SDK analysis API](../sdk/README.md#editor-analysis).
@@ -185,7 +185,7 @@ The [relocation reader](src/relocations.voyd) reads the instruction subset emitt
 
 Runtime object format 4 stores the object kind and sharing state as unsigned bytes in WasmGC structs. An unsigned 16-bit layout index selects the record projection and update functions. The linker uses the general record representation for new layouts once the table fills. The linker repeats those exact storage types in every concrete record subtype. The type token and application fields retain their widths. The public `voyd.2` host ABI is unchanged.
 
-Use the matching runtime objects when replacing a compiler. The SDK and bootstrap loader check exports before instantiating a compiler. Format 3 introduced `runtime_object_version` and format 4 added `runtime_layout_capacity`. Earlier compilers, including the pinned v3 seed, use format 2 objects. The seed first builds the new compiler and runtime assembler using its own objects. The resulting stage 1 can then link format 4.
+Use the matching runtime objects when replacing a compiler. The SDK and bootstrap loader check exports before instantiating a compiler. Format 3 introduced `runtime_object_version` and format 4 added `runtime_layout_capacity`. The pinned v4 seed uses format 4. The previous v3 seed used format 2. Each seed first builds the compiler and runtime assembler using its own objects.
 
 The private `voyd.runtime` section starts with a format version byte followed by the NUL-separated string table. Index zero holds the empty string. `voyd.library` contains alternating module names and source texts, also separated by NUL. If a change affects the layout of the reflection image or the meaning of runtime symbols, update the format in [compiler-assets.ts](../lib/src/lib/compiler-assets.ts) and the [Voyd schema](src/runtime_schema.voyd) together. Both the SDK and the compiler reject incompatible versions even when the runtime was copied without its build manifest.
 

@@ -1,0 +1,20 @@
+{
+  "version": "v4",
+  "origin": {
+    "revision": "aa99431b2c842c9c39ec61f1b78b0c7de5115f09",
+    "node": "v26.15.1",
+    "npm": "11.21.3",
+    "builder": "35d9976b8eaecdb81bff64c5bc39c2594f3cc6256a14443f26a1da2119e40a42",
+    "library": "667a89989629ef58cbdbc4e9bba918a7d13f91ed70ca0733b1c0f3e0f19eb756"
+  },
+  "abi": "voyd.2",
+  "runtimeObjectVersion": 4,
+  "inputs": "5c936295c567c6cbe69a339ad575fb3c782b06a55a30241aac0ba68b3245140f",
+  "seed": "0fccd6626851310c06ff97e41cfc1fafa912d684a6cfb6078842fffaa5ec41bf",
+  "stage1": "0d4d87880c426426f272cc7af51694def1a90b6d938ca0860939239bace3d379",
+  "sources": "606f1f692e62cc11b9c448a60727cf28282037d045f07a1a81917f7251992d7a",
+  "compiler": "b8b0f5e9e5c573d3cb01065481abd7deb6b0dddc43fa26ed73940912c068ee6a",
+  "analysis": "f148a7f822b3adb7370e4cca3a35aa8f0bea1042f9f0721f0355fcea6528f14f",
+  "runtime": "9cf4c5aa4c61dad9f4cc44ca0de6b802c2b008ff6a02dc8e56f3f4dde245c239",
+  "instrumented": "7e94f543701d2589d936efe38891128b55cba1953c148cf1a22beabf92e972b7"
+}
