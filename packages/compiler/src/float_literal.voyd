@@ -1,6 +1,7 @@
 //! Convert the exact source ratio to a positive IEEE-754 bit pattern. A
 //! negative result indicates overflow. The sign is kept separately so a
 //! literal negative zero survives conversion, including after underflow.
+use std::number::{ bit_and, bit_or, shift_left, shift_right_logical }
 use src::source::{ digit_value, prefix }
 
 pub fn float_bits(text: String, { narrow: bool }) -> i64

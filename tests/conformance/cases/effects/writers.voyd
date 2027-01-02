@@ -1,3 +1,4 @@
+use std::process
 use std::log
 
 pub fn buffer(): () -> bool
@@ -33,4 +34,4 @@ pub fn streams(): (output::Output, output::Stderr, log::Log) -> i32
   42
 
 pub fn stop(): process::Exit -> String
-  exit(2)
+  process::exit(2)

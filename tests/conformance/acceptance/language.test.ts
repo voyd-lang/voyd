@@ -818,7 +818,7 @@ pub fn main() -> i32
 describe("Runtime", () => {
   check("an attached task returns a value", `
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 pub fn main(): task::TaskRuntime -> i32
   let child = task::spawn(() => 42)
   task::yield_now()

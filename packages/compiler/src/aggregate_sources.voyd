@@ -1,6 +1,7 @@
 //! Plan the boundary between plain scalar records and the shared object
 //! ABI. Only non-escaping flows can change representation. A method used
 //! through a value, host entry or continuation keeps its public signature.
+use std::number::{ bit_and, bit_or }
 use src::kinds::{ InstructionKind, TypeKind }
 use src::names::{ scalar, text_span }
 use src::types::TypeDescriptor

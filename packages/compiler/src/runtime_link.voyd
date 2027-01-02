@@ -2,6 +2,7 @@
 //! selected host exports. Only the application contributes table elements.
 //! Reference indices in the program's call tables are adjusted by the
 //! same amount as the direct calls, without changing dispatch tokens.
+use std::number::{ bit_and, bit_or, shift_right_logical }
 use src::runtime_symbols::rt_key_walk
 use src::runtime_schema::{ metadata_word, metadata_start, narrow }
 use src::binary::{ Runtime, leb, read_blob, signed, unsigned }

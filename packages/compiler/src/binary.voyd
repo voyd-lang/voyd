@@ -1,5 +1,6 @@
 //! WebAssembly byte streams. Counts and indices are unsigned LEB128.
 //! Constants use signed LEB128, including values on a sign boundary.
+use std::number::{ bits_i32, bit_and, bit_or, shift_left, shift_right_logical, shift_right_arithmetic }
 use src::runtime_schema::{ object_version, record_parent, token_section, vector_type }
 use src::source::{ SourceFile, decoded }
 

@@ -1,5 +1,8 @@
 //! Contracts used by operators, collections and iteration.
 
+use std::deque::Deque
+use std::fixed_array::FixedArray
+
 /// Implementations must be deterministic and agree with Hash.
 /// For custom key equality, hash the fields used to compare keys.
 /// Relying on a constant derived hash can make table construction quadratic.
@@ -74,6 +77,35 @@ pub trait Iterator<T>
             return false
         None: return true
 
+  /// Unstable. Transform the remaining items in order, consuming the cursor.
+  fn map<U>(~self, transform: fn(T) -> U): (open) -> Array<U>
+    var values = Array<U>()
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }: values.push(transform(value))
+        None: break
+    values
+
+  /// Unstable. Collect matching items, consuming the cursor.
+  fn filter(~self, keep: fn(T) -> bool): (open) -> Array<T>
+    var values = Array<T>()
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }:
+          if keep(value):
+            values.push(value)
+        None: break
+    values
+
+  /// Unstable. Fold the remaining items from left to right.
+  fn reduce<U>(~self, initial: U, combine: fn(U, T) -> U): (open) -> U
+    var result = initial
+    while true:
+      match self.Iterator<T>::next()
+        Some { value }: result = combine(result, value)
+        None: break
+    result
+
   /// Keep present results in traversal order, skipping None.
   fn filter_map<U>(~self, transform: fn(T) -> Optional<U>): (open) -> Array<U>
     var result = Array<U>()
@@ -128,6 +160,21 @@ pub trait Sequence<T>
   fn all(self, where: fn(T) -> bool): (open) -> bool
     var cursor = self.Sequence<T>::iter()
     cursor.all(where)
+
+  /// Unstable. Transform a fresh traversal into an array.
+  fn map<U>(self, transform: fn(T) -> U): (open) -> Array<U>
+    var cursor = self.Sequence<T>::iter()
+    cursor.map<U>(transform)
+
+  /// Unstable. Collect the matching items of a fresh traversal.
+  fn filter(self, keep: fn(T) -> bool): (open) -> Array<T>
+    var cursor = self.Sequence<T>::iter()
+    cursor.filter(keep)
+
+  /// Unstable. Fold from left to right. Empty input returns the initial value.
+  fn reduce<U>(self, initial: U, combine: fn(U, T) -> U): (open) -> U
+    var cursor = self.Sequence<T>::iter()
+    cursor.reduce(initial, combine)
 
   /// Collect only present results, preserving their order.
   fn filter_map<U>(self, transform: fn(T) -> Optional<U>): (open) -> Array<U>

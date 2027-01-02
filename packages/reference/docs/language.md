@@ -2744,7 +2744,7 @@ Tasks cooperate on one event loop. A task can wait while other tasks run. `task:
 <!-- example: task.voyd#status -->
 ```voyd
 use std::task
-use std::async::types::Cancelled
+use std::async::Cancelled
 
 fn status(): task::TaskRuntime -> String
   let child = task::spawn(() => "ready")

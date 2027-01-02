@@ -1,6 +1,7 @@
 //! Compact checked bodies between SDK requests. Leave functions eligible
 //! for replay or local edits directly accessible. Only a full link or a
 //! program inspection needs to expand the remaining bodies.
+use std::number::{ bit_and, bit_or, shift_left, shift_right_logical }
 use src::dependencies::Dependencies
 use src::diagnostics::Issue
 use src::interfaces::Interfaces

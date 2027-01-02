@@ -1,3 +1,5 @@
+use std::number::{ wrapping_add, wrapping_sub, wrapping_mul }
+
 fn sub(n: i32, m: i32) -> i32
   n - m
 

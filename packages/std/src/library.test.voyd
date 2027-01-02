@@ -1,5 +1,7 @@
 //! Native library behavior. The public conformance suite owns the language rules.
 
+use std::deque::Deque
+use std::number::{ wrapping_add, wrapping_sub, wrapping_mul }
 use std::data::{ DataArray, DataString, DecodeError }
 use std::dict::DuplicatePolicy
 use std::encoding::{ ascii, base64, hex }
@@ -7,6 +9,7 @@ use std::fs
 use std::json
 use std::math
 use std::optional
+use std::order::Ordering
 use std::path
 use std::random::Generator
 use std::result
@@ -751,3 +754,87 @@ test "Typed JSON retains floating point tokens beyond the integer range"
             assert(value == n)
             if n == 0.0:
               assert(1.0 / value < 0.0)
+
+test "Unsigned parsing checks the full word before multiplying"
+  assert(("4294967295".parse_u32() ?? 0u32) == 0xffffffffu32)
+  assert(("+Z".parse_u32(radix: 36) ?? 0u32) == 35u32)
+  assert(("xFFFFFFFFFFFFFFFFy".slice(bytes: 1, len: 16).parse_u64(radix: 16) ?? 0u64) == 0xffffffffffffffffu64)
+  assert(("18446744073709551615".parse_u64() ?? 0u64) == 0xffffffffffffffffu64)
+  assert("-0".parse_u32() is Err and "".parse_u64() is Err)
+  assert("2".parse_u32(radix: 2) is Err and "1".parse_u64(radix: 37) is Err)
+  match "4294967296".parse_u32()
+    Err { error }: assert(error.index == 9)
+    Ok: assert(false)
+  match "18446744073709551616".parse_u64()
+    Err { error }: assert(error.index == 19)
+    Ok: assert(false)
+
+test "Decimal parsing validates the entire slice before converting"
+  assert(("+.25e+2".parse_f64() ?? 0.0) == 25.0)
+  assert(("x-4.E-2y".slice(bytes: 1, len: 6).parse_f32() ?? 0.0f32) == -0.04f32)
+  assert(("1.7976931348623157e308".parse_f64() ?? 0.0) == 1.7976931348623157e308)
+  assert(("5e-324".parse_f64() ?? 0.0) > 0.0)
+  assert(1.0 / ("-1e-999".parse_f64() ?? 1.0) < 0.0)
+  assert(1.0f32 / ("-0".parse_f32() ?? 1.0f32) < 0.0f32)
+  assert("1e309".parse_f64() is Err and "3.5e38".parse_f32() is Err)
+  for (text, offset) in [
+    ("", 0), ("-", 1), (".", 1), ("+.", 2), (" 1", 0), ("1 ", 1),
+    ("1e", 2), ("1e+", 3), ("1e-+", 3), ("2..3", 2), ("3é", 1),
+    ("nan", 0), ("inf", 0), ("--1", 1), ("0x1", 1), ("1_0", 1)
+  ]:
+    match text.parse_f64()
+      Err { error }: assert(error.index == offset, text)
+      Ok: panic(text)
+
+test "Rune traversal exposes byte positions and appending rejects invalid scalars atomically"
+  let span = "xAé水🍐y".slice(runes: 1, len: 4)
+  let offsets = span.rune_indices()
+  assert(offsets.collect() == [(0, 65), (1, 233), (3, 0x6c34), (6, 0x1f350)])
+  assert(span.runes().collect() == [65, 233, 0x6c34, 0x1f350])
+  assert("".rune_indices().collect().is_empty())
+  var bytes = ByteBuffer()
+  for (index, rune) in offsets:
+    assert(bytes.len() == index)
+    assert(bytes.push_rune(rune) is Ok)
+  assert(bytes.as_bytes() == span.to_bytes())
+  let saved = bytes.as_bytes()
+  for invalid in [-1, 0xd800, 0xdfff, 0x110000]:
+    match bytes.push_rune(invalid)
+      Err { error }: assert(error.value == invalid)
+      Ok: assert(false)
+    assert(bytes.as_bytes() == saved)
+  var edges = ByteBuffer()
+  let scalars = [0, 127, 128, 2047, 2048, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff]
+  for rune in scalars:
+    assert(edges.push_rune(rune) is Ok)
+  let text = from_utf8(edges.as_bytes()) ?? panic("Bad rune encoding")
+  assert(text.runes().collect() == scalars)
+
+test "Bytewise ordering uses only the selected UTF-8 region"
+  let part = "aéz".slice(runes: 1, len: 1)
+  assert(part.compare("é") is Equal)
+  assert("é".compare(part) is Equal)
+  assert(part.compare("éz") is Less)
+  assert("é".compare("é") is Greater)
+  assert("".compare("a") is Less)
+  assert("😀".to_bytes().compare("水".to_bytes()) is Greater)
+  let sorted = ["é", "z", "A", "élan"].sorted(by: (a, b) => a.compare(b) is Less)
+  assert(sorted == ["A", "z", "é", "élan"])
+
+test "Sequences restart and iterator transforms consume only remaining items"
+  let seq = 1..5
+  let names = seq.map((i) => "n${i}")
+  assert(names == ["n1", "n2", "n3", "n4"])
+  assert(seq.filter((i) => i % 2 == 0) == [2, 4])
+  assert(seq.reduce("", (s, i) => "${s}${i}") == "1234")
+  var cursor = seq.iter()
+  cursor.next()
+  assert(cursor.map((n) => n * n) == [4, 9, 16])
+  assert(cursor.reduce(9, (a, b) => a + b) == 9)
+  var other = seq.iter()
+  other.next()
+  assert(other.filter((n) => n < 4) == [2, 3])
+  assert(other.next() is None)
+  var last = seq.iter()
+  last.next()
+  assert(last.reduce(0, (a, b) => a * 10 + b) == 234)

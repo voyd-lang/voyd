@@ -1,7 +1,7 @@
 //! Cooperative, single-event-loop tasks.
 //! An unobserved failure in an attached child fails its owner.
 
-use std::async::types::Completion
+use std::async::Completion
 
 /// Access to the current run's scheduler.
 @capability(id: "voyd.std.task.runtime")

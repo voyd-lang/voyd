@@ -121,7 +121,9 @@ pub fn main(n: i32) -> i32
     First: 0
     Last: indices.at(0).value + 1
 `;
-const bits = `pub fn main(x: u32, y: u64) -> bool
+const bits = `use std::number::all
+
+pub fn main(x: u32, y: u64) -> bool
   let high = shift_left(1u64, 63)
   let mask = bit_not(0u32)
   bit_and(x, mask) == 0xffffffffu32 and shift_right_logical(x, 31) == 1 and

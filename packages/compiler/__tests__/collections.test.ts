@@ -3,7 +3,11 @@ import { compile, levels } from "./fixture.js";
 import type { Artifact } from "@voyd-lang/lib/abi.js";
 import type { RuntimeExports } from "@voyd-lang/lib/wasm-exports.js";
 
-const source = `obj Product { price: i32 }
+const source = `use std::number::shift_left
+use std::deque::Deque
+use std::fixed_array::FixedArray
+
+obj Product { price: i32 }
 
 fn catalog(items: Array<Product>, calls: Ref<i32>) -> Array<Product>
   calls.update() do(~n):

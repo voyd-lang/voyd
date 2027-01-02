@@ -1,5 +1,6 @@
 //! Layout stays on the following token. Delimiters and blocks can therefore
 //! apply different newline rules without inserting synthetic indentation.
+use std::number::{ bit_and, bit_or, shift_right_logical }
 use src::diagnostics::{ DiagnosticCode, Issue, error }
 use src::identifiers::is_identifier
 use src::source::{

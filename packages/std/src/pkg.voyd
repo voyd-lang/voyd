@@ -6,6 +6,7 @@ pub use std::prelude
 pub use std::array
 pub use std::async
 pub use std::bytes
+pub use std::checks
 pub use std::data
 pub use std::debug
 pub use std::deque
@@ -22,7 +23,9 @@ pub use std::meta
 pub use std::msgpack
 pub use std::number
 pub use std::optional
+pub use std::order
 pub use std::path
+pub use std::process
 pub use std::random
 pub use std::range
 pub use std::ref
@@ -32,7 +35,6 @@ pub use std::storage
 pub use std::string
 pub use std::subscript
 pub use std::task
-pub use std::test
 pub use std::time
 pub use std::traits
 pub use std::version

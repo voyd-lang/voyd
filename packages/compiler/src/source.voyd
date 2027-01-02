@@ -1,5 +1,7 @@
 //! The compiler's public input and diagnostic types. Span is the wire
 //! format shared by diagnostics, the SDK and tools. Both ends count UTF-16.
+use std::number::{ bit_and, bit_or, shift_left, shift_right_logical }
+
 pub obj SourceFile { file: String, source: String }
 pub obj Span { file: String, start: i32, end: i32 }
 pub obj Diagnostic { code: String, phase: String, severity: String, message: String, span: Span, expectedEnd?: String }

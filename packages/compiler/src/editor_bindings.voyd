@@ -1,6 +1,7 @@
 //! Project the linker's final names, including alias chains, wildcard
 //! imports and overload groups. Physical files and inline modules have
 //! different anchors, but both can be followed through re-exports.
+use std::number::shift_left
 use src::declarative_metadata::alias_origin
 use src::editor_tokens::{ position, spelled }
 use src::ids::{ ModuleId, SymbolId }

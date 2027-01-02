@@ -1,5 +1,7 @@
 //! Binary data keeps every byte, including embedded zeroes.
 
+use std::order::Ordering
+
 /// An immutable Sequence<i32> of bytes from 0 through 255.
 @intrinsic(id: "bytes")
 pub obj Bytes {}
@@ -23,6 +25,24 @@ impl Bytes
       return None {}
     Some { value: self.at(index) }
 
+  /// Unstable. Compare unsigned bytes in order. A proper prefix sorts first.
+  fn compare(self, other: Bytes) -> Ordering
+    let n = self.len()
+    let m = other.len()
+    var i = 0
+    while i < n and i < m:
+      let a = self.at(i)
+      let b = other.at(i)
+      if a < b:
+        return Ordering::Less {}
+      if a > b:
+        return Ordering::Greater {}
+      i += 1
+    if
+      n < m: Ordering::Less {}
+      n > m: Ordering::Greater {}
+      else: Ordering::Equal {}
+
   /// Select a contiguous region of bytes.
   @intrinsic(id: "bytes_slice")
   fn slice(self, { from: i32, len: i32 }) -> Bytes
@@ -38,6 +58,9 @@ impl Iterator<i32> for ByteCursor
     let byte = self.bytes.get(self.index)?
     self.index += 1
     Some { value: byte }
+
+/// Unstable. The rejected value was a surrogate or outside 0 through U+10FFFF.
+pub obj InvalidRune { value: i32 }
 
 /// A builder for immutable byte sequences.
 @intrinsic(id: "byte_buffer")
@@ -55,6 +78,25 @@ impl ByteBuffer
   /// Append one byte. Out-of-range inputs panic.
   @intrinsic(id: "byte_buffer_push")
   fn push(~self, byte: i32) -> void
+
+  /// Unstable. Append one Unicode scalar as UTF-8. On failure nothing is written.
+  fn push_rune(~self, rune: i32) -> Result<Unit, InvalidRune>
+    if rune < 0 or rune > 0x10ffff or (rune >= 0xd800 and rune <= 0xdfff):
+      return Err { error: InvalidRune { value: rune } }
+    if rune < 0x80:
+      self.push(rune)
+    else:
+      if rune < 0x800:
+        self.push(0xc0 + rune / 64)
+      else:
+        if rune < 0x10000:
+          self.push(0xe0 + rune / 4096)
+        else:
+          self.push(0xf0 + rune / 262144)
+          self.push(0x80 + rune / 4096 % 64)
+        self.push(0x80 + rune / 64 % 64)
+      self.push(0x80 + rune % 64)
+    Ok { value: Unit {} }
 
   /// Append a byte sequence with a single range copy. The source may be
   /// a saved prefix of this buffer or a slice of that prefix.

@@ -1,4 +1,5 @@
 //! JSON literals shared by type labels and Wasm custom sections.
+use std::number::{ bit_and, shift_right_logical }
 use src::source::decoded
 
 fn hex(n: i32) -> i32 = "0123456789abcdef".to_bytes().at(n)

@@ -1,0 +1,7 @@
+//! Explicit ordering for portable comparisons.
+
+/// Unstable. The position of the left operand relative to the right.
+pub union Ordering
+  Less
+  Equal
+  Greater

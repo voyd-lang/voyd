@@ -1,5 +1,6 @@
 //! A resizable, ordered sequence. Reads are optional and writes check bounds.
 
+use std::fixed_array::FixedArray
 use std::subscript::{ SubscriptRead, SubscriptWrite }
 
 /// A homogeneous value collection indexed from zero.
